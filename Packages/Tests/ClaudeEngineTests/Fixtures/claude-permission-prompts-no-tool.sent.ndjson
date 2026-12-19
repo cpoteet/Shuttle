@@ -1,0 +1,5 @@
+{"type":"control_request","request_id":"init1","request":{"subtype":"initialize"}}
+{"type":"user","message":{"role":"user","content":"Use the Bash tool to run exactly this command and nothing else: touch one.txt"}}
+{"type":"user","message":{"role":"user","content":"Use the Bash tool to run exactly this command and nothing else: touch two.txt"}}
+{"type":"user","message":{"role":"user","content":"Use the Bash tool to run exactly this command and nothing else: touch three.txt"}}
+{"type":"user","message":{"role":"user","content":"Use the Bash tool to run exactly this command again and nothing else: touch three.txt"}}

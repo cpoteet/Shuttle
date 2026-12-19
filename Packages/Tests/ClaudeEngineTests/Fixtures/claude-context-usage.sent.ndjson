@@ -1,0 +1,6 @@
+{"type":"control_request","request_id":"init1","request":{"subtype":"initialize"}}
+{"type":"user","message":{"role":"user","content":"Reply with exactly: hello"}}
+{"type":"control_request","request_id":"ctx1","request":{"subtype":"get_context_usage"}}
+{"type":"user","message":{"role":"user","content":"/context"}}
+{"type":"control_request","request_id":"mdl","request":{"subtype":"get_models"}}
+{"type":"control_request","request_id":"ctx2","request":{"subtype":"get_context_usage"}}

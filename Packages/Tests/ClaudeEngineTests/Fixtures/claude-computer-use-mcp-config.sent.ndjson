@@ -1,0 +1,6 @@
+{"type":"control_request","request_id":"init1","request":{"subtype":"initialize"}}
+{"type":"control_request","request_id":"mcp1","request":{"subtype":"mcp_status"}}
+{"type":"user","message":{"role":"user","content":"Call the tool mcp__cu-spike__list_granted_applications once (load it with ToolSearch first if needed) and report its raw result. Do not call any other computer-use tool."}}
+{"type":"control_response","response":{"subtype":"success","request_id":"5525ff31-c9d4-4371-aa54-0f303fb4a434","response":{"behavior":"allow","updatedInput":{}}}}
+{"type":"user","message":{"role":"user","content":"Now call mcp__cu-spike__request_access once with apps [\"Calculator\"] and report its raw result. Do not call any other computer-use tool and do not open any app."}}
+{"type":"control_response","response":{"subtype":"success","request_id":"ead6ef6b-7ca0-4907-b947-741ea671bcef","response":{"behavior":"allow","updatedInput":{"apps":["Calculator"],"reason":"Spike test of the computer-use access flow for the Calculator app."}}}}

@@ -1,0 +1,8 @@
+{"type":"control_request","request_id":"init1","request":{"subtype":"initialize"}}
+{"type":"control_request","request_id":"pm1","request":{"subtype":"set_permission_mode","mode":"default"}}
+{"type":"control_request","request_id":"pm2","request":{"subtype":"set_permission_mode","mode":"plan"}}
+{"type":"control_request","request_id":"pm3","request":{"subtype":"set_permission_mode","mode":"manual"}}
+{"type":"control_request","request_id":"pm4","request":{"subtype":"set_permission_mode","mode":"default"}}
+{"type":"user","message":{"role":"user","content":"Use the Bash tool to run exactly this command and nothing else: touch pending.txt"}}
+{"type":"control_request","request_id":"int1","request":{"subtype":"interrupt"}}
+{"type":"control_response","response":{"subtype":"success","request_id":"60ba36db-8718-476a-be23-6c4a7ca576b7","response":{"behavior":"allow","updatedInput":{"command":"touch pending.txt","description":"Create empty pending.txt file in current directory"}}}}

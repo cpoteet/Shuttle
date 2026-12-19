@@ -1,0 +1,5 @@
+{"type":"control_request","request_id":"init1","request":{"subtype":"initialize"}}
+{"type":"user","message":{"role":"user","content":"Use the Write tool to create notes.txt containing exactly the text: v1"},"uuid":"06dce1c3-c192-41b9-b19c-60fe16d7d273"}
+{"type":"user","message":{"role":"user","content":"Use the Bash tool to run exactly: printf v2 > notes.txt && printf x > bashmade.txt"},"uuid":"7f846daa-4214-403d-88a3-3e9d8751543a"}
+{"type":"control_request","request_id":"rw0","request":{"subtype":"rewind_files","user_message_id":"7f846daa-4214-403d-88a3-3e9d8751543a","dry_run":true}}
+{"type":"control_request","request_id":"rw1","request":{"subtype":"rewind_files","user_message_id":"7f846daa-4214-403d-88a3-3e9d8751543a"}}

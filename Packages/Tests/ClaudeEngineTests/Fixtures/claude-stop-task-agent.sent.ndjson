@@ -1,0 +1,6 @@
+{"type":"control_request","request_id":"init1","request":{"subtype":"initialize"}}
+{"type":"control_request","request_id":"pa","request":{"subtype":"set_permission_mode","mode":"auto"}}
+{"type":"control_request","request_id":"pb","request":{"subtype":"set_permission_mode","mode":"bypassPermissions"}}
+{"type":"control_request","request_id":"pd","request":{"subtype":"set_permission_mode","mode":"default"}}
+{"type":"user","message":{"role":"user","content":"Use the Agent tool (subagent_type \"general-purpose\", run_in_background true) with this prompt: \"Use the Bash tool to run: sleep 60; echo late. Then reply with its output only.\" Reply \"started\" and stop."}}
+{"type":"control_request","request_id":"st1","request":{"subtype":"stop_task","task_id":"aca3388c6a9bec956"}}

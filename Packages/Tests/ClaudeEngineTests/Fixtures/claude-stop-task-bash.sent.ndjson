@@ -1,0 +1,4 @@
+{"type":"control_request","request_id":"init1","request":{"subtype":"initialize"}}
+{"type":"user","message":{"role":"user","content":"Use the Bash tool with run_in_background set to true to run exactly: sleep 120 && echo late. Then reply \"started\" and stop."}}
+{"type":"control_request","request_id":"st1","request":{"subtype":"stop_task","task_id":"bur4x3daf"}}
+{"type":"control_request","request_id":"st2","request":{"subtype":"stop_task","task_id":"nope123"}}

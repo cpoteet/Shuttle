@@ -1,0 +1,484 @@
+# Spike: the Claude Code control channel (Task 6)
+
+CLI: `claude` 2.1.352 at `/opt/homebrew/bin/claude`. Date: 2026-12-19. Every verdict below comes from a real run of
+`claude -p --input-format stream-json --output-format stream-json --verbose --model haiku` (Opus only where noted),
+driven over stdin/stdout by a throwaway Python harness, in a fresh scratch folder under `.superpowers/spikes/runs/`,
+with every `CLAUDE*`, `ANTHROPIC*` and `MCP_*` variable unset. Chris's user settings, plugins and hooks were loaded as
+they would be for a Finder launch.
+
+Fixtures are in `Packages/Tests/ClaudeEngineTests/Fixtures/`. Each `claude-*.ndjson` is the CLI's stdout only, so
+`fake-claude.sh` can replay it. Where Shuttle wrote control messages, a matching `*.sent.ndjson` holds the lines the
+host wrote to stdin, in order. Scrubbing: home paths are `/Users/me`; `hook_*` and `commands_changed` lines are dropped;
+`init` keeps only `type, subtype, session_id, uuid, model, cwd, permissionMode, claude_code_version, fast_mode_state,
+written_at`. The `initialize`, `get_settings`, `get_context_usage` and `mcp_status` responses, and the `/context`
+text, are trimmed to the fields named in each section, because they list the account, the org id and Chris's
+skills, agents, hooks and MCP servers.
+
+## Summary
+
+| # | Question | Verdict | One-line answer |
+|---|----------|---------|-----------------|
+| Q1 | Permission prompts to the host | **works** | Needs `--permission-prompt-tool stdio`. With `--permission-prompts host` alone, every prompt is denied automatically. |
+| Q2 | Host-to-CLI control | **works (rewind partly)** | interrupt, set_model, set_permission_mode, effort through `apply_flag_settings`, stop_task and rewind_files all work over stdin. Rewind needs an env var and does not restore a file that only Bash created; a Bash edit to an already-checkpointed file is untested. |
+| Q3 | User message sent mid-turn | **works** | It queues. During a tool call it joins the current turn at the next tool result (one `result`). During a reply with no tools it runs as the next turn (two `result`s). |
+| Q4 | Subagent, failed and stopped task events | **works, with two traps** | `local_agent` tasks, `failed`, and `killed`/`stopped` are all captured. Foreground subagents are never in `background_tasks_changed`, and subagent lines come through the main stream. |
+| Q5 | `--permission-mode auto` with no terminal | **works** | It runs. A prompt goes to the host as `can_use_tool` if the stdio prompt tool is set. Without it, the prompt is denied with a `permission_denied` event. |
+| Q6 | `/context` and models from the live process | **works** | `get_context_usage` returns the full breakdown. The `initialize` response lists models with their effort levels. |
+| Q7 | Computer use under `-p` | **doesn't (unknown past a persistent change)** | No computer-use tools under `-p`. `claude --computer-use-mcp` loads through `--mcp-config`, but every call answers "not wired to a session". |
+| Q8 | Claude's own task checklist | **partly** | The tools are `TaskCreate`/`TaskUpdate`/`TaskGet`/`TaskList`, only with `CLAUDE_CODE_ENABLE_TODO_TOOLS=1`. Haiku and Opus did not use them unprompted on a five-step job. |
+| Q9 | Error result shape | **works** | Captured for a bad model, max turns, max budget and an interrupt. A bad model gives `subtype:"success"` with `is_error:true`. |
+
+### Step 1: candidate control messages in the binary
+
+`LC_ALL=C grep -aoE '"?(can_use_tool|set_permission_mode|set_model|interrupt|stop_task|rewind_files|rewindFiles|control_request|control_response|set_max_thinking_tokens)"?' "$(readlink -f "$(command -v claude)")" | sort | uniq -c`
+
+```
+   1 "control_response"
+   1 "interrupt
+   1 "interrupt"
+   1 "set_model"
+  26 can_use_tool
+  42 control_request
+  46 control_response
+ 367 interrupt
+   4 rewindFiles
+   4 rewind_files
+  12 set_max_thinking_tokens
+  31 set_model
+  12 set_permission_mode
+   5 stop_task
+```
+
+The same string table also names `initialize`, `get_context_usage`, `get_settings`, `apply_flag_settings`,
+`update_settings`, `mcp_status`, `background_tasks`, `get_task_output`, `cancel_async_message`, `set_task_model`,
+`rename_session` and `reload_plugins`. Only the ones in the sections below were run. An unknown subtype is refused
+cleanly:
+
+```
+>> {"type":"control_request","request_id":"bogus1","request":{"subtype":"no_such_subtype"}}
+<< {"type":"control_response","response":{"subtype":"error","request_id":"bogus1","error":"Unsupported control request subtype: no_such_subtype","error_code":"unsupported_request"}}
+```
+
+### The envelope (applies to every section)
+
+- **Host to CLI:** `{"type":"control_request","request_id":"<any string>","request":{"subtype":"…",…}}`. The answer is
+  `{"type":"control_response","response":{"subtype":"success"|"error","request_id":"…","response":{…}|"error":"…"}}`.
+- **CLI to host:** the same `control_request` shape, with a CLI-made `request_id`. The host answers with
+  `{"type":"control_response","response":{"subtype":"success","request_id":"<theirs>","response":{…}}}`.
+- **CLI withdraws a request:** `{"type":"control_cancel_request","request_id":"…"}`.
+- **No handshake needed:** sending `initialize` first is optional. Prompts and events arrived in a run that never
+  sent it (`q1-no-initialize`). Its response is still useful: models, `current_permission_mode` and `fast_mode_state`.
+- **Optional `uuid` on user lines:** when a user line carries `"uuid"`, the CLI uses it as the message id. Rewind
+  needs that id, and the CLI emits
+  `{"type":"command_lifecycle","command_uuid":"<that uuid>","state":"queued"|"started"|"completed",…}` for it. Lines
+  without `uuid` get no `command_lifecycle`.
+
+---
+
+## Q1. Permission prompts to the host
+
+**Verdict: works**, but only with `--permission-prompt-tool stdio` (the flag is not listed in `--help`).
+`--permission-prompts host` is the default. On its own, or passed explicitly (`q1-host-explicit`), it sends no
+`can_use_tool`: each prompt is denied at once with a `permission_denied` event, and Claude is told it needs approval.
+
+Without the prompt tool (`--permission-mode manual`):
+```
+<< {"type":"system","subtype":"permission_denied","tool_name":"Bash","tool_use_id":"toolu_014F…","message":"touch in '/Users/me/…/one.txt' needs approval. …","uuid":"…","session_id":"…"}
+<< {"type":"user","message":{"content":[{"type":"tool_result","content":"touch in '…' needs approval. …","is_error":true,…}]}}
+```
+
+With `--permission-prompt-tool stdio`, the prompt:
+```
+<< {"type":"control_request","request_id":"f2f1602f-…","request":{"subtype":"can_use_tool","tool_name":"Bash","display_name":"Bash",
+    "input":{"command":"touch one.txt","description":"Create empty file one.txt in current directory"},
+    "description":"Create empty file one.txt in current directory",
+    "permission_suggestions":[
+      {"type":"addRules","rules":[{"toolName":"Bash","ruleContent":"touch one.txt"}],"behavior":"allow","destination":"localSettings"},
+      {"type":"addDirectories","directories":["/Users/me/…/q1-stdio"],"destination":"session"},
+      {"type":"setMode","mode":"acceptEdits","destination":"session"}],
+    "blocked_path":"/Users/me/…/q1-stdio/one.txt","tool_use_id":"toolu_019t…"}}
+```
+Allow:
+```
+>> {"type":"control_response","response":{"subtype":"success","request_id":"f2f1602f-…","response":{"behavior":"allow","updatedInput":{"command":"touch one.txt","description":"…"}}}}
+```
+Deny. The message becomes the tool result Claude reads:
+```
+>> {"type":"control_response","response":{"subtype":"success","request_id":"2b978876-…","response":{"behavior":"deny","message":"No to this one."}}}
+<< {"type":"user","message":{"content":[{"type":"tool_result","content":"No to this one.","is_error":true,"tool_use_id":"toolu_01Gn…"}]},
+    "tool_result_meta":[{"id":"toolu_01Gn…","non_execution_kind":"permission-rule","permission_decision":{"decision":"reject","source":"user_reject"}}]}
+```
+Allow for the session. The host rewrote the suggested rule to `destination:"session"`:
+```
+>> {"type":"control_response","response":{"subtype":"success","request_id":"a59e620e-…","response":{"behavior":"allow","updatedInput":{…},
+    "updatedPermissions":[{"type":"addRules","rules":[{"toolName":"Bash","ruleContent":"touch three.txt"}],"behavior":"allow","destination":"session"}]}}}
+```
+The same command in the next turn ran with no prompt. A different command (`touch four.txt`) still prompted, and no
+settings file was written.
+
+**Trap, seen for real:** echoing `permission_suggestions` back verbatim applies all of them. The first try did that.
+The `localSettings` rule went to `.claude/settings.local.json` at the **git root** (the Shuttle repo, not the scratch
+cwd), and the `setMode` suggestion switched the session to `acceptEdits` (a `{"type":"system","subtype":"status",
+"permissionMode":"acceptEdits"}` line followed). That file was removed straight after. It is not in any fixture.
+
+Other details:
+- `AskUserQuestion`, `EnterPlanMode` and `ExitPlanMode` are only in the `init` tool list when the stdio prompt tool is
+  set. `AskUserQuestion` arrives as `can_use_tool` with `"requires_user_interaction":true`. The host answers by
+  allowing with the answers added to the input, and Claude reads them back (fixture `claude-ask-user-question.ndjson`):
+  ```
+  >> {"type":"control_response","response":{"subtype":"success","request_id":"81b6dbfe-…","response":{"behavior":"allow",
+      "updatedInput":{"questions":[{"question":"Which color?",…}],"answers":{"Which color?":"Red"}}}}}
+  << tool_result: "Your questions have been answered: \"Which color?\"=\"Red\". …"
+  ```
+- Plan approval comes the same way (`claude-plan-mode-exit.ndjson`, launched with `--permission-mode plan`). Claude
+  writes its plan to a file under `~/.claude/plans/`, loads `ExitPlanMode` with `ToolSearch`, then calls it. The host
+  gets:
+  ```
+  << {"type":"control_request","request_id":"d1afdd05-…","request":{"subtype":"can_use_tool","tool_name":"ExitPlanMode",
+      "input":{"plan":"1. Create `hello.txt` …","planFilePath":"/Users/me/.claude/plans/plan-….md"},
+      "tool_use_id":"toolu_01Vv…","auto_mode_offered":true,"requires_user_interaction":true}}
+  ```
+  A deny (`"message":"Keep planning; do not start yet."`) kept the session in plan mode. Approving it, and which mode
+  follows an approval, were not tried.
+- MCP tool prompts also carry `"mcp_server":{"name":…,"source":…}` and `"server_policy_ask_only":true` (Q7 fixture).
+- An interrupt while a prompt is waiting withdraws it:
+  `<< {"type":"control_cancel_request","request_id":"60ba36db-…"}`. A late answer to it is ignored, and the file was
+  not created (`claude-interrupt-pending-prompt.ndjson`).
+- `result.permission_denials` lists every denied call of the turn.
+
+Fixtures: `claude-permission-prompts-stdio.ndjson` (+`.sent`), `claude-permission-prompts-no-tool.ndjson` (+`.sent`),
+`claude-ask-user-question.ndjson`, `claude-interrupt-pending-prompt.ndjson` (+`.sent`), `claude-plan-mode-exit.ndjson`
+(+`.sent`).
+
+**Consequence for Plans 2–7:** permissions use host prompts over stdin/stdout. Launch with
+`--permission-prompt-tool stdio`, and don't port Clarc's HTTP hook server. Never pass `permission_suggestions` through
+unchanged. "Always allow" means sending the rule with `destination:"session"`. Questions (`AskUserQuestion`) and
+plan approval come through the same channel, and a `control_cancel_request` must dismiss the card.
+
+---
+
+## Q2. Host-to-CLI control
+
+**Verdict: works for all six. Rewind works partly.** Every request below was sent mid-session on one live process
+(`claude-control-mode-model-effort-interrupt.ndjson` + `.sent`, unless noted).
+
+| Control | Sent | Received | Verdict |
+|---|---|---|---|
+| Permission mode | `{"subtype":"set_permission_mode","mode":"acceptEdits"}` | `{"mode":"acceptEdits"}`, plus `{"type":"system","subtype":"status","permissionMode":"acceptEdits",…}` | works |
+| | `mode:"plan"`, `mode:"auto"`, `mode:"default"` | `{"mode":"plan"}`, `{"mode":"auto"}`, `{"mode":"default"}` | works |
+| | `mode:"manual"` (the CLI flag's name) | `{"mode":"default"}`: the control channel calls it `default` | works |
+| | `mode:"bypassPermissions"` | error `"Cannot set permission mode to bypassPermissions because the session was not launched with --dangerously-skip-permissions"`, `error_code:"bypass_not_launched"` | refused |
+| | `mode:"no_such_mode"` | error `"…must be one of acceptEdits, auto, bypassPermissions, default, dontAsk, plan"`, `invalid_mode` | refused |
+| Model | `{"subtype":"set_model","model":"sonnet"}` | `{"model":"claude-sonnet-5-5"}`. The next turn's `assistant.message.model` and `result.modelUsage` were Sonnet. | works |
+| Effort | `{"subtype":"set_effort",…}` | `Unsupported control request subtype: set_effort` | no such message |
+| | `{"subtype":"apply_flag_settings","settings":{"effortLevel":"low"}}` | success, no payload. `get_settings` then reports `effective.effortLevel:"low"` and `applied.effort:"low"`. | works (checked through `get_settings` only, not in the API request) |
+| Thinking budget | `{"subtype":"set_max_thinking_tokens","max_thinking_tokens":1024}` | success, no payload | accepted; effect not measured |
+| Interrupt (foreground `sleep 30`) | `{"subtype":"interrupt"}` | `{"still_queued":[]}`. Then a tool_result "…this call was stopped while running…", a user text `[Request interrupted by user for tool use]`, and `result` `subtype:"error_during_execution"`, `is_error:true`, `terminal_reason:"aborted_tools"`, no `result` text. The process stays alive and the next turn worked. | works |
+| Interrupt while idle | `{"subtype":"interrupt"}` | `{"still_queued":[]}` | harmless |
+| Stop a background command | `{"subtype":"stop_task","task_id":"bur4x3daf"}` | `task_updated` `{"status":"killed"}`, then `task_notification` `{"status":"stopped","output_file":…}`, then `background_tasks_changed` `[]`, then the response `{}`. No follow-up turn within 90 s. | works (`claude-stop-task-bash.ndjson`) |
+| Stop a background subagent | `{"subtype":"stop_task","task_id":"aca3388c6a9bec956"}` | the agent's `task_updated` `killed`, then `task_notification` `stopped`, then `[]`. The nested Bash task gets `task_notification` `stopped`. The CLI **then starts a follow-up turn** that tells the user the agent was stopped. | works (`claude-stop-task-agent.ndjson`) |
+| Stop an unknown id | `{"subtype":"stop_task","task_id":"nope123"}` | success `{}`, not an error | silent |
+| Rewind files | see below | | works, partly |
+
+**Rewind.** File checkpointing is off under `-p` unless the env var `CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING=1` is
+set at launch. `--settings '{"fileCheckpointingEnabled":true}'` did not turn it on. The Claude desktop app's own
+environment sets that variable. The id is the `uuid` the host put on the user line (with `--replay-user-messages`
+the echo carried the same uuid). Turn 1 wrote `notes.txt` = `v1`. Turn 2 edited it to `v2` and wrote `extra.txt`.
+```
+>> {"subtype":"rewind_files","user_message_id":"<turn-2 uuid>","dry_run":true}
+<< {"canRewind":true,"filesChanged":["/Users/me/…/notes.txt","/Users/me/…/extra.txt"],"insertions":1,"deletions":2}
+>> {"subtype":"rewind_files","user_message_id":"<turn-2 uuid>"}
+<< {"canRewind":true,"skippedLinks":0}            → notes.txt is v1 again, extra.txt is deleted
+>> {"subtype":"rewind_files","user_message_id":"<unknown uuid>"}
+<< error "No file checkpoint found for this message."
+```
+Without the env var: dry run → `{"canRewind":false,"error":"File rewinding is not enabled."}`, real → error with the
+same text. The gap: `claude-rewind-files-bash-change.ndjson` asked turn 2 to run `printf v2 > notes.txt && printf x >
+bashmade.txt` with Bash, but that is not what ran. The owner's PreToolUse hook refused the combined command (it would
+truncate the existing `notes.txt`). Claude then created `bashmade.txt` with Bash (`printf x > bashmade.txt`) and wrote
+`notes.txt` = `v2` with the Write tool. The dry run listed only `notes.txt`, and the rewind restored `notes.txt` and
+left `bashmade.txt` in place. So this shows that **a file that only Bash created is not restored**. Whether **a Bash
+edit to a file that is already checkpointed** is restored is **untested**: no Bash command edited `notes.txt`. Plan 3
+must capture this again with hooks off before it designs Undo. `rewind_files` acts on files only. Whether it also
+changes the conversation was not checked.
+
+Not tested: `set_model` while a turn is running. A mid-session `--add-dir` was not looked for in the binary. One
+candidate was captured: permission prompts suggest
+`{"type":"addDirectories","directories":[…],"destination":"session"}`. Sending that without a prompt is untested.
+
+Fixtures: `claude-control-mode-model-effort-interrupt.ndjson` (+`.sent`), `claude-interrupt-pending-prompt.ndjson`
+(+`.sent`), `claude-stop-task-bash.ndjson` (+`.sent`), `claude-stop-task-agent.ndjson` (+`.sent`),
+`claude-rewind-files.ndjson` (+`.sent`), `claude-rewind-files-bash-change.ndjson` (+`.sent`),
+`claude-rewind-files-disabled.ndjson` (+`.sent`).
+
+**Consequence for Plans 2–7:** change model, effort (`apply_flag_settings` → `effortLevel`), permission mode and
+interrupt in place over stdin, with no restart and no `--resume`. Map Shuttle's "manual" to `default`, and hide
+"bypass" unless the process was launched for it. Offer "Stop" on background commands and subagents through
+`stop_task`, and don't trust its success reply: wait for the task events. For undo, launch with
+`CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING=1`, put a `uuid` on every user line, and use `rewind_files` (dry run first
+for the confirmation text). Keep a Shuttle-side copy only for files that Bash changes, or tell the user Bash changes
+are not undone. Before Plan 3 designs Undo, re-capture the Bash case with hooks off, so a Bash edit to an
+already-checkpointed file is actually tested.
+
+---
+
+## Q3. A user message written mid-turn
+
+**Verdict: works. It queues and is taken at the next safe point.**
+- **During a tool call** (`claude-midturn-message-during-tool.ndjson`): message A started `sleep 8`, and message B
+  ("…reply with the word BANANA") was sent while it ran. `command_lifecycle` showed B `queued` at once and `started`
+  right after A's tool result. Claude answered both in one reply, `"first\nBANANA"`, under **one** `result`
+  (`num_turns:2`). Then both were `completed`.
+- **During a reply with no tools** (`claude-midturn-message-during-text.ndjson`): B was `queued`, A finished with its
+  own `result`, then B `started` and got its own `result`. That is **two** `result`s, and the second turn opens with
+  its own `init`, like any turn.
+
+```
+>> {"type":"user","message":{"role":"user","content":"Also, separately, reply with the word BANANA."},"uuid":"2bf1512c-…"}
+<< {"type":"command_lifecycle","command_uuid":"2bf1512c-…","state":"queued",…}
+…  (A's tool_result)
+<< {"type":"command_lifecycle","command_uuid":"2bf1512c-…","state":"started",…}
+<< assistant "first\nBANANA"
+<< {"type":"command_lifecycle","command_uuid":"2bf1512c-…","state":"completed",…}
+<< {"type":"command_lifecycle","command_uuid":"6453a672-…","state":"completed",…}
+<< result
+```
+
+Fixtures: `claude-midturn-message-during-tool.ndjson` (+`.sent`), `claude-midturn-message-during-text.ndjson`
+(+`.sent`).
+
+**Consequence for Plans 2–7:** the message box can write to the live process at any time. Claude engine declares
+"accepts input mid-turn: yes". Shuttle can't predict whether a queued message joins the running turn or gets its own
+`result`. So send a `uuid` with every message and drive the "queued / sent" state from `command_lifecycle`, not from
+counting `result`s. The mapper's `userMessageSent()` must not assume one `result` per message.
+
+---
+
+## Q4. Subagent, failed and stopped task events
+
+**Verdict: works, with two traps that matter for the task panel.**
+
+- **Background subagent** (`claude-background-subagent.ndjson`): `task_type:"local_agent"`, plus `subagent_type`,
+  `prompt`, `is_backgrounded:true`, `spawn_depth:1` and `accepts_messages:true`. It is listed in
+  `background_tasks_changed`. `task_progress` lines carry
+  `{"description":"Running …","usage":{"total_tokens":…,"tool_uses":1,"duration_ms":…},"last_tool_name":"Bash"}`. It
+  ends with `task_updated {"status":"completed"}` and a `task_notification` with `"summary":"pong",
+  "summary_is_report":true`, `report_message_uuids` and `usage`. The CLI's own follow-up turn comes after it.
+- **Nested work inside a subagent** gets its own `task_started` with `owned_by_subagent:true`,
+  `parent_task_id:"<agent task id>"`, `is_backgrounded:false` and `task_type:"local_bash"`. It ends with a
+  `task_notification` whose `output_file` is `""`, with no `task_updated`, and it never appears in
+  `background_tasks_changed`.
+- **Failed background command** (`claude-background-bash-failed.ndjson`):
+  `task_updated {"status":"failed","end_time":…}`, then
+  `task_notification {"status":"failed","summary":"Background command \"…\" failed with exit code 3","output_file":…}`.
+  A follow-up turn reports it.
+- **Stopped:** the `task_updated` patch says `"killed"` and the `task_notification` says `"stopped"` (see Q2).
+- **Subagent lines in the main stream:** yes. The subagent's `assistant` (thinking, tool_use, text) and `user`
+  (tool_result) lines arrive in the main stream with `"parent_tool_use_id":"<the Agent tool_use id>"`. In the
+  background case they arrive **after** the parent turn's `result` and before the follow-up turn. That happened
+  without `--forward-subagent-text`. For a foreground subagent, the run without the flag showed the subagent's
+  tool_use and tool_result but not its final text. With the flag, the text came too
+  (`claude-foreground-subagent-forwarded-text.ndjson`).
+- **Foreground subagents and `background_tasks_changed`:** a foreground (`run_in_background:false`) subagent gets
+  `task_started` with `is_backgrounded:false`, `task_progress`, `task_updated` `completed` and `task_notification`.
+  It is **never** in `background_tasks_changed`. In `claude-foreground-subagent-with-background-bash.ndjson`, a
+  background `sleep 6` ended while the foreground agent (`ab7839a84dfee6b61`) was still running, and the CLI sent
+  `background_tasks_changed` with `"tasks":[]`. The agent finished about 12 s later.
+- **Long foreground commands** get task events too: an 8-second foreground `sleep` produced `task_started`
+  (`is_backgrounded:false`) and `task_notification` (`output_file:""`, no `task_updated`). Instant commands
+  (`touch`, `echo`) produced none.
+
+Fixtures: `claude-background-subagent.ndjson`, `claude-foreground-subagent.ndjson`,
+`claude-foreground-subagent-forwarded-text.ndjson`, `claude-foreground-subagent-with-background-bash.ndjson`,
+`claude-background-bash-failed.ndjson`, `claude-stop-task-bash.ndjson`, `claude-stop-task-agent.ndjson`.
+
+**Consequence for Plans 2–7:** today's reducer ends any running row missing from `background_tasks_changed`, and that
+would wrongly end a running foreground subagent. Apply that rule only to rows that were backgrounded
+(`is_backgrounded:true`), and let foreground rows end from their own `task_updated`/`task_notification`. The decoder
+also needs three changes:
+- read `is_backgrounded`, `owned_by_subagent`, `parent_task_id`, `subagent_type` and `task_progress`, and nest or hide
+  subagent-owned commands;
+- skip `assistant`/`user` lines with a non-null `parent_tool_use_id`. Today's mapper doesn't, so a background
+  subagent's lines after `result` would open a fake agent turn in the thread;
+- treat a foreground command's `task_started` as tool progress, not a panel row.
+
+---
+
+## Q5. `--permission-mode auto` with no terminal
+
+**Verdict: works.** Auto mode runs under `-p` (`initialize` → `current_permission_mode:"auto"`). Ordinary writes go
+through with `permission_decision {"source":"config","reason_type":"mode"}`. Riskier ones also went through, judged by
+the classifier: `.claude/settings.json` in the scratch folder, and `rm -rf`/`chmod -R 777` on paths that don't exist
+(`reason_type:"classifier"`). No classifier block happened in these runs, so a classifier denial is **unknown**.
+
+A real prompt in auto mode came from an `ask` rule passed for this run only, with
+`--settings '{"permissions":{"ask":["Bash(echo askme:*)","Bash(echo askme *)"]}}'`:
+- with `--permission-prompt-tool stdio`, it reached the host:
+  ```
+  << {"type":"control_request","request_id":"d8570420-…","request":{"subtype":"can_use_tool","tool_name":"Bash",…,
+      "input":{"command":"echo askme hello",…},"decision_reason_type":"rule","decision_reason_rule_source":"flagSettings",
+      "server_policy_ask_only":false,"tool_use_id":"toolu_01Gj…"}}
+  ```
+- without it, the prompt was denied at once:
+  ```
+  << {"type":"system","subtype":"permission_denied","tool_name":"Bash","decision_reason_type":"rule",
+      "message":"Claude requested permissions to use Bash, but you haven't granted it yet.",…}
+  ```
+  The turn still ended `success`, with the call in `result.permission_denials`.
+
+Fixtures: `claude-auto-mode-ask-rule-host.ndjson` (+`.sent`), `claude-auto-mode-ask-rule-no-tool.ndjson`.
+
+**Consequence for Plans 2–7:** auto mode is safe to offer in Shuttle. Always launch with
+`--permission-prompt-tool stdio`, so that the prompts auto mode still raises (ask rules, questions, plan approval)
+reach the approval card instead of being denied silently. Show `permission_denied` events in the thread so a refused
+call is visible.
+
+---
+
+## Q6. `/context` and models from the live process
+
+**Verdict: works.**
+- `{"subtype":"get_context_usage"}` answers before the first turn and between turns (mid-turn is untested) with the
+  structure
+  Clarc's popover needs: `categories[] {id,name,tokens,color,kind,isDeferred?}`, `totalTokens`, `maxTokens`,
+  `rawMaxTokens`, `percentage`, `model`, `autoCompactThreshold`, `isAutoCompactEnabled`, `messageBreakdown`,
+  `apiUsage`. The raw reply also has `gridRows`, `memoryFiles`, `mcpTools`, `agents`, `skills` and `slashCommands`,
+  which are removed from the fixture. Example: `totalTokens:32919, maxTokens:1000000, percentage:3` after one turn,
+  and `percentage:4` after the next.
+- Typing `/context` as a user message also works. It returns a synthetic assistant line (`"model":"<synthetic>"`)
+  with a markdown table, a structured `context_usage` object and `local_command_source`, then a `result` with
+  `num_turns:0` at no cost.
+- Models: the `initialize` response's `models[]` gives `{value, resolvedModel, displayName, description,
+  supportsEffort, supportedEffortLevels, supportsAdaptiveThinking, supportsFastMode, supportsAutoMode,
+  supportsThinkingOff}`. That is 13 entries for this account: `default`, `opus`, `fable`, `sonnet`, `haiku`, then
+  dated ids (`claude-fable-5-1`, `claude-haiku-4-5-20251001`, `claude-sonnet-5`, `claude-opus-5`, `claude-fable-5`,
+  `claude-opus-4-8`, `claude-opus-4-7`, `claude-opus-4-6`). There is no separate `get_models`
+  (`Unsupported control request subtype: get_models`).
+
+Fixture: `claude-context-usage.ndjson` (+`.sent`). Its `initialize` reply keeps `models`, `current_permission_mode`,
+`claude_code_version` and `fast_mode_*`.
+
+**Consequence for Plans 2–7:** the context meter asks the live process with `get_context_usage`. There's no need to
+port Clarc's separate `claude -p /context --resume` run. The model picker fills from `initialize.models`, with
+`supportedEffortLevels` and `supportsFastMode` per model. The bundled list is only a fallback for before the first
+session starts.
+
+---
+
+## Q7. Computer use
+
+**Verdict: doesn't, under `-p`, by any per-run means found. Past that, unknown without a persistent change.**
+
+- **(a) Tools in a `-p` stream-json session:** none. No `computer-use` entry in `init.mcp_servers` or `tools`, in any
+  run.
+- **(b) A per-run way to turn it on:** the binary has a hidden entry point, `claude --computer-use-mcp`, that serves
+  the computer-use MCP server over stdio. Run on its own, it answered `initialize` (`serverInfo:
+  {"name":"computer-use","version":"0.3.0"}`) and `tools/list` with 41 tools: `request_access`, `screenshot`,
+  `list_apps`, `list_granted_applications`, `app_*` and the rest.
+  - Passing it with `--mcp-config` under the name `computer-use` did nothing: the server was dropped silently (absent
+    from `mcp_status` and `init`). The name looks reserved.
+  - Under another name (`cu-spike`), it loaded under `-p` and all 41 `mcp__cu-spike__*` tools appeared. But every
+    call, including the harmless `list_granted_applications`, returned the tool result: "This computer-use server
+    instance is not wired to a session. Per-session app permissions are not available on this code path."
+  - `ALLOW_ANT_COMPUTER_USE_MCP=1`, which appears in the binary's env list, added nothing to `init` (checked without
+    calling any tool).
+  - No `--settings` key was tried, because none that turns computer use on was found in `--help` or the binary's
+    strings. The docs page was not re-read for this spike. "The docs say" below quotes the addendum.
+- **(c) App approval reaching the host:** the MCP tool calls did reach the host as ordinary `can_use_tool` prompts
+  (`"mcp_server":{"name":"cu-spike","source":"dynamic"}`, `"server_policy_ask_only":true`). Computer use's own per-app
+  approval never happened, because the server refuses before it asks. Nothing was clicked, typed or opened, and no
+  screenshot was taken.
+- **The persistent change needed to test further (not made):** Chris would run `/mcp` in an interactive terminal
+  session, choose `computer-use`, then Enable. The binary's own text says this applies "in all projects", so it is a
+  global config change. After that, one would check whether a `-p` stream-json process then lists
+  `mcp__computer-use__*`, and whether its app-approval dialog arrives as a control request. The docs say it is not
+  available with `-p`, so expect no.
+
+Fixture: `claude-computer-use-mcp-config.ndjson` (+`.sent`). The `mcp_status` reply is cut down to server names and
+statuses, because the raw reply includes MCP server configs and their auth headers.
+
+**Consequence for Plans 2–7:** computer use is a gap in v1. Do computer-use testing in the Claude desktop app or an
+interactive terminal session. Making it work in Shuttle would mean Shuttle hosting its own computer-use MCP server
+(its own plan). The CLI's bundled server can't be borrowed: it refuses calls outside its own session.
+
+---
+
+## Q8. Claude's own task checklist
+
+**Verdict: partly.** The tools exist but are off under `-p` by default.
+- **Default:** `init.tools` has `TaskStop`, but no `TaskCreate`/`TaskUpdate`/`TaskList`/`TaskGet`/`TodoWrite`. Told
+  "Keep a task list as you go", Haiku wrote a markdown checklist in its reply text and called no tool.
+  `CLAUDE_CODE_ENABLE_TASKS=1` changed nothing.
+- **With `CLAUDE_CODE_ENABLE_TODO_TOOLS=1`** in the process env (per run, not persistent): `TaskCreate`, `TaskGet`,
+  `TaskList` and `TaskUpdate` appear. They are deferred, so Claude first calls `ToolSearch` with
+  `select:TaskCreate,TaskUpdate`. Observed shapes (`claude-task-tools.ndjson`):
+  ```
+  tool_use  TaskCreate {"subject":"Create a.txt containing 1","description":"Write a.txt in the working directory with the content 1","activeForm":"Creating a.txt"}
+  result    "Task #1 created successfully: Create a.txt containing 1"
+            tool_use_result {"task":{"id":"1","subject":"Create a.txt containing 1","description":"…"}}
+  tool_use  TaskUpdate {"taskId":"1","status":"in_progress"}
+  result    "Updated task #1 status"
+            tool_use_result {"success":true,"taskId":"1","updatedFields":["status"],"statusChange":{"from":"pending","to":"in_progress"}}
+  tool_use  TaskUpdate {"taskId":"1","status":"completed"}   → statusChange {"from":"in_progress","to":"completed"}
+  ```
+  The status values seen were `pending` (implied at creation), `in_progress` and `completed`. That list is what was
+  observed, not every value the tool accepts. Ids are strings, `"1"`, `"2"`… per session. No `system` event announces
+  task-list changes. The only source is the tool calls and their `tool_use_result`.
+- **Unprompted use:** none, on one five-step job ("create a.txt, b.txt, c.txt, write a README, check with ls") with
+  the tools enabled. That was one run each for Haiku and Opus. Whether Claude reaches for them on larger jobs is
+  unknown.
+
+Fixture: `claude-task-tools.ndjson`.
+
+**Consequence for Plans 2–7:** the Activity panel checklist is possible. Launch with
+`CLAUDE_CODE_ENABLE_TODO_TOOLS=1`, decode `TaskCreate` input (`subject`, `description`, `activeForm`) with the id from
+its `tool_use_result.task.id`, and apply `TaskUpdate` (`taskId`, `status`, plus any other `updatedFields`) from its
+`tool_use_result`. Treat unknown statuses as plain text. Keep these calls out of the thread. Expect an empty panel on
+short jobs: Claude didn't use the list unless the user asked. Larger jobs are untested.
+
+---
+
+## Q9. Error result shape
+
+**Verdict: works.** The process stayed alive after each error result below; this was checked by polling it 3 s
+later and sending another message.
+- Bad model: after `set_model haiku`, the next message succeeded (`claude-error-bad-model.ndjson`).
+- Max turns: the next message succeeded.
+- Max budget: the next message failed the same way, because the budget counts across the whole session.
+- Interrupt: the next turn worked (Q2).
+
+On exit, the code is 1 if the last result was an error.
+
+| Case | `subtype` | `is_error` | `result` | `errors` | `terminal_reason` | other |
+|---|---|---|---|---|---|---|
+| Unknown model (`--model claude-nonexistent-9-9`) | `success` (sic) | `true` | "There's an issue with the selected model (claude-nonexistent-9-9). It may not exist or you may not have access to it." | null | `api_error` | `api_error_status:404`, stderr `[claude-code:unrecognized_model]` |
+| `--max-turns 1` on a two-tool job | `error_max_turns` | `true` | absent | `["Reached maximum number of turns (1)"]` | `max_turns` | `stop_reason:"tool_use"`, `num_turns:2` |
+| `--max-budget-usd 0.000001` | `error_max_budget_usd` | `true` | absent | `["Reached maximum budget ($0.000001)"]` | `budget_exhausted` | |
+| Interrupt during a tool (Q2) | `error_during_execution` | `true` | absent | `["[ede_diagnostic] result_type=user last_content_type=n/a stop_reason=tool_use"]` | `aborted_tools` | |
+
+Fixtures: `claude-error-bad-model.ndjson` (+`.sent`), `claude-error-max-turns.ndjson`,
+`claude-error-max-budget.ndjson`, and the interrupt in `claude-control-mode-model-effort-interrupt.ndjson`.
+
+**Consequence for Plans 2–7:** decide failure by `is_error`, never by `subtype`. For the message, use `result` when it
+is a string, else `errors.joined`. Today's decoder reads neither `errors` nor `terminal_reason`. Treat
+`terminal_reason:"aborted_tools"` (a user interrupt) as "Stopped", not as an error banner, because the
+`ede_diagnostic` text is not for people. An error result ends the turn, not the session.
+
+---
+
+## What the current decoder (Plan 1) does with these lines
+
+From `Packages/Sources/ClaudeEngine/Wire/`:
+- **Ignored today (fine for Plan 1, needed later):** `control_request` (`can_use_tool`), `control_cancel_request`,
+  `control_response`, `command_lifecycle`, `system/status`, `system/permission_denied`, `system/task_progress`, and
+  `init` lines after the first. A new `init` comes before every turn, including the CLI's follow-up turns.
+- **Mis-handled later:**
+  - subagent `assistant`/`user` lines (`parent_tool_use_id` set) are treated as main-thread lines (Q4);
+  - `background_tasks_changed` ends running foreground subagents (Q4);
+  - foreground and subagent-owned commands become panel rows (Q4);
+  - an interrupt shows as a failure (Q9);
+  - a message queued mid-turn that gets its own turn (Q3) opens that turn as `.turnStarted(.agent)`.
+    `userMessageSent()` returns nothing while a turn is open, so the turn is credited to the agent, not to the user;
+  - `errors` text is dropped (Q9).
+- **Already right:** `killed` and `stopped` both map to stopped. A `result` always closes the turn. `is_error` drives
+  failure.

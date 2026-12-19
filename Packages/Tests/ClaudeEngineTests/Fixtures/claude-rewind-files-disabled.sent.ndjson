@@ -1,0 +1,7 @@
+{"type":"control_request","request_id":"init1","request":{"subtype":"initialize"}}
+{"type":"user","message":{"role":"user","content":"Use the Write tool to create notes.txt containing exactly the text: v1"},"uuid":"01aa21c6-3884-49a2-8ca1-0e53919b348d"}
+{"type":"user","message":{"role":"user","content":"Use the Edit tool to change v1 to v2 in notes.txt. Then use the Write tool to create extra.txt containing exactly: x"},"uuid":"48737f36-7c88-45ad-9f70-843499434200"}
+{"type":"control_request","request_id":"rw0","request":{"subtype":"rewind_files","user_message_id":"48737f36-7c88-45ad-9f70-843499434200","dry_run":true}}
+{"type":"control_request","request_id":"rw1","request":{"subtype":"rewind_files","user_message_id":"48737f36-7c88-45ad-9f70-843499434200"}}
+{"type":"control_request","request_id":"rw2","request":{"subtype":"rewind_files","user_message_id":"c64726cf-534a-4d81-b9b1-92dd0868675e"}}
+{"type":"user","message":{"role":"user","content":"Reply with exactly: after rewind"}}

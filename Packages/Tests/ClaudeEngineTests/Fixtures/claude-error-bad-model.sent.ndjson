@@ -1,0 +1,3 @@
+{"type":"user","message":{"role":"user","content":"Reply with exactly: hi"}}
+{"type":"control_request","request_id":"m1","request":{"subtype":"set_model","model":"haiku"}}
+{"type":"user","message":{"role":"user","content":"Reply with exactly: recovered"}}

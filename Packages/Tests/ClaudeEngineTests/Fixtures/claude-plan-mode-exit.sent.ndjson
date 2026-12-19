@@ -1,0 +1,2 @@
+{"type":"user","message":{"role":"user","content":"Plan how you would create a file hello.txt containing hi. Keep the plan to two lines, then present it for approval with ExitPlanMode. Do not create the file."}}
+{"type":"control_response","response":{"subtype":"success","request_id":"d1afdd05-16e6-440f-8b8d-db049b73d3b9","response":{"behavior":"deny","message":"Keep planning; do not start yet."}}}

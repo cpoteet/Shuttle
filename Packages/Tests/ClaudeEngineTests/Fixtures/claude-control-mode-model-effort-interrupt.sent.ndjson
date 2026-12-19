@@ -1,0 +1,16 @@
+{"type":"control_request","request_id":"init1","request":{"subtype":"initialize"}}
+{"type":"control_request","request_id":"pm1","request":{"subtype":"set_permission_mode","mode":"acceptEdits"}}
+{"type":"control_request","request_id":"pm2","request":{"subtype":"set_permission_mode","mode":"no_such_mode"}}
+{"type":"control_request","request_id":"m1","request":{"subtype":"set_model","model":"sonnet"}}
+{"type":"user","message":{"role":"user","content":"Reply with exactly: model check"}}
+{"type":"control_request","request_id":"m2","request":{"subtype":"set_model","model":"haiku"}}
+{"type":"control_request","request_id":"gs1","request":{"subtype":"get_settings"}}
+{"type":"control_request","request_id":"ef0","request":{"subtype":"set_effort","effort":"low"}}
+{"type":"control_request","request_id":"ef1","request":{"subtype":"apply_flag_settings","settings":{"effortLevel":"low"}}}
+{"type":"control_request","request_id":"gs2","request":{"subtype":"get_settings"}}
+{"type":"control_request","request_id":"mt1","request":{"subtype":"set_max_thinking_tokens","max_thinking_tokens":1024}}
+{"type":"user","message":{"role":"user","content":"Reply with exactly: effort check"}}
+{"type":"user","message":{"role":"user","content":"Use the Bash tool (not in the background) to run exactly this command and nothing else: sleep 30 && echo slept"}}
+{"type":"control_request","request_id":"int1","request":{"subtype":"interrupt"}}
+{"type":"user","message":{"role":"user","content":"Reply with exactly: still here"}}
+{"type":"control_request","request_id":"int2","request":{"subtype":"interrupt"}}

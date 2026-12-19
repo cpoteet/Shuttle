@@ -1,0 +1,10 @@
+{"type":"control_request","request_id":"init1","request":{"subtype":"initialize"}}
+{"type":"user","message":{"role":"user","content":"Use the Bash tool to run exactly this command and nothing else: touch one.txt"}}
+{"type":"control_response","response":{"subtype":"success","request_id":"f2f1602f-ce29-4321-8c10-3c3e96eadf6a","response":{"behavior":"allow","updatedInput":{"command":"touch one.txt","description":"Create empty file one.txt in current directory"}}}}
+{"type":"user","message":{"role":"user","content":"Use the Bash tool to run exactly this command and nothing else: touch two.txt"}}
+{"type":"control_response","response":{"subtype":"success","request_id":"2b978876-7375-4c0d-b356-0bc066ec4eec","response":{"behavior":"deny","message":"No to this one."}}}
+{"type":"user","message":{"role":"user","content":"Use the Bash tool to run exactly this command and nothing else: touch three.txt"}}
+{"type":"control_response","response":{"subtype":"success","request_id":"a59e620e-4d49-4416-afed-35ffe610c970","response":{"behavior":"allow","updatedInput":{"command":"touch three.txt","description":"Create empty file three.txt in current directory"},"updatedPermissions":[{"type":"addRules","rules":[{"toolName":"Bash","ruleContent":"touch three.txt"}],"behavior":"allow","destination":"session"}]}}}
+{"type":"user","message":{"role":"user","content":"Use the Bash tool to run exactly this command again and nothing else: touch three.txt"}}
+{"type":"user","message":{"role":"user","content":"Use the Bash tool to run exactly this command and nothing else: touch four.txt"}}
+{"type":"control_response","response":{"subtype":"success","request_id":"6d092fd6-cdb0-45f5-b7bc-cf456e383983","response":{"behavior":"deny","message":"No to this one."}}}
