@@ -1,0 +1,2 @@
+{"type":"user","message":{"role":"user","content":"Use the Bash tool in the foreground (run_in_background false) to run exactly this command and nothing else: sleep 6 && echo done. Then reply with exactly: ok"},"uuid":"144bee34-01fe-483d-8014-4be1cfd0fe0f"}
+{"type":"control_request","request_id":"sm1","request":{"subtype":"set_model","model":"sonnet"}}

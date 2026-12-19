@@ -1,39 +1,69 @@
 import Foundation
 import ShuttleCore
 
-/// Turns decoded CLI lines into `EngineEvent`s and tracks whether a turn is open.
+// See docs/notes/implementation-notes.md#turn-tracking
 struct ClaudeEventMapper {
     private var turnOpen = false
     private var sessionAnnounced = false
-    /// Which message a content block belongs to. Real and synthetic keys are separate cases,
-    /// so a real `message.id` can never share a count with an id-less line.
+    // See docs/notes/implementation-notes.md#message-ids-for-split-assistant-lines
     private enum MessageKey: Hashable {
         case real(String)
         case anonymous(Int)
     }
 
-    /// Content blocks seen so far per assistant message; the CLI sends one block per line.
     private var blocksSeen: [MessageKey: Int] = [:]
-    /// Assistant lines seen without a `message.id`. Never reset, so each such line gets an id
-    /// no other line in this session has (the session model updates rows by id).
+    /// Never reset, so each id-less line gets an id no other line in this session has.
     private var anonymousLines = 0
 
-    /// Call when a user message is written to the CLI. A message sent mid-turn is queued by the
-    /// CLI and does not open a new turn.
-    mutating func userMessageSent() -> [EngineEvent] {
-        guard !turnOpen else { return [] }
-        turnOpen = true
-        return [.turnStarted(.user)]
+    private var interruptSent = false
+    private var sentMessageIDs: Set<String> = []
+    private var pendingPrompts: [String: ClaudeApprovals.Pending] = [:]
+
+    /// `id` is the lowercase uuid written with the message.
+    mutating func userMessageSent(id: String) -> [EngineEvent] {
+        sentMessageIDs.insert(id)
+        return openUserTurn()
     }
 
-    /// Lines that cannot be decoded, or that Shuttle does not use, produce no events.
+    mutating func noteInterruptSent() {
+        if turnOpen { interruptSent = true }
+    }
+
+    /// nil when the request is not pending; a reply is built at most once per request.
+    mutating func reply(to requestID: String, with decision: ApprovalDecision) -> Data? {
+        guard let pending = pendingPrompts.removeValue(forKey: requestID) else { return nil }
+        return ClaudeApprovals.replyLine(requestID: requestID, pending: pending, decision: decision)
+    }
+
     mutating func map(line: Data) -> [EngineEvent] {
         guard let wire = ClaudeWireEvent.decode(line) else { return [] }
+        return map(wire)
+    }
+
+    mutating func map(_ wire: ClaudeWireEvent) -> [EngineEvent] {
         switch wire {
-        case let .systemInit(sessionID, model):
+        case let .systemInit(sessionID, model, mode):
             guard !sessionAnnounced, let sessionID else { return [] }
             sessionAnnounced = true
-            return [.sessionStarted(id: sessionID, model: model)]
+            return [.sessionStarted(id: sessionID, model: model)] + (mode.map { [.permissionModeChanged($0)] } ?? [])
+
+        case let .status(mode):
+            return [.permissionModeChanged(mode)]
+
+        case let .permissionDenied(toolUseID, toolName, message):
+            return [.permissionDenied(toolCallID: toolUseID, toolName: toolName, message: message)]
+
+        case let .permissionPrompt(prompt):
+            let (request, pending) = ClaudeApprovals.request(from: prompt, summary: Self.summary(name:input:))
+            pendingPrompts[request.id] = pending
+            return [.approvalRequested(request)]
+
+        case let .promptWithdrawn(requestID):
+            guard pendingPrompts.removeValue(forKey: requestID) != nil else { return [] }
+            return [.approvalWithdrawn(id: requestID)]
+
+        case let .commandLifecycle(commandID, state):
+            return lifecycle(commandID.lowercased(), state: state)
 
         case let .assistant(message):
             var events: [EngineEvent] = []
@@ -70,18 +100,18 @@ struct ClaudeEventMapper {
             return results.map { .toolResult(toolCallID: $0.toolUseID, isError: $0.isError) }
 
         case let .result(result):
+            let outcome = Self.outcome(result, interruptSent: interruptSent)
             turnOpen = false
+            interruptSent = false
             blocksSeen.removeAll()
             let usage = result.usage
-            let finished = EngineEvent.turnFinished(TurnUsage(
+            return [.turnFinished(TurnUsage(
                 inputTokens: usage.input_tokens ?? 0,
                 outputTokens: usage.output_tokens ?? 0,
                 cacheCreationTokens: usage.cache_creation_input_tokens ?? 0,
                 cacheReadTokens: usage.cache_read_input_tokens ?? 0,
                 durationMs: result.duration_ms.flatMap { Int(exactly: $0.rounded()) },
-                isError: result.is_error))
-            // A failed turn says why before it closes.
-            return result.is_error ? [.failure(message: Self.failureMessage(result)), finished] : [finished]
+                outcome: outcome))]
 
         case let .taskStarted(task):
             return [.taskStarted(TaskSnapshot(
@@ -108,13 +138,44 @@ struct ClaudeEventMapper {
             return [.planUsage(windows.map {
                 UsageWindow(name: $0.name, fraction: $0.utilization, resetsAt: $0.resetsAt.map(Self.seconds))
             })]
+
+        case .controlResponse:
+            return []
         }
+    }
+
+    // MARK: - Turns
+
+    private mutating func openUserTurn() -> [EngineEvent] {
+        guard !turnOpen else { return [] }
+        turnOpen = true
+        return [.turnStarted(.user)]
+    }
+
+    private mutating func lifecycle(_ commandID: String, state: String) -> [EngineEvent] {
+        guard sentMessageIDs.contains(commandID), let id = UUID(uuidString: commandID) else { return [] }
+        switch state {
+        case "queued":
+            return [.userMessage(id: id, delivery: .queued)]
+        case "started":
+            return openUserTurn() + [.userMessage(id: id, delivery: .started)]
+        case "completed", "cancelled":
+            sentMessageIDs.remove(commandID)
+            return [.userMessage(id: id, delivery: .completed)]
+        default:
+            return []
+        }
+    }
+
+    private static func outcome(_ result: WireResult, interruptSent: Bool) -> TurnOutcome {
+        guard result.is_error else { return .completed }
+        if interruptSent || result.terminal_reason?.hasPrefix("aborted") == true { return .interrupted }
+        return .failed(message: failureMessage(result))
     }
 
     // MARK: - Helpers
 
-    /// A real id gives `<id>#<block>`, which always ends in `#` and digits. A synthetic one gives
-    /// `<block>#anon-<n>`, which never does, so the two can't produce the same row id.
+    /// `<id>#<block>` always ends in `#` and digits; `<block>#anon-<n>` never does.
     private static func messageID(_ key: MessageKey, block: Int) -> String {
         switch key {
         case .real(let id): "\(id)#\(block)"
@@ -125,9 +186,12 @@ struct ClaudeEventMapper {
     private static func date(milliseconds: Double) -> Date { Date(timeIntervalSince1970: milliseconds / 1000) }
     private static func seconds(_ value: Double) -> Date { Date(timeIntervalSince1970: value) }
 
-    /// The CLI's error text when it sent one, else a sentence naming the error subtype.
     private static func failureMessage(_ result: WireResult) -> String {
         if let text = result.result?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty { return text }
+        let errors = (result.errors ?? [])
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty && !$0.hasPrefix("[ede_diagnostic]") }
+        if !errors.isEmpty { return errors.joined(separator: "\n") }
         if let subtype = result.subtype, !subtype.isEmpty, subtype != "success" {
             return "The turn ended with an error (\(subtype))."
         }
@@ -152,7 +216,7 @@ struct ClaudeEventMapper {
         }
     }
 
-    private static func summary(name: String, input: JSONValue?) -> String {
+    static func summary(name: String, input: JSONValue?) -> String {
         let key: String? = switch name {
         case "Bash": "command"
         case "Read", "Edit", "Write": "file_path"

@@ -4,9 +4,15 @@ import Testing
 
 @MainActor
 struct SessionModelTests {
-    private func usage(input: Int = 0, output: Int = 0, cacheCreation: Int = 0, cacheRead: Int = 0, ms: Int? = nil) -> TurnUsage {
+    private func usage(input: Int = 0, output: Int = 0, cacheCreation: Int = 0, cacheRead: Int = 0, ms: Int? = nil,
+                       outcome: TurnOutcome = .completed) -> TurnUsage {
         TurnUsage(inputTokens: input, outputTokens: output, cacheCreationTokens: cacheCreation,
-                  cacheReadTokens: cacheRead, durationMs: ms, isError: false)
+                  cacheReadTokens: cacheRead, durationMs: ms, outcome: outcome)
+    }
+
+    private func toolApproval(_ id: String, name: String = "Bash") -> ApprovalRequest {
+        ApprovalRequest(id: id, toolCallID: "call-" + id,
+                        kind: .tool(name: name, summary: "ls", detail: nil, canAllowForSession: false))
     }
 
     private func snapshot(_ id: String, kind: TaskKind = .command, description: String = "d",
@@ -104,8 +110,7 @@ struct SessionModelTests {
         #expect(model.tasks[0].kind == .command)
     }
 
-    /// An unreadable task type arrives as `.other`; it must not downgrade a known kind, while
-    /// a real kind still replaces `.other`.
+    /// `.other` (unreadable type) never downgrades a known kind; a real kind still replaces `.other`.
     @Test func otherKindNeverDowngradesAKnownKind() {
         let model = SessionModel()
         model.apply(.taskStarted(snapshot("t1", kind: .command)))
@@ -173,12 +178,12 @@ struct SessionModelTests {
 
     @Test func recordUserMessageAppendsUserItem() {
         let model = SessionModel()
-        model.recordUserMessage("hi")
-        guard case .user(_, let text) = model.items[0] else { Issue.record("not user"); return }
-        #expect(text == "hi")
+        let id = UUID()
+        model.recordUserMessage("hi", id: id)
+        #expect(model.items == [.user(id: id, text: "hi")])
     }
 
-    // MARK: I3 failures that show nothing; lastError clears
+    // MARK: Failures that show nothing; lastError clears
 
     @Test func nonZeroExitWithoutErrorSetsGenericMessage() {
         let model = SessionModel()
@@ -211,8 +216,10 @@ struct SessionModelTests {
     @Test func recordUserMessageClearsLastError() {
         let model = SessionModel()
         model.apply(.failure(message: "boom"))
-        model.recordUserMessage("again")
+        let id = UUID()
+        model.recordUserMessage("again", id: id)
         #expect(model.lastError == nil)
+        #expect(model.items == [.user(id: id, text: "again")])
     }
 
     @Test func streamEndNotRequestedByUserIsAnError() {
@@ -320,5 +327,214 @@ struct SessionModelTests {
         model.apply(.ended(exitCode: 143))
         #expect(model.lastError == nil)
         #expect(!model.isLive)
+    }
+
+    // MARK: Approvals
+
+    @Test func approvalRequestedThenWithdrawn() {
+        let model = SessionModel()
+        model.apply(.approvalRequested(toolApproval("a1")))
+        #expect(model.pendingApprovals == [toolApproval("a1")])
+        model.apply(.approvalWithdrawn(id: "a1"))
+        #expect(model.pendingApprovals.isEmpty)
+    }
+
+    @Test func repeatedApprovalIDReplacesInPlace() {
+        let model = SessionModel()
+        model.apply(.approvalRequested(toolApproval("a1")))
+        model.apply(.approvalRequested(toolApproval("a2")))
+        model.apply(.approvalRequested(toolApproval("a1", name: "Edit")))
+        #expect(model.pendingApprovals == [toolApproval("a1", name: "Edit"), toolApproval("a2")])
+    }
+
+    @Test func removeApprovalDropsOnlyThatRequest() {
+        let model = SessionModel()
+        model.apply(.approvalRequested(toolApproval("a1")))
+        model.apply(.approvalRequested(toolApproval("a2")))
+        model.removeApproval(id: "a1")
+        #expect(model.pendingApprovals == [toolApproval("a2")])
+    }
+
+    @Test func endClearsPendingApprovals() {
+        let model = SessionModel()
+        model.apply(.sessionStarted(id: "s1", model: nil))
+        model.apply(.approvalRequested(toolApproval("a1")))
+        model.apply(.ended(exitCode: 0))
+        #expect(model.pendingApprovals.isEmpty)
+        #expect(model.hasEnded == true)
+        #expect(model.isLive == false)
+    }
+
+    @Test func streamEndWithoutExitAlsoEnds() {
+        let model = SessionModel()
+        model.apply(.sessionStarted(id: "s1", model: nil))
+        model.apply(.approvalRequested(toolApproval("a1")))
+        model.applyStreamEndWithoutExit(closedByUser: true)
+        #expect(model.hasEnded == true)
+        #expect(model.pendingApprovals.isEmpty)
+    }
+
+    @Test func hasEndedStaysTrue() {
+        let model = SessionModel()
+        #expect(model.hasEnded == false)
+        model.apply(.ended(exitCode: 0))
+        model.apply(.sessionStarted(id: "s1", model: nil))
+        #expect(model.hasEnded == true)
+    }
+
+    // MARK: Message delivery
+
+    @Test func queuedMessageClearsWhenStarted() {
+        let model = SessionModel()
+        let x = UUID()
+        model.apply(.userMessage(id: x, delivery: .queued))
+        #expect(model.queuedMessageIDs.contains(x))
+        model.apply(.userMessage(id: x, delivery: .started))
+        #expect(!model.queuedMessageIDs.contains(x))
+    }
+
+    @Test func queuedMessageClearsWhenCompleted() {
+        let model = SessionModel()
+        let x = UUID()
+        let y = UUID()
+        model.apply(.userMessage(id: x, delivery: .queued))
+        model.apply(.userMessage(id: y, delivery: .queued))
+        model.apply(.userMessage(id: x, delivery: .completed))
+        #expect(model.queuedMessageIDs == [y])
+    }
+
+    // MARK: Turn outcomes
+
+    @Test func failedTurnSetsErrorText() {
+        let model = SessionModel()
+        model.apply(.turnStarted(.user))
+        model.apply(.turnFinished(usage(outcome: .failed(message: "Reached maximum number of turns (1)"))))
+        #expect(model.lastError == "Reached maximum number of turns (1)")
+        #expect(!model.isTurnRunning)
+    }
+
+    @Test func interruptedTurnIsStoppedNotError() {
+        let model = SessionModel()
+        model.apply(.turnStarted(.user))
+        model.apply(.turnFinished(usage(outcome: .interrupted)))
+        #expect(model.lastError == nil)
+        guard case .notice(_, .interrupted, "Stopped") = model.items.last else {
+            Issue.record("last item is not the Stopped notice: \(String(describing: model.items.last))")
+            return
+        }
+        #expect(model.isTurnRunning == false)
+    }
+
+    @Test func twoInterruptsMakeDistinctNotices() {
+        let model = SessionModel()
+        model.apply(.turnFinished(usage(outcome: .interrupted)))
+        model.apply(.turnFinished(usage(outcome: .interrupted)))
+        #expect(model.items.count == 2)
+        #expect(model.items[0].id != model.items[1].id)
+    }
+
+    @Test func completedTurnLeavesErrorAndThreadAlone() {
+        let model = SessionModel()
+        model.apply(.failure(message: "boom"))
+        model.apply(.turnFinished(usage(outcome: .completed)))
+        #expect(model.lastError == "boom")
+        #expect(model.items.isEmpty)
+    }
+
+    @Test func permissionDeniedBecomesNotice() {
+        let model = SessionModel()
+        model.apply(.permissionDenied(toolCallID: "t1", toolName: "Bash", message: "needs approval"))
+        #expect(model.items.last == .notice(id: "denied-t1", kind: .permissionDenied, text: "Bash was blocked: needs approval"))
+    }
+
+    @Test func permissionDeniedWithoutToolCallStillHasAnID() {
+        let model = SessionModel()
+        model.apply(.permissionDenied(toolCallID: nil, toolName: "Bash", message: "no"))
+        guard case .notice(let id, .permissionDenied, "Bash was blocked: no") = model.items.last else {
+            Issue.record("not a denied notice"); return
+        }
+        #expect(id.hasPrefix("denied-"))
+        #expect(id.count > "denied-".count)
+    }
+
+    // MARK: Mode, model and effort
+
+    @Test func modeModelEffortFollowEvents() {
+        let model = SessionModel()
+        model.seed(model: "opus", effort: "high", permissionMode: "auto")
+        #expect(model.model == "opus")
+        #expect(model.effort == "high")
+        #expect(model.permissionMode == "auto")
+        model.apply(.permissionModeChanged("plan"))
+        model.apply(.modelChanged("claude-sonnet-5-5"))
+        model.apply(.effortChanged("low"))
+        #expect(model.permissionMode == "plan")
+        #expect(model.model == "claude-sonnet-5-5")
+        #expect(model.effort == "low")
+    }
+
+    // MARK: Stopping tasks
+
+    @Test func stoppingClearsWhenRowEnds() {
+        let model = SessionModel()
+        model.apply(.taskStarted(snapshot("b1")))
+        model.noteStopRequested(taskID: "b1")
+        #expect(model.stoppingTaskIDs == ["b1"])
+        model.apply(.taskFinished(id: "b1", status: .stopped, outputFile: nil, summary: nil))
+        #expect(model.stoppingTaskIDs.isEmpty)
+    }
+
+    @Test func stoppingClearsWhenAListEndsTheRow() {
+        let model = SessionModel()
+        model.apply(.taskStarted(snapshot("b1")))
+        model.apply(.runningTasks([snapshot("b1")]))
+        model.noteStopRequested(taskID: "b1")
+        model.apply(.runningTasks([]))
+        #expect(model.stoppingTaskIDs.isEmpty)
+    }
+
+    @Test func stoppingClearsWhenSessionEnds() {
+        let model = SessionModel()
+        model.apply(.taskStarted(snapshot("b1")))
+        model.noteStopRequested(taskID: "b1")
+        model.apply(.ended(exitCode: 0))
+        #expect(model.stoppingTaskIDs.isEmpty)
+    }
+
+    @Test func stoppingStaysWhileRowRuns() {
+        let model = SessionModel()
+        model.apply(.taskStarted(snapshot("b1")))
+        model.noteStopRequested(taskID: "b1")
+        model.apply(.taskUpdated(id: "b1", status: .running, endedAt: nil))
+        #expect(model.stoppingTaskIDs == ["b1"])
+    }
+
+    // MARK: Ending
+
+    @Test func endClearsQueuedAndStopping() {
+        for endsWithExit in [true, false] {
+            let model = SessionModel()
+            model.apply(.taskStarted(snapshot("b1")))
+            model.noteStopRequested(taskID: "b1")
+            model.apply(.userMessage(id: UUID(), delivery: .queued))
+            if endsWithExit {
+                model.apply(.ended(exitCode: 0))
+            } else {
+                model.applyStreamEndWithoutExit(closedByUser: true)
+            }
+            #expect(model.queuedMessageIDs.isEmpty)
+            #expect(model.stoppingTaskIDs.isEmpty)
+        }
+    }
+
+    @Test func repeatedDenialReplacesItsNotice() {
+        let model = SessionModel()
+        model.apply(.permissionDenied(toolCallID: "t1", toolName: "Bash", message: "first"))
+        model.apply(.assistantText(messageID: "m1", text: "ok"))
+        model.apply(.permissionDenied(toolCallID: "t1", toolName: "Bash", message: "second"))
+        #expect(model.items == [
+            .notice(id: "denied-t1", kind: .permissionDenied, text: "Bash was blocked: second"),
+            .assistant(id: "m1", text: "ok"),
+        ])
     }
 }

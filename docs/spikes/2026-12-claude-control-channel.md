@@ -27,6 +27,7 @@ skills, agents, hooks and MCP servers.
 | Q7 | Computer use under `-p` | **doesn't (unknown past a persistent change)** | No computer-use tools under `-p`. `claude --computer-use-mcp` loads through `--mcp-config`, but every call answers "not wired to a session". |
 | Q8 | Claude's own task checklist | **partly** | The tools are `TaskCreate`/`TaskUpdate`/`TaskGet`/`TaskList`, only with `CLAUDE_CODE_ENABLE_TODO_TOOLS=1`. Haiku and Opus did not use them unprompted on a five-step job. |
 | Q9 | Error result shape | **works** | Captured for a bad model, max turns, max budget and an interrupt. A bad model gives `subtype:"success"` with `is_error:true`. |
+| Q10 | Plan 2 captures | **works** | Plan approval reports the new mode (`default`) in a `status` line. An interrupt ends a foreground command's row with `task_notification` `stopped` and the command with `command_lifecycle` `cancelled`. `set_model` mid-turn does not break the turn. The Write prompts captured offered no `addRules`. |
 
 ### Step 1: candidate control messages in the binary
 
@@ -70,8 +71,8 @@ cleanly:
   sent it (`q1-no-initialize`). Its response is still useful: models, `current_permission_mode` and `fast_mode_state`.
 - **Optional `uuid` on user lines:** when a user line carries `"uuid"`, the CLI uses it as the message id. Rewind
   needs that id, and the CLI emits
-  `{"type":"command_lifecycle","command_uuid":"<that uuid>","state":"queued"|"started"|"completed",…}` for it. Lines
-  without `uuid` get no `command_lifecycle`.
+  `{"type":"command_lifecycle","command_uuid":"<that uuid>","state":"queued"|"started"|"completed"|"cancelled",…}`
+  for it. Lines without `uuid` get no `command_lifecycle`.
 
 ---
 
@@ -96,7 +97,7 @@ With `--permission-prompt-tool stdio`, the prompt:
       {"type":"addRules","rules":[{"toolName":"Bash","ruleContent":"touch one.txt"}],"behavior":"allow","destination":"localSettings"},
       {"type":"addDirectories","directories":["/Users/me/…/q1-stdio"],"destination":"session"},
       {"type":"setMode","mode":"acceptEdits","destination":"session"}],
-    "blocked_path":"/Users/me/…/q1-stdio/one.txt","tool_use_id":"toolu_019t…"}}
+    "blocked_path":"/Users/me/…/q1-stdio/one.txt","tool_use_id":"toolu_0179…"}}
 ```
 Allow:
 ```
@@ -463,6 +464,95 @@ Fixtures: `claude-error-bad-model.ndjson` (+`.sent`), `claude-error-max-turns.nd
 is a string, else `errors.joined`. Today's decoder reads neither `errors` nor `terminal_reason`. Treat
 `terminal_reason:"aborted_tools"` (a user interrupt) as "Stopped", not as an error banner, because the
 `ede_diagnostic` text is not for people. An error result ends the turn, not the session.
+
+---
+
+## Q10. Plan 2 captures
+
+Six shapes that Plan 2 depends on and the earlier runs left unseen. Every run: `claude -p --input-format stream-json
+--output-format stream-json --verbose --model haiku --permission-prompt-tool stdio` plus the permission mode named,
+in `.superpowers/spikes/runs/p2-<name>`, with the env cleaned as above. Every user line carried a lowercase `uuid`.
+Prompts were answered only with replies built from `input`; `permission_suggestions` were never sent back. All six
+worked on Haiku at the first try, and each fixture's `init.permissionMode` is the launch mode. The only hook lines
+(dropped by the scrub) were one `SessionStart` `hook_started`/`hook_response` pair per run. Every tool call ran with
+the input Claude asked for; no hook changed a command. Besides the usual scrub, three account-level fields
+first seen here are removed: `rate_limit_info.usageScopes` (keyed by an account-scope id),
+`rate_limit_info.overageDisabledReason` and `result.credential_expires_at`.
+
+**`command_lifecycle` has a fourth state.** An interrupted command ends with
+`{"type":"command_lifecycle","command_uuid":"…","state":"cancelled","idle":true,…}` after the `result`, not
+`completed`. Both interrupt captures show it.
+
+**Plan approval** (`claude-plan-mode-approve.ndjson` + `.sent`, `--permission-mode plan`). Claude wrote its plan to
+`~/.claude/plans/`, loaded `ExitPlanMode` with `ToolSearch` and called it. The host allowed it with `updatedInput` =
+`input`. Right after the allow, before the tool_result, the CLI sent
+`{"type":"system","subtype":"status","status":null,"permissionMode":"default",…}`. The tool_result begins "User has
+approved your plan. You can now start coding." Claude then went on in the same turn: it called Write for `hello.txt`,
+which raised a second `can_use_tool` (`permission_suggestions` only `setMode` `acceptEdits`), because the session was
+now in `default` mode. The host allowed that too, so the file exists only because of the second approval. Claude read
+the file back, and the turn ended `success`, `terminal_reason:"completed"`, `num_turns:6`. The assistant lines before
+the approval report `claude-sonnet-5-5`, like every line in `claude-plan-mode-exit.ndjson`; those after it report
+`claude-haiku-5-5`, the launch model.
+Seen only for a session launched in plan mode; the mode after approval in a session switched to plan mid-way is
+untested.
+**Consequence:** a `system/status` line reports the new mode, so Task 6 needs nothing extra. Expect a normal
+permission prompt for the first edit after an approved plan, unless the mode allows it.
+
+**Interrupt during a foreground command** (`claude-interrupt-foreground-command.ndjson` + `.sent`,
+`--permission-mode auto`). Bash ran `sleep 30 && echo slept` with `run_in_background:false`. After its `task_started`
+(`task_id:"bw8uyg7an"`, `is_backgrounded:false`, `task_type:"local_bash"`) the host sent `interrupt`. In order: the
+reply `{"still_queued":[]}`; `task_notification` for `bw8uyg7an` with `"status":"stopped"`, `"output_file":""`; the
+tool_result ("…this call was stopped while running, not refused before it ran…", `is_error:true`); the user text
+`[Request interrupted by user for tool use]`; `result` `subtype:"error_during_execution"`, `is_error:true`, no
+`result` text, `errors:["[ede_diagnostic] result_type=user last_content_type=n/a stop_reason=tool_use"]`,
+`terminal_reason:"aborted_tools"`; then `command_lifecycle` `cancelled`. No `task_updated` came for the task, and
+nothing more arrived in the next 20 s. No `sleep 30` was left running.
+**Consequence:** a `task_notification` ends the row, so Task 3 needs only the replay test.
+
+**Interrupt during text** (`claude-interrupt-during-text.ndjson` + `.sent`, `--permission-mode auto`). A 400-word
+story with no tools. The first `assistant` line held only a thinking block, and the host sent `interrupt` right after
+it. In order: the reply `{"still_queued":[]}`; one partial `assistant` text line ("**The Last Watch**\n\nHalvard had
+kept the") carrying a top-level `"aborted":true`; the user text `[Request interrupted by user]`; `result`
+`subtype:"error_during_execution"`, `is_error:true`, no `result` text,
+`errors:["[ede_diagnostic] result_type=user last_content_type=n/a stop_reason=null"]`, `stop_reason:null`,
+`terminal_reason:"aborted_streaming"`; then `command_lifecycle` `cancelled`.
+**Consequence:** `terminal_reason` is `aborted_streaming` here and `aborted_tools` during a tool. Task 6 reads a turn
+as interrupted when `is_error` is true and either an interrupt was sent during the turn or `terminal_reason` begins
+with `aborted`.
+
+**`set_model` mid-turn** (`claude-set-model-mid-turn.ndjson` + `.sent`, `--permission-mode auto`). Claude ran
+`sleep 6 && echo done` in the foreground. Right after its `task_started` the host sent
+`{"subtype":"set_model","model":"sonnet"}`. The CLI first emitted a replayed user line,
+``{"type":"user","message":{"role":"user","content":"<local-command-stdout>Set model to `sonnet (claude-sonnet-5-5)`</local-command-stdout>"},…,"isReplay":true,"local_command_run":{"command":"model","args":"sonnet"}}``,
+then the reply `{"model":"claude-sonnet-5-5"}`. The command finished (`task_notification` `completed`, tool_result
+`done`), and the turn completed normally: the next assistant line, "ok", reports `claude-sonnet-5-5` (the tool_use
+before it was `claude-haiku-5-5`). `result` `success`, `terminal_reason:"completed"`, `num_turns:2`, and
+`modelUsage` lists both models. Then `command_lifecycle` `completed`.
+**Consequence:** the turn completes, so controls are sent at once. The new model applies from the next API call in
+the same turn. The replayed `<local-command-stdout>` user line (also in `claude-control-mode-model-effort-interrupt`
+and `claude-error-bad-model`) is not a user message and must not open a turn.
+
+**AskUserQuestion, multi-select** (`claude-ask-user-question-multiselect.ndjson` + `.sent`, `--permission-mode
+default`). The `can_use_tool` input was `{"questions":[{"question":"Which colors?","header":"Colors","options":[{"label":"Red",…},{"label":"Blue",…},{"label":"Green",…}],"multiSelect":true}]}`
+with `requires_user_interaction:true`. The host allowed with that input plus `"answers":{"Which colors?":"Red, Blue"}`.
+Claude read: `Your questions have been answered: "Which colors?"="Red, Blue". You can now continue with these answers
+in mind.`, and `tool_use_result.answers` echoed `{"Which colors?":"Red, Blue"}`. Claude replied "You picked **Red**
+and **Blue**." Only `", "` was tried. It came back verbatim and Claude read it correctly; that does not show the CLI
+requires it.
+**Consequence:** Task 6 joins multi-select labels with `", "`.
+
+**Write prompt** (`claude-permission-prompt-write.ndjson` + `.sent`, `--permission-mode default`). The prompt for
+Write (`note.txt`) carried `"permission_suggestions":[{"type":"setMode","mode":"acceptEdits","destination":"session"}]`:
+one `setMode`, **no `addRules`**. The Write prompt in the plan-approval run had the same single suggestion. The host
+denied with `"Not now."`. Claude read the tool_result `"Not now."` (`is_error:true`,
+`permission_decision {"decision":"reject","source":"user_reject"}`), no file was written, and the turn ended
+`success` with the call in `permission_denials`.
+**Consequence:** the Write prompts captured offered no `addRules`, so `canAllowForSession` was false for them.
+Task 7's "Allow for session" button follows `canAllowForSession` either way.
+
+Fixtures: `claude-plan-mode-approve.ndjson`, `claude-interrupt-foreground-command.ndjson`,
+`claude-interrupt-during-text.ndjson`, `claude-set-model-mid-turn.ndjson`,
+`claude-ask-user-question-multiselect.ndjson`, `claude-permission-prompt-write.ndjson`, each with a `.sent.ndjson`.
 
 ---
 

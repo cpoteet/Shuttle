@@ -1,0 +1,2 @@
+{"type":"user","message":{"role":"user","content":"Write a 400-word story about a lighthouse keeper. Use no tools."},"uuid":"2cb93a55-0d25-4d86-b4ce-8cd4b6e9c3a4"}
+{"type":"control_request","request_id":"int1","request":{"subtype":"interrupt"}}

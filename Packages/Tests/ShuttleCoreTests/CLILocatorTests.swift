@@ -30,8 +30,7 @@ func marked(_ value: String, noise: Bool = true) -> String {
     return noise ? "Welcome banner\nnvm: using v20\n\(body)\ntrailing junk\n" : body
 }
 
-/// A shell whose call N waits until the test opens gate N (or opens all gates).
-/// Call N answers `answers[N - 1]`; calls past the end answer the last entry.
+/// Call N waits for gate N and answers `answers[N - 1]`; calls past the end answer the last entry.
 final class GatedShell: ShellRunner {
     private struct State {
         var calls = 0
@@ -76,7 +75,6 @@ final class GatedShell: ShellRunner {
     }
 }
 
-/// Polls `condition` every 5 ms, giving up after 2 s.
 private func poll(until condition: () -> Bool) async {
     let deadline = ContinuousClock.now + .seconds(2)
     while !condition() && ContinuousClock.now < deadline {
@@ -239,8 +237,7 @@ private struct Sandbox {
         let firstWave = (0..<50).map { _ in Task { await locator.environment() } }
         await poll { shell.calls == 1 }
         shell.open(through: 1)
-        // These race the first wave's waiters as they resume from the failed read; some
-        // start or join read 2, which stays in flight until `openAll()`.
+        // These race the first wave's waiters resuming from the failed read; some start or join read 2.
         let secondWave = (0..<50).map { _ in Task { await locator.environment() } }
         await poll { shell.calls >= 2 }
         let thirdWave = (0..<50).map { _ in Task { await locator.environment() } }

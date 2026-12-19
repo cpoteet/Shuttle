@@ -1,11 +1,6 @@
 import Foundation
 
-/// Finds the agent CLIs and builds the environment used to spawn them.
-///
-/// A Mac app launched from Finder inherits a minimal PATH without Homebrew, nvm or
-/// npm-global, so the CLI (a `node` script) can fail to start. The PATH here is the
-/// login shell's PATH plus well-known tool folders. Logic ported from Clarc's
-/// `ClaudeService` (resolvedShellPath, findClaudeBinary).
+// Ported from Clarc's `ClaudeService`; see docs/notes/implementation-notes.md#finding-the-cli
 public actor CLILocator {
     public static let shared = CLILocator()
 
@@ -15,12 +10,10 @@ public actor CLILocator {
     private let candidateFolders: [String]
     private var cachedPath: String?
     private var pathRead: Task<(path: String, cacheable: Bool), Never>?
-    /// Executables found so far, by name. Misses are not cached, so a CLI installed
-    /// while the app runs is found on the next call.
+    /// Misses are not cached, so a CLI installed while the app runs is found on the next call.
     private var located: [String: URL] = [:]
 
-    /// - Parameter candidateFolders: folders searched before the login shell;
-    ///   `nil` uses the default four built from `home`.
+    /// `candidateFolders` are searched before the login shell; nil uses the default four.
     public init(
         shell: any ShellRunner = LoginShell(),
         fileManager: FileManager = .default,
@@ -38,15 +31,13 @@ public actor CLILocator {
         ]
     }
 
-    /// The process environment with PATH replaced by the resolved PATH.
     public func environment() async -> [String: String] {
         var env = ProcessInfo.processInfo.environment
         env["PATH"] = await resolvedPath()
         return env
     }
 
-    /// Finds an executable by name: a still-executable earlier hit, then candidate
-    /// folders, then the login shell.
+    /// A still-executable earlier hit, then candidate folders, then the login shell.
     public func locate(_ name: String) async -> URL? {
         if let hit = located[name], isExecutableFile(hit.path) { return hit }
         located[name] = nil
@@ -80,15 +71,13 @@ public actor CLILocator {
             pathRead = read
         }
         let result = await read.value
-        // Only the read that finished may be cleared: a waiter that resumes late must
-        // not drop a newer read that started after this one failed.
+        // See docs/notes/implementation-notes.md#reading-values-from-the-login-shell
         if pathRead == read { pathRead = nil }
         if result.cacheable { cachedPath = result.path }
         return result.path
     }
 
-    /// Builds the PATH; `cacheable` is false when the login shell read failed,
-    /// so a transient failure does not stick.
+    /// `cacheable` is false when the login shell read failed, so a transient failure does not stick.
     private func buildPath() async -> (path: String, cacheable: Bool) {
         var entries: [String] = []
         var seen = Set<String>()
@@ -114,8 +103,7 @@ public actor CLILocator {
     static let beginMarker = "__SHUTTLE_BEGIN__"
     static let endMarker = "__SHUTTLE_END__"
 
-    /// Runs `command` in the login shell between markers, so rc-file output on
-    /// stdout cannot leak into the answer. Nil on failure, missing markers, or empty value.
+    /// Markers keep rc-file output out of the answer. nil on failure, missing markers or an empty value.
     private func markedShellValue(_ command: String) async -> String? {
         let script = "print -rn -- \(Self.beginMarker); \(command); print -rn -- \(Self.endMarker)"
         guard let output = try? await shell.run(script),

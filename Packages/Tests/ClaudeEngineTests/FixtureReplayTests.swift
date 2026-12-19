@@ -3,10 +3,7 @@ import ShuttleCore
 import Testing
 @testable import ClaudeEngine
 
-/// Replays every captured stdout fixture through the whole decode path (line buffer, event
-/// mapper, session model) and checks that the capture ends with no turn open and no task
-/// still running. A fixture that legitimately ends mid-work goes in `exceptions`, with its
-/// reason and the exact leftover state, rather than loosening the check.
+// See docs/notes/implementation-notes.md#fixture-replay-exceptions
 @MainActor
 @Suite struct FixtureReplayTests {
     /// Every `claude-*.ndjson` stdout capture (not the `*.sent.ndjson` host side).
@@ -17,19 +14,18 @@ import Testing
             .sorted()
     }()
 
-    /// What a fixture that ends mid-work leaves behind: the turn is open, and these task ids
-    /// are still running.
+    /// The turn is open and these task ids are still running.
     struct Leftover: Equatable {
         var turnRunning: Bool
         var runningTaskIDs: [String]
     }
 
-    /// Fixtures captured before all their work finished. None so far.
+    /// Fixtures captured before all their work finished.
     nonisolated static let exceptions: [String: Leftover] = [:]
 
     @Test func everyStdoutFixtureIsReplayed() {
-        // 28 captures at the time of writing; a lost resource bundle must not pass vacuously.
-        #expect(Self.fixtures.count >= 28, "found \(Self.fixtures)")
+        // A lost resource bundle must not pass vacuously.
+        #expect(Self.fixtures.count >= 34, "found \(Self.fixtures)")
     }
 
     @Test(arguments: fixtures)
@@ -39,9 +35,8 @@ import Testing
         var mapper = ClaudeEventMapper()
         var buffer = NDJSONLineBuffer()
 
-        // Every capture begins with a message the host sent: in stream-json input mode the CLI
-        // does nothing until one arrives.
-        mapper.userMessageSent().forEach(model.apply)
+        // In stream-json input mode the CLI does nothing until the host sends a message.
+        mapper.userMessageSent(id: UUID().uuidString.lowercased()).forEach(model.apply)
         // Odd-sized chunks, so lines also arrive split across reads.
         let data = try Data(contentsOf: url)
         var offset = 0

@@ -23,22 +23,32 @@ public struct TaskSnapshot: Sendable, Equatable {
     }
 }
 
+public enum TurnOutcome: Sendable, Equatable {
+    case completed
+    case failed(message: String)
+    case interrupted
+}
+
+public enum MessageDelivery: Sendable, Equatable { case queued, started, completed }
+
+public enum NoticeKind: Sendable, Equatable { case permissionDenied, interrupted }
+
 public struct TurnUsage: Sendable, Equatable {
     public let inputTokens: Int
     public let outputTokens: Int
     public let cacheCreationTokens: Int
     public let cacheReadTokens: Int
     public let durationMs: Int?
-    public let isError: Bool
+    public let outcome: TurnOutcome
 
     public init(inputTokens: Int, outputTokens: Int, cacheCreationTokens: Int, cacheReadTokens: Int,
-                durationMs: Int?, isError: Bool) {
+                durationMs: Int?, outcome: TurnOutcome) {
         self.inputTokens = inputTokens
         self.outputTokens = outputTokens
         self.cacheCreationTokens = cacheCreationTokens
         self.cacheReadTokens = cacheReadTokens
         self.durationMs = durationMs
-        self.isError = isError
+        self.outcome = outcome
     }
 }
 
@@ -65,13 +75,16 @@ public enum EngineEvent: Sendable, Equatable {
     case taskStarted(TaskSnapshot)
     case taskUpdated(id: String, status: TaskStatus, endedAt: Date?)
     case taskFinished(id: String, status: TaskStatus, outputFile: String?, summary: String?)
-    /// The complete set of listed tasks running now. A running row that appeared in an
-    /// earlier list and is absent from this one has ended (outcome unknown: `.ended`), so an
-    /// engine must not send a partial list. Tasks an engine never lists (for example
-    /// foreground subagents and commands) are not ended by a list; they end from their own
-    /// `taskUpdated`/`taskFinished` or when the session ends.
+    /// Never a partial list. See docs/notes/implementation-notes.md#running-tasks-list-ends-only-listed-rows
     case runningTasks([TaskSnapshot])
     case planUsage([UsageWindow])
+    case approvalRequested(ApprovalRequest)
+    case approvalWithdrawn(id: String)
+    case permissionDenied(toolCallID: String?, toolName: String, message: String)
+    case permissionModeChanged(String)
+    case modelChanged(String)
+    case effortChanged(String)
+    case userMessage(id: UUID, delivery: MessageDelivery)
     case failure(message: String)
     case ended(exitCode: Int32)
 }

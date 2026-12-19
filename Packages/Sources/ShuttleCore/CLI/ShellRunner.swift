@@ -1,7 +1,6 @@
 import Foundation
 import Synchronization
 
-/// Runs a shell script and returns its standard output.
 public protocol ShellRunner: Sendable {
     func run(_ script: String) async throws -> String
 }
@@ -11,8 +10,7 @@ public enum ShellRunnerError: Error, Equatable, Sendable {
     case failed(status: Int32)
 }
 
-/// Runs a script in the user's interactive login shell (`/bin/zsh -ilc`), so the
-/// shell's init files (nvm, asdf, Homebrew) have set up PATH.
+/// `/bin/zsh -ilc`, so the shell's init files (nvm, asdf, Homebrew) have set up PATH.
 public struct LoginShell: ShellRunner {
     private let executable: String
     private let timeout: TimeInterval
@@ -23,9 +21,7 @@ public struct LoginShell: ShellRunner {
         self.init(executable: executable, timeout: timeout, exitGrace: .milliseconds(200))
     }
 
-    /// - Parameter exitGrace: how long to wait for the rest of stdout once the shell has
-    ///   exited. A background child that inherited stdout can hold the pipe open long
-    ///   after the shell is gone. Tests lengthen it.
+    // See docs/notes/implementation-notes.md#login-shell-timeouts
     init(executable: String, timeout: TimeInterval, exitGrace: DispatchTimeInterval) {
         self.executable = executable
         self.timeout = timeout
@@ -45,12 +41,7 @@ public struct LoginShell: ShellRunner {
         }
     }
 
-    /// Finishes the caller exactly once, through `gate`, on the first of:
-    /// - the shell exited, and stdout reached EOF or `exitGrace` passed: its output, or
-    ///   `failed(status:)` for a non-zero status;
-    /// - `timeout` passed while the shell still runs: `timedOut`, then SIGTERM, then
-    ///   SIGKILL a second later (once the shell has exited, the grace wait decides);
-    /// - the shell could not be started: that error.
+    // See docs/notes/implementation-notes.md#login-shell-timeouts
     private static func start(executable: String, script: String, timeout: TimeInterval,
                               exitGrace: DispatchTimeInterval, gate: Gate) {
         let process = Process()
@@ -63,8 +54,7 @@ public struct LoginShell: ShellRunner {
         let reader = pipe.fileHandleForReading
         let output = OutputBuffer()
 
-        // Drain stdout while the shell runs, so a shell writing more than the pipe holds
-        // never blocks. No thread waits on the pipe, so a child holding it open leaks nothing.
+        // Drained while the shell runs, so a shell writing more than the pipe holds never blocks.
         reader.readabilityHandler = { handle in
             let chunk = handle.availableData
             if chunk.isEmpty {
@@ -80,8 +70,7 @@ public struct LoginShell: ShellRunner {
             let status = process.terminationStatus
             output.markExited()
             DispatchQueue.global(qos: .userInitiated).async {
-                // What the shell wrote is in the pipe or already read; EOF normally follows
-                // at once. Chunks reach `output` in order, and EOF only after the last one.
+                // EOF normally follows at once, and only after the last chunk.
                 _ = output.endOfFile.wait(timeout: .now() + exitGrace)
                 reader.readabilityHandler = nil
                 gate.finish(status == 0
@@ -96,7 +85,6 @@ public struct LoginShell: ShellRunner {
             return
         }
 
-        // On timeout, resolve the caller right away; do not wait for EOF or for exit.
         // After a normal finish this fires as a no-op: the gate is already taken.
         DispatchQueue.global().asyncAfter(deadline: .now() + timeout) {
             // The shell already exited: its grace wait finishes the caller with the output.
@@ -111,7 +99,6 @@ public struct LoginShell: ShellRunner {
     }
 }
 
-/// Standard output collected so far, a signal for its end, and whether the shell exited.
 private final class OutputBuffer: Sendable {
     private let data = Mutex(Data())
     private let exited = Mutex(false)

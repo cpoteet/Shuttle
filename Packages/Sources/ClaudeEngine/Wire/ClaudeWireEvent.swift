@@ -1,10 +1,10 @@
 import Foundation
 
-/// The subset of the CLI's stream-json lines Shuttle reads. Unknown types and subtypes decode
-/// to `nil` and are ignored; unknown fields are ignored by `Decodable`. Fields and list elements
-/// that Shuttle can do without decode leniently, so one odd value does not drop a whole line.
+// See docs/notes/implementation-notes.md#lenient-decoding
 enum ClaudeWireEvent {
-    case systemInit(sessionID: String?, model: String?)
+    case systemInit(sessionID: String?, model: String?, permissionMode: String?)
+    case status(permissionMode: String)
+    case permissionDenied(toolUseID: String?, toolName: String, message: String)
     case taskStarted(WireTaskStarted)
     case taskUpdated(WireTaskUpdated)
     case taskNotification(WireTaskNotification)
@@ -13,6 +13,10 @@ enum ClaudeWireEvent {
     case user([WireToolResult])
     case result(WireResult)
     case rateLimit([WireRateLimitWindow])
+    case controlResponse(requestID: String, reply: ClaudeControlReply)
+    case permissionPrompt(WirePermissionPrompt)
+    case promptWithdrawn(requestID: String)
+    case commandLifecycle(commandID: String, state: String)
 
     /// Returns nil for lines that are not JSON, not an object, or not a type Shuttle uses.
     static func decode(_ line: Data) -> ClaudeWireEvent? {
@@ -23,13 +27,20 @@ enum ClaudeWireEvent {
             switch head.subtype {
             case "init":
                 let init_ = try? decoder.decode(WireInit.self, from: line)
-                return .systemInit(sessionID: init_?.session_id, model: init_?.model)
+                return .systemInit(sessionID: init_?.session_id, model: init_?.model,
+                                   permissionMode: init_?.permissionMode)
+            case "status":
+                return (try? decoder.decode(WireStatus.self, from: line))?.permissionMode.map { .status(permissionMode: $0) }
+            case "permission_denied":
+                return (try? decoder.decode(WirePermissionDenied.self, from: line)).map {
+                    .permissionDenied(toolUseID: $0.tool_use_id, toolName: $0.tool_name, message: $0.message ?? "")
+                }
             case "task_started": return (try? decoder.decode(WireTaskStarted.self, from: line)).map { .taskStarted($0) }
             case "task_updated": return (try? decoder.decode(WireTaskUpdated.self, from: line)).map { .taskUpdated($0) }
             case "task_notification":
                 return (try? decoder.decode(WireTaskNotification.self, from: line)).map { .taskNotification($0) }
             case "background_tasks_changed":
-                // A list that cannot be read emits nothing: an empty list would end every running task.
+                // See docs/notes/implementation-notes.md#a-list-with-no-readable-task-is-skipped
                 guard let tasks = (try? decoder.decode(WireBackgroundTasks.self, from: line))?.tasks else { return nil }
                 return .backgroundTasksChanged(tasks)
             default: return nil
@@ -38,7 +49,7 @@ enum ClaudeWireEvent {
             guard !SubagentMarker.marks(line, decoder) else { return nil }
             return (try? decoder.decode(WireAssistantLine.self, from: line)).map { .assistant($0.message) }
         case "user":
-            guard !SubagentMarker.marks(line, decoder) else { return nil }
+            guard !SubagentMarker.marks(line, decoder), !ReplayMarker.marks(line, decoder) else { return nil }
             guard let wire = try? decoder.decode(WireUserLine.self, from: line) else { return nil }
             return .user(wire.message.content.compactMap { $0.type == "tool_result" ? $0.toolResult : nil })
         case "result":
@@ -54,6 +65,17 @@ enum ClaudeWireEvent {
                     }
                 }
                 .sorted { $0.name < $1.name })
+        case "control_response":
+            return (try? decoder.decode(WireControlResponse.self, from: line))
+                .map { .controlResponse(requestID: $0.requestID, reply: $0.reply) }
+        case "control_request":
+            guard (try? decoder.decode(WireControlRequestHead.self, from: line))?.request.subtype == "can_use_tool" else { return nil }
+            return (try? decoder.decode(WirePermissionPrompt.self, from: line)).map { .permissionPrompt($0) }
+        case "control_cancel_request":
+            return (try? decoder.decode(WireCancelRequest.self, from: line)).map { .promptWithdrawn(requestID: $0.request_id) }
+        case "command_lifecycle":
+            return (try? decoder.decode(WireCommandLifecycle.self, from: line))
+                .map { .commandLifecycle(commandID: $0.command_uuid, state: $0.state) }
         default:
             return nil
         }
@@ -62,8 +84,7 @@ enum ClaudeWireEvent {
 
 // MARK: - Lenient decoding
 
-/// Holds `Value` when it decodes, nil otherwise, so one bad element of an array or dictionary
-/// does not fail the whole collection.
+/// nil when `Value` does not decode, so one bad element does not fail the whole collection.
 struct Lenient<Value: Decodable>: Decodable {
     let value: Value?
     init(from decoder: Decoder) {
@@ -77,8 +98,7 @@ extension KeyedDecodingContainer {
         try? decode(T.self, forKey: key)
     }
 
-    /// The decodable elements of the array at `key` (bad elements skipped) and the array's full
-    /// length, or nil when there is no array at `key`.
+    /// The elements that decode and the array's full length; nil when there is no array at `key`.
     func lossyArray<T: Decodable>(of type: T.Type, forKey key: Key) -> (elements: [T], count: Int)? {
         guard let all = try? decode([Lenient<T>].self, forKey: key) else { return nil }
         return (all.compactMap(\.value), all.count)
@@ -98,9 +118,7 @@ private struct Head: Decodable {
     enum CodingKeys: String, CodingKey { case type, subtype }
 }
 
-/// A non-null `parent_tool_use_id` marks a subagent's own `assistant`/`user` line, sent in the
-/// main stream. Shuttle skips those lines: they are not Claude's reply, and one arriving after
-/// `result` would open a turn the CLI never started. (A later plan may show them nested.)
+// See docs/notes/implementation-notes.md#subagent-lines-are-skipped
 private struct SubagentMarker: Decodable {
     let hasParent: Bool
     init(from decoder: Decoder) throws {
@@ -115,10 +133,63 @@ private struct SubagentMarker: Decodable {
     }
 }
 
-private struct WireInit: Decodable { let session_id: String?; let model: String? }
+/// The CLI's replay of a local command's output (`isReplay: true`) is not a user message.
+private struct ReplayMarker: Decodable {
+    let isReplay: Bool
+    init(from decoder: Decoder) throws {
+        isReplay = try decoder.container(keyedBy: CodingKeys.self).lenient(Bool.self, forKey: .isReplay) ?? false
+    }
+    enum CodingKeys: String, CodingKey { case isReplay }
 
-/// An element of `background_tasks_changed`. Only `task_id` is required: dropping a task from
-/// the list would end its row, so the other fields fall back to nil.
+    static func marks(_ line: Data, _ decoder: JSONDecoder) -> Bool {
+        (try? decoder.decode(ReplayMarker.self, from: line))?.isReplay ?? false
+    }
+}
+
+private struct WireInit: Decodable {
+    let session_id: String?
+    let model: String?
+    let permissionMode: String?
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        session_id = container.lenient(String.self, forKey: .session_id)
+        model = container.lenient(String.self, forKey: .model)
+        permissionMode = container.lenient(String.self, forKey: .permissionMode)
+    }
+    enum CodingKeys: String, CodingKey { case session_id, model, permissionMode }
+}
+
+private struct WireStatus: Decodable {
+    let permissionMode: String?
+    init(from decoder: Decoder) throws {
+        permissionMode = try decoder.container(keyedBy: CodingKeys.self).lenient(String.self, forKey: .permissionMode)
+    }
+    enum CodingKeys: String, CodingKey { case permissionMode }
+}
+
+private struct WirePermissionDenied: Decodable {
+    let tool_name: String
+    let tool_use_id: String?
+    let message: String?
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        tool_name = try container.decode(String.self, forKey: .tool_name)
+        tool_use_id = container.lenient(String.self, forKey: .tool_use_id)
+        message = container.lenient(String.self, forKey: .message)
+    }
+    enum CodingKeys: String, CodingKey { case tool_name, tool_use_id, message }
+}
+
+private struct WireControlRequestHead: Decodable {
+    struct Body: Decodable { let subtype: String }
+    let request: Body
+}
+
+private struct WireCancelRequest: Decodable { let request_id: String }
+
+private struct WireCommandLifecycle: Decodable { let command_uuid: String; let state: String }
+
+/// Only `task_id` is required: dropping a task from the list would end its row.
 struct WireTask: Decodable {
     let task_id: String
     let task_type: String?
@@ -134,17 +205,13 @@ struct WireTask: Decodable {
     enum CodingKeys: String, CodingKey { case task_id, task_type, description, start_time }
 }
 
-/// `task_started`, `task_updated` and `task_notification` require only `task_id`, like
-/// `WireTask`: a field that cannot be read is nil, so one odd value never drops the event.
 struct WireTaskStarted: Decodable {
     let task_id: String
     let task_type: String?
     let description: String?
     let tool_use_id: String?
     let start_time: Double?
-    /// When the CLI wrote the line (ISO-8601). A foreground agent's `task_started` has no
-    /// `start_time` and the agent never appears in `background_tasks_changed`, so this is
-    /// its only start. nil when missing or unreadable.
+    /// nil when missing or unreadable. See docs/notes/implementation-notes.md#foreground-agent-start-time
     let written_at: Date?
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -158,8 +225,7 @@ struct WireTaskStarted: Decodable {
     enum CodingKeys: String, CodingKey { case task_id, task_type, description, tool_use_id, start_time, written_at }
 }
 
-/// Reads the CLI's ISO-8601 timestamps ("2026-12-19T13:06:19.938Z"), with or without
-/// fractional seconds.
+/// ISO-8601 ("2026-12-19T13:06:19.938Z"), with or without fractional seconds.
 enum WireTimestamp {
     static func parse(_ text: String) -> Date? {
         (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(text))
@@ -204,8 +270,7 @@ struct WireTaskNotification: Decodable {
 }
 
 private struct WireBackgroundTasks: Decodable {
-    /// nil when the list cannot be read: `tasks` is not an array, or none of its elements decode.
-    /// A real empty array stays empty.
+    /// nil when `tasks` is not an array or none of its elements decode; a real empty array stays empty.
     let tasks: [WireTask]?
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -230,8 +295,7 @@ struct WireContentBlock: Decodable {
 struct WireAssistantMessage: Decodable {
     /// nil when missing or not a string.
     let id: String?
-    /// Blocks that do not decode are skipped. A message whose `content` is not an array
-    /// fails to decode, so it neither opens a turn nor shows anything.
+    /// A `content` that is not an array fails the message, so it neither opens a turn nor shows anything.
     let content: [WireContentBlock]
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -271,7 +335,6 @@ private struct WireUserLine: Decodable {
         let content: [WireUserBlock]
         init(from decoder: Decoder) throws {
             // `content` is a plain string for some user lines; only block arrays carry tool results.
-            // Blocks that do not decode are skipped.
             let container = try decoder.container(keyedBy: CodingKeys.self)
             content = container.lossyArray(of: WireUserBlock.self, forKey: .content)?.elements ?? []
         }
@@ -299,8 +362,7 @@ struct WireUsage: Decodable {
     }
 }
 
-/// A `result` line. Decoding never fails: a field that cannot be read is nil (or zero usage),
-/// and `is_error` is true only when it reads as `true`.
+/// Never fails to decode; `is_error` is true only when it reads as `true`.
 struct WireResult: Decodable {
     var usage = WireUsage()
     var duration_ms: Double?
@@ -309,6 +371,9 @@ struct WireResult: Decodable {
     var subtype: String?
     /// The final text, or the error text for a failed turn.
     var result: String?
+    var errors: [String]?
+    /// For example `completed`, `aborted_tools` or `max_turns`.
+    var terminal_reason: String?
     init() {}
     init(from decoder: Decoder) {
         guard let container = try? decoder.container(keyedBy: CodingKeys.self) else { return }
@@ -317,8 +382,10 @@ struct WireResult: Decodable {
         is_error = container.lenient(Bool.self, forKey: .is_error) ?? false
         subtype = container.lenient(String.self, forKey: .subtype)
         result = container.lenient(String.self, forKey: .result)
+        errors = container.lossyArray(of: String.self, forKey: .errors)?.elements
+        terminal_reason = container.lenient(String.self, forKey: .terminal_reason)
     }
-    enum CodingKeys: String, CodingKey { case usage, duration_ms, is_error, subtype, result }
+    enum CodingKeys: String, CodingKey { case usage, duration_ms, is_error, subtype, result, errors, terminal_reason }
 }
 
 struct WireRateLimitWindow {

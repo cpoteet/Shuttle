@@ -20,3 +20,7 @@ Interface and session core never mention a specific CLI; that lives in engine mo
 - Keep Clarc copyright headers on any file copied from Clarc.
 - No third-party dependencies. App Sandbox off, Hardened Runtime on, macOS 15+, Swift 6.
 - Display settings never change what the agent sees.
+- Comments: none by default; add one only when naming and structure can't make the code clear, and keep it to one
+  line. Anything longer goes in `docs/notes/implementation-notes.md` under a heading, and the code may point at it in
+  one line (`// See docs/notes/implementation-notes.md#stdin-ordering`). Never restate what the code does, and never
+  narrate the change or the conversation. `// MARK: -` labels and the Clarc license header are fine.

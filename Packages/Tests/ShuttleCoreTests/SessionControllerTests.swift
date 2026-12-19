@@ -3,10 +3,23 @@ import Synchronization
 import Testing
 @testable import ShuttleCore
 
+private extension EngineCapabilities {
+    static let fake = EngineCapabilities(acceptsInputMidTurn: false, canInterrupt: false, canStopTasks: false,
+                                         changesModelInPlace: false, changesEffortInPlace: false, permissionModes: [])
+}
+
+private struct RecordedResponse: Equatable {
+    let requestID: String
+    let decision: ApprovalDecision
+}
+
 private final class FakeLiveSession: LiveSession {
     let events: AsyncStream<EngineEvent>
     private let continuation: AsyncStream<EngineEvent>.Continuation
-    private let sentTexts = Mutex<[String]>([])
+    private let recordedInputs = Mutex<[UserInput]>([])
+    private let recordedControls = Mutex<[SessionControl]>([])
+    private let recordedResponses = Mutex<[RecordedResponse]>([])
+    private let heldResponse = Mutex<CheckedContinuation<Void, Never>?>(nil)
     private let closed = Mutex(false)
     private let terminations = Mutex(0)
 
@@ -14,32 +27,63 @@ private final class FakeLiveSession: LiveSession {
     private let closeEventsDelay: Duration?
     private let finishesOnClose: Bool
     private let sendError: (any Error)?
+    private let controlFailure: (control: SessionControl, error: any Error)?
+    private let respondError: (any Error)?
+    private let holdsResponses: Bool
 
-    /// `closeEvents` are yielded by `close()` before it finishes the stream, as a real
-    /// session yields its final events (a task's outcome, `.ended`) when it shuts down.
-    /// `finishesOnClose: false` breaks the `LiveSession.close()` contract on purpose.
-    /// With `closeEventsDelay`, `close()` returns at once and the close events (then the
-    /// stream's end) arrive from another task after the delay.
+    /// `finishesOnClose: false` breaks the close contract; `holdsResponses` holds each `respond` until `releaseResponse()`.
     init(emitting scripted: [EngineEvent], finishing: Bool = true, closeEvents: [EngineEvent] = [],
-         closeEventsDelay: Duration? = nil, finishesOnClose: Bool = true, sendError: (any Error)? = nil) {
+         closeEventsDelay: Duration? = nil, finishesOnClose: Bool = true, sendError: (any Error)? = nil,
+         controlFailure: (control: SessionControl, error: any Error)? = nil, respondError: (any Error)? = nil,
+         holdsResponses: Bool = false) {
         (events, continuation) = AsyncStream.makeStream()
         self.closeEvents = closeEvents
         self.closeEventsDelay = closeEventsDelay
         self.finishesOnClose = finishesOnClose
         self.sendError = sendError
+        self.controlFailure = controlFailure
+        self.respondError = respondError
+        self.holdsResponses = holdsResponses
         scripted.forEach { continuation.yield($0) }
         if finishing { continuation.finish() }
     }
 
-    var sent: [String] { sentTexts.withLock { $0 } }
+    var sentInputs: [UserInput] { recordedInputs.withLock { $0 } }
+    var sent: [String] { sentInputs.map(\.text) }
+    var performed: [SessionControl] { recordedControls.withLock { $0 } }
+    var responses: [RecordedResponse] { recordedResponses.withLock { $0 } }
     var isClosed: Bool { closed.withLock { $0 } }
     var terminateNowCalls: Int { terminations.withLock { $0 } }
 
     func terminateNow() { terminations.withLock { $0 += 1 } }
 
+    func perform(_ control: SessionControl) async throws {
+        recordedControls.withLock { $0.append(control) }
+        if let controlFailure, controlFailure.control == control { throw controlFailure.error }
+    }
+
+    func respond(to requestID: String, with decision: ApprovalDecision) async throws {
+        recordedResponses.withLock { $0.append(RecordedResponse(requestID: requestID, decision: decision)) }
+        if holdsResponses {
+            await withCheckedContinuation { (waiter: CheckedContinuation<Void, Never>) in
+                heldResponse.withLock { $0 = waiter }
+            }
+        }
+        if let respondError { throw respondError }
+    }
+
+    func releaseResponse() {
+        heldResponse.withLock { waiter in
+            waiter?.resume()
+            waiter = nil
+        }
+    }
+
+    var isHoldingResponse: Bool { heldResponse.withLock { $0 != nil } }
+
     func send(_ input: UserInput) async throws {
         if let sendError { throw sendError }
-        sentTexts.withLock { $0.append(input.text) }
+        recordedInputs.withLock { $0.append(input) }
     }
     func close() async {
         closed.withLock { $0 = true }
@@ -57,8 +101,7 @@ private final class FakeLiveSession: LiveSession {
     }
 }
 
-/// An engine whose `open` waits until the test calls `release()`, so a test can act
-/// while an open is in flight. Every successful open returns a new session.
+/// `open` waits until the test calls `release()`; every successful open returns a new session.
 private final class GatedEngine: AgentEngine {
     private struct State {
         var calls = 0
@@ -67,7 +110,7 @@ private final class GatedEngine: AgentEngine {
         var sessions: [FakeLiveSession] = []
     }
 
-    let descriptor = EngineDescriptor(id: .claude, displayName: "Fake", cliName: "fake")
+    let descriptor = EngineDescriptor(id: .claude, displayName: "Fake", cliName: "fake", capabilities: .fake)
     private let script: [EngineEvent]
     private let failsToOpen: Bool
     private let state = Mutex(State())
@@ -108,8 +151,7 @@ private final class GatedEngine: AgentEngine {
     }
 }
 
-/// A session whose `send` hangs until `close()`, then throws, as a real pipe write
-/// fails once the process is gone.
+/// `send` and `perform` hang until `close()`, then throw, as a pipe write fails once the process is gone.
 private final class HangingSendSession: LiveSession {
     let events: AsyncStream<EngineEvent>
     private let continuation: AsyncStream<EngineEvent>.Continuation
@@ -129,6 +171,10 @@ private final class HangingSendSession: LiveSession {
         throw SendFailure()
     }
 
+    func perform(_ control: SessionControl) async throws {
+        try await send(UserInput(text: ""))
+    }
+
     func close() async {
         pending.withLock { waiter in
             waiter?.resume()
@@ -139,11 +185,10 @@ private final class HangingSendSession: LiveSession {
     }
 
     func terminateNow() {}
+    func respond(to requestID: String, with decision: ApprovalDecision) async throws {}
 }
 
-/// A session whose `send` hangs until the test releases it, then throws, while the test
-/// ends the event stream meanwhile: as when the CLI exits with its own error ("Not logged
-/// in") while a pipe write is still pending, and the write then fails.
+/// `send` and `perform` hang until released, then throw, after the CLI has ended with its own error meanwhile.
 private final class EndsWhileSendingSession: LiveSession {
     let events: AsyncStream<EngineEvent>
     private let continuation: AsyncStream<EngineEvent>.Continuation
@@ -178,18 +223,20 @@ private final class EndsWhileSendingSession: LiveSession {
         throw SendFailure()
     }
 
+    func perform(_ control: SessionControl) async throws {
+        try await send(UserInput(text: ""))
+    }
+
     func close() async {
         releaseSend()
         continuation.finish()
     }
 
     func terminateNow() {}
+    func respond(to requestID: String, with decision: ApprovalDecision) async throws {}
 }
 
-/// A session whose process ignores the stdin close: `close()` waits until
-/// `terminateNow()` stops it, as a real CLI busy with work keeps running through the
-/// close grace until it is signalled. After `grace` the close gives up waiting and
-/// records that it timed out (a real session would then send its own SIGTERM).
+/// Ignores the stdin close: `close()` waits for `terminateNow()`, or records a timeout after `grace`.
 private final class StubbornSession: LiveSession {
     let events: AsyncStream<EngineEvent>
     private let continuation: AsyncStream<EngineEvent>.Continuation
@@ -212,6 +259,8 @@ private final class StubbornSession: LiveSession {
     var closeTimedOut: Bool { state.withLock { $0.closeTimedOut } }
 
     func send(_ input: UserInput) async throws {}
+    func perform(_ control: SessionControl) async throws {}
+    func respond(to requestID: String, with decision: ApprovalDecision) async throws {}
 
     func close() async {
         let grace = grace
@@ -250,7 +299,7 @@ private final class StubbornSession: LiveSession {
 }
 
 private struct OneSessionEngine: AgentEngine {
-    let descriptor = EngineDescriptor(id: .claude, displayName: "Fake", cliName: "fake")
+    let descriptor = EngineDescriptor(id: .claude, displayName: "Fake", cliName: "fake", capabilities: .fake)
     let session: any LiveSession
 
     func availability() async -> EngineAvailability { .missing(cliName: "fake") }
@@ -266,11 +315,13 @@ private struct OpenFailure: Error, CustomStringConvertible {
 }
 
 private struct SendFailure: LocalizedError {
-    var errorDescription: String? { "pipe closed" }
+    let message: String
+    init(_ message: String = "pipe closed") { self.message = message }
+    var errorDescription: String? { message }
 }
 
 private struct FakeEngine: AgentEngine {
-    let descriptor = EngineDescriptor(id: .claude, displayName: "Fake", cliName: "fake")
+    let descriptor = EngineDescriptor(id: .claude, displayName: "Fake", cliName: "fake", capabilities: .fake)
     let session: FakeLiveSession?
 
     func availability() async -> EngineAvailability { .missing(cliName: "fake") }
@@ -362,7 +413,7 @@ struct SessionControllerTests {
         TaskSnapshot(id: id, kind: .command, description: "d", toolCallID: nil, startedAt: nil)
     }
 
-    // MARK: I1 start/close lifecycle
+    // MARK: Start and close lifecycle
 
     @Test func overlappingStartsOpenOnce() async {
         let engine = GatedEngine(emitting: [.sessionStarted(id: "s1", model: nil)])
@@ -374,7 +425,7 @@ struct SessionControllerTests {
             await controller.start()
             secondReturned.value = true
         }
-        // Either the second start returns at once (fixed) or it reaches the engine too (bug).
+        // Wait until the second start returns or reaches the engine.
         await waitUntil { secondReturned.value || engine.openCalls == 2 }
         engine.release()
         await first.value
@@ -427,7 +478,7 @@ struct SessionControllerTests {
         #expect(engine.openCalls == 1)
     }
 
-    // MARK: I2 end of stream without .ended
+    // MARK: End of stream without .ended
 
     @Test func streamEndingBeforeInitClosesOutTurnAndTasks() async {
         let fake = FakeLiveSession(emitting: [.turnStarted(.user), .taskStarted(task("t1"))])
@@ -452,7 +503,7 @@ struct SessionControllerTests {
         #expect(!controller.model.isLive)
     }
 
-    // MARK: I3 failures that show nothing
+    // MARK: Failures that show nothing
 
     @Test func unexpectedStreamEndSetsError() async {
         let fake = FakeLiveSession(emitting: [.sessionStarted(id: "s1", model: nil), .turnStarted(.user)])
@@ -600,7 +651,7 @@ struct SessionControllerTests {
         #expect(controller.model.lastError == "disk full")
     }
 
-    // MARK: Fix round 2
+    // MARK: Late final events and sends around the end
 
     @Test func closeWaitsForFinalEventsThatArriveLate() async {
         let fake = FakeLiveSession(
@@ -656,8 +707,7 @@ struct SessionControllerTests {
         #expect(!controller.canSend)
     }
 
-    /// Ruling K: a send after the session ended is recorded, not forwarded, and does not
-    /// replace the error that explains the end (here the crash's exit code).
+    /// A send after the end is recorded, not forwarded, and keeps the error that explains the end.
     @Test func sendAfterSessionEndedIsNotForwardedAndKeepsTheError() async {
         let fake = FakeLiveSession(emitting: [.sessionStarted(id: "s1", model: nil), .ended(exitCode: 3)])
         let controller = SessionController(engine: FakeEngine(session: fake), request: request)
@@ -697,8 +747,7 @@ struct SessionControllerTests {
         #expect(controller.model.lastError == nil)
     }
 
-    /// A send pending when the CLI ends with its own error fails afterwards; the CLI's
-    /// error stays, not the failed write's.
+    /// A send pending when the CLI ends with its own error fails afterwards; the CLI's error stays.
     @Test func sendFailingAfterTheSessionEndedKeepsTheCLIError() async {
         let session = EndsWhileSendingSession()
         let controller = SessionController(engine: OneSessionEngine(session: session), request: request)
@@ -738,8 +787,7 @@ struct SessionControllerTests {
         await controller.close()
     }
 
-    /// The window closed and `close()` is still in its grace period when the app quits:
-    /// the session must still be stopped, and the pending close then finishes.
+    /// The app quits while `close()` is still in its grace period.
     @Test(.timeLimit(.minutes(1)))
     func terminateNowReachesASessionWhoseCloseIsInFlight() async {
         let session = StubbornSession()
@@ -782,5 +830,196 @@ struct SessionControllerTests {
         await closing.value
         let session = try #require(engine.sessions.first)
         #expect(session.terminateNowCalls == 1)
+    }
+
+    // MARK: - Commands
+
+    private func approval(_ id: String) -> ApprovalRequest {
+        ApprovalRequest(id: id, toolCallID: "call-" + id,
+                        kind: .tool(name: "Bash", summary: "ls", detail: nil, canAllowForSession: false))
+    }
+
+    @Test func sendUsesOneIDForThreadAndEngine() async throws {
+        let fake = FakeLiveSession(emitting: [], finishing: false)
+        let controller = SessionController(engine: FakeEngine(session: fake), request: request)
+        await controller.start()
+        await controller.send("hi")
+        guard case .user(let id, _)? = controller.model.items.first else { Issue.record("no user item"); return }
+        let input = try #require(fake.sentInputs.first)
+        #expect(input.id == id)
+        await controller.close()
+    }
+
+    @Test func controlsReachTheSession() async {
+        let fake = FakeLiveSession(emitting: [.sessionStarted(id: "s1", model: nil)], finishing: false)
+        let controller = SessionController(engine: FakeEngine(session: fake), request: request)
+        await controller.start()
+        await controller.interrupt()
+        await controller.setModel("sonnet")
+        await controller.setEffort("low")
+        await controller.setPermissionMode("plan")
+        await controller.stopTask(id: "b1")
+        #expect(fake.performed == [.interrupt, .setModel("sonnet"), .setEffort("low"), .setPermissionMode("plan"),
+                                   .stopTask(id: "b1")])
+        #expect(controller.model.lastError == nil)
+        await controller.close()
+    }
+
+    @Test func controlsAreNoOpsWhenNotOpen() async {
+        let fake = FakeLiveSession(emitting: [.sessionStarted(id: "s1", model: nil), .ended(exitCode: 0)])
+        let controller = SessionController(engine: FakeEngine(session: fake), request: request)
+        await controller.interrupt()
+        await controller.respond(to: "a1", with: .allow)
+        #expect(fake.performed.isEmpty)
+        #expect(fake.responses.isEmpty)
+        #expect(controller.model.lastError == nil)
+        await controller.start()
+        await controller.eventLoopFinished()
+        await controller.interrupt()
+        await controller.setModel("sonnet")
+        await controller.stopTask(id: "b1")
+        await controller.respond(to: "a1", with: .allow)
+        #expect(fake.performed.isEmpty)
+        #expect(fake.responses.isEmpty)
+        #expect(controller.model.lastError == nil)
+        await controller.close()
+    }
+
+    @Test func rejectedControlShowsItsMessage() async {
+        let fake = FakeLiveSession(
+            emitting: [.sessionStarted(id: "s1", model: nil)], finishing: false,
+            controlFailure: (.setPermissionMode("plan"), SendFailure("Cannot set permission mode")))
+        let controller = SessionController(engine: FakeEngine(session: fake), request: request)
+        await controller.start()
+        await controller.setPermissionMode("plan")
+        #expect(controller.model.lastError == "Cannot set permission mode")
+        await controller.close()
+    }
+
+    @Test func respondRemovesTheCardFirst() async {
+        let fake = FakeLiveSession(emitting: [.sessionStarted(id: "s1", model: nil), .approvalRequested(approval("a1"))],
+                                   finishing: false, holdsResponses: true)
+        let controller = SessionController(engine: FakeEngine(session: fake), request: request)
+        await controller.start()
+        await waitUntil { controller.model.pendingApprovals.count == 1 }
+        let responding = Task { await controller.respond(to: "a1", with: .allow) }
+        await waitUntil { fake.isHoldingResponse }
+        #expect(controller.model.pendingApprovals.isEmpty)
+        fake.releaseResponse()
+        await responding.value
+        #expect(fake.responses == [RecordedResponse(requestID: "a1", decision: .allow)])
+        #expect(controller.model.lastError == nil)
+        await controller.close()
+    }
+
+    @Test func respondToWithdrawnRequestShowsNoError() async {
+        let fake = FakeLiveSession(emitting: [.sessionStarted(id: "s1", model: nil), .approvalRequested(approval("a1"))],
+                                   finishing: false, respondError: ApprovalNotPending())
+        let controller = SessionController(engine: FakeEngine(session: fake), request: request)
+        await controller.start()
+        await waitUntil { controller.model.pendingApprovals.count == 1 }
+        await controller.respond(to: "a1", with: .deny(message: "no"))
+        #expect(controller.model.pendingApprovals.isEmpty)
+        #expect(controller.model.lastError == nil)
+        await controller.close()
+    }
+
+    @Test func respondFailureShowsItsMessage() async {
+        let fake = FakeLiveSession(emitting: [.sessionStarted(id: "s1", model: nil), .approvalRequested(approval("a1"))],
+                                   finishing: false, respondError: SendFailure())
+        let controller = SessionController(engine: FakeEngine(session: fake), request: request)
+        await controller.start()
+        await waitUntil { controller.model.pendingApprovals.count == 1 }
+        await controller.respond(to: "a1", with: .allow)
+        #expect(controller.model.lastError == "pipe closed")
+        await controller.close()
+    }
+
+    @Test func stopTaskMarksStoppingOnly() async {
+        let fake = FakeLiveSession(emitting: [.sessionStarted(id: "s1", model: nil), .taskStarted(task("b1"))],
+                                   finishing: false)
+        let controller = SessionController(engine: FakeEngine(session: fake), request: request)
+        await controller.start()
+        await waitUntil { controller.model.tasks.count == 1 }
+        await controller.stopTask(id: "b1")
+        #expect(controller.model.stoppingTaskIDs == ["b1"])
+        #expect(controller.model.tasks.first?.status == .running)
+        #expect(fake.performed == [.stopTask(id: "b1")])
+        await controller.close()
+    }
+
+    @Test func failedStopTaskCanBeRetried() async {
+        let fake = FakeLiveSession(emitting: [.sessionStarted(id: "s1", model: nil), .taskStarted(task("b1"))],
+                                   finishing: false,
+                                   controlFailure: (.stopTask(id: "b1"), SendFailure("Cannot stop task")))
+        let controller = SessionController(engine: FakeEngine(session: fake), request: request)
+        await controller.start()
+        await waitUntil { controller.model.tasks.count == 1 }
+        await controller.stopTask(id: "b1")
+        #expect(controller.model.stoppingTaskIDs.isEmpty)
+        #expect(controller.model.tasks.first?.status == .running)
+        #expect(controller.model.lastError == "Cannot stop task")
+        await controller.stopTask(id: "b1")
+        #expect(fake.performed == [.stopTask(id: "b1"), .stopTask(id: "b1")])
+        await controller.close()
+    }
+
+    /// `send("two")` runs in the same main-actor job in which `start()` resumes from the open and returns.
+    @Test func queuedFlushHappensInTheOpeningStep() async throws {
+        let engine = GatedEngine(emitting: [.sessionStarted(id: "s1", model: nil)])
+        let controller = SessionController(engine: engine, request: request)
+        let starting = Task {
+            await controller.start()
+            await controller.send("two")
+        }
+        await waitUntil { engine.openCalls == 1 }
+        await controller.send("one")
+        engine.release()
+        await starting.value
+        let session = try #require(engine.sessions.first)
+        await waitUntil { session.sent.count == 2 }
+        #expect(session.sent == ["one", "two"])
+        #expect(session.sentInputs.map(\.id.uuidString) == controller.model.items.map(\.id))
+        await controller.close()
+    }
+
+    @Test func seedComesFromTheRequest() async {
+        let engine = GatedEngine()
+        let seeded = SessionRequest(folder: URL(fileURLWithPath: "/tmp"), model: "opus", effort: "high",
+                                    permissionMode: "auto")
+        let controller = SessionController(engine: engine, request: seeded)
+        let starting = Task { await controller.start() }
+        await waitUntil { engine.openCalls == 1 }
+        #expect(controller.model.model == "opus")
+        #expect(controller.model.effort == "high")
+        #expect(controller.model.permissionMode == "auto")
+        engine.release()
+        await starting.value
+        await controller.close()
+    }
+
+    @Test func controlFailingAfterEndKeepsTheEndError() async {
+        let session = EndsWhileSendingSession()
+        let controller = SessionController(engine: OneSessionEngine(session: session), request: request)
+        await controller.start()
+        let interrupting = Task { await controller.interrupt() }
+        await waitUntil { session.isSending }
+        session.endWithError("Not logged in", exitCode: 1)
+        await waitUntil { !controller.canSend }
+        session.releaseSend()
+        await interrupting.value
+        #expect(controller.model.lastError == "Not logged in")
+        await controller.close()
+    }
+
+    @Test func controlFailingAfterUserCloseIsNotAnError() async {
+        let session = HangingSendSession()
+        let controller = SessionController(engine: OneSessionEngine(session: session), request: request)
+        await controller.start()
+        let interrupting = Task { await controller.interrupt() }
+        await waitUntil { session.isSending }
+        await controller.close()
+        await interrupting.value
+        #expect(controller.model.lastError == nil)
     }
 }

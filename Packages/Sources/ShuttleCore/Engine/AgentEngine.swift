@@ -9,15 +9,48 @@ public struct EngineID: Hashable, Sendable {
     public static let codex = EngineID(rawValue: "codex")
 }
 
+public struct PermissionModeOption: Sendable, Equatable {
+    public let id: String
+    public let name: String
+    public let summary: String
+
+    public init(id: String, name: String, summary: String) {
+        self.id = id
+        self.name = name
+        self.summary = summary
+    }
+}
+
+public struct EngineCapabilities: Sendable, Equatable {
+    public let acceptsInputMidTurn: Bool
+    public let canInterrupt: Bool
+    public let canStopTasks: Bool
+    public let changesModelInPlace: Bool
+    public let changesEffortInPlace: Bool
+    public let permissionModes: [PermissionModeOption]
+
+    public init(acceptsInputMidTurn: Bool, canInterrupt: Bool, canStopTasks: Bool, changesModelInPlace: Bool,
+                changesEffortInPlace: Bool, permissionModes: [PermissionModeOption]) {
+        self.acceptsInputMidTurn = acceptsInputMidTurn
+        self.canInterrupt = canInterrupt
+        self.canStopTasks = canStopTasks
+        self.changesModelInPlace = changesModelInPlace
+        self.changesEffortInPlace = changesEffortInPlace
+        self.permissionModes = permissionModes
+    }
+}
+
 public struct EngineDescriptor: Sendable, Equatable {
     public let id: EngineID
     public let displayName: String
     public let cliName: String
+    public let capabilities: EngineCapabilities
 
-    public init(id: EngineID, displayName: String, cliName: String) {
+    public init(id: EngineID, displayName: String, cliName: String, capabilities: EngineCapabilities) {
         self.id = id
         self.displayName = displayName
         self.cliName = cliName
+        self.capabilities = capabilities
     }
 }
 
@@ -44,9 +77,21 @@ public struct SessionRequest: Sendable, Equatable {
 }
 
 public struct UserInput: Sendable, Equatable {
+    public var id: UUID
     public var text: String
 
-    public init(text: String) { self.text = text }
+    public init(id: UUID = UUID(), text: String) {
+        self.id = id
+        self.text = text
+    }
+}
+
+public enum SessionControl: Sendable, Equatable {
+    case interrupt
+    case setModel(String)
+    case setEffort(String)
+    case setPermissionMode(String)
+    case stopTask(id: String)
 }
 
 public protocol AgentEngine: Sendable {
@@ -55,19 +100,14 @@ public protocol AgentEngine: Sendable {
     func open(_ request: SessionRequest) async throws -> any LiveSession
 }
 
-/// One running agent session. `events` ends with `.ended(exitCode:)` and then finishes.
+/// `events` ends with `.ended(exitCode:)` and then finishes.
 public protocol LiveSession: AnyObject, Sendable {
     var events: AsyncStream<EngineEvent> { get }
     func send(_ input: UserInput) async throws
-    /// Shuts the session down. Before returning it must have yielded the session's
-    /// final events (outcomes of tasks that finished meanwhile, then `.ended`) and
-    /// finished `events`. The caller reads the remaining buffered events after this
-    /// returns, for a bounded time. Also called when the session already ended on its
-    /// own; then it returns once `events` has finished.
+    func perform(_ control: SessionControl) async throws
+    func respond(to requestID: String, with decision: ApprovalDecision) async throws
+    // See docs/notes/implementation-notes.md#livesession-close-contract
     func close() async
-    /// The last-resort stop for when the app quits and cannot wait for `close()`: asks the
-    /// session's process, and the commands it started, to stop now. Synchronous and safe
-    /// from any thread; best effort, it does not wait for the exit. Does nothing once the
-    /// process has exited. The session still ends through `events` as usual.
+    // See docs/notes/implementation-notes.md#process-group-on-quit
     func terminateNow()
 }

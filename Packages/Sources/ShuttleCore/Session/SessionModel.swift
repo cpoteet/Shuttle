@@ -5,12 +5,14 @@ public enum ThreadItem: Sendable, Equatable, Identifiable {
     case user(id: UUID, text: String)
     case assistant(id: String, text: String)
     case tool(id: String, name: String, summary: String, isError: Bool?)
+    case notice(id: String, kind: NoticeKind, text: String)
 
     public var id: String {
         switch self {
         case .user(let id, _): id.uuidString
         case .assistant(let id, _): "assistant-" + id
         case .tool(let id, _, _, _): "tool-" + id
+        case .notice(let id, _, _): "notice-" + id
         }
     }
 }
@@ -18,7 +20,6 @@ public enum ThreadItem: Sendable, Equatable, Identifiable {
 public struct TaskItem: Sendable, Equatable, Identifiable {
     public let id: String
     public var kind: TaskKind
-    /// The tool call that started the task, when the engine reports it.
     public var toolCallID: String?
     public var description: String
     public var status: TaskStatus
@@ -41,13 +42,13 @@ public struct TaskItem: Sendable, Equatable, Identifiable {
     }
 }
 
-/// Session state built from engine events. `apply(_:)` (with `recordUserMessage(_:)`)
-/// is the only writer, apart from `canSend`, which `SessionController` writes; everything
-/// else reads.
+/// Written only by `apply(_:)` and the methods `SessionController` calls.
 @MainActor @Observable
 public final class SessionModel {
     public internal(set) var sessionID: String?
     public internal(set) var model: String?
+    public internal(set) var permissionMode: String?
+    public internal(set) var effort: String?
     public internal(set) var items: [ThreadItem] = []
     public internal(set) var isTurnRunning = false
     public internal(set) var isLive = false
@@ -55,30 +56,47 @@ public final class SessionModel {
     public internal(set) var stats = SessionStats()
     public internal(set) var usage: [UsageWindow] = []
     public internal(set) var lastError: String?
-    /// Whether a message sent now can reach the session. Set by `SessionController`
-    /// (opening, or open and not ended); a bare model never sends.
+    public internal(set) var pendingApprovals: [ApprovalRequest] = []
+    public internal(set) var queuedMessageIDs: Set<UUID> = []
+    public internal(set) var stoppingTaskIDs: Set<String> = []
+    public internal(set) var hasEnded = false
+    /// Set by `SessionController`; a bare model never sends.
     public internal(set) var canSend = false
 
     private let now: @Sendable () -> Date
-    /// Set once the user asked to close the session; an exit code after that is not an error.
+    // See docs/notes/implementation-notes.md#user-close-is-not-an-error
     @ObservationIgnored private(set) var isUserCloseRequested = false
-    /// Every task id that has appeared in a `runningTasks` list. Only these rows can end by
-    /// being absent from a later list: a task that is never listed (a foreground subagent or
-    /// command) ends only from its own events or the session's end.
+    // See docs/notes/implementation-notes.md#running-tasks-list-ends-only-listed-rows
     @ObservationIgnored private var listedTaskIDs: Set<String> = []
 
-    /// - Parameter now: the clock for dates the model fills in itself (a task's
-    ///   `endedAt` when the engine did not report one). Tests pass a fixed clock.
+    /// `now` dates a task's end when the engine did not report one; tests pass a fixed clock.
     public init(now: @escaping @Sendable () -> Date = Date.init) {
         self.now = now
     }
 
-    /// Adds the user's message to the thread. A new message normally clears the last error;
-    /// `clearsError: false` keeps it, for a message that can't be delivered because the
-    /// session has ended, so the error that explains the end stays visible.
-    public func recordUserMessage(_ text: String, clearsError: Bool = true) {
+    /// `clearsError: false` keeps an error that explains why the session ended.
+    public func recordUserMessage(_ text: String, id: UUID, clearsError: Bool = true) {
         if clearsError { lastError = nil }
-        items.append(.user(id: UUID(), text: text))
+        items.append(.user(id: id, text: text))
+    }
+
+    func seed(model: String?, effort: String?, permissionMode: String?) {
+        self.model = model
+        self.effort = effort
+        self.permissionMode = permissionMode
+    }
+
+    func removeApproval(id: String) {
+        pendingApprovals.removeAll { $0.id == id }
+    }
+
+    func noteStopRequested(taskID: String) {
+        guard tasks.contains(where: { $0.id == taskID && $0.status == .running }) else { return }
+        stoppingTaskIDs.insert(taskID)
+    }
+
+    func noteStopFailed(taskID: String) {
+        stoppingTaskIDs.remove(taskID)
     }
 
     public func apply(_ event: EngineEvent) {
@@ -120,6 +138,14 @@ public final class SessionModel {
             stats.cacheCreationTokens += usage.cacheCreationTokens
             stats.cacheReadTokens += usage.cacheReadTokens
             stats.activeMs += usage.durationMs ?? 0
+            switch usage.outcome {
+            case .completed:
+                break
+            case .failed(let message):
+                lastError = message
+            case .interrupted:
+                items.append(.notice(id: "interrupted-" + UUID().uuidString, kind: .interrupted, text: "Stopped"))
+            }
 
         case .taskStarted(let snapshot):
             merge(snapshot)
@@ -139,7 +165,6 @@ public final class SessionModel {
             let listed = Set(snapshots.map(\.id))
             listedTaskIDs.formUnion(listed)
             for snapshot in snapshots {
-                // Finished rows never change because of this event.
                 if let row = tasks.first(where: { $0.id == snapshot.id }), row.status != .running { continue }
                 merge(snapshot)
             }
@@ -152,6 +177,40 @@ public final class SessionModel {
         case .planUsage(let windows):
             usage = windows
 
+        case .approvalRequested(let request):
+            if let index = pendingApprovals.firstIndex(where: { $0.id == request.id }) {
+                pendingApprovals[index] = request
+            } else {
+                pendingApprovals.append(request)
+            }
+
+        case .approvalWithdrawn(let id):
+            removeApproval(id: id)
+
+        case .permissionDenied(let toolCallID, let toolName, let message):
+            let notice = ThreadItem.notice(id: "denied-" + (toolCallID ?? UUID().uuidString), kind: .permissionDenied,
+                                           text: "\(toolName) was blocked: \(message)")
+            if let index = items.firstIndex(where: { $0.id == notice.id }) {
+                items[index] = notice
+            } else {
+                items.append(notice)
+            }
+
+        case .permissionModeChanged(let mode):
+            permissionMode = mode
+
+        case .modelChanged(let model):
+            self.model = model
+
+        case .effortChanged(let effort):
+            self.effort = effort
+
+        case .userMessage(let id, let delivery):
+            switch delivery {
+            case .queued: queuedMessageIDs.insert(id)
+            case .started, .completed: queuedMessageIDs.remove(id)
+            }
+
         case .failure(let message):
             lastError = message
 
@@ -161,18 +220,13 @@ public final class SessionModel {
             }
             closeOutSession()
         }
+        forgetStopsForEndedRows()
     }
 
-    /// The user asked to close the session (the controller calls this before it closes
-    /// the engine session). A non-zero `.ended` after this sets no generic message; a
-    /// `.failure` event still sets `lastError`.
     func noteUserCloseRequested() {
         isUserCloseRequested = true
     }
 
-    /// The event stream finished without an `.ended` event (the controller calls this).
-    /// Closes out the session like `.ended`, without inventing an exit code. A close the
-    /// user asked for is not an error; any other such end is, unless one is already shown.
     func applyStreamEndWithoutExit(closedByUser: Bool) {
         if !closedByUser && lastError == nil {
             lastError = "The agent stopped unexpectedly."
@@ -180,8 +234,7 @@ public final class SessionModel {
         closeOutSession()
     }
 
-    /// Running work is stopped, the turn is over and the session is no longer live.
-    /// Finished rows (completed, failed, stopped, ended) are left alone.
+    /// Finished rows are left alone.
     private func closeOutSession() {
         for index in tasks.indices where tasks[index].status == .running {
             tasks[index].status = .stopped
@@ -189,19 +242,27 @@ public final class SessionModel {
         }
         isTurnRunning = false
         isLive = false
+        hasEnded = true
+        pendingApprovals = []
+        queuedMessageIDs = []
+        stoppingTaskIDs = []
     }
 
-    /// Index of the row for `id`, creating an unknown-kind row if it has not been seen.
+    private func forgetStopsForEndedRows() {
+        guard !stoppingTaskIDs.isEmpty else { return }
+        let running = Set(tasks.filter { $0.status == .running }.map(\.id))
+        let kept = stoppingTaskIDs.intersection(running)
+        if kept != stoppingTaskIDs { stoppingTaskIDs = kept }
+    }
+
+    /// Creates an unknown-kind row for an unseen `id`.
     private func taskIndex(_ id: String) -> Int {
         if let index = tasks.firstIndex(where: { $0.id == id }) { return index }
         tasks.append(TaskItem(id: id, kind: .other, description: "", status: .running))
         return tasks.count - 1
     }
 
-    /// Sets a status by these rules: `.running` never replaces a status that is not
-    /// running; `.ended` (outcome unknown) replaces only `.running`; a reported outcome
-    /// (completed, failed, stopped) replaces anything. A rejected change keeps the row's
-    /// `endedAt` unless it has none yet.
+    // See docs/notes/implementation-notes.md#task-status-precedence
     private func apply(status: TaskStatus, endedAt: Date?, to index: Int) {
         let current = tasks[index].status
         let accepted = switch status {
@@ -212,7 +273,6 @@ public final class SessionModel {
         if let endedAt, accepted || tasks[index].endedAt == nil { tasks[index].endedAt = endedAt }
     }
 
-    /// Adds a running row for a snapshot, or updates the descriptive fields of the existing one.
     private func merge(_ snapshot: TaskSnapshot) {
         if let index = tasks.firstIndex(where: { $0.id == snapshot.id }) {
             // `.other` can mean "task_type unreadable"; it never downgrades a known kind.

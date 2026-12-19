@@ -1,9 +1,10 @@
 import ShuttleCore
 import SwiftUI
 
-/// Plain task list, session stats and plan usage.
 struct DevActivityView: View {
-    let model: SessionModel
+    let controller: SessionController
+
+    private var model: SessionModel { controller.model }
 
     var body: some View {
         ScrollView {
@@ -60,8 +61,14 @@ struct DevActivityView: View {
 
     private func taskRow(_ task: TaskItem) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(verbatim: task.description.isEmpty ? task.id : task.description)
-                .lineLimit(2)
+            HStack(alignment: .firstTextBaseline) {
+                Text(verbatim: task.description.isEmpty ? task.id : task.description)
+                    .lineLimit(2)
+                if task.status == .running && task.kind != .other {
+                    Spacer()
+                    stopButton(task)
+                }
+            }
             Group {
                 if task.status == .running {
                     TimelineView(.periodic(from: task.startedAt ?? .now, by: 1)) { context in
@@ -75,6 +82,14 @@ struct DevActivityView: View {
             .foregroundStyle(.secondary)
             .monospacedDigit()
         }
+    }
+
+    private func stopButton(_ task: TaskItem) -> some View {
+        let isStopping = model.stoppingTaskIDs.contains(task.id)
+        return Button(isStopping ? "Stopping…" : "Stop") {
+            Task { await controller.stopTask(id: task.id) }
+        }
+        .disabled(isStopping)
     }
 
     private func details(_ task: TaskItem, time: String) -> String {

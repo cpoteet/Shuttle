@@ -13,9 +13,7 @@ import Testing
         #expect(lines.isEmpty)
         lines += buffer.append(small[25...] + Data("\n".utf8))
 
-        // A 2 MB line in 64 KB chunks. The bytes depend on position (printable, no CR or LF, with
-        // a prime period that does not divide the chunk size), so a reordered, dropped or
-        // repeated chunk changes the result.
+        // 2 MB in 64 KB chunks; position-dependent bytes make a reordered, dropped or repeated chunk show.
         let huge = Data((0..<(2 * 1024 * 1024)).map { UInt8(0x21 + $0 % 89) })
         let framed = huge + Data("\n".utf8)
         var offset = 0

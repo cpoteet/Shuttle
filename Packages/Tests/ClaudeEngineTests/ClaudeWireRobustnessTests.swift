@@ -3,8 +3,7 @@ import ShuttleCore
 import Testing
 @testable import ClaudeEngine
 
-/// Real fixture lines, taken by `type`/`subtype` and edited as JSON objects, so every test line
-/// keeps the CLI's real shape apart from the fields a test changes.
+/// Real fixture lines edited as JSON objects, so every test line keeps the CLI's real shape.
 enum FixtureLine {
     static let openFixture = "claude-background-bash-stdin-open"
 
@@ -16,8 +15,7 @@ enum FixtureLine {
         return lines
     }
 
-    /// The `nth` line whose `type` (and `subtype`, when given) match, as a mutable JSON object.
-    /// `where` narrows further, for example to an assistant line carrying a text block.
+    /// The `nth` line matching `type`, `subtype` and `where`, as a mutable JSON object.
     static func object(type: String, subtype: String? = nil, nth: Int = 0, fixture: String = openFixture,
                        where predicate: ([String: Any]) -> Bool = { _ in true }) throws -> [String: Any] {
         let matches = try lines(fixture).compactMap { line -> [String: Any]? in
@@ -34,7 +32,6 @@ enum FixtureLine {
         try JSONSerialization.data(withJSONObject: object)
     }
 
-    /// The first content block's `type` of an assistant or user line.
     static func firstBlockType(_ object: [String: Any]) -> String? {
         ((object["message"] as? [String: Any])?["content"] as? [[String: Any]])?.first?["type"] as? String
     }
@@ -44,10 +41,10 @@ enum FixtureLine {
     /// Usage of the stdin-open fixture's first `result` line.
     private let firstResultUsage = (input: 4, output: 201, cacheCreation: 48079, cacheRead: 43951, durationMs: 2223)
 
-    private func usage(isError: Bool) -> TurnUsage {
+    private func usage(outcome: TurnOutcome) -> TurnUsage {
         TurnUsage(inputTokens: firstResultUsage.input, outputTokens: firstResultUsage.output,
                   cacheCreationTokens: firstResultUsage.cacheCreation, cacheReadTokens: firstResultUsage.cacheRead,
-                  durationMs: firstResultUsage.durationMs, isError: isError)
+                  durationMs: firstResultUsage.durationMs, outcome: outcome)
     }
 
     private func map(_ objects: [[String: Any]], into mapper: inout ClaudeEventMapper) throws -> [EngineEvent] {
@@ -63,15 +60,15 @@ enum FixtureLine {
         try FixtureLine.object(type: "assistant") { FixtureLine.firstBlockType($0) == "text" }
     }
 
-    // MARK: - B1: failed turns show why
+    // MARK: - Failed turns show why
 
-    @Test func errorResultEmitsFailureBeforeTurnFinished() throws {
+    @Test func errorResultFailsTheTurnWithItsText() throws {
         var line = try FixtureLine.object(type: "result")
         line["is_error"] = true
         line["subtype"] = "error_during_execution"
         line["api_error_status"] = 529
         line["result"] = "API Error: 529 Overloaded"
-        #expect(try map(line) == [.failure(message: "API Error: 529 Overloaded"), .turnFinished(usage(isError: true))])
+        #expect(try map(line) == [.turnFinished(usage(outcome: .failed(message: "API Error: 529 Overloaded")))])
     }
 
     @Test func errorResultWithoutTextFallsBackToSubtype() throws {
@@ -79,8 +76,8 @@ enum FixtureLine {
         empty["is_error"] = true
         empty["subtype"] = "error_max_turns"
         empty["result"] = ""
-        let expected: [EngineEvent] = [.failure(message: "The turn ended with an error (error_max_turns)."),
-                                       .turnFinished(usage(isError: true))]
+        let expected: [EngineEvent] = [
+            .turnFinished(usage(outcome: .failed(message: "The turn ended with an error (error_max_turns).")))]
         #expect(try map(empty) == expected)
 
         var missing = empty
@@ -97,31 +94,34 @@ enum FixtureLine {
         line["is_error"] = true
         line.removeValue(forKey: "subtype")
         line.removeValue(forKey: "result")
-        #expect(try map(line) == [.failure(message: "The turn ended with an error."), .turnFinished(usage(isError: true))])
+        #expect(try map(line) == [.turnFinished(usage(outcome: .failed(message: "The turn ended with an error.")))])
         // `success` is not an error kind worth naming, even on a failed turn.
         line["subtype"] = "success"
-        #expect(try map(line) == [.failure(message: "The turn ended with an error."), .turnFinished(usage(isError: true))])
+        #expect(try map(line) == [.turnFinished(usage(outcome: .failed(message: "The turn ended with an error.")))])
     }
 
     @Test func successfulResultsEmitNoFailure() throws {
-        #expect(try map(try FixtureLine.object(type: "result")) == [.turnFinished(usage(isError: false))])
+        #expect(try map(try FixtureLine.object(type: "result")) == [.turnFinished(usage(outcome: .completed))])
         for fixture in ["claude-background-bash-stdin-open", "claude-background-bash-stdin-closed"] {
             var mapper = ClaudeEventMapper()
             let all = try FixtureLine.lines(fixture).flatMap { mapper.map(line: $0) }
             #expect(!all.contains { if case .failure = $0 { true } else { false } }, "\(fixture)")
+            #expect(all.contains { if case .turnFinished = $0 { true } else { false } }, "\(fixture)")
+            #expect(all.allSatisfy { if case .turnFinished(let usage) = $0 { usage.outcome == .completed } else { true } },
+                    "\(fixture)")
         }
     }
 
-    // MARK: - B2: a result always closes the turn
+    // MARK: - A result always closes the turn
 
     @Test func resultWithBadFieldsStillClosesTurn() throws {
         var line = try FixtureLine.object(type: "result")
         line["usage"] = "oops"
         line["duration_ms"] = "x"
         var mapper = ClaudeEventMapper()
-        _ = mapper.userMessageSent()
+        _ = mapper.userMessageSent(id: UUID().uuidString.lowercased())
         #expect(try map([line], into: &mapper) == [.turnFinished(TurnUsage(
-            inputTokens: 0, outputTokens: 0, cacheCreationTokens: 0, cacheReadTokens: 0, durationMs: nil, isError: false))])
+            inputTokens: 0, outputTokens: 0, cacheCreationTokens: 0, cacheReadTokens: 0, durationMs: nil, outcome: .completed))])
         // The turn really closed: the next assistant line opens a new one.
         #expect(try map([textLine()], into: &mapper).first == .turnStarted(.agent))
     }
@@ -136,16 +136,16 @@ enum FixtureLine {
         line["result"] = ["not", "a", "string"]
         #expect(try map(line) == [.turnFinished(TurnUsage(
             inputTokens: 4, outputTokens: 0, cacheCreationTokens: 48079, cacheReadTokens: 43951,
-            durationMs: 2223, isError: false))])
+            durationMs: 2223, outcome: .completed))])
 
         var huge = try FixtureLine.object(type: "result")
         huge["duration_ms"] = 1e300
         #expect(try map(huge) == [.turnFinished(TurnUsage(
             inputTokens: 4, outputTokens: 201, cacheCreationTokens: 48079, cacheReadTokens: 43951,
-            durationMs: nil, isError: false))])
+            durationMs: nil, outcome: .completed))])
     }
 
-    // MARK: - B3: one bad element does not drop the line
+    // MARK: - One bad element does not drop the line
 
     @Test func rateLimitSkipsOnlyTheBadWindow() throws {
         var line = try FixtureLine.object(type: "rate_limit_event")
@@ -218,7 +218,7 @@ enum FixtureLine {
         #expect(try map(empty) == [.runningTasks([])])
     }
 
-    // MARK: - B4: unique ids when message.id is missing
+    // MARK: - Unique ids when message.id is missing
 
     @Test func idlessAssistantLinesGetUniqueIDsAcrossTurns() throws {
         var line = try textLine()
@@ -237,7 +237,7 @@ enum FixtureLine {
         var ids: [String] = []
         for variant in [line, emptyID, numericID] {
             for turn in 0..<2 {
-                _ = mapper.userMessageSent()
+                _ = mapper.userMessageSent(id: UUID().uuidString.lowercased())
                 for event in try map([variant, result], into: &mapper) {
                     if case let .assistantText(id, text) = event {
                         #expect(text == "started", "turn \(turn)")
@@ -258,7 +258,7 @@ enum FixtureLine {
         idless["message"] = message
         var ids: [String] = []
         var mapper = ClaudeEventMapper()
-        _ = mapper.userMessageSent()
+        _ = mapper.userMessageSent(id: UUID().uuidString.lowercased())
         for realID in ["anon-1", "0#anon-1", "1"] {
             var line = idless
             message["id"] = realID

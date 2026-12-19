@@ -2,36 +2,15 @@ import Foundation
 import ShuttleCore
 import Synchronization
 
-/// Writing to a child that has exited must throw, not kill the app. `Process` resets
-/// signal dispositions in the child, so the CLI and its commands keep the default.
+// See docs/notes/implementation-notes.md#sigpipe-is-ignored
 private let ignoreSIGPIPE: Void = {
     _ = signal(SIGPIPE, SIG_IGN)
 }()
 
-/// One long-lived `claude` process. A `result` line ends a turn, not the session: stdin
-/// stays open and stdout is read until the process exits, so background-task events and
-/// the turn the CLI starts on its own after a task finishes are never lost.
-///
-/// Ordering: stdout and stderr are read by one thread each, and those threads and the
-/// termination handler only post raw items into `raw`, an `AsyncStream` read by a single
-/// pump task. The pump hands each item to the actor in order, so lines are decoded and
-/// events yielded in the order the bytes arrived. `send` yields its events synchronously
-/// on the actor, between pump steps. Writes to stdin run on `StdinWriter`'s queue, off the
-/// actor, so a write blocked on a full pipe never keeps `close()` from stopping the CLI.
-///
-/// Ending: the session ends once the process has exited and both pipes have reached
-/// EOF, or `drainAfterExit` after the exit when a grandchild holds a pipe open. Ending
-/// flushes the last partial line, yields `.failure` (for a non-zero exit with stderr text,
-/// unless the session itself signalled the process), then `.ended(exitCode:)`, then
-/// finishes `events`.
-/// Only `finishSession` yields `.ended`, and it runs once.
-///
-/// Quitting: `terminateNow()` sends SIGTERM to the CLI's process group at once, from any
-/// thread, for an app that is about to exit and cannot wait for `close()` (what that
-/// group holds: see `ProcessGroupSignaller`).
+// See docs/notes/implementation-notes.md#one-process-per-session
 actor ClaudeLiveSession: LiveSession {
     nonisolated let events: AsyncStream<EngineEvent>
-    /// The command line the process was started with. For tests.
+    /// For tests.
     nonisolated let launchArguments: [String]
 
     private enum Raw: Sendable {
@@ -43,10 +22,15 @@ actor ClaudeLiveSession: LiveSession {
         case drainDeadline
     }
 
+    private struct ControlWaiter {
+        let control: SessionControl
+        let continuation: CheckedContinuation<Result<Void, ClaudeEngineError>, Never>
+        let timer: Task<Void, Never>
+    }
+
     private static let stderrTailLimit = 4096
 
     private let process: Process
-    /// Signals the process group from outside the actor, for `terminateNow()`.
     private nonisolated let group: ProcessGroupSignaller
     private let stdin: StdinWriter
     private let continuation: AsyncStream<EngineEvent>.Continuation
@@ -54,6 +38,7 @@ actor ClaudeLiveSession: LiveSession {
     private let closeGrace: Duration
     private let killGrace: Duration
     private let drainAfterExit: Duration
+    private let controlTimeout: Duration
 
     private var buffer = NDJSONLineBuffer()
     private var mapper = ClaudeEventMapper()
@@ -64,23 +49,18 @@ actor ClaudeLiveSession: LiveSession {
     private var hasEnded = false
     private var stdinClosed = false
     /// Set when `close()` sends SIGTERM or SIGKILL: the exit that causes is not a failure.
-    /// An exit after a plain stdin close is the CLI's own and is reported as usual.
     private var stoppedBySignal = false
     /// Set when the process could not be stopped and the session was ended without an exit.
     private var endedWithoutExit = false
     private var closing: Task<Void, Never>?
     private var endWaiters: [UUID: (continuation: CheckedContinuation<Bool, Never>, timer: Task<Void, Never>)] = [:]
+    private var controlsSent = 0
+    private var controlWaiters: [String: ControlWaiter] = [:]
 
-    /// Starts the process. Throws if it cannot be launched (missing executable or folder).
-    /// - Parameters:
-    ///   - closeGrace: how long `close()` waits for an exit after closing stdin before it
-    ///     sends SIGTERM.
-    ///   - killGrace: how long it then waits before SIGKILL.
-    ///   - drainAfterExit: how long the session waits, after the exit, for both pipes to
-    ///     reach EOF.
+    /// Throws if the process cannot be launched. Graces: docs/notes/implementation-notes.md#closing-a-session
     init(executable: URL, arguments: [String], environment: [String: String], folder: URL,
          closeGrace: Duration = .seconds(5), killGrace: Duration = .seconds(2),
-         drainAfterExit: Duration = .seconds(2)) throws {
+         drainAfterExit: Duration = .seconds(2), controlTimeout: Duration = .seconds(30)) throws {
         _ = ignoreSIGPIPE
         let (events, continuation) = AsyncStream.makeStream(of: EngineEvent.self)
         let (rawItems, raw) = AsyncStream.makeStream(of: Raw.self)
@@ -114,6 +94,7 @@ actor ClaudeLiveSession: LiveSession {
         self.closeGrace = closeGrace
         self.killGrace = killGrace
         self.drainAfterExit = drainAfterExit
+        self.controlTimeout = controlTimeout
 
         try process.run()
         group.launched(process.processIdentifier)
@@ -121,7 +102,7 @@ actor ClaudeLiveSession: LiveSession {
                   chunk: { raw.yield(.stdout($0)) }, eof: { raw.yield(.stdoutEOF) })
         Self.read(stderrPipe.fileHandleForReading, name: "stderr",
                   chunk: { raw.yield(.stderr($0)) }, eof: { raw.yield(.stderrEOF) })
-        // The single pump. Weak, so a session dropped without close() can deinit.
+        // The single pump; see docs/notes/implementation-notes.md#event-ordering
         Task { [weak self] in
             for await item in rawItems {
                 guard let self else { return }
@@ -143,9 +124,44 @@ actor ClaudeLiveSession: LiveSession {
         guard closing == nil, !hasEnded, exitCode == nil else { throw ClaudeEngineError.sessionNotRunning }
         let line = try Self.userMessageLine(input)
         // Before the write, so output caused by this message can't be mapped first.
-        emit(mapper.userMessageSent())
+        emit(mapper.userMessageSent(id: input.id.uuidString.lowercased()))
         let writer = stdin
         // The body runs on the actor, so the write is queued before any later close of stdin.
+        let result: Result<Void, any Error> = await withCheckedContinuation { continuation in
+            writer.write(line) { continuation.resume(returning: $0) }
+        }
+        if case .failure(let error) = result { throw Self.sendError(error) }
+    }
+
+    // See docs/notes/implementation-notes.md#control-requests
+    func perform(_ control: SessionControl) async throws {
+        guard closing == nil, !hasEnded, exitCode == nil else { throw ClaudeEngineError.sessionNotRunning }
+        controlsSent += 1
+        let id = "shuttle-\(controlsSent)"
+        let line = try ClaudeControl.requestLine(id: id, control)
+        if control == .interrupt { mapper.noteInterruptSent() }
+        let writer = stdin
+        let timeout = controlTimeout
+        let result: Result<Void, ClaudeEngineError> = await withCheckedContinuation { continuation in
+            let timer = Task { [weak self] in
+                try? await Task.sleep(for: timeout)
+                guard !Task.isCancelled else { return }
+                await self?.settleControl(id, .failure(.controlTimedOut))
+            }
+            controlWaiters[id] = ControlWaiter(control: control, continuation: continuation, timer: timer)
+            writer.write(line) { [weak self] written in
+                guard case .failure(let error) = written else { return }
+                Task { await self?.settleControl(id, .failure(Self.sendError(error))) }
+            }
+        }
+        try result.get()
+    }
+
+    // See docs/notes/implementation-notes.md#approvals
+    func respond(to requestID: String, with decision: ApprovalDecision) async throws {
+        guard closing == nil, !hasEnded, exitCode == nil else { throw ClaudeEngineError.sessionNotRunning }
+        guard let line = mapper.reply(to: requestID, with: decision) else { throw ApprovalNotPending() }
+        let writer = stdin
         let result: Result<Void, any Error> = await withCheckedContinuation { continuation in
             writer.write(line) { continuation.resume(returning: $0) }
         }
@@ -156,10 +172,10 @@ actor ClaudeLiveSession: LiveSession {
         group.terminate()
     }
 
-    /// The CLI's pid once it has launched. For tests.
+    /// For tests.
     nonisolated var processID: pid_t? { group.pid }
 
-    /// Whether the pump has seen the process exit. For tests.
+    /// For tests.
     var hasExited: Bool { exitCode != nil }
 
     func close() async {
@@ -169,14 +185,15 @@ actor ClaudeLiveSession: LiveSession {
         }
         let shutdown = Task { await self.shutDown() }
         closing = shutdown
+        failPendingControls()
         await shutdown.value
     }
 
     // MARK: - Closing
 
+    // See docs/notes/implementation-notes.md#closing-a-session
     private func shutDown() async {
-        // Queued after any pending write; never waited on, so a write blocked on a full
-        // pipe can't stall the close. Stopping the child fails that write with EPIPE.
+        // Never waited on; see docs/notes/implementation-notes.md#stdin-ordering
         closeStdin()
         if await waitForEnd(within: closeGrace) { return }
         stop(with: SIGTERM)
@@ -184,8 +201,7 @@ actor ClaudeLiveSession: LiveSession {
         stop(with: SIGKILL)
         // The exit, then at most `drainAfterExit` for the pipes.
         if await waitForEnd(within: drainAfterExit + .seconds(5)) { return }
-        // Still not ended after SIGKILL (should not happen): end the stream anyway, as the
-        // LiveSession contract requires, and say so.
+        // Still not ended after SIGKILL (should not happen): end anyway, as LiveSession requires.
         endedWithoutExit = true
         finishSession()
     }
@@ -229,7 +245,7 @@ actor ClaudeLiveSession: LiveSession {
         guard !hasEnded else { return }
         switch item {
         case .stdout(let data):
-            for line in buffer.append(data) { emit(mapper.map(line: line)) }
+            for line in buffer.append(data) { route(line) }
         case .stdoutEOF:
             flushPartialLine()
             stdoutDone = true
@@ -255,14 +271,47 @@ actor ClaudeLiveSession: LiveSession {
     }
 
     private func flushPartialLine() {
-        if let rest = buffer.finish() { emit(mapper.map(line: rest)) }
+        if let rest = buffer.finish() { route(rest) }
     }
 
-    /// Yields the final events and finishes the stream. Runs once.
+    private func route(_ line: Data) {
+        guard let wire = ClaudeWireEvent.decode(line) else { return }
+        if case let .controlResponse(id, reply) = wire {
+            controlReplied(id, reply)
+        } else {
+            emit(mapper.map(wire))
+        }
+    }
+
+    // MARK: - Control replies
+
+    private func controlReplied(_ id: String, _ reply: ClaudeControlReply) {
+        guard let waiter = controlWaiters[id] else { return }
+        switch reply {
+        case .success(let payload):
+            emit(ClaudeControl.events(after: waiter.control, payload: payload))
+            settleControl(id, .success(()))
+        case .error(let text):
+            settleControl(id, .failure(.controlRejected(text)))
+        }
+    }
+
+    private func settleControl(_ id: String, _ result: Result<Void, ClaudeEngineError>) {
+        guard let waiter = controlWaiters.removeValue(forKey: id) else { return }
+        waiter.timer.cancel()
+        waiter.continuation.resume(returning: result)
+    }
+
+    private func failPendingControls() {
+        for id in Array(controlWaiters.keys) { settleControl(id, .failure(.sessionNotRunning)) }
+    }
+
+    // See docs/notes/implementation-notes.md#ending-a-session
     private func finishSession() {
         guard !hasEnded, exitCode != nil || endedWithoutExit else { return }
         hasEnded = true
         flushPartialLine()
+        failPendingControls()
         // -1: no exit status was ever seen (never the code of a real exit or signal death).
         let code = exitCode ?? -1
         let stderrText = String(decoding: stderrTail, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -289,8 +338,7 @@ actor ClaudeLiveSession: LiveSession {
 
     // MARK: - Helpers
 
-    /// A write to a child that is gone (EPIPE) means the session is over; anything else
-    /// keeps its own text.
+    /// EPIPE means the child is gone, so the session is over; anything else keeps its own text.
     private static func sendError(_ error: any Error) -> ClaudeEngineError {
         if let engineError = error as? ClaudeEngineError { return engineError }
         let nsError = error as NSError
@@ -302,8 +350,7 @@ actor ClaudeLiveSession: LiveSession {
         return .writeFailed(error.localizedDescription)
     }
 
-    /// One stream-json user message, newline-terminated. JSON escapes newlines in the
-    /// text, so the message is always a single line.
+    /// Always a single line: JSON escapes newlines in the text.
     static func userMessageLine(_ input: UserInput) throws -> Data {
         struct Message: Encodable {
             struct Body: Encodable {
@@ -316,14 +363,15 @@ actor ClaudeLiveSession: LiveSession {
             }
             let type = "user"
             let message: Body
+            let uuid: String
         }
-        var line = try JSONEncoder().encode(Message(message: .init(content: [.init(text: input.text)])))
+        let message = Message(message: .init(content: [.init(text: input.text)]), uuid: input.id.uuidString.lowercased())
+        var line = try JSONEncoder().encode(message)
         line.append(0x0A)
         return line
     }
 
-    /// Reads `handle` on its own thread until EOF or a read error. Blocking reads keep
-    /// the chunks of one pipe strictly in order.
+    /// Blocking reads on a thread of its own keep the chunks of one pipe strictly in order.
     private static func read(_ handle: FileHandle, name: String,
                              chunk: @escaping @Sendable (Data) -> Void, eof: @escaping @Sendable () -> Void) {
         let thread = Thread {
@@ -348,11 +396,7 @@ actor ClaudeLiveSession: LiveSession {
     }
 }
 
-/// Sends SIGTERM to the CLI's process group for `terminateNow()`, from any thread.
-/// `Process` starts the child as the leader of a new process group, so the signal reaches
-/// the CLI and any children still in that group; the real CLI runs background commands in
-/// their own process groups and stops them itself on SIGTERM (seen in live runs). Nothing
-/// is sent once the exit has been seen: the pid may then belong to another process.
+// See docs/notes/implementation-notes.md#process-group-on-quit
 private final class ProcessGroupSignaller: Sendable {
     private struct State {
         var pid: pid_t?
@@ -385,9 +429,7 @@ private final class ProcessGroupSignaller: Sendable {
     }
 }
 
-/// Writes to the child's stdin on its own serial queue, in order. A write blocks while the
-/// pipe is full; running it here keeps the actor free, so `close()` can still stop the
-/// child, which fails the blocked write with EPIPE and lets the queue drain.
+// See docs/notes/implementation-notes.md#stdin-ordering
 private final class StdinWriter: Sendable {
     private let handle: FileHandle
     private let queue = DispatchQueue(label: "ClaudeLiveSession.stdin")
@@ -396,7 +438,6 @@ private final class StdinWriter: Sendable {
 
     init(_ handle: FileHandle) { self.handle = handle }
 
-    /// Queues `data` after every earlier write and close; `done` gets the outcome.
     func write(_ data: Data, done: @escaping @Sendable (Result<Void, any Error>) -> Void) {
         queue.async { [self] in
             guard !closed.withLock({ $0 }) else {
@@ -407,7 +448,6 @@ private final class StdinWriter: Sendable {
         }
     }
 
-    /// Closes stdin once the writes already queued have finished (or failed).
     func close() {
         queue.async { [self] in
             let wasClosed = closed.withLock { value in

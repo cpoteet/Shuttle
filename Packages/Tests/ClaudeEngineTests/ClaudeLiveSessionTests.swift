@@ -4,8 +4,7 @@ import Synchronization
 import Testing
 @testable import ClaudeEngine
 
-/// Reads a session's whole event stream in the background, so a test can wait on it
-/// without ever cancelling the stream.
+/// Reads the whole event stream in the background, so a test can wait on it without cancelling it.
 final class EventLog: Sendable {
     private let state = Mutex<(events: [EngineEvent], finished: Bool)>(([], false))
 
@@ -24,7 +23,6 @@ final class EventLog: Sendable {
         await poll(timeout) { condition($0.events) }
     }
 
-    /// Waits until the stream has finished.
     func waitUntilFinished(timeout: Duration = .seconds(10)) async -> Bool {
         await poll(timeout) { $0.finished }
     }
@@ -38,7 +36,6 @@ final class EventLog: Sendable {
         return state.withLock { check($0) }
     }
 
-    /// One short line per event, for printing a run.
     static func summary(_ event: EngineEvent) -> String {
         switch event {
         case let .sessionStarted(id, model): "sessionStarted id=\(id) model=\(model ?? "-")"
@@ -47,12 +44,19 @@ final class EventLog: Sendable {
         case let .toolCall(id, name, summary): "toolCall \(name) [\(id)]: \(summary)"
         case let .toolResult(id, isError): "toolResult [\(id)] isError=\(isError)"
         case let .turnFinished(usage):
-            "turnFinished out=\(usage.outputTokens) ms=\(usage.durationMs.map(String.init) ?? "-") isError=\(usage.isError)"
+            "turnFinished out=\(usage.outputTokens) ms=\(usage.durationMs.map(String.init) ?? "-") outcome=\(usage.outcome)"
         case let .taskStarted(task): "taskStarted \(task.id) \(task.kind): \(task.description)"
         case let .taskUpdated(id, status, endedAt): "taskUpdated \(id) \(status) endedAt=\(endedAt != nil)"
         case let .taskFinished(id, status, _, summary): "taskFinished \(id) \(status): \(summary ?? "-")"
         case let .runningTasks(tasks): "runningTasks \(tasks.map(\.id))"
         case let .planUsage(windows): "planUsage \(windows.map { "\($0.name)=\($0.fraction)" })"
+        case let .approvalRequested(request): "approvalRequested \(request.id)"
+        case let .approvalWithdrawn(id): "approvalWithdrawn \(id)"
+        case let .permissionDenied(id, name, message): "permissionDenied \(name) [\(id ?? "-")]: \(message)"
+        case let .permissionModeChanged(mode): "permissionModeChanged \(mode)"
+        case let .modelChanged(model): "modelChanged \(model)"
+        case let .effortChanged(effort): "effortChanged \(effort)"
+        case let .userMessage(id, delivery): "userMessage \(id) \(delivery)"
         case let .failure(message): "failure: \(message)"
         case let .ended(code): "ended(exitCode: \(code))"
         }
@@ -70,7 +74,6 @@ struct NoLoginShell: ShellRunner {
     func run(_ script: String) async throws -> String { throw CancellationError() }
 }
 
-/// A fresh empty folder, removed after `body`.
 @discardableResult
 func withTempFolder<T>(_ body: (URL) async throws -> T) async throws -> T {
     let folder = FileManager.default.temporaryDirectory
@@ -95,7 +98,7 @@ func withTempFolder<T>(_ body: (URL) async throws -> T) async throws -> T {
     /// The events the mapper makes from the stdin-open fixture after one send.
     private static func fixtureEvents() throws -> [EngineEvent] {
         var mapper = ClaudeEventMapper()
-        var events = mapper.userMessageSent()
+        var events = mapper.userMessageSent(id: UUID().uuidString.lowercased())
         for line in try FixtureLine.lines() { events += mapper.map(line: line) }
         return events
     }
@@ -142,7 +145,6 @@ func withTempFolder<T>(_ body: (URL) async throws -> T) async throws -> T {
     /// An init line whose session id is the shell's pid (`exec` keeps the pid).
     private static let pidLine = #"{"type":"system","subtype":"init","session_id":"'$$'"}"#
 
-    /// The pid announced by `pidLine`, once it has arrived.
     private static func announcedPID(_ log: EventLog) async -> pid_t? {
         guard await log.wait(until: { $0.contains { if case .sessionStarted = $0 { true } else { false } } }) else {
             return nil
@@ -153,7 +155,7 @@ func withTempFolder<T>(_ body: (URL) async throws -> T) async throws -> T {
 
     private static func isAlive(_ pid: pid_t) -> Bool { kill(pid, 0) == 0 || errno != ESRCH }
 
-    // MARK: - Brief tests
+    // MARK: - Streaming
 
     @Test(.timeLimit(.minutes(1)))
     func streamsFixtureAndStaysOpenAfterResult() async throws {
@@ -179,12 +181,13 @@ func withTempFolder<T>(_ body: (URL) async throws -> T) async throws -> T {
         // A relative log path lands in the session's working folder.
         let environment = ["FAKE_FIXTURE": try Self.fixtureURL().path, "FAKE_STDIN_LOG": "stdin.log"]
         try await withFakeSession(environment) { session, log, folder in
-            try await session.send(UserInput(text: "go"))
+            let input = UserInput(text: "go")
+            try await session.send(input)
             await session.close()
             let written = try String(contentsOf: folder.appendingPathComponent("stdin.log"), encoding: .utf8)
             #expect(written.hasSuffix("\n"))
             let object = try JSONSerialization.jsonObject(with: Data(written.utf8)) as? NSDictionary
-            let expected: NSDictionary = ["type": "user",
+            let expected: NSDictionary = ["type": "user", "uuid": input.id.uuidString.lowercased(),
                                           "message": ["role": "user", "content": [["type": "text", "text": "go"]]]]
             #expect(object == expected)
         }
@@ -221,6 +224,21 @@ func withTempFolder<T>(_ body: (URL) async throws -> T) async throws -> T {
     }
 
     @Test(.timeLimit(.minutes(1)))
+    func featureVariablesAreSetAndExtraStillWins() async throws {
+        try await withFakeSession(["FAKE_STDERR": "stop", "FAKE_ENV_LOG": "env.log"]) { _, log, folder in
+            #expect(await log.waitUntilFinished())
+            let written = try String(contentsOf: folder.appendingPathComponent("env.log"), encoding: .utf8)
+            #expect(written == "checkpointing=1\ntodos=1\n")
+        }
+        try await withFakeSession(["FAKE_STDERR": "stop", "FAKE_ENV_LOG": "env.log",
+                                   "CLAUDE_CODE_ENABLE_TODO_TOOLS": "0"]) { _, log, folder in
+            #expect(await log.waitUntilFinished())
+            let written = try String(contentsOf: folder.appendingPathComponent("env.log"), encoding: .utf8)
+            #expect(written == "checkpointing=1\ntodos=0\n")
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
     func emptyResumeIDStartsANewSession() async throws {
         try await withFakeSession(["FAKE_STDERR": "stop"], resumeSessionID: "") { session, log, _ in
             #expect(await log.waitUntilFinished())
@@ -246,7 +264,7 @@ func withTempFolder<T>(_ body: (URL) async throws -> T) async throws -> T {
         }
     }
 
-    /// Ruling B: a write to a child that closed its stdin throws; it never kills the test process.
+    /// A write to a child that closed its stdin throws; it never kills the test process.
     @Test(.timeLimit(.minutes(1)))
     func sendToClosedStdinThrows() async throws {
         try await withShellSession("exec 0<&-; echo '\(Self.readyLine)'; exec sleep 30") { session, log in
@@ -261,8 +279,7 @@ func withTempFolder<T>(_ body: (URL) async throws -> T) async throws -> T {
 
     @Test(.timeLimit(.minutes(1)))
     func closeIsIdempotentAndEndsOnce() async throws {
-        // Closing stdin before any send: the script's `read` sees EOF, it prints the
-        // fixture and exits 0. That output still arrives, before `.ended`.
+        // Closing stdin before any send: the script sees EOF, prints the fixture and exits 0.
         var mapper = ClaudeEventMapper()
         let printedAfterClose = try FixtureLine.lines().flatMap { mapper.map(line: $0) }
         try await withFakeSession(["FAKE_FIXTURE": try Self.fixtureURL().path]) { session, log, _ in
@@ -276,8 +293,7 @@ func withTempFolder<T>(_ body: (URL) async throws -> T) async throws -> T {
         }
     }
 
-    /// Ruling I: an exit caused by close() is not a failure, even with stderr text and a
-    /// non-zero code.
+    /// An exit caused by close() is not a failure, even with stderr text and a non-zero code.
     @Test(.timeLimit(.minutes(1)))
     func closeTerminatesAProcessThatIgnoresStdinClose() async throws {
         try await withShellSession("echo noise >&2; echo '\(Self.readyLine)'; exec sleep 30") { session, log in
@@ -304,8 +320,7 @@ func withTempFolder<T>(_ body: (URL) async throws -> T) async throws -> T {
         }
     }
 
-    /// A send blocked on a full stdin pipe (the child never reads) must not keep close()
-    /// from stopping the child.
+    /// A send blocked on a full stdin pipe (the child never reads) must not keep close() from stopping it.
     @Test(.timeLimit(.minutes(1)))
     func blockedSendDoesNotStallClose() async throws {
         try await withShellSession("echo '\(Self.pidLine)'; exec sleep 30", closeGrace: .milliseconds(200),
@@ -327,8 +342,7 @@ func withTempFolder<T>(_ body: (URL) async throws -> T) async throws -> T {
         }
     }
 
-    /// An exit the CLI makes on its own while close() is waiting (here: right after
-    /// starting) is still reported. Only an exit close() causes by a signal is silent.
+    /// An exit the CLI makes on its own while close() is waiting is still reported.
     @Test(.timeLimit(.minutes(1)))
     func ownExitDuringCloseIsStillAFailure() async throws {
         try await withFakeSession(["FAKE_STDERR": "Not logged in"]) { session, log, _ in
@@ -343,8 +357,7 @@ func withTempFolder<T>(_ body: (URL) async throws -> T) async throws -> T {
 
     // MARK: - terminateNow (app quit)
 
-    /// Blocks the calling thread (no suspension point) until every pid in `pids` is gone,
-    /// or `timeout` passes. Gone means no process, or a zombie whose parent has not reaped it.
+    /// Blocks the thread (no suspension point) until every pid is gone or a zombie, or `timeout` passes.
     private static func blockUntilGone(_ pids: [pid_t], timeout: Duration = .seconds(5)) -> Bool {
         let deadline = ContinuousClock.now + timeout
         while ContinuousClock.now < deadline {
@@ -374,14 +387,11 @@ func withTempFolder<T>(_ body: (URL) async throws -> T) async throws -> T {
         return nil
     }
 
-    /// A CLI stand-in that starts a background command, announces both pids, then waits
-    /// for it without ever reading stdin, as the CLI does while a background task runs.
+    /// Starts a background command, announces both pids and never reads stdin, as the CLI does then.
     private static let terminateScript =
         #"sleep 317 & echo '{"type":"system","subtype":"init","session_id":"'"$$ $!"'"}'; wait"#
 
-    /// Ruling for quit: `terminateNow()` stops the CLI and the command it started before
-    /// anything else runs. The check blocks the thread right after the call, so nothing
-    /// asynchronous can be what stops them.
+    /// The check blocks the thread right after the call, so nothing asynchronous can be what stops them.
     @Test(.timeLimit(.minutes(1)))
     func terminateNowStopsTheCLIAndItsBackgroundCommandAtOnce() async throws {
         try await withShellSession(Self.terminateScript, closeGrace: .seconds(30)) { session, log in
@@ -397,8 +407,7 @@ func withTempFolder<T>(_ body: (URL) async throws -> T) async throws -> T {
         }
     }
 
-    /// The window was closed and `close()` is still in its stdin grace when the app quits:
-    /// `terminateNow()` still stops the CLI, and the pending close finishes.
+    /// The app quits while `close()` is still in its stdin grace.
     @Test(.timeLimit(.minutes(1)))
     func terminateNowDuringTheCloseGraceStopsTheCLI() async throws {
         try await withShellSession(Self.terminateScript, closeGrace: .seconds(30)) { session, log in
@@ -431,13 +440,12 @@ func withTempFolder<T>(_ body: (URL) async throws -> T) async throws -> T {
         try await withShellSession("printf '%s' '\(result)'") { _, log in
             #expect(await log.waitUntilFinished())
             let usage = TurnUsage(inputTokens: 1, outputTokens: 2, cacheCreationTokens: 0, cacheReadTokens: 0,
-                                  durationMs: nil, isError: false)
+                                  durationMs: nil, outcome: .completed)
             #expect(log.events == [.turnFinished(usage), .ended(exitCode: 0)])
         }
     }
 
-    /// Output written after the exit (by a child still holding the pipes) arrives before
-    /// `.ended`: the session waits for both pipes' EOF, not just the exit.
+    /// Output written after the exit arrives before `.ended`: the session waits for both pipes' EOF.
     @Test(.timeLimit(.minutes(1)))
     func outputAfterExitArrivesBeforeEnded() async throws {
         let result = #"{"type":"result","usage":{"input_tokens":1,"output_tokens":2},"is_error":false}"#
@@ -446,17 +454,15 @@ func withTempFolder<T>(_ body: (URL) async throws -> T) async throws -> T {
         try await withShellSession(script, drainAfterExit: .seconds(30)) { _, log in
             #expect(await log.waitUntilFinished())
             let usage = TurnUsage(inputTokens: 1, outputTokens: 2, cacheCreationTokens: 0, cacheReadTokens: 0,
-                                  durationMs: nil, isError: false)
+                                  durationMs: nil, outcome: .completed)
             #expect(log.events == [.turnFinished(usage), .failure(message: "late-error"), .ended(exitCode: 2)])
         }
     }
 
-    /// A crash seen before close() began is still reported: only an exit the close
-    /// causes is silent.
+    /// A crash seen before close() began is still reported.
     @Test(.timeLimit(.minutes(1)))
     func exitBeforeCloseIsStillAFailure() async throws {
-        // The child keeps the pipes open for a second, so the session is still draining
-        // when close() starts.
+        // The child holds the pipes for a second, so the session is still draining when close() starts.
         try await withShellSession("sleep 1 & echo boom >&2; exit 3", drainAfterExit: .seconds(30)) { session, log in
             let deadline = ContinuousClock.now + .seconds(10)
             while !(await session.hasExited), ContinuousClock.now < deadline {
@@ -490,8 +496,7 @@ func withTempFolder<T>(_ body: (URL) async throws -> T) async throws -> T {
         }
     }
 
-    /// A background grandchild keeps stdout and stderr open after the CLI exits: the
-    /// session still ends, shortly after the exit, with the stderr text read so far.
+    /// A grandchild holds the pipes after the CLI exits: the session still ends, with the stderr read so far.
     @Test(.timeLimit(.minutes(1)))
     func endsWhenAGrandchildHoldsThePipesOpen() async throws {
         let script = #"sleep 30 & echo "child $!" >&2; exit 3"#
@@ -513,7 +518,20 @@ func withTempFolder<T>(_ body: (URL) async throws -> T) async throws -> T {
 
 @Suite struct ClaudeEngineAvailabilityTests {
     @Test func descriptorNamesClaude() {
-        #expect(ClaudeEngine().descriptor == EngineDescriptor(id: .claude, displayName: "Claude", cliName: "claude"))
+        let modes = [
+            PermissionModeOption(id: "default", name: "Ask permissions", summary: "Asks before edits and commands."),
+            PermissionModeOption(id: "acceptEdits", name: "Accept edits",
+                                 summary: "Edits files without asking. Asks before other commands."),
+            PermissionModeOption(id: "plan", name: "Plan mode",
+                                 summary: "Reads and plans. Changes nothing until you approve the plan."),
+            PermissionModeOption(id: "auto", name: "Auto",
+                                 summary: "Runs most actions without asking. A safety check still stops risky ones."),
+        ]
+        let capabilities = EngineCapabilities(acceptsInputMidTurn: true, canInterrupt: true, canStopTasks: true,
+                                              changesModelInPlace: true, changesEffortInPlace: true,
+                                              permissionModes: modes)
+        #expect(ClaudeEngine().descriptor == EngineDescriptor(id: .claude, displayName: "Claude", cliName: "claude",
+                                                              capabilities: capabilities))
     }
 
     @Test func overrideIsInstalled() async {

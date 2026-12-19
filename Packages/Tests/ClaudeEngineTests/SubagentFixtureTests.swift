@@ -3,16 +3,14 @@ import ShuttleCore
 import Testing
 @testable import ClaudeEngine
 
-/// Real subagent captures (Task 6 spike, Q4) run through the real line buffer, mapper and
-/// `SessionModel`.
+/// Real subagent captures through the real line buffer, mapper and `SessionModel`.
 @MainActor @Suite struct SubagentFixtureTests {
-    /// One mapped event and the task rows right after the model applied it.
     private struct Step {
         let event: EngineEvent
         let tasks: [TaskItem]
     }
 
-    /// Replays a fixture as one user-sent turn: `userMessageSent()`, then every line.
+    /// Replays a fixture as one user-sent turn: `userMessageSent(id:)`, then every line.
     private func replay(_ fixture: String) throws -> [Step] {
         var mapper = ClaudeEventMapper()
         let model = SessionModel()
@@ -23,7 +21,7 @@ import Testing
                 steps.append(Step(event: event, tasks: model.tasks))
             }
         }
-        apply(mapper.userMessageSent())
+        apply(mapper.userMessageSent(id: UUID().uuidString.lowercased()))
         for line in try FixtureLine.lines(fixture) { apply(mapper.map(line: line)) }
         return steps
     }
@@ -143,8 +141,7 @@ import Testing
         expectNoSubagentLines(steps, lineFacts, fixture)
     }
 
-    /// A foreground agent is never in `background_tasks_changed` and its `task_started` has no
-    /// `start_time`: the line's `written_at` gives its start, so elapsed and duration can show.
+    /// A foreground agent's start comes from `written_at`, so elapsed and duration can show.
     @Test func foregroundSubagentStartsAtItsTaskStartedLine() throws {
         let fixture = "claude-foreground-subagent"
         let agent = "ac553e0a13fffcf7a"

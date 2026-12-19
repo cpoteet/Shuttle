@@ -10,7 +10,7 @@ import Testing
         var lines = buffer.append(try Data(contentsOf: url))
         if let rest = buffer.finish() { lines.append(rest) }
         var mapper = ClaudeEventMapper()
-        var result = mapper.userMessageSent()
+        var result = mapper.userMessageSent(id: UUID().uuidString.lowercased())
         for line in lines { result += mapper.map(line: line) }
         return result
     }
@@ -32,7 +32,7 @@ import Testing
         let taskID = "bdftg20uy"
         let sessionID = "af0eb387-90b8-487a-bb42-d636fb099523"
         let usage1 = TurnUsage(inputTokens: 4, outputTokens: 201, cacheCreationTokens: 48079,
-                               cacheReadTokens: 43951, durationMs: 2223, isError: false)
+                               cacheReadTokens: 43951, durationMs: 2223, outcome: .completed)
         expectInOrder(all, [
             ("turnStarted(.user)", { $0 == .turnStarted(.user) }),
             ("sessionStarted", { if case .sessionStarted(sessionID, _) = $0 { true } else { false } }),
@@ -57,7 +57,7 @@ import Testing
 
     @Test func assistantTextIDsAreUniqueAcrossSplitLines() {
         var mapper = ClaudeEventMapper()
-        _ = mapper.userMessageSent()
+        _ = mapper.userMessageSent(id: UUID().uuidString.lowercased())
         let think = #"{"type":"assistant","message":{"id":"msg_1","content":[{"type":"thinking","thinking":""}]}}"#
         let text1 = #"{"type":"assistant","message":{"id":"msg_1","content":[{"type":"text","text":"a"}]}}"#
         let text2 = #"{"type":"assistant","message":{"id":"msg_1","content":[{"type":"text","text":"b"}]}}"#
@@ -88,7 +88,7 @@ import Testing
             out += mapper.map(line: Data(line.utf8))
         }
         #expect(out == [.turnFinished(TurnUsage(inputTokens: 1, outputTokens: 2, cacheCreationTokens: 0,
-                                                cacheReadTokens: 0, durationMs: nil, isError: false))])
+                                                cacheReadTokens: 0, durationMs: nil, outcome: .completed))])
     }
 
     @Test func stdinOpenFixtureOpensOneAgentTurn() throws {

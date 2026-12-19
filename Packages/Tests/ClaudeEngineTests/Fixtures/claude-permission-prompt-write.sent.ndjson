@@ -1,0 +1,2 @@
+{"type":"user","message":{"role":"user","content":"Use the Write tool to create note.txt containing exactly the text: hello. If it is refused, do not try again or any other way; just say so."},"uuid":"f266d91e-6d80-4fce-9602-2328d85cdb04"}
+{"type":"control_response","response":{"subtype":"success","request_id":"22f97b76-3cb9-4beb-afdc-68dd691577a4","response":{"behavior":"deny","message":"Not now."}}}

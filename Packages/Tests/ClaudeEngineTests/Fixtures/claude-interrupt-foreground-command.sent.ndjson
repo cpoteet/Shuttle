@@ -1,0 +1,2 @@
+{"type":"user","message":{"role":"user","content":"Use the Bash tool in the foreground (run_in_background false, not in the background) to run exactly this command and nothing else: sleep 30 && echo slept. Then reply with its output only."},"uuid":"c821943e-bec0-4693-9fea-ba3f3158e384"}
+{"type":"control_request","request_id":"int1","request":{"subtype":"interrupt"}}

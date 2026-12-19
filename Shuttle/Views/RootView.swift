@@ -3,9 +3,7 @@ import ClaudeEngine
 import ShuttleCore
 import SwiftUI
 
-/// Folder choice, then the plain dev session window. Later plans replace this.
 struct RootView: View {
-    /// The permission mode every dev session opens with.
     static let devPermissionMode = "auto"
 
     @State private var host = DevSessionHost()
@@ -29,18 +27,18 @@ struct RootView: View {
         case .missing(let cliName):
             Text("Claude Code isn't installed (looked for `\(cliName)`).")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-        case .session(_, let controller):
+        case .session(_, let controller, let permissionModes):
             HSplitView {
-                DevThreadView(controller: controller)
+                DevThreadView(controller: controller, permissionModes: permissionModes)
                     .frame(minWidth: 400, maxWidth: .infinity, maxHeight: .infinity)
-                DevActivityView(model: controller.model)
+                DevActivityView(controller: controller)
             }
         }
     }
 
     private var title: String {
         switch host.phase {
-        case .checking(let folder), .session(let folder, _): folder.lastPathComponent
+        case .checking(let folder), .session(let folder, _, _): folder.lastPathComponent
         case .choosing, .missing: "Shuttle"
         }
     }
@@ -57,20 +55,18 @@ struct RootView: View {
     }
 }
 
-/// One window's session: the phase it shows, the folder's one controller, and the close
-/// that runs exactly once when that window closes.
+// See docs/notes/implementation-notes.md#dev-window-close
 @Observable
 final class DevSessionHost {
     enum Phase {
         case choosing
         case checking(URL)
         case missing(cliName: String)
-        case session(URL, SessionController)
+        case session(URL, SessionController, permissionModes: [PermissionModeOption])
     }
 
     private(set) var phase: Phase = .choosing
 
-    /// Checking for the CLI, then creating and starting the controller.
     @ObservationIgnored private var opening: Task<Void, Never>?
     /// The window has closed. Final: nothing opens after it.
     @ObservationIgnored private var isClosed = false
@@ -92,15 +88,14 @@ final class DevSessionHost {
                 let request = SessionRequest(folder: folder, permissionMode: permissionMode)
                 let controller = SessionController(engine: engine, request: request)
                 LiveControllers.shared.add(controller)
-                self.phase = .session(folder, controller)
+                self.phase = .session(folder, controller,
+                                      permissionModes: engine.descriptor.capabilities.permissionModes)
                 await controller.start()
             }
         }
     }
 
-    /// Watches `window` for its close. Only that window's close counts; a view that
-    /// moves to another window follows it. A nil window (the view left its window for a
-    /// moment) keeps the current one.
+    /// A nil window (the view left its window for a moment) keeps the current one.
     func attach(to window: NSWindow?) {
         guard let window, window !== self.window, !isClosed else { return }
         if let closeObserver { NotificationCenter.default.removeObserver(closeObserver) }
@@ -112,14 +107,13 @@ final class DevSessionHost {
         }
     }
 
-    /// Runs once: stops a pending open and closes the controller.
     private func windowWillClose() {
         guard !isClosed else { return }
         isClosed = true
         if let closeObserver { NotificationCenter.default.removeObserver(closeObserver) }
         closeObserver = nil
         opening?.cancel()
-        if case .session(_, let controller) = phase {
+        if case .session(_, let controller, _) = phase {
             Task {
                 await controller.close()
                 LiveControllers.shared.remove(controller)
@@ -128,7 +122,6 @@ final class DevSessionHost {
     }
 }
 
-/// Reports the `NSWindow` that hosts it, whenever that changes.
 private struct HostingWindowReader: NSViewRepresentable {
     let onWindow: (NSWindow?) -> Void
 

@@ -1,12 +1,9 @@
 import Foundation
 import ShuttleCore
 
-/// The `claude` command line for one long-lived session: print mode with stream-json in
-/// and out, so one process takes many messages on stdin and reports every event on stdout.
+// See docs/notes/implementation-notes.md#one-process-per-session
 enum ClaudeArguments {
-    /// - Parameters:
-    ///   - newSessionID: the id for a new session; ignored when `request` resumes one.
-    ///   - extra: appended last (tests and spikes).
+    /// `newSessionID` is ignored when `request` resumes a session; `extra` goes last (tests and spikes).
     static func build(_ request: SessionRequest, newSessionID: String?, extra: [String]) -> [String] {
         var arguments = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"]
         if let resume = nonEmpty(request.resumeSessionID) {
@@ -16,8 +13,15 @@ enum ClaudeArguments {
         }
         if let model = nonEmpty(request.model) { arguments += ["--model", model] }
         if let effort = nonEmpty(request.effort) { arguments += ["--effort", effort] }
-        if let mode = nonEmpty(request.permissionMode) { arguments += ["--permission-mode", mode] }
+        if let mode = nonEmpty(request.permissionMode) { arguments += ["--permission-mode", flagName(mode: mode)] }
+        // See docs/notes/implementation-notes.md#approvals
+        arguments += ["--permission-prompt-tool", "stdio"]
         return arguments + extra
+    }
+
+    /// The flag calls Shuttle's `default` mode `manual`; `set_permission_mode` takes `default` as is.
+    private static func flagName(mode: String) -> String {
+        mode == "default" ? "manual" : mode
     }
 
     /// An empty option counts as unset: `--model ""` would make the CLI fail.

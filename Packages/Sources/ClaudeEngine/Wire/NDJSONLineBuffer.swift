@@ -1,7 +1,6 @@
 import Foundation
 
-/// Splits a byte stream into newline-terminated lines. Chunks may end anywhere; a line is
-/// returned once, whole, when its newline arrives. Only newly appended bytes are scanned.
+/// Chunks may end anywhere; a line is returned once, whole, when its newline arrives.
 struct NDJSONLineBuffer {
     private var pending = Data()
     /// Bytes at the front of `pending` already known to contain no newline.

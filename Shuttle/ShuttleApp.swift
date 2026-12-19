@@ -7,9 +7,7 @@ struct ShuttleApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
     init() {
-        // Sessions aren't restorable yet. A saved window from an older build otherwise
-        // fails to restore and leaves the app with no window at launch. A scene id plus
-        // `.defaultLaunchBehavior(.presented)` did not prevent that, so this stays app-wide.
+        // See docs/notes/implementation-notes.md#window-restoration-is-off
         UserDefaults.standard.register(defaults: ["ApplePersistenceIgnoreState": true])
     }
 
@@ -20,10 +18,7 @@ struct ShuttleApp: App {
     }
 }
 
-/// Stops every session's CLI when the app quits. Closing a window closes its session, but
-/// a quit does not wait for that, and a CLI left running (with any command it started)
-/// would outlive the app. Only a normal quit runs this: a force quit, a kill signal sent
-/// to the app, or a crash still leaves the CLI running.
+// See docs/notes/implementation-notes.md#quitting-the-app
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
@@ -31,9 +26,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
-/// Every controller whose session may still have a process: added when it is created,
-/// removed once its `close()` has returned. Held strongly, so a controller whose window
-/// has closed stays reachable while its close is still waiting for the CLI to exit.
+/// Held strongly until `close()` returns, so a closing controller stays reachable at quit.
 @MainActor
 final class LiveControllers {
     static let shared = LiveControllers()
@@ -48,7 +41,6 @@ final class LiveControllers {
         controllers[ObjectIdentifier(controller)] = nil
     }
 
-    /// Asks every session's process to stop now, without waiting.
     func terminateAllNow() {
         for controller in controllers.values { controller.terminateNow() }
     }
