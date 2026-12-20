@@ -165,7 +165,7 @@ import Testing
 
     @Test func userLineCarriesLowercaseUUID() throws {
         let id = UUID()
-        let line = try ClaudeLiveSession.userMessageLine(UserInput(id: id, text: "hi"))
+        let line = try ClaudeUserLine.line(for: UserInput(id: id, text: "hi"))
         let object = try #require(try JSONSerialization.jsonObject(with: line) as? [String: Any])
         #expect(object["uuid"] as? String == id.uuidString.lowercased())
         #expect(object["type"] as? String == "user")

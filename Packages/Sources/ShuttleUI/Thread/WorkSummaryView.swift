@@ -12,6 +12,7 @@ struct WorkSummaryView: View {
     let folder: URL
 
     @State private var isExpanded: Bool
+    @Environment(\.rowToggleRelay) private var rowToggles
 
     init(summary: WorkSummary, items: [ThreadItem], isRunning: Bool, streamingItemID: String?, startedAt: Date?,
          folder: URL, expanded: Bool = false) {
@@ -27,6 +28,7 @@ struct WorkSummaryView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Button {
+                rowToggles?.onToggle(!isExpanded)
                 withAnimation(.easeInOut(duration: 0.2)) { isExpanded.toggle() }
             } label: {
                 HStack(spacing: 8) {
@@ -123,6 +125,8 @@ struct WorkItemView: View {
             ToolRowView(call: call, result: result, isRunning: isRunning)
         case .notice(_, let kind, let text):
             NoticeRowView(kind: kind, text: text)
+        case .commandOutput(_, let text):
+            CommandOutputView(text: text)
         case .user:
             EmptyView()
         }

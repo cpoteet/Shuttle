@@ -40,9 +40,13 @@ public struct EngineCapabilities: Sendable, Equatable {
     public let changesEffortInPlace: Bool
     public let canUndoFiles: Bool
     public let permissionModes: [PermissionModeOption]
+    public let supportsFastMode: Bool
+    public let attachmentKinds: Set<Attachment.Kind>
+    public let addsFoldersInPlace: Bool
 
     public init(acceptsInputMidTurn: Bool, canInterrupt: Bool, canStopTasks: Bool, changesModelInPlace: Bool,
-                changesEffortInPlace: Bool, canUndoFiles: Bool, permissionModes: [PermissionModeOption]) {
+                changesEffortInPlace: Bool, canUndoFiles: Bool, permissionModes: [PermissionModeOption],
+                supportsFastMode: Bool, attachmentKinds: Set<Attachment.Kind>, addsFoldersInPlace: Bool) {
         self.acceptsInputMidTurn = acceptsInputMidTurn
         self.canInterrupt = canInterrupt
         self.canStopTasks = canStopTasks
@@ -50,6 +54,9 @@ public struct EngineCapabilities: Sendable, Equatable {
         self.changesEffortInPlace = changesEffortInPlace
         self.canUndoFiles = canUndoFiles
         self.permissionModes = permissionModes
+        self.supportsFastMode = supportsFastMode
+        self.attachmentKinds = attachmentKinds
+        self.addsFoldersInPlace = addsFoldersInPlace
     }
 }
 
@@ -58,12 +65,16 @@ public struct EngineDescriptor: Sendable, Equatable {
     public let displayName: String
     public let cliName: String
     public let capabilities: EngineCapabilities
+    /// Models and commands to offer before a live session reports its own.
+    public let bundledCatalog: EngineCatalog
 
-    public init(id: EngineID, displayName: String, cliName: String, capabilities: EngineCapabilities) {
+    public init(id: EngineID, displayName: String, cliName: String, capabilities: EngineCapabilities,
+                bundledCatalog: EngineCatalog) {
         self.id = id
         self.displayName = displayName
         self.cliName = cliName
         self.capabilities = capabilities
+        self.bundledCatalog = bundledCatalog
     }
 }
 
@@ -80,25 +91,33 @@ public struct SessionRequest: Sendable, Equatable {
     public var model: String?
     public var effort: String?
     public var permissionMode: String?
+    /// nil leaves fast mode as the engine has it.
+    public var fastMode: Bool?
+    public var extraFolders: [URL]
 
     public init(folder: URL, resumeSessionID: String? = nil, newSessionID: String? = nil, model: String? = nil,
-                effort: String? = nil, permissionMode: String? = nil) {
+                effort: String? = nil, permissionMode: String? = nil, fastMode: Bool? = nil,
+                extraFolders: [URL] = []) {
         self.folder = folder
         self.resumeSessionID = resumeSessionID
         self.newSessionID = newSessionID
         self.model = model
         self.effort = effort
         self.permissionMode = permissionMode
+        self.fastMode = fastMode
+        self.extraFolders = extraFolders
     }
 }
 
 public struct UserInput: Sendable, Equatable {
     public var id: UUID
     public var text: String
+    public var attachments: [Attachment]
 
-    public init(id: UUID = UUID(), text: String) {
+    public init(id: UUID = UUID(), text: String, attachments: [Attachment] = []) {
         self.id = id
         self.text = text
+        self.attachments = attachments
     }
 }
 
@@ -108,6 +127,8 @@ public enum SessionControl: Sendable, Equatable {
     case setEffort(String)
     case setPermissionMode(String)
     case stopTask(id: String)
+    case setFastMode(Bool)
+    case setExtraFolders([URL])
 }
 
 public protocol AgentEngine: Sendable {
@@ -119,6 +140,8 @@ public protocol AgentEngine: Sendable {
     func history(of sessionID: String, in folder: URL) async throws -> [HistoryEntry]
     /// Moves the session's files to the Trash.
     func deleteSession(_ sessionID: String, in folder: URL) async throws
+    /// Folders whose changes mean the session list of `folder` may change.
+    func historyDirectories(for folder: URL) -> [URL]
 }
 
 /// `events` ends with `.ended(exitCode:)` and then finishes.

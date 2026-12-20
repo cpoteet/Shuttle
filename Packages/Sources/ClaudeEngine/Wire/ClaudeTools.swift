@@ -37,7 +37,9 @@ enum ClaudeTools {
 
     /// nil for tools that do not edit files and for results that cannot be read.
     static func fileChange(toolName: String, input: JSONValue?, result: JSONValue?) -> FileChange? {
-        guard ["Edit", "MultiEdit", "Write"].contains(toolName), let result, result.objectValue != nil else { return nil }
+        guard ["Edit", "MultiEdit", "Write"].contains(toolName), let result, result.objectValue != nil else {
+            return nil
+        }
         guard let path = result["filePath"]?.stringValue ?? input?["file_path"]?.stringValue, !path.isEmpty else {
             return nil
         }

@@ -1,5 +1,42 @@
 import Foundation
 
+/// What a session launches or resumes with, besides its folder and id.
+struct SessionSettings: Codable, Equatable {
+    var model: String?
+    var effort: String?
+    var permissionMode: String?
+    var fastMode: Bool?
+    var extraFolders: [URL] = []
+
+    init(model: String? = nil, effort: String? = nil, permissionMode: String? = nil, fastMode: Bool? = nil,
+         extraFolders: [URL] = []) {
+        self.model = model
+        self.effort = effort
+        self.permissionMode = permissionMode
+        self.fastMode = fastMode
+        self.extraFolders = extraFolders
+    }
+
+    init(_ request: SessionRequest) {
+        self.init(model: request.model, effort: request.effort, permissionMode: request.permissionMode,
+                  fastMode: request.fastMode, extraFolders: request.extraFolders)
+    }
+
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        model = try container.decodeIfPresent(String.self, forKey: .model)
+        effort = try container.decodeIfPresent(String.self, forKey: .effort)
+        permissionMode = try container.decodeIfPresent(String.self, forKey: .permissionMode)
+        fastMode = try container.decodeIfPresent(Bool.self, forKey: .fastMode)
+        extraFolders = try container.decodeIfPresent([URL].self, forKey: .extraFolders) ?? []
+    }
+
+    func request(folder: URL, resumeSessionID: String? = nil, newSessionID: String? = nil) -> SessionRequest {
+        SessionRequest(folder: folder, resumeSessionID: resumeSessionID, newSessionID: newSessionID, model: model,
+                       effort: effort, permissionMode: permissionMode, fastMode: fastMode, extraFolders: extraFolders)
+    }
+}
+
 struct WorkspaceState: Codable, Equatable {
     var projects: [Project] = []
     /// By session id.
@@ -7,6 +44,10 @@ struct WorkspaceState: Codable, Equatable {
     var selection: SessionRef?
     /// By session id: the user message ids whose replies were undone.
     var undone: [String: [UUID]] = [:]
+    /// By session id.
+    var sessionSettings: [String: SessionSettings] = [:]
+    /// Newest first.
+    var recentFolders: [URL] = []
 
     init() {}
 
@@ -16,6 +57,8 @@ struct WorkspaceState: Codable, Equatable {
         titles = try container.decodeIfPresent([String: String].self, forKey: .titles) ?? [:]
         selection = try container.decodeIfPresent(SessionRef.self, forKey: .selection)
         undone = try container.decodeIfPresent([String: [UUID]].self, forKey: .undone) ?? [:]
+        sessionSettings = try container.decodeIfPresent([String: SessionSettings].self, forKey: .sessionSettings) ?? [:]
+        recentFolders = try container.decodeIfPresent([URL].self, forKey: .recentFolders) ?? []
     }
 }
 

@@ -1,14 +1,20 @@
 #!/bin/sh
-# Stands in for the claude CLI in ClaudeControlTests and ClaudeUndoTests.
+# Stands in for the claude CLI in ClaudeControlTests, ClaudeUndoTests and the initialize tests.
 #   FAKE_CONTROL     how each control request is answered: ok, error, silent or exit
-#   FAKE_FIXTURE     if set: NDJSON file printed to stdout after the first stdin line
+#                    (exit still answers initialize, then quits at the next control request)
+#   FAKE_FIXTURE     if set: NDJSON file printed to stdout after the first stdin line that is not initialize
 #   FAKE_STDIN_LOG   if set: file that receives every stdin line
+initialize_reply='{"models":[{"value":"default","resolvedModel":"claude-opus-5-5","displayName":"Default (recommended)","description":"Opus 5.5","supportedEffortLevels":["low","high"],"supportsFastMode":true},{"value":"opus","resolvedModel":"claude-opus-5-5","displayName":"Opus 5.5","description":"For complex work","supportedEffortLevels":["low","high"],"supportsFastMode":true},{"value":"claude-opus-4-8","resolvedModel":"claude-opus-4-8","displayName":"Opus 4.8","description":"Older","supportedEffortLevels":["low"],"supportsFastMode":null}],"commands":[{"name":"compact","description":"Free up context","argumentHint":"<instructions>"}],"fast_mode_state":"off","fast_mode_disabled_reason":"sdk_opt_in_required"}'
 first=1
 while IFS= read -r line; do
     if [ -n "$FAKE_STDIN_LOG" ]; then
         printf '%s\n' "$line" >> "$FAKE_STDIN_LOG"
     fi
-    if [ "$first" = 1 ]; then
+    case "$line" in
+        *'"subtype":"initialize"'*) is_initialize=1 ;;
+        *) is_initialize=0 ;;
+    esac
+    if [ "$first" = 1 ] && [ "$is_initialize" = 0 ]; then
         first=0
         if [ -n "$FAKE_FIXTURE" ]; then
             sed -n p "$FAKE_FIXTURE"
@@ -20,11 +26,17 @@ while IFS= read -r line; do
     esac
     id=$(printf '%s\n' "$line" | sed -n 's/.*"request_id":"\([^"]*\)".*/\1/p')
     subtype=$(printf '%s\n' "$line" | sed -n 's/.*"subtype":"\([^"]*\)".*/\1/p')
-    case "$FAKE_CONTROL" in
+    mode="$FAKE_CONTROL"
+    if [ "$is_initialize" = 1 ] && [ "$mode" = exit ]; then
+        mode=ok
+    fi
+    case "$mode" in
         ok)
             case "$subtype" in
+                initialize) payload="$initialize_reply" ;;
                 set_model) payload='{"model":"claude-sonnet-5-5"}' ;;
                 set_permission_mode) payload='{"mode":"default"}' ;;
+                apply_flag_settings) payload='' ;;
                 rewind_files)
                     case "$line" in
                         *'"dry_run":true'*)
@@ -34,7 +46,11 @@ while IFS= read -r line; do
                     ;;
                 *) payload='{}' ;;
             esac
-            printf '%s\n' "{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"request_id\":\"$id\",\"response\":$payload}}"
+            if [ -n "$payload" ]; then
+                printf '%s\n' "{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"request_id\":\"$id\",\"response\":$payload}}"
+            else
+                printf '%s\n' "{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"request_id\":\"$id\"}}"
+            fi
             ;;
         error)
             printf '%s\n' "{\"type\":\"control_response\",\"response\":{\"subtype\":\"error\",\"request_id\":\"$id\",\"error\":\"Unsupported control request subtype: $subtype\"}}"

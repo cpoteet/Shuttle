@@ -53,7 +53,7 @@ import Testing
         var mapper = ClaudeEventMapper()
         let model = controller.model
         model.apply(.sessionStarted(id: "s", model: nil))
-        model.recordUserMessage("Think, run echo, list fruits", id: id)
+        model.recordUserMessage(UserMessage(id: id, text: "Think, run echo, list fruits"))
         mapper.userMessageSent(id: uuid).forEach(model.apply)
         model.apply(.userMessage(id: id, delivery: .started))
         for line in lines.prefix(count(lines.count)) { mapper.map(line: line).forEach(model.apply) }
@@ -86,8 +86,9 @@ import Testing
         let running = RunningTurn(model: model)
         for row in ThreadRows.build(model: model, density: density) {
             switch row {
-            case .user(_, let text, let isQueued):
-                #expect(render(UserRowView(text: text, isQueued: isQueued)).height > 0)
+            case .user(_, let text, let attachments, let isCommand, let isQueued):
+                #expect(render(UserMessageView(text: text, attachments: attachments, isCommand: isCommand,
+                                               isQueued: isQueued)).height > 0)
             case .item(let item):
                 let isRunning = running.itemIDs.contains(item.id)
                 let isStreaming = running.streamingItemID == item.id
@@ -110,6 +111,8 @@ import Testing
                 }
             case .notice(_, let kind, let text):
                 #expect(render(NoticeRowView(kind: kind, text: text)).height > 0)
+            case .commandOutput(_, let text):
+                #expect(render(CommandOutputView(text: text)).height > 0)
             }
         }
     }
@@ -124,7 +127,8 @@ import Testing
         case .tool(let call, let result):
             ToolRowView(call: call, result: result, isRunning: isRunning, expanded: expanded)
         case .notice(_, let kind, let text): NoticeRowView(kind: kind, text: text)
-        case .user(_, let text): UserRowView(text: text, isQueued: false)
+        case .user(let message): UserMessageView(text: message.text, isQueued: false)
+        case .commandOutput(_, let text): CommandOutputView(text: text)
         }
     }
 
@@ -301,7 +305,7 @@ import Testing
         let model = SessionModel(now: { Date(timeIntervalSince1970: 0) })
         let id = UUID()
         model.apply(.sessionStarted(id: "s", model: nil))
-        model.recordUserMessage("Go", id: id)
+        model.recordUserMessage(UserMessage(id: id, text: "Go"))
         model.apply(.turnStarted(.user))
         model.apply(.userMessage(id: id, delivery: .started))
         events.forEach(model.apply)
@@ -373,29 +377,168 @@ import Testing
         #expect(ThreadDensity.allCases.map(trigger).enumerated().allSatisfy { $0.element != before[$0.offset] })
     }
 
-    @Test func followingChangesOnlyWhenTheReaderScrolls() {
-        let atBottom = ScrollMetrics(contentHeight: 1_000, containerHeight: 600, distanceFromBottom: 0)
-        let grown = ScrollMetrics(contentHeight: 1_400, containerHeight: 600, distanceFromBottom: 400)
-        let scrolledUp = ScrollMetrics(contentHeight: 1_400, containerHeight: 600, distanceFromBottom: 600)
-        let backDown = ScrollMetrics(contentHeight: 1_400, containerHeight: 600, distanceFromBottom: 40)
-        #expect(ScrollFollow.update(true, from: atBottom, to: grown) == .init(isFollowing: true, scrollsToBottom: true))
-        #expect(ScrollFollow.update(false, from: atBottom, to: grown)
-            == .init(isFollowing: false, scrollsToBottom: false))
-        #expect(ScrollFollow.update(true, from: grown, to: scrolledUp)
-            == .init(isFollowing: false, scrollsToBottom: false))
-        #expect(ScrollFollow.update(false, from: scrolledUp, to: backDown)
-            == .init(isFollowing: true, scrollsToBottom: false))
+    // MARK: - Following
+
+    private static func metrics(content: CGFloat = 1_400, container: CGFloat = 600, offset: CGFloat) -> ScrollMetrics {
+        ScrollMetrics(contentHeight: content, containerHeight: container, offset: offset,
+                      distanceFromBottom: content - offset - container)
     }
 
-    @Test func shorterWindowKeepsFollowing() {
-        let atBottom = ScrollMetrics(contentHeight: 1_400, containerHeight: 600, distanceFromBottom: 0)
-        let shrunk = ScrollMetrics(contentHeight: 1_400, containerHeight: 400, distanceFromBottom: 200)
-        #expect(ScrollFollow.update(true, from: atBottom, to: shrunk)
-            == .init(isFollowing: true, scrollsToBottom: true))
-        let scrolledUp = ScrollMetrics(contentHeight: 1_400, containerHeight: 600, distanceFromBottom: 500)
-        let taller = ScrollMetrics(contentHeight: 1_400, containerHeight: 800, distanceFromBottom: 300)
-        #expect(ScrollFollow.update(false, from: scrolledUp, to: taller)
-            == .init(isFollowing: false, scrollsToBottom: false))
+    /// A reader scroll from the end (offset 800 of 1 400 in 600) to `offset`.
+    private static func scrolledUp(to offset: CGFloat) -> ScrollFollow {
+        var follow = ScrollFollow()
+        follow.phaseChanged(to: .interacting)
+        _ = follow.scrolled(from: metrics(offset: 800), to: metrics(offset: offset))
+        follow.phaseChanged(to: .idle)
+        return follow
+    }
+
+    @Test func sendFollowsAgainAndScrollsToTheEnd() {
+        var follow = Self.scrolledUp(to: 200)
+        #expect(!follow.isFollowing)
+        follow.readerSent()
+        #expect(follow.isFollowing)
+        let scrolls = follow.scrolled(from: Self.metrics(offset: 200), to: Self.metrics(content: 1_500, offset: 200))
+        #expect(scrolls)
+    }
+
+    @Test func viewportChangesWhileFollowingKeepFollowing() {
+        var follow = ScrollFollow()
+        let shorter = Self.metrics(container: 380, offset: 800)
+        let afterShrinking = follow.scrolled(from: Self.metrics(offset: 800), to: shorter)
+        let offsetAlone = follow.scrolled(from: shorter, to: Self.metrics(container: 380, offset: 790))
+        #expect(afterShrinking && offsetAlone && follow.isFollowing)
+
+        let atEnd = Self.metrics(container: 380, offset: 1_020)
+        let taller = Self.metrics(offset: 1_020)
+        let afterGrowing = follow.scrolled(from: atEnd, to: taller)
+        let clamped = follow.scrolled(from: taller, to: Self.metrics(offset: 800))
+        #expect(!afterGrowing && !clamped && follow.isFollowing)
+    }
+
+    @Test func contentGrowthWhileFollowingKeepsFollowing() {
+        var follow = ScrollFollow()
+        let grown = Self.metrics(content: 2_000, offset: 800)
+        let afterGrowth = follow.scrolled(from: Self.metrics(offset: 800), to: grown)
+        let afterCorrection = follow.scrolled(from: grown, to: Self.metrics(content: 1_900, offset: 560))
+        #expect(afterGrowth && afterCorrection && follow.isFollowing)
+    }
+
+    @Test func anyUpwardScrollByTheReaderStopsFollowing() {
+        for phase in [ScrollPhase.tracking, .interacting, .decelerating] {
+            var follow = ScrollFollow()
+            follow.phaseChanged(to: phase)
+            let scrolls = follow.scrolled(from: Self.metrics(offset: 800), to: Self.metrics(offset: 790))
+            #expect(!scrolls && !follow.isFollowing)
+        }
+        var follow = ScrollFollow()
+        follow.phaseChanged(to: .interacting)
+        let upWhileGrowing = follow.scrolled(from: Self.metrics(offset: 800),
+                                             to: Self.metrics(content: 1_450, offset: 790))
+        follow.phaseChanged(to: .idle)
+        let laterGrowth = follow.scrolled(from: Self.metrics(content: 1_450, offset: 790),
+                                          to: Self.metrics(content: 1_500, offset: 790))
+        #expect(!upWhileGrowing && !laterGrowth && !follow.isFollowing)
+    }
+
+    @Test func settlingBackFromBeyondTheEndKeepsFollowing() {
+        var follow = ScrollFollow()
+        follow.phaseChanged(to: .decelerating)
+        _ = follow.scrolled(from: Self.metrics(offset: 800), to: Self.metrics(offset: 830))
+        _ = follow.scrolled(from: Self.metrics(offset: 830), to: Self.metrics(offset: 800))
+        #expect(follow.isFollowing)
+    }
+
+    @Test func onlyTheReaderScrollingBackDownFollowsAgain() {
+        var follow = Self.scrolledUp(to: 300)
+        let notByTheReader = follow.scrolled(from: Self.metrics(offset: 300), to: Self.metrics(offset: 750))
+        #expect(!notByTheReader && !follow.isFollowing)
+        follow.phaseChanged(to: .interacting)
+        let stillFar = follow.scrolled(from: Self.metrics(offset: 300), to: Self.metrics(offset: 600))
+        #expect(!stillFar && !follow.isFollowing)
+        let near = follow.scrolled(from: Self.metrics(offset: 600), to: Self.metrics(offset: 700))
+        #expect(near && follow.isFollowing)
+    }
+
+    @Test func aReaderScrollThatEndsAtTheEndFollowsAgain() {
+        var follow = Self.scrolledUp(to: 790)
+        let clamped = follow.scrolled(from: Self.metrics(offset: 790), to: Self.metrics(container: 610, offset: 790))
+        #expect(!clamped && !follow.isFollowing)
+        follow.phaseChanged(to: .interacting)
+        follow.phaseChanged(to: .idle)
+        #expect(follow.isFollowing)
+
+        var above = Self.scrolledUp(to: 790)
+        above.phaseChanged(to: .interacting)
+        above.phaseChanged(to: .idle)
+        #expect(!above.isFollowing)
+    }
+
+    @Test func expandingARowNeverScrollsAndStopsFollowing() {
+        var follow = ScrollFollow()
+        let toggle = follow.readerToggledRow(expanding: true)
+        #expect(!follow.isFollowing)
+        let scrolls = follow.scrolled(from: Self.metrics(offset: 800), to: Self.metrics(content: 1_700, offset: 800))
+        follow.toggleSettled(toggle)
+        #expect(!scrolls && !follow.isFollowing)
+    }
+
+    @Test func expandingARowThatEndsInViewKeepsFollowing() {
+        var follow = ScrollFollow()
+        _ = follow.scrolled(from: Self.metrics(content: 300, offset: 0), to: Self.metrics(content: 300, offset: 0))
+        let toggle = follow.readerToggledRow(expanding: true)
+        let scrolls = follow.scrolled(from: Self.metrics(content: 300, offset: 0),
+                                      to: Self.metrics(content: 500, offset: 0))
+        follow.toggleSettled(toggle)
+        #expect(!scrolls && follow.isFollowing)
+    }
+
+    @Test func collapsingARowWhileFollowingKeepsFollowing() {
+        var follow = ScrollFollow()
+        _ = follow.readerToggledRow(expanding: false)
+        #expect(follow.isFollowing)
+        let leftAbove = follow.scrolled(from: Self.metrics(offset: 800), to: Self.metrics(content: 1_200, offset: 570))
+        #expect(leftAbove)
+    }
+
+    @Test func expandingThenCollapsingQuicklyKeepsFollowing() {
+        var follow = ScrollFollow()
+        let expand = follow.readerToggledRow(expanding: true)
+        let collapse = follow.readerToggledRow(expanding: false)
+        follow.toggleSettled(expand)
+        follow.toggleSettled(collapse)
+        #expect(follow.isFollowing)
+    }
+
+    @Test func collapsingAtTheEndAfterAnExpandFollowsAgain() {
+        var follow = ScrollFollow()
+        let expand = follow.readerToggledRow(expanding: true)
+        _ = follow.scrolled(from: Self.metrics(offset: 800), to: Self.metrics(content: 1_600, offset: 800))
+        follow.toggleSettled(expand)
+        #expect(!follow.isFollowing)
+        let collapse = follow.readerToggledRow(expanding: false)
+        _ = follow.scrolled(from: Self.metrics(content: 1_600, offset: 800), to: Self.metrics(offset: 800))
+        follow.toggleSettled(collapse)
+        #expect(follow.isFollowing)
+    }
+
+    @Test func collapsingFarFromTheEndDoesNotFollow() {
+        var follow = Self.scrolledUp(to: 300)
+        let toggle = follow.readerToggledRow(expanding: false)
+        _ = follow.scrolled(from: Self.metrics(offset: 300), to: Self.metrics(content: 1_300, offset: 300))
+        follow.toggleSettled(toggle)
+        #expect(!follow.isFollowing)
+    }
+
+    @Test func onlyTheLastToggleSettles() {
+        var follow = ScrollFollow()
+        _ = follow.scrolled(from: Self.metrics(content: 300, offset: 0), to: Self.metrics(content: 300, offset: 0))
+        let first = follow.readerToggledRow(expanding: true)
+        let second = follow.readerToggledRow(expanding: true)
+        follow.toggleSettled(first)
+        #expect(!follow.isFollowing)
+        follow.toggleSettled(second)
+        #expect(follow.isFollowing)
     }
 
     @Test func scrollThrottleNeverPostponesAPendingScroll() {

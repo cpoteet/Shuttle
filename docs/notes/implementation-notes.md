@@ -58,12 +58,16 @@ during `close()` or after the end throws `sessionNotRunning` at once.
 
 `perform` and `undoFiles` share this path: the waiter resumes with the reply's `response` payload, which `perform`
 drops and `undoFiles` decodes. A waiter for `rewind_files` has no `SessionControl`, so its reply yields no event.
+The `interrupt` behind a deny that interrupts (see [Approvals](#approvals)) is queued with a waiter that no caller
+reads; it takes a `shuttle-<n>` id and yields events as any other control would. Fast mode asked for at launch is
+written as `shuttle-1` with no waiter at all (see [Opening a session](#opening-a-session)), so its reply is ignored.
 
 The pump routes `control_response` lines to the waiters before the event mapper, in both the line loop and the final
-partial-line flush. The event a successful change causes (`modelChanged`, `effortChanged`, `permissionModeChanged`) is
-yielded in that same pump step, before the waiter resumes, so it keeps its place among the stdout events and always
-comes before `.ended`. The model and mode come from the reply when it names them as strings, else the requested
-values. `interrupt` and `stop_task` replies yield nothing: a task row changes only through the CLI's own task events.
+partial-line flush. The event a successful change causes (`modelChanged`, `effortChanged`, `permissionModeChanged`,
+`extraFoldersChanged`) is yielded in that same pump step, before the waiter resumes, so it keeps its place among the
+stdout events and always comes before `.ended`. The model and mode come from the reply when it names them as strings,
+else the requested values. `interrupt` and `stop_task` replies yield nothing: a task row changes only through the
+CLI's own task events. A fast mode reply yields nothing either (see [Fast mode](#fast-mode)).
 
 ## SIGPIPE is ignored
 
@@ -201,6 +205,10 @@ failure's message. An open that succeeds with nothing queued (an undo starting t
 
 A rewind (see [Undo](#undo)) joins the same chain: a message sent while it is in flight is recorded at once and
 delivered when the rewind has its answer, so the agent never gets a message whose turn the rewind could touch.
+Setting controls on an open session join it too (see
+[Controls before the first message](#controls-before-the-first-message)): a message sent after a setting waits for
+that setting's reply (at most the 30 s control timeout), so it never runs under the setting it replaced, such as a more
+permissive permission mode. The CLI answers controls mid-turn, so the wait is normally a moment.
 
 ## Sends after the session ended
 
@@ -209,10 +217,76 @@ end (a crash's message or exit code) stays; otherwise the error says "The sessio
 send that was pending when the session ended and fails afterwards: the CLI's own error stays, not the failed write's.
 A send that fails because the user closed the session meanwhile shows no error.
 
-Controls (interrupt, model, effort, mode, stop task) and approval replies follow the same rule when they fail after
-the end or the user's close. While the session is not open, or after it ended, they do nothing and show no error. A
-reply to a request the agent withdrew or already settled (`ApprovalNotPending`) shows no error either; its card is
-removed before the reply is sent.
+Controls (interrupt, model, effort, mode, fast, extra folders, stop task) and approval replies follow the same rule
+when they fail after the end or the user's close. After the session ended or the controller closed, they do nothing
+and show no error. Interrupt, stop task and approval replies also do nothing while the session is not open yet; the
+setting controls (model, effort, mode, fast, extra folders) instead apply at launch or once the session opens (see
+[Controls before the first message](#controls-before-the-first-message)). A reply to a request the agent withdrew or
+already settled (`ApprovalNotPending`) shows no error either; its card is removed before the reply is sent.
+
+## Controls before the first message
+
+The setting controls (model, effort, permission mode, fast mode, add an extra folder) always work, and no process is
+started just to change one. `SessionController.request` holds what a launch or resume uses, and changes only when a
+setting takes effect:
+
+- **Idle** (a new session not yet started, a history session not yet resumed, or after a failed open): the request
+  changes at once, the model shows the new value, and `onRequestChanged` fires. The next open passes it as a launch
+  flag, never also as a control.
+- **Opening:** the setting is queued and the call returns. When the open succeeds, the queued settings join the
+  delivery chain (see [Send order](#send-order)) in the same main-actor step, after the messages queued while
+  opening, in the order they were made; a later send waits for them. When the open fails they are folded into the
+  request in order, as on an idle controller. A close drops them, as it drops queued messages.
+- **Open:** sent as a control on the delivery chain: each waits for every earlier message and setting, and every
+  later message and setting waits for it, so they reach the session in the order made and an extra folder's list is
+  built from the one before. The request changes only
+  when the control succeeds; a rejected control leaves it as it was and shows the error.
+
+Adding an extra folder sends the whole list (see [Extra folders](#extra-folders)), built from the request at the
+moment it is sent. The main folder, or a folder already listed (compared by standardized path without a trailing
+slash), changes nothing. An idle controller shows the values its request sets (at creation and after loading history),
+leaving a value history showed when the request has none, so a resumed session's chip shows what it will launch
+with. Once the session is live, what it reports also updates the request and fires `onRequestChanged` when it
+differs: `.modelChanged`, `.effortChanged`, `.permissionModeChanged` and `.extraFoldersChanged`. So a resume
+relaunches with what the session last ran: a plan approved into `acceptEdits` does not come back in plan mode. A
+resumed controller whose request has no model takes the model history showed into the request when it starts (not
+before) and fires `onRequestChanged`, so the resume passes it as a launch flag instead of falling back to the engine's
+default; a requested model always wins. `/clear` and Change folder copy the same model into the new session's
+settings (`requestWithQueuedSettings`), without changing the old controller's request. Fast
+mode is never taken from a report: it stays the user's choice, and the reported state only drives the model (the
+chip). The `initialize` reply says off with `sdk_opt_in_required` before Shuttle's opt-in is even sent, and a model
+without fast mode says off with no reason, so taking reports would overwrite and save the user's choice. History replay goes through the model only and never changes the request. A setting control that succeeds sets
+the value it sent, unless the session's own report already made the request equal.
+
+A message is marked `isCommand` when its text starts with `/` and the name after it (up to the first whitespace) is a
+command or alias in the model's catalog or the engine's bundled catalog, available or not.
+
+## Catalog
+
+`Workspace.catalogs` holds each engine's models app-wide, with its bundled commands; until a session reports a
+catalog the models are the bundled ones. Commands are kept per engine and folder (standardized path without a
+trailing slash), because a project's own commands and skills differ. `catalog(for:folder:)` gives the app-wide
+models with that folder's commands when a session there has reported them, else the bundled commands. Every
+controller the workspace makes starts with `model.catalog` set to that, so autocomplete and `isCommand` work before
+the first `initialize` reply. A `.catalog` event from any controller replaces the models (a catalog with no models
+keeps the earlier ones) and that folder's commands, refreshes the catalog of idle controllers of that engine, and is
+saved, only when something changed.
+
+`CatalogStore` writes `<storage>/catalog.json` (Application Support/Shuttle): by engine id, the models and the
+commands by folder, each command with its `action`. Every field is read if present, and an action Shuttle doesn't
+know reads as none. A command saved without an action takes the action of the bundled command with the same name, so
+a file written before commands carried actions still routes `/clear`. A file that can't be read or decoded is renamed
+`catalog.json.unreadable` and the bundled catalog is used, as for `workspace.json`.
+
+## Session settings
+
+`WorkspaceState.sessionSettings`, by session id, holds model, effort, permission mode, fast mode and extra folders.
+A session's entry is written when its request changes (`onRequestChanged`) and on its first send, so a new session's
+choices persist once it is used; all-default settings are not stored. Only a controller the workspace still hosts
+for that session writes them, so a change that arrives late (draining events) from a session `changeFolder` dropped or
+a delete closed never brings its settings back. `controller(for:)` builds the resume request
+from them, so a resume launches with the same choices and `--add-dir` folders. `newSession(like:)` (for `/clear`)
+starts a session in the same project with the same settings. Deleting a session forgets its settings.
 
 ## User close is not an error
 
@@ -285,24 +359,328 @@ offered at all.
 
 A prompt arrives as a `can_use_tool` control request. `AskUserQuestion` becomes a question card, `ExitPlanMode` a
 plan card (each falls back to a tool card if its input can't be read), and any other tool a tool card. The mapper
-keeps each pending request's `input` and its `addRules` suggestions by request id, and drops the entry when the reply
+keeps each pending request's `input` and its rebuilt session rules by request id, and drops the entry when the reply
 is built or the CLI withdraws the request with `control_cancel_request`. So a reply is built at most once, and an
 answer to a withdrawn request writes nothing: `respond` throws `ApprovalNotPending`.
+
+The CLI's `permission_suggestions` are never passed back, not even in part: echoing them once wrote
+`.claude/settings.local.json` at the git root and switched the session's mode (spike Q1). Shuttle reads three things
+from them and builds every reply itself:
+
+- **Session rules.** Each rule of an `addRules` suggestion whose `behavior` is `allow` is rebuilt from its `toolName`
+  and, when present, `ruleContent`, and nothing else; it goes back as its own
+  `{"type":"addRules","rules":[…],"behavior":"allow","destination":"session"}`. The suggestion's own `destination`
+  (usually `localSettings`), deny rules, unknown keys, `addDirectories` and `setMode` suggestions are all dropped.
+- **The card's rule text** (`sessionRule`), one entry per rebuilt rule joined by `", "`: a `Bash` rule shows its
+  command in backticks, another tool with `ruleContent` shows as `Tool(content)`, and a rule with no `ruleContent`
+  (an MCP tool, spike Q12 §8) shows as "every <display name> call". nil when there is no rule, so the card offers no
+  "Allow for session".
+- **`switchMode`** is not read from them: it is "Allow and switch to Accept edits" (`acceptEdits`) only for the
+  file-editing tools (`Edit`, `MultiEdit`, `Write`, `NotebookEdit`, the tools `ClaudeTools` maps to `.edit`), else
+  nil. The CLI also suggests `setMode acceptEdits` for Bash commands that write, but the terminal offers "switch to
+  auto" there, not accept edits.
+
+A plan's `approvals` are "Approve and use Auto" (`auto`, only when the request carries `auto_mode_offered: true`),
+"Approve and accept edits" (`acceptEdits`) and "Approve, ask before edits" (`default`), in that order. The engine
+builds every title and mode id (`ModeSwitch`); the cards show the titles and send `.allowAndSetMode(modeID)`.
+
+Which decisions each card sends: a tool card allow, allow for the session, allow and set a mode, or deny; a question
+card answers or deny; a plan card allow and set a mode, plain allow, or deny ("keep planning").
 
 Replies:
 
 - Allow: `behavior` `allow` with `updatedInput` set to the input as received.
-- Allow for the session: the same, plus `updatedPermissions` holding each `addRules` suggestion with its
-  `destination` changed to `session`. Other suggestion types (`setMode`, `addDirectories`) are never sent, and the
-  CLI's `permission_suggestions` are never passed back unchanged: echoing them once wrote
-  `.claude/settings.local.json` at the git root and switched the session's mode. With no `addRules` suggestion the
-  card does not offer this, and a reply sends no `updatedPermissions`.
-- Deny: `behavior` `deny` with the message, which Claude reads as the tool result.
+- Allow for the session: the same, plus `updatedPermissions` holding the rebuilt rules. With no rule, no
+  `updatedPermissions` is sent.
+- Allow and set a mode: allow, plus exactly one `{"type":"setMode","mode":<mode>,"destination":"session"}`. On a plan
+  this approves it into that mode with one `status` line (spike Q12 §6).
+- Deny: `behavior` `deny` with the message, which Claude reads as the tool result; with no message,
+  "The user denied this action.". A deny with `interrupt` also queues an `interrupt` control right behind the reply,
+  in the same actor step, so it ends the turn as the terminal's bare "No" does. Its reply is not waited for: once the
+  deny is written, the card is answered, and the turn shows the interrupt's outcome.
 - Answers: allow, with `answers` added to the input, mapping each question to its chosen labels joined by `", "`
-  (spike Q10).
+  (spike Q10). Free text is one element and goes as typed (spike Q12 §7).
 
-After a plan is approved, the CLI reports the new mode in a `system/status` line, so the reply itself changes no mode.
-The first `init` line's `permissionMode`, and every `status` line that names one, report the session's mode.
+After a plain plan approval, the CLI reports the new mode in a `system/status` line. The first `init` line's
+`permissionMode`, and every `status` line that names one, report the session's mode.
+
+## Approval cards
+
+`ApprovalView` shows one pending request as a tool, question or plan card. The choices and what each sends live in
+`ApprovalChoices` and `QuestionDraft`/`QuestionFlow` (pure, tested); the views only draw them. The titles and mode ids
+of the choices that switch modes come from the request (`ModeSwitch`), so ShuttleUI holds no mode id.
+
+Tool card, numbered in this order (a row is left out when it doesn't apply):
+
+| Choice | Key | Sends |
+|--------|-----|-------|
+| Allow | 1, Return | `.allow` |
+| Allow for this session: `<sessionRule>` | next digit | `.allowForSession` (only when `sessionRule` is set) |
+| `switchMode.title` | next digit | `.allowAndSetMode(switchMode.modeID)` (only when `switchMode` is set) |
+| Deny | last digit, Esc | `.deny(nil, interrupt: true)` |
+| Deny with a note | Tab or the chevron, type, Return | `.deny(note, interrupt: false)`; a blank note is a bare Deny |
+
+Esc with the note open still sends a bare Deny and drops the note, as the terminal does. Allow is highlighted as
+Return's choice only while the note is closed; with it open, Return sends the note. The summary is monospaced
+for command tools (and when the thread's tool call is not passed); other tools show their full input in a "Full
+input" disclosure when the call carries one. The session rule's backticked spans show as inline code. The note
+fields read "Tell <agent> what to do differently" and "Tell <agent> what to change", with the agent's display name
+passed in (`ApprovalView(agentName:)`), so ShuttleUI never names an agent. Only 1–9 are keys; a choice or option
+past the ninth is picked by click.
+
+Question card: one tab per question (its header, else "Question N") with a check once answered, then "Submit".
+Digits pick an option; the digit after the last option opens "Other". A single-choice pick moves to the next tab, and
+with only one question it answers at once. Multi-select digits toggle, and Return or "Next" moves on. On the Submit
+tab, 1 or Return sends `.answer` (question text → picks in option order, then the trimmed Other text), 2 goes back.
+Single-choice: a pick clears Other, non-blank Other clears the pick. Esc or "Decline" sends
+`.deny("The user declined to answer.", interrupt: true)`. ←/→ move between tabs while the card has focus.
+
+Plan card: the plan as markdown (scrolls past 360 pt), then one row per `approvals` entry, each its title and
+`.allowAndSetMode(modeID)`. The feedback field with "Keep planning" sends `.deny(note, interrupt: false)`; "Keep
+planning" with a blank note sends "Keep planning." instead. Typed feedback is never dropped for an approval: Return
+and Esc send it wherever the focus is, and a digit while the field holds text but not the caret focuses the field
+instead of approving. Return with a blank note in the field does nothing; Esc with a blank note sends "Keep
+planning.".
+
+Keys reach a card while it has focus (a click on it) through `onKeyPress` (key-down only, no repeats), and from the
+message box through `ApprovalKeyRouter.handle(_:isRepeat:)`: the box forwards digits, Return, Esc and Tab while it
+is empty and uses the key only if `handle` returns true. A repeat is swallowed while a card is on screen, so a held
+Return can't answer the requests queued behind the first one. For 300 ms after a card appears (a new owner attaches)
+`handle` returns false for every other key, so a late Return stays an empty send and a digit that starts a message is
+typed; the clock is injectable for tests. A card answers once; a second press or click before
+it is removed does nothing. Return or Esc in a card's text field can arrive twice (the field's submit and the card's
+key handler), so each card handles a given key event once (`KeyEventGate`).
+
+A card's text field keeps the caret it is given. AppKit hands the caret to a clicked field before SwiftUI's focus
+state reports it, so the card's own click and key handlers look at the window's first responder (`CardAnchor`):
+while a field editor inside the card holds the caret, a click never moves focus to the card and the card's key
+handler ignores every key, so typed digits stay text and Return and Esc reach the field's own submit and exit. The
+field's submit answers as the field: the plan's typed feedback, the Deny note, the Other text. A field opened by a
+key (Tab, the Other digit) asks for focus again when it appears, since a focus request made in the same update that
+adds the field can miss it.
+
+Heights: the plan text shows at its natural height up to 360 pt, a question with its options up to 360 pt, a tool's
+summary block up to 8 code lines and its full input up to 200 pt, each scrolling beyond (`ApprovalScrollBlock`, which
+measures its content). When the card is offered less, these blocks give way first, but never below a floor (100 pt of
+plan or question, 4 code lines, 60 pt of input, or
+the content's own height when smaller), so the choices stay on screen and opening the Deny note adds its field
+without shrinking anything above it. A stack gives each of two flexible children half its height before the rest,
+so with the thread and the composer column as plain siblings a long plan stays near its floor in windows under about
+1,000 pt; `.layoutPriority(1)` on the composer column lets the card take its full height (measured: 584 pt card at
+900 pt, 520 pt at 650 pt).
+
+Built from the terminal capture (`docs/spikes/2026-12-claude-terminal-prompts.md`), not the Claude desktop app,
+which could not be driven. Guesses about the desktop app's cards, for Chris to check:
+
+- Button wording ("Allow", "Deny", "Approve …", "Keep planning", "Decline", "Other", "Plan" as the plan card's
+  title) and the row-list layout with digit badges.
+- The Deny note opened by a chevron beside Deny; the terminal has no chevron, only Tab. No note on Allow (the terminal
+  has "Yes, and tell Claude what to do next").
+- "Allow and switch to Accept edits" on a file prompt answers on its digit; the terminal binds it to Shift+Tab.
+- Plan Esc keeps planning (with the typed feedback, if any) without ending the turn; the terminal's Esc rejects the
+  plan and ends the turn.
+- No "approve with this feedback" (the terminal's Shift+Tab on the plan note) and no plan-file name or editor link.
+- Question Return on an unanswered single-choice tab does nothing (the terminal has a highlighted row to pick).
+- "Cancel" on the Submit tab goes back a tab; the terminal's Cancel was never pressed.
+- A bare Deny always ends the turn, also for a subagent's prompt, where the terminal did not end the main turn.
+- File prompts show the path only: the request carries no content or diff, where the terminal shows both.
+
+## Opening a session
+
+`ClaudeEngine.open` launches the CLI with `--allow-dangerously-skip-permissions`, so "Bypass permissions" can be chosen
+in place later (without it `set_permission_mode bypassPermissions` is refused); the flag alone changes nothing the
+agent does. Each extra folder goes out as `--add-dir` (see [Extra folders](#extra-folders)).
+
+The first stdin line is `{"type":"control_request","request_id":"shuttle-initialize","request":{"subtype":"initialize"}}`,
+queued in `ClaudeLiveSession.init` before the session is returned, so nothing can be written ahead of it. Nothing
+waits for its reply: messages and controls written after it go out at once, and the CLI answers them in order (spike
+Q12 §2). Its id is outside the `shuttle-<n>` counter. The pump routes its reply by that id:
+
+- success: the reply's models and commands become `.catalog` (see [Catalog from initialize](#catalog-from-initialize))
+  and its `fast_mode_state` a `.fastModeChanged`;
+- an error: nothing is emitted, and the catalog stays the bundled one;
+- no reply at all, or a failed write: nothing is emitted, and the session goes on as before.
+
+When the request asks for fast mode, `apply_flag_settings {"fastMode":true}` (`shuttle-1`) is written right after
+`initialize`, in the same `init`, so it reaches the CLI before the first message and before any later fast mode
+control (the CLI answers in order). It has no waiter, so its reply is ignored. The order was checked against the fake
+CLI only, not live.
+
+The reply also holds `account` and `stored_login_organization_uuid`. Shuttle reads only `models`, `commands` and the
+fast mode keys, and logs nothing from it.
+
+Tests that build `ClaudeLiveSession` directly don't send `initialize`; `ClaudeEngine.open` always does.
+
+## Catalog from initialize
+
+`initialize.models` (spike Q12 §9) becomes `EngineCatalog`: entries whose `value` has no `-` (the aliases) are
+`current`, the rest `more`, in the CLI's order. The `default` entry is dropped: it is the same model as one of the
+aliases, and keeping it would make "Default (recommended)" the name the picker shows for `claude-opus-5-5`. The alias
+whose `resolvedModel` equals `default`'s is marked recommended. A `null` flag counts as false. A reply with no model
+gives no catalog.
+
+`initialize.commands` become `SlashCommand`s with their description, argument hint (empty counts as none) and aliases,
+all available. The reply does not list `help`, `status`, `permissions`, `memory` or `add-dir`, so the bundled entries
+for them (marked unavailable) are added after the reported ones, unless the reply lists that name itself.
+
+The commands Shuttle acts on itself carry an `action`, set by name wherever the engine builds a command (bundled,
+`initialize`, a new name from `init`; never a qualified `<plugin>:<name>`): `model` `.chooseModel`, `fast`
+`.toggleFast`, `permissions` `.openPermissionModes`, `help` `.openCommandList`, `add-dir` `.addFolder`, `clear`
+`.newSession`. `add-dir` is bundled as unavailable so that it routes; it is not in the reply and never
+autocompletes. Each `init` line lists command names only (`slash_commands`), and some synced skills appear there
+qualified (`<plugin>:<name>`) where `initialize` gives them bare. So the names of every `init` are laid over the
+catalog's commands: a known name keeps its entry, a qualified name takes the bare entry's summary and hint, a name not
+in the list is dropped unless Shuttle marks it unavailable, and a new name gets an entry with an empty summary. An
+updated `.catalog` is emitted only when the list changed. Before `initialize` answers, the bundled catalog is the
+base.
+
+`ClaudeBundledCatalog` is what the picker offers before any session reports: the four aliases from Q12 §9 and the
+built-in commands Shuttle routes, with `help`, `status`, `permissions` and `memory` marked unavailable (they answer
+"isn't available in this environment" under `-p`, Q12 §3). Its `clear` carries the aliases `initialize` reports for
+it (`reset`, `new`), so they route to a new session in a folder no session has reported for yet.
+
+## Fast mode
+
+There is no flag and no `set_fast_mode` control. `apply_flag_settings {"fastMode":true|false}` turns it on or off for
+this session only (spike Q12 §4). The state comes from `fast_mode_state` and `fast_mode_disabled_reason`, which the
+`initialize` reply, every `init` line and every `result` line carry:
+
+- no reason: on when the state is `on`;
+- `extra_usage_disabled`: off, with "Fast mode needs extra usage turned on for this account.";
+- any other reason (`sdk_opt_in_required` means only that it was never turned on): off, with no text.
+
+The mapper emits `.fastModeChanged` only when that pair changes. A successful `.setFastMode` control yields nothing:
+the CLI accepts the flag even when the account can't use fast mode (Q12 §4), so the state shown is only ever the one
+the CLI reports next.
+
+## Extra folders
+
+Extra folders go out as `--add-dir <path>` at launch and, in place, as
+`apply_flag_settings {"permissions":{"additionalDirectories":[…]}}` with the **whole** list, because each call
+replaces the list rather than adding to it, and `[]` clears it (spike Q12 §5). The `add_directory` control is for
+cloud sessions only. The CLI forgets folders added in place when it resumes, so the list lives in Shuttle's request
+and goes out as `--add-dir` on every launch. A successful control yields `.extraFoldersChanged` with the list sent;
+each `init` line's `additional_directories` confirms what is in force, emitted only when it differs.
+
+## Attachments on the wire
+
+A message without attachments goes out with `content` as a plain string, as in every Q12 capture, slash commands
+included. With attachments, `content` is an array (spike Q12 §1): one `image` block per image and one `document` block
+per PDF, each `{"type":"base64","media_type":…,"data":…}`, then the text block **last** (left out when empty, which the
+API refuses). Any other file is an `@"<absolute path>"` line appended to the text: the CLI reads it once with no tool
+call and no prompt, even outside the working folders, and the history keeps the mention.
+
+The CLI expands `@` mentions only in the last block of the array: with an image after the text, a mention is ignored
+and Claude sees only the path. The path is always quoted, because an unquoted mention ends at the first space
+(`@/abs/b c.txt` was not expanded; `@"/abs/b c.txt"` was).
+
+Bytes come from the attachment's `data`, else are read from its file when the line is built. An image or PDF that
+can't be read, or a mentioned file with no path or that isn't readable, throws `writeFailed("<name> could not be
+read")` before anything is written or any turn opens.
+
+## Attachment intake
+
+`AttachmentIntake` (ShuttleCore) turns what the message box receives into attachments. A folder becomes an extra
+folder. A file's kind comes from its type, with a symlink followed for the check while the attachment keeps the
+standardized path as given: a PDF is a `.document`; an image ImageIO can decode is an `.image`; anything else readable
+is a `.file`, an image ImageIO can't decode (SVG) included. A PDF over 30,000,000 bytes is refused with "<name> is
+larger than 30 MB.". PNG, JPEG, GIF and WebP go as they are, their media type
+taken from the bytes rather than the extension; any other image (HEIC, TIFF, BMP) is decoded with its orientation
+applied and stored as PNG. Pasted bytes are always stored as `<uuid>.png` and named "Pasted image.png". A missing or
+unreadable file is refused at intake with "<name> can't be read."
+
+`prepareForSend` runs just before a send. Every attachment with a file must still exist, else the send stops with
+"<name> is no longer there." before anything goes out. A `.file` keeps only its path (the engine sends a mention);
+images and documents get `data`, so the engine reads nothing more. An image whose longest edge is over 2000 px or
+whose bytes exceed 1,500,000 is re-encoded as JPEG at quality 0.85, at most 2000 px, transparency flattened onto
+white, and stored as `<uuid>.jpg`: the CLI's history keeps every image in full (spike Q12). An attachment keeps its
+id, name and order through both steps. Shuttle never deletes store files.
+
+## Composer
+
+`MessageBox` is generic over its + button and the bar below it. `ComposerBar` takes the folder chip, mode label,
+context meter and model chip as views; its string init shows plain chips until the menus fill them. Drafts live in
+`ComposerDrafts`, keyed by whatever the caller passes (a session id), in memory only; anything outside the box (the +
+menu, ⌘U, Edit > Paste) changes the same `ComposerDraft`. Intake and `prepareForSend` run off the main actor and
+write back to the draft they started from, so switching sessions mid-intake never lands an attachment elsewhere.
+
+Send: the text is trimmed and routed first. `.send` with no attachments clears the draft and sends at once; with
+attachments Send waits for `prepareForSend`, then clears only what went (text typed meanwhile stays), or keeps the
+draft and shows the problem for 4 s. If the controller can no longer send once the prepare is done (switching away
+from an unstarted history session closes its controller), nothing is sent and the draft stays, under its session's
+key. Send stays disabled while an intake or a prepare runs, so sends keep their order; a drop counts as an intake from
+the moment it lands, while its items are still loading. A composer the window disables (a session that ended, or one
+open in another project) takes no typing, focus or Return: the text view follows SwiftUI's `isEnabled`, and Send
+checks `canSend` itself.
+Any other route clears the text and leaves the attachments for the caller's action. `CommandRouting` looks the name
+up in the catalog's commands, then the engine's bundled ones (by name, then alias, available or not), and maps the
+command's `action`; a command with no action, or no command, is sent. The bundled commands back up the session's
+catalog, which an `init` line can thin out (a name it doesn't list is dropped, and `<plugin>:clear` takes the bare
+entry's place). `.chooseModel` takes an argument (a model to set); `.toggleFast` with an
+argument is sent, since the agent answers it; every other action routes on the name alone. In Claude's catalog that
+is `/clear`, which must never reach the CLI (it would reset the conversation under the thread); `/help`,
+`/permissions` and `/add-dir` are unavailable there, so they route but never autocomplete.
+
+Keys: Return sends, Shift-Return inserts a newline at the selection, Esc only closes the completion (it never
+interrupts), and ⌘. stops a running turn (Stop's shortcut, and the text view's `cancelOperation:` with ⌘). While the
+completion shows, ↑/↓ move, Tab or → only complete (`/name ` for a command with an argument hint, else `/name`),
+Return or a click accepts (a command with an argument hint becomes `/name `, any other is submitted through the same
+routing as Return), Esc hides it until the text changes. With no text and no attachments, digits, Return, Esc and
+Tab go to `ApprovalKeyRouter` first.
+
+The completion list hangs from a zero-height anchor at the box's top edge (`opensAbove(gap:)`) at its ideal height,
+so it grows upward from the box and never covers it.
+
+⌘V reads file URLs first (a file copied in Finder also carries its icon as an image), then pastes plain text if there
+is any, and only then takes image data as a pasted image: a copy from Excel, Word or a web page carries an image of
+the selection beside its text, while a screenshot carries only the image. Unverified: a browser's "Copy Image" that
+also carries the image URL as text would paste as text. A drop keeps image before text, since a dragged web image
+also carries its URL as text. The text view takes file and image drops itself, since an `NSTextView` otherwise inserts
+a dropped file's path, and it enables Paste for an image-only pasteboard, which a plain-text view would refuse. The
+text view is rebuilt for each draft key, so typing never lands in the previous session's draft and undo stays per
+session. Its height is measured with TextKit at the proposed width, from 1 to 8 lines.
+
+## Composer menus
+
+The + menu, the mode label, the folder chip and the model chip each open a menu in a borderless child panel of the
+window, not a SwiftUI `.popover`: a popover can't hide its arrow or show a submenu as a second card beside the first,
+as the mockup does. One `ComposerMenu?` value, owned by the window, says which menu is open (`.plus(side)`,
+`.permissionModes`, `.model`, `.folder`), so `CommandRoute`s can open them too and only one shows at a time. The panel
+sits above its chip (the + menu above the whole message box, which names its coordinate space for this), flush with the
+chip's leading edge (the model picker with its trailing edge), and flips below when there is no room. It becomes key so
+its rows hover and click at once, and hands key back to the window when it closes, so typing returns to the box.
+While a menu is open, local event monitors close it on any click outside it (a click on its own chip only closes it),
+on Esc, when the app deactivates, and when the window resizes or closes; the model picker also takes 1–9 with no
+Command, Option or Control. Number keys use a monitor rather than `.onKeyPress`, which fires only for a focused view.
+
+Where the data comes from, all passed in as values and closures (the window wires them; see [Main window](#main-window)):
+
+- **+ menu:** the engine descriptor's `permissionModes` (name, one-line summary) and the session's `permissionMode`;
+  with no mode reported, the first listed mode (the engine's default) is shown as current. "Slash commands" lists the
+  catalog's available commands. "Add files or photos" and "Add folder" only close the menu and call their closures,
+  which open the panels (`FolderActions.chooseFiles`, `chooseFolder`).
+- **Model picker:** `ModelMenuItems` from one `ModelGroup` per engine, titled with the engine's display name, holding
+  the catalog's `current` models, plus a matching group of its `more` models. Keys 1–9 run across the groups in row
+  order. A session that has messages is locked to its engine's group (`lockedTo` is that display name). The current
+  model is the reported id matched with `EngineCatalog.model(matching:)`; with nothing reported, the recommended model.
+  An id the catalog doesn't know checks no row and the chip shows the id. Effort lists the current model's
+  `effortLevels`; the Fast row shows only when the current model `supportsFast`, disabled with
+  `fastUnavailableReason` as its subtitle when the engine gives one.
+- **Folder menu:** the session's folder (home shown as `~`) and `extraFolders`, the workspace's `recentFolders` without
+  the current one (at most 5). "Copy path" puts the standardized absolute path, with no trailing slash, on the general
+  pasteboard as plain text; ⌥⌘C does the same from the chip while the window is key. "Open in Terminal" opens the
+  folder with the app that opens `.command` files (`com.apple.terminal.shell-script`, Terminal's own type), falling back
+  to Terminal; `public.shell-script` is avoided because editors claim it. "Show in Finder" selects the folder in its
+  parent. A cancelled folder panel changes nothing.
+
+## Local command output
+
+A local command (`/context`, `/model`, `/config`, an unavailable command) answers with an `assistant` line whose
+`message.model` is `<synthetic>` and which carries `local_command_source` (spike Q12 §3). It becomes
+`.commandOutput(id: <message id>, text:)`, never `.assistantText`, with `<local-command-stdout>` tags removed. A
+custom command or skill runs as an ordinary model turn and stays assistant text. `/compact`'s replayed
+`<local-command-stdout>Compacted </local-command-stdout>` user line is marked `isReplay` and is skipped like every
+replayed line.
 
 ## CLI feature variables
 
@@ -346,6 +724,15 @@ never removed or reordered, and `items` is `private(set)`, so the indexes stay v
 18,200 rows (6,000 tool calls with results) took 34.7 s in a debug build with linear searches and takes about 35 ms
 with the index (`SessionModelTests.longHistoryLoadsQuickly`).
 
+## Matching a reported model
+
+An engine reports the model it runs under its own id (`claude-opus-5-5`), while the picker lists the values it sends
+(`opus`). `EngineCatalog.model(matching:)` searches `current` then `more`: first an option whose `id` equals the
+reported id, then one whose `resolvedID` does, then the option with the longest `resolvedID` that the reported id
+extends with a suffix such as `[1m]`, so `claude-sonnet-5-5[1m]` finds `sonnet`. The suffix must start with a character
+that is not a letter, a digit or `-`: model ids grow by `-<number>`, so `claude-opus-5` never claims
+`claude-opus-5-5`, and a reported id never matches an option whose `resolvedID` is longer than it.
+
 ## Thread rows
 
 `ThreadRows.build` turns the model into rows in one pass: it maps item ids to turns once, decides per turn what each
@@ -363,19 +750,57 @@ turn's `startedAt` and the card whether the turn ran a `.command` tool, so views
 turn runs, the work line names the tool still waiting for its result, else the last one; a tool whose summary is its
 `filePath` shows that path relative to the session folder (`FilePaths.display`, as the changed-files card does).
 
+Local command output is its own `.commandOutput` row and shows in every density, as conversation. A user row carries
+`isCommand` and its attachments as `ThreadAttachment` (id, kind, name, media type, file URL) without their bytes, so
+comparing rows never compares image data. The bytes the message carries are what the agent got, so the thumbnail
+and the viewer read them from the model's message when it has them (a history image, or one sent from a file that may
+have changed since), and the file only when it has none. They are read only when the thumbnail isn't cached
+(`ThumbnailCache`, an `NSCache` by attachment id, decoded off the main actor) or when the image viewer opens;
+"Open in Preview" writes them to a temporary file first.
+
+On the largest real session measured (1,231 items), building the rows takes a median of about 0.6 ms per streamed
+update in a release build and parsing the markdown 0.5 ms. That is well inside a frame, so the rows are rebuilt on
+every update with no cache.
+
 ## Following the thread
 
-`ThreadView` follows the bottom of the thread while the reader is there. A reader is following until they scroll:
-`ScrollFollow` re-decides the flag only on a geometry change that leaves both the content height and the viewport
-height as they were, which is a scroll, to "within 120 pt of the bottom". Content growth and a viewport resize (a
-shorter window, a taller message box) keep the flag, and while following they scroll back to the bottom; growth alone
-never turns following off, however much text arrives between two scrolls. `ScrollTrigger` changes with the row count,
-the last row, the item count, the running turn's tool results (a second file in an existing card, a result in Full)
-and its total text length (text streaming above a changed-files card), the running state, the error and the end. Each change requests a scroll
-50 ms later through `ScrollThrottle`: a pending scroll is never postponed, so a stream at the coalescer's 50 ms pace
-still scrolls. The anchors are explicit: bottom for the initial offset, top for alignment (a short thread starts at
-the top) and top for size changes, so content growing below never moves a reader who scrolled up. Only the running
-turn's last item streams (`RunningTurn.streamingItemID`) when it is text or thinking; earlier text renders settled.
+`ThreadView` follows the end of the thread while the reader is there, and only the reader's own actions change
+that. `ScrollFollow` (a pure type) decides from intent, not from geometry alone:
+
+- **Reader scrolls.** A geometry change counts as the reader's only while the scroll phase is `tracking`,
+  `interacting` or `decelerating`; a wheel tick, a scroller drag and Page Up/Down all report `interacting` (checked
+  with real events in a hosted window), and a wheel tick reports it even at the end, where nothing moves. Any upward
+  move by the reader that ends more than 1 pt above the end stops following at once, however small (Plan 3 ruling
+  T89e). A downward move by the reader that ends within 120 pt of the end follows again, and so does a reader scroll
+  phase that ends with the end in view (a wheel-down at the end after a collapse or a clamp left it there). A move back
+  from beyond the end (a bounce) changes nothing.
+- **Everything else** (content growth, a viewport resize from the message box, its attachment strip or an approval
+  card, Shuttle's own `scrollTo`, the scroll view clamping after a `LazyVStack` corrects its estimated height) never
+  changes the flag, and while following any such change that leaves the end out of view requests a scroll to the end.
+  The old rule read every offset-only change as the reader's and re-decided by distance; the hosted runs show
+  offset-only changes Shuttle makes itself (its own scroll landing in two steps, clamps after height corrections), so
+  one landing while the end was 120 pt or more away (a taller bottom area) could switch following off.
+- **Sending** (a new user message in the model, which only a send records after history loads) follows and scrolls to
+  the end.
+- **Expanding or collapsing a row** (work summary, tool, thinking) is reported by the row through `RowToggleRelay`
+  before it toggles, with its direction, and never scrolls the thread. An expand stops following at once; 350 ms
+  after the last toggle following comes back only if it was on and the end of the thread is still in view (the
+  expanded row ends at the bottom). A collapse while following (or while an expand that was following settles, as in a
+  double click) keeps following, so a clamp left by the shrinking content is scrolled back. A collapse while not
+  following follows again if the end is in view once it settles. An expand also sets the scroll position to the
+  current point: until something scrolls the thread, `defaultScrollAnchor(.bottom, for: .initialOffset)` keeps
+  pinning the end on size changes and animated the expanded row's top out of view (hosted probe); a point position
+  stops that, an edge position or `isPositionedByUser` does not. A `ScrollPosition` point is the content offset plus
+  the top inset (the toolbar's), so `ScrollMetrics.offset` is measured that way.
+
+`ScrollTrigger` changes with the row count, the last row, the item count, the running turn's tool results (a second
+file in an existing card, a result in Full) and its total text length (text streaming above a changed-files card), the
+running state, the error and the end. While following, each change and each scroll request above goes through
+`ScrollThrottle` 50 ms later: a pending scroll is never postponed, so a stream at the coalescer's 50 ms pace still
+scrolls, and the scroll is dropped if following stopped meanwhile. The anchors are explicit: bottom for the initial
+offset, top for alignment (a short thread starts at the top) and top for size changes, so content growing below never
+moves a reader who scrolled up. Only the running turn's last item streams (`RunningTurn.streamingItemID`) when it is
+text or thinking; earlier text renders settled.
 
 ## Reading the CLI's session history
 
@@ -405,24 +830,44 @@ would show (80 characters), else "New session". Titles come from the first 400 l
 cached by the file's modification date and size.
 
 **Loading.** Each line is decoded on its own; one that does not parse (a last line still being written, an unknown
-shape) is skipped. Lines marked `isSidechain` or `isMeta` are skipped. A user line's text is its string content, or
-its text blocks joined (Shuttle sends text blocks, and the CLI may record them that way). Then:
+shape) is skipped. Lines marked `isSidechain` or `isMeta` are skipped: that covers a local command's
+`<local-command-caveat>`, a prompt command's expanded prompt (a skill's starts `Base directory for this skill:`) and the
+`[Image: source: …]` line after an image (spike Q12 §1, §3). A user line's text is its string content, or its text
+blocks joined (Shuttle sends text blocks, and the CLI may record them that way). Then:
 
 - `isCompactSummary`, and text starting `<local-command-`, `<system-reminder>` or `<artifact-`: skipped. The live
   thread shows none of them either.
 - Text starting `[Request interrupted by user`: not a message; it marks the open turn interrupted, so the turn ends
   with outcome interrupted and the model adds the "Stopped" notice, as live does.
 - `<task-notification>…`: opens an agent turn (the CLI's own follow-up).
-- `<command-name>/x</command-name>` (with optional `<command-args>`): a user message `/x args`.
+- `<command-name>/x</command-name>` with optional `<command-args>`, in either tag order and indented or not (a local
+  command's tags come name first and indented, a custom command's or skill's `<command-message>` first): a user
+  message `/x args` with `isCommand` true.
 - Anything else: `.turnStarted(.user)`, the user message with the line's `uuid` as its id (the id Shuttle sent), and
-  `.userMessage(id, .started)`, so the turn records its message as a live one does.
+  `.userMessage(id, .started)`, so the turn records its message as a live one does. An unknown command
+  (`/nosuchcommand`) is an ordinary line and so an ordinary message, as live, where Claude answers it.
+- Attachments, in any block order: each `image` or `document` block with a `source.data` becomes an attachment, named
+  "Image 1", "Document 1"… by kind within the message, with `data` from the base64 (nil when it does not decode; a
+  `source.type` of `text` is the text's UTF-8) and no `fileURL`. A line with blocks and no text is a message with empty
+  text. Attachment ids are the message's id with the last bytes stepped by position, so a reload gives equal entries.
+- File mentions: Shuttle sends each file as a line `@"<standardized path>"` at the end of the text, after a `\n`, and
+  the CLI writes an `attachment` line of type `file` (its `filename` the path) after the user line. Such a line adds a
+  `.file` attachment (`fileURL` its `filename`, `name` the last path component) to the user message before it, while
+  that message is still its turn's last row, and only when the text's trailing lines, each exactly `@"<path>"` or
+  `@<path>` with an absolute path, include one for the same standardized path. That line is removed, so the text is
+  what Chris typed, as live shows it, and a files-only message ends with empty text. A mention typed inside the text
+  (`@/abs/note.txt What is…`) stays as written with no chip, as live shows it. Other `attachment` types are skipped.
+  The title drops trailing mention lines too, so a session is never titled `@"…"`.
 - `system/compact_boundary`: `.compacted`, held until it has a place. The CLI writes the boundary before the
   `/compact` command line, so the notice is emitted as soon as the next turn has started (after its user message,
   which is where live puts it), before the next row of the open turn if one comes first (a compaction during a
   turn), or at the end of the file. Live, the mapper maps the same line to `.compacted` inside the `/compact` turn,
   after the sent message. System lines never reach the mapper in history, so the notice comes once.
-- `system/local_command`: its `<local-command-stdout>` text as an assistant row, id `local-command-<n>`, which never
-  matches the mapper's ids.
+- `system/local_command` whose content starts with `/`: an unavailable command (`/help`, `/status`…), which has no
+  caveat and no tags. It starts a user turn with a user message of that text, `isCommand` true, id the line's `uuid`.
+- `system/local_command` with `<local-command-stdout>`: `.commandOutput(id: <line uuid>, text:)`, the text through
+  `LocalCommandText.stripped` as live; empty output (`/clear`) gives no row. `/compact`'s output is a user line
+  (`Compacted`), which is not shown, because live skips its replay and the `.compacted` notice says it.
 - Assistant lines and tool-result user lines go through a `ClaudeEventMapper`, so history and live give the same rows,
   ids, tool calls and file changes. The history file names two fields differently, `toolUseResult` and
   `thinkingDurationMs`, and the wire decoder reads both names.
@@ -435,6 +880,11 @@ an interruption marker or a command's output (`system/local_command`, `<local-co
 compaction, title and other bookkeeping lines never count: the CLI writes some of them seconds after the turn. Lines
 are not always written in time order, so a negative duration becomes zero. A row arriving with no turn open opens an
 agent turn. The reader never emits `.sessionStarted`, so loading history never clears `lastError`.
+
+The entries end with `.modelChanged` for the last main-thread assistant line's `message.model` (sidechain lines and
+the CLI's `<synthetic>` stand-in don't count), so a session opened from history shows the model it ran, matched
+through the catalog, rather than the recommended one. The request is untouched: `showRequestedSettings` still lets a
+model the request sets win, and a resume launches with the session's own settings.
 
 Head reads (`JSONLines.forEachLine`) stay linear in the bytes read: real history files have lines of several MB
 within their first 400 lines. Each chunk is searched only from where the last search stopped, and read lines are
@@ -452,8 +902,9 @@ must parse as a UUID before any path is built, so it can't name another file; an
 ## Workspace
 
 `Workspace` owns the projects, the sidebar's session list, title overrides, the selection, and every controller the
-app has made. `<storage>/workspace.json` holds the projects, title overrides by session id, the selection and, by
-session id, the user message ids whose replies were undone, written atomically after each change. A file that cannot be read or decoded is renamed `workspace.json.unreadable`
+app has made. `<storage>/workspace.json` holds the projects, title overrides by session id, the selection, by
+session id the user message ids whose replies were undone and the session's settings (see
+[Session settings](#session-settings)), and the recent folders, written atomically after each change. A file that cannot be read or decoded is renamed `workspace.json.unreadable`
 (replacing an older one) and the workspace starts empty; a missing file just starts empty. A saved selection whose
 project or engine is gone is dropped on load, and removing a project clears a selection in it. A restored
 selection is checked once more against the first listing of its project: if the engine does not list it and no live
@@ -465,8 +916,8 @@ refresh. A session's title is its override, else the engine's title; renaming to
 the override. A controller the workspace started whose session the engine does not list yet appears as "New
 session" (or its override), dated when it was created; once the engine lists it, the engine's entry replaces it.
 Each project's list is newest first. When any hosted controller's turn stops running (`onTurnEnded`), the workspace
-refreshes, so a session that finished in the background gets its saved title and time. Projects are matched by standardized path, so adding a folder twice returns
-the first project. A row's id is its whole `SessionRef`, not the session id: a session file with no recorded folder in a
+refreshes, so a session that finished in the background gets its saved title and time. Projects are matched by standardized path without a trailing slash (`FolderPath.key`), so adding a folder
+twice, whether picked or dropped, returns the first project. A row's id is its whole `SessionRef`, not the session id: a session file with no recorded folder in a
 shared directory is listed under two projects, and a bare session id would give two rows of one `List` the same id.
 
 **Saved history.** `hasSavedHistory` is false for a session the engine's last listing lacks and whose controller holds
@@ -522,11 +973,62 @@ cache; a session that never saved a message has no files, and the engine would r
 override and a selection naming it cleared and the list refreshed. If the engine's delete throws, the list is
 rebuilt, the override and selection stay, and the error is rethrown; the session can be loaded again from history.
 
+**Folders.** `recentFolders` (newest first, at most eight, no two with the same standardized path) is saved in
+`workspace.json`. `noteFolderUsed` is called on a session's first send and by `changeFolder`.
+`changeFolder(of:to:)` adds a project for the folder if none matches, then starts a new session there with the old
+session's settings (including any still queued while it opens), minus the new folder from its extra folders, and
+selects it; `newSession(like:)` copies settings the same way. A project it adds is listed at once, so its earlier
+sessions show without waiting for a history change. A folder that is already the session's project returns the same
+ref. The old session leaves the sidebar, its process is closed and its title and settings are forgotten,
+when the workspace started it in this launch, it has no saved history (see **Saved history**) and it is not busy: a
+new session starts its process at once, so "no messages yet" is the test, not "no process". A session from history,
+or one with messages, stays where it is.
+
 **Refresh order.** Each project's fetch takes a generation number; a fetch that returns after a later one started
 is dropped, so an older listing never brings back a session a newer one (or a delete) no longer has.
 
 **Search.** Every whitespace-separated term must appear in the title (`localizedStandardContains`, so case and
 diacritics are ignored); projects with no match are left out, and an empty query returns everything.
+
+## Refreshing the sidebar
+
+Sessions started in a terminal or another app appear without a relaunch. The app calls
+`Workspace.startWatchingHistory()` when it makes the workspace and `stopWatchingHistory()` when it quits.
+
+**Directories.** Each engine names the folders whose changes may change a project's session list
+(`historyDirectories(for:)`; Claude: the folder's confirmed history directories, else the projects root). That call
+reads the disk, so the workspace resolves it off the main actor, at start, when a project is added, and after each
+refresh of a project (a project's first session turns "the root" into a confirmed directory). Resolutions run one
+after another, so the latest wins; a project removed meanwhile is ignored. Paths are made canonical
+(`HistoryWatcher.canonicalPath`: `realpath` through the deepest folder that exists), because FSEvents reports real
+paths (`/private/var/…` for `/var/…`).
+
+**Watcher.** `HistoryWatcher` (from Clarc's `DirectoryWatcher`) runs one FSEvents stream with file events over the
+union of every project's directories, on its own queue, with 0.5 s latency. `watch` replaces the set and does nothing
+when it is unchanged, since a new stream starts from "now" and anything written in between would be missed; a
+changed set starts the new stream before ending the old one. Stream setup and teardown happen on the watcher's queue,
+and the stream retains its callback context, so a late callback never touches freed memory; after `stop` callbacks
+are ignored.
+
+**Which projects.** Each changed path belongs to the projects owning the deepest watched directory that holds it.
+A write in a confirmed directory refreshes only the projects that confirmed it; a path under the projects root in no
+confirmed directory refreshes the projects that have none yet (whose directory is the root); anything else refreshes
+nothing. A change that arrives while directories are being resolved waits for them.
+
+**Coalescing.** The first change for a project with no refresh pending starts a 2 s wait; later changes are absorbed;
+when the wait ends the pending mark is cleared and `refresh(projects:)` runs for that project alone. A burst gets one
+refresh after it, and a session streaming its file refreshes its project at most, and at least, every 2 s. A change
+during a refresh starts the next wait, so none is lost. Removing a project or stopping cancels its wait.
+
+**What a refresh keeps.** `refresh(projects:)` is `refresh()` limited to those projects: the same per-project
+generation check (a stale listing cannot bring back a deleted row), the same rebuild (live controllers stay listed,
+overrides stay), and it never touches `selection`. The list is reassigned only when it differs, so the sidebar is not
+invalidated every 2 s while nothing changed. The rename sheet holds its own copy of the row, so a refresh never
+resets it.
+
+**Known gap.** Two folders whose history directory names collide (the CLI's naming is lossy) can share a directory.
+If one has confirmed it and the other has no session yet, the other's first session written there refreshes only the
+first; it appears on the next full refresh (a turn ending, a delete or a relaunch).
 
 ## Undo
 
@@ -565,9 +1067,9 @@ later turn's winning for a path. `changedSince` is the preview's files that are 
 its own files whose current hash differs from the recorded one: for an anchored plan, the files changed after this
 reply, not the earlier reply's own. A missing file, or an own file with no recorded hash, counts as changed. With no
 recorded hashes at all the state is unknown (`isKnown` false) and `mustAsk` is true. The plan also keeps `contents`,
-the hash of every file it names (preview and own) when it was made. A plan that undoes an earlier reply always asks. Otherwise `mustAsk` is true exactly when
-`changedSince` is not empty. A preview that cannot undo, a failed open, or an ended session gives a plan with `error`
-set and `isKnown` false.
+the hash of every file it names (preview and own) when it was made. A plan that undoes an earlier reply always asks.
+Otherwise `mustAsk` is true exactly when `changedSince` is not empty. A preview that cannot undo, a failed open, or an
+ended session gives a plan with `error` set and `isKnown` false.
 
 **Undo** (Ruling T6a). The confirmation can stay open for a while, and in that time a reply may start and finish (a
 background task reporting back) or Chris may edit a file. So `undo` refuses a plan with an error, then plans again:
@@ -715,19 +1217,51 @@ saves it; it is shown from history and starts no process until a send), which pr
 
 ## Main window
 
-One `Window` scene. The app delegate builds the engine and the `Workspace` (storage
-`~/Library/Application Support/Shuttle/`) and owns them for the app's life, so closing the window closes no session;
-the app keeps running with no window, and a Dock click opens it again through the `openWindow` action the window
-captured when it first appeared. The sidebar's New session and search are reached from the menus through a focused
-scene value, so ⌘N and ⌘F work wherever focus is in the window. New sessions open in the "auto" permission mode,
-as Plan 2's dev window did, until the default-mode setting (Plan 7); the app names the mode, the workspace passes it
-through.
+One `Window` scene. The app delegate builds the engine, the `Workspace` (storage
+`~/Library/Application Support/Shuttle/`) and the `AttachmentIntake` (store `<storage>/Attachments/`) and owns them for
+the app's life, so closing the window closes no session; the app keeps running with no window, and a Dock click opens
+it again through the `openWindow` action the window captured when it first appeared. The sidebar's New session and
+search are reached from the menus through a focused scene value, so ⌘N and ⌘F work wherever focus is in the window.
+New sessions open in the "auto" permission mode until the default-mode setting (Plan 7); the app names the mode, the
+workspace passes it through.
 
 The detail shows the controller `Workspace.controller(for:)` returns for the current selection, fetched again when the
 selection changes and dropped at once, so a send can never reach the previous session. A fetch that returns after the
 selection moved is discarded: that controller was closed when the selection moved. After a delete attempt the
 controller is fetched again, since a delete closes the session's controllers and a failed one leaves the selection on
 a closed controller. The session list refreshes itself when any session's turn ends (see [Workspace](#workspace)).
+
+**Layout.** The session detail is a `VStack` of the thread, then the first pending approval card, the message box and
+its bar, in the 680 pt column with 12/24/18 padding and no divider; the Activity panel (`DevActivityView` until Plan 5)
+sits on the right. The composer is a sibling below the thread, never a bottom safe-area inset: a taller box or a card
+must shrink the scroll view's viewport, which is what keeps [following](#following-the-thread) at the bottom. The
+composer column has `layoutPriority(1)` and the thread a 120 pt minimum, so a card gets its natural height (a long
+plan up to 360 pt) and the thread takes the rest; without it the `VStack` split a short window and left the plan at its
+100 pt floor. The
+approval slot and the model chip are their own views, so the detail itself never reads the streaming items. The
+composer is disabled while the controller can't send (closed, ended, or open in another project).
+
+**State.** `ComposerDrafts` lives in the window, keyed by session id, so a draft survives switching sessions. The open
+menu (`ComposerMenu?`) and the `ApprovalKeyRouter` live in the detail, which is rebuilt per session, so a switch closes
+any menu (the panel closes when its anchor goes away). The catalog is the model's (seeded by the workspace, replaced by
+what the live session reports), else `Workspace.catalog(for:folder:)`.
+
+**Wiring.** The approval card gets the agent's display name and the thread's tool call with the request's id (searched
+from the end), and its decision goes to `respond(to:with:)`. Command routes call the controller (`setModel`, fast
+toggled from the model's value, `setPermissionMode`), open the matching menu, run "Add folder" (folder panel, then
+`addExtraFolder`), or for `/clear` make `newSession(like:)` and select it. "Change folder…" and Recent call
+`Workspace.changeFolder`, which selects the new session itself; the draft moves to the new session with it. A folder
+dropped, pasted or added from a panel becomes an extra folder through `addExtraFolder`. Recent folders are noted by
+the workspace on a session's first send (`onFirstSend`), not by the window. The model chip shows the model the engine
+reported, matched through the catalog; before any report, the request's model; with neither, the catalog's
+recommended model.
+
+**Menu commands.** File > "Add Files or Photos…" (⌘U) opens the same panel as the + menu for the shown session,
+through a focused scene value, and is disabled with no session. ⌥⌘C stays on the folder chip (see
+[Composer menus](#composer-menus)). The text view takes ⌘V itself while it has focus. For focus anywhere else,
+`ComposerPasteFallback` is spliced into the window's responder chain right after the window, so Edit > Paste that no
+focused view handles reaches the shown session's draft: files and images go through intake, plain text is appended to
+the draft. The app delegate owns it, since `nextResponder` doesn't retain it and the window can close and reopen. A focused view that answers `paste:` but refuses it (a read-only text view) still disables the item.
 
 ## Live CLI tests
 
@@ -759,6 +1293,10 @@ turn: user text, assistant texts, tool ids and kinds, and file changes; thinking
 makes its own first session rather than depending on another test, closes it, and resumes it in the same folder (a
 resumed session keeps its folder): the reply arrives, every `sessionStarted` carries the first id, and the history
 then holds both user messages.
+
+The message box tests work in `.superpowers/spikes/runs/p4-live-<name>`. `extraFolderInPlace` first checks that a
+read in the second folder prompts, so its no-prompt check after `setExtraFolders` shows the grant at work.
+`controlsBeforeStart` runs through `SessionController`, so it tracks the processes under the test process itself.
 
 ## Fixture replay exceptions
 

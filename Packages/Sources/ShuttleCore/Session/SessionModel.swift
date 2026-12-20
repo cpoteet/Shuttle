@@ -2,19 +2,21 @@ import Foundation
 import Observation
 
 public enum ThreadItem: Sendable, Equatable, Identifiable {
-    case user(id: UUID, text: String)
+    case user(UserMessage)
     case assistant(id: String, text: String)
     case thinking(id: String, text: String, durationMs: Int?)
     case tool(call: ToolCall, result: ToolResult?)
     case notice(id: String, kind: NoticeKind, text: String)
+    case commandOutput(id: String, text: String)
 
     public var id: String {
         switch self {
-        case .user(let id, _): id.uuidString
+        case .user(let message): message.id.uuidString
         case .assistant(let id, _): "assistant-" + id
         case .thinking(let id, _, _): "thinking-" + id
         case .tool(let call, _): "tool-" + call.id
         case .notice(let id, _, _): "notice-" + id
+        case .commandOutput(let id, _): "command-" + id
         }
     }
 }
@@ -51,6 +53,12 @@ public final class SessionModel {
     public internal(set) var model: String?
     public internal(set) var permissionMode: String?
     public internal(set) var effort: String?
+    /// nil until the engine or the request says.
+    public internal(set) var fastMode: Bool?
+    public internal(set) var fastUnavailableReason: String?
+    public internal(set) var extraFolders: [URL] = []
+    /// Seeded by the workspace, then replaced by what the live session reports.
+    public internal(set) var catalog: EngineCatalog?
     public private(set) var items: [ThreadItem] = []
     public internal(set) var turns: [TurnRecord] = []
     public internal(set) var isTurnRunning = false
@@ -82,9 +90,9 @@ public final class SessionModel {
     }
 
     /// `clearsError: false` keeps an error that explains why the session ended.
-    public func recordUserMessage(_ text: String, id: UUID, clearsError: Bool = true) {
+    public func recordUserMessage(_ message: UserMessage, clearsError: Bool = true) {
         if clearsError { lastError = nil }
-        append(.user(id: id, text: text))
+        append(.user(message))
     }
 
     public func turn(id: String) -> TurnRecord? {
@@ -104,7 +112,7 @@ public final class SessionModel {
         let seededSessionID = sessionID
         for entry in entries {
             switch entry {
-            case .userMessage(let id, let text): recordUserMessage(text, id: id, clearsError: false)
+            case .userMessage(let message): recordUserMessage(message, clearsError: false)
             case .event(let event): apply(event)
             }
         }
@@ -151,10 +159,12 @@ public final class SessionModel {
         }
     }
 
-    func seed(model: String?, effort: String?, permissionMode: String?) {
-        self.model = model
-        self.effort = effort
-        self.permissionMode = permissionMode
+    func seed(_ request: SessionRequest) {
+        model = request.model
+        effort = request.effort
+        permissionMode = request.permissionMode
+        fastMode = request.fastMode
+        extraFolders = request.extraFolders
     }
 
     func removeApproval(id: String) {
@@ -291,6 +301,19 @@ public final class SessionModel {
                turns[openTurnIndex].userMessageID == nil {
                 turns[openTurnIndex].userMessageID = id
             }
+
+        case .catalog(let catalog):
+            self.catalog = catalog
+
+        case .fastModeChanged(let isOn, let unavailableReason):
+            fastMode = isOn
+            fastUnavailableReason = unavailableReason
+
+        case .extraFoldersChanged(let folders):
+            extraFolders = folders
+
+        case .commandOutput(let id, let text):
+            upsert(.commandOutput(id: id, text: text))
 
         case .failure(let message):
             lastError = message

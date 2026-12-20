@@ -1,0 +1,16 @@
+{"type":"user","message":{"role":"user","content":"Reply with exactly: hi"},"uuid":"27f8118e-04ba-4889-9e06-f524c7671247"}
+{"type":"user","message":{"role":"user","content":"/context"},"uuid":"a6ab5fd0-450f-4c7d-8d1f-c192740dddd2"}
+{"type":"user","message":{"role":"user","content":"/help"},"uuid":"f1cee209-3471-46ac-85a1-7105019f3e66"}
+{"type":"user","message":{"role":"user","content":"/model"},"uuid":"99eb7b22-5cf5-4e1a-93fd-b8ef9ccdc2b0"}
+{"type":"user","message":{"role":"user","content":"/model sonnet"},"uuid":"85b6789a-031d-44f2-a463-a852e01542de"}
+{"type":"user","message":{"role":"user","content":"/model haiku"},"uuid":"6a52f4a0-1ccb-49e3-866c-4a3e409e2b54"}
+{"type":"user","message":{"role":"user","content":"/config"},"uuid":"7b105ab9-433f-4717-9908-c8839292293f"}
+{"type":"user","message":{"role":"user","content":"/permissions"},"uuid":"45ffe046-f341-4b1c-bb5a-d91b29d19422"}
+{"type":"user","message":{"role":"user","content":"/status"},"uuid":"c0d3e004-a077-4797-9153-78c96278245a"}
+{"type":"user","message":{"role":"user","content":"/memory"},"uuid":"4285216a-be60-4a17-9796-384d1a2d54ee"}
+{"type":"user","message":{"role":"user","content":"/hello world"},"uuid":"cdd60a7d-d6dd-4b92-8460-d4fb40f73a09"}
+{"type":"user","message":{"role":"user","content":"/echo-skill banana"},"uuid":"476f451e-65c0-4a5a-9d15-21c4df6ed180"}
+{"type":"user","message":{"role":"user","content":"/nosuchcommand"},"uuid":"9f56e333-863e-4708-8eaa-318ae70a9548"}
+{"type":"user","message":{"role":"user","content":"/compact"},"uuid":"e8c4634a-692b-4b34-b2b8-2edfd4137477"}
+{"type":"user","message":{"role":"user","content":"/clear"},"uuid":"fe5d1782-3034-4c53-b24e-90d188b6a252"}
+{"type":"user","message":{"role":"user","content":"Reply with exactly: after clear"},"uuid":"ea8efd46-4d2c-43d3-810b-9cd111551609"}

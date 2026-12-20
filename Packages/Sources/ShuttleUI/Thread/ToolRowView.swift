@@ -9,6 +9,7 @@ struct ToolRowView: View {
     let isRunning: Bool
 
     @State private var isExpanded: Bool
+    @Environment(\.rowToggleRelay) private var rowToggles
 
     init(call: ToolCall, result: ToolResult?, isRunning: Bool, expanded: Bool = false) {
         self.call = call
@@ -26,6 +27,7 @@ struct ToolRowView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Button {
+                rowToggles?.onToggle(!isExpanded)
                 withAnimation(.easeInOut(duration: 0.2)) { isExpanded.toggle() }
             } label: {
                 header.contentShape(Rectangle())

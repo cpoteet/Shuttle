@@ -1,0 +1,6 @@
+{"type":"control_request","request_id":"i1","request":{"subtype":"initialize"}}
+{"type":"user","message":{"role":"user","content":"/fast on"},"uuid":"58d4c81d-e31a-411f-931e-9383a9bef709"}
+{"type":"control_request","request_id":"af1","request":{"subtype":"apply_flag_settings","settings":{"fastMode":true}}}
+{"type":"user","message":{"role":"user","content":"/fast on"},"uuid":"ede713ca-5df3-4c17-be9c-3c5c0b501d9f"}
+{"type":"user","message":{"role":"user","content":"Reply with exactly: ok"},"uuid":"5bf2ff8f-0fcb-44d0-b0f9-bde522e56d2a"}
+{"type":"user","message":{"role":"user","content":"/fast off"},"uuid":"e5fc9994-274c-4e76-bf47-67c321b505ac"}

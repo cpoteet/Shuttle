@@ -8,10 +8,13 @@ public struct ThreadView: View {
     private let density: ThreadDensity
 
     @State private var scrollPosition = ScrollPosition()
-    @State private var isFollowing = true
+    @State private var follow = ScrollFollow()
     @State private var throttle = ScrollThrottle()
+    @State private var rowToggles = RowToggleRelay()
     @State private var undo = UndoFlow()
     @State private var shownFile: ShownFile?
+    @State private var shownImage: ShownImage?
+    @State private var viewport = CGSize(width: 680, height: 520)
 
     public init(controller: SessionController, density: ThreadDensity) {
         self.controller = controller
@@ -19,6 +22,13 @@ public struct ThreadView: View {
     }
 
     private var model: SessionModel { controller.model }
+
+    private var lastSentMessageID: UUID? {
+        for item in model.items.reversed() {
+            if case .user(let message) = item { return message.id }
+        }
+        return nil
+    }
 
     public var body: some View {
         let rows = ThreadRows.build(model: model, density: density)
@@ -35,30 +45,43 @@ public struct ThreadView: View {
             .frame(maxWidth: .infinity)
             .padding(.vertical, 28)
         }
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { viewport = $0 }
         .scrollPosition($scrollPosition)
         .defaultScrollAnchor(.bottom, for: .initialOffset)
         .defaultScrollAnchor(.top, for: .alignment)
         .defaultScrollAnchor(.top, for: .sizeChanges)
+        .onScrollPhaseChange { _, phase in follow.phaseChanged(to: phase) }
         .onScrollGeometryChange(for: ScrollMetrics.self) { geometry in
             ScrollMetrics(contentHeight: geometry.contentSize.height, containerHeight: geometry.containerSize.height,
+                          offset: geometry.contentOffset.y + geometry.contentInsets.top,
                           distanceFromBottom: geometry.contentSize.height - geometry.visibleRect.maxY)
         } action: { old, new in
-            let decision = ScrollFollow.update(isFollowing, from: old, to: new)
-            isFollowing = decision.isFollowing
-            if decision.scrollsToBottom { scrollToBottomSoon() }
+            if follow.scrolled(from: old, to: new) { scrollToBottomSoon() }
         }
         .onChange(of: ScrollTrigger(rows: rows, model: model, running: running)) {
-            if isFollowing { scrollToBottomSoon() }
+            if follow.isFollowing { scrollToBottomSoon() }
         }
+        .onChange(of: lastSentMessageID) { _, id in
+            guard id != nil else { return }
+            follow.readerSent()
+            scrollToBottomSoon()
+        }
+        .environment(\.rowToggleRelay, rowToggles)
+        .onAppear { rowToggles.onToggle = readerToggledRow }
         .onChange(of: ObjectIdentifier(controller)) {
             undo = UndoFlow()
             shownFile = nil
+            shownImage = nil
             scrollPosition = ScrollPosition(edge: .bottom)
-            isFollowing = true
+            follow = ScrollFollow()
         }
         .sheet(item: $shownFile) { shown in
             FileDiffView(change: shown.change,
                          displayPath: FilePaths.display(shown.change.path, in: controller.request.folder))
+        }
+        .sheet(item: $shownImage) { shown in
+            ImageViewer(attachment: shown.attachment, source: shown.source,
+                        size: CGSize(width: max(420, viewport.width - 80), height: max(320, viewport.height - 60)))
         }
         .alert("Undo this reply?", isPresented: undo.isConfirmingBinding, presenting: undo.confirming) { plan in
             Button("Undo", role: .destructive) { undo.confirm(plan, controller: controller) }
@@ -71,8 +94,9 @@ public struct ThreadView: View {
     @ViewBuilder
     private func rowView(_ row: ThreadRow, running: RunningTurn) -> some View {
         switch row {
-        case .user(_, let text, let isQueued):
-            UserRowView(text: text, isQueued: isQueued)
+        case .user(_, let text, let attachments, let isCommand, let isQueued):
+            UserMessageView(text: text, attachments: attachments, isCommand: isCommand, isQueued: isQueued,
+                            bytes: bytes(of:), onOpenImage: open)
         case .item(let item):
             itemView(item, isRunning: running.itemIDs.contains(item.id),
                      isStreaming: running.streamingItemID == item.id)
@@ -90,6 +114,8 @@ public struct ThreadView: View {
                              onOpen: { shownFile = ShownFile(change: $0) })
         case .notice(_, let kind, let text):
             NoticeRowView(kind: kind, text: text)
+        case .commandOutput(_, let text):
+            CommandOutputView(text: text)
         }
     }
 
@@ -105,9 +131,25 @@ public struct ThreadView: View {
             ToolRowView(call: call, result: result, isRunning: isRunning)
         case .notice(_, let kind, let text):
             NoticeRowView(kind: kind, text: text)
-        case .user(_, let text):
-            UserRowView(text: text, isQueued: false)
+        case .commandOutput(_, let text):
+            CommandOutputView(text: text)
+        case .user(let message):
+            UserMessageView(text: message.text, isQueued: false)
         }
+    }
+
+    private func bytes(of attachment: ThreadAttachment) -> Data? {
+        for item in model.items.reversed() {
+            guard case .user(let message) = item,
+                  let match = message.attachments.first(where: { $0.id == attachment.id }) else { continue }
+            return match.data
+        }
+        return nil
+    }
+
+    private func open(_ attachment: ThreadAttachment) {
+        shownImage = ShownImage(attachment: attachment,
+                                source: ImageSource(attachment, bytes: { bytes(of: attachment) }))
     }
 
     @ViewBuilder
@@ -142,7 +184,17 @@ public struct ThreadView: View {
         Task {
             try? await Task.sleep(for: .milliseconds(50))
             throttle.fired()
-            if isFollowing { scrollPosition.scrollTo(edge: .bottom) }
+            if follow.isFollowing { scrollPosition.scrollTo(edge: .bottom) }
+        }
+    }
+
+    private func readerToggledRow(expanding: Bool) {
+        let toggle = follow.readerToggledRow(expanding: expanding)
+        // A point position stops the initial bottom anchor from pinning the end as the row grows.
+        if expanding, let offset = follow.offset { scrollPosition.scrollTo(y: offset) }
+        Task {
+            try? await Task.sleep(for: ScrollFollow.toggleSettleTime)
+            follow.toggleSettled(toggle)
         }
     }
 }
@@ -154,28 +206,10 @@ private struct ShownFile: Identifiable {
     var id: String { change.path }
 }
 
-struct UserRowView: View {
-    let text: String
-    let isQueued: Bool
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 8) {
-                Text("You")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(ShuttleTheme.secondaryText)
-                if isQueued {
-                    Text("Queued")
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(ShuttleTheme.tertiaryText)
-                }
-            }
-            Text(verbatim: text)
-                .font(.system(size: 15))
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-    }
+private struct ShownImage: Identifiable {
+    let attachment: ThreadAttachment
+    let source: ImageSource
+    var id: UUID { attachment.id }
 }
 
 /// The turn that is running now; see docs/notes/implementation-notes.md#turns-in-the-model
@@ -204,6 +238,8 @@ struct RunningTurn {
             case .assistant(_, let text), .thinking(_, let text, _):
                 length += text.utf8.count
                 if item.id == turn.itemIDs.last { streaming = item.id }
+            case .commandOutput(_, let text):
+                length += text.utf8.count
             case .tool(_, let result):
                 if result != nil { results += 1 }
             case .user, .notice:
@@ -242,24 +278,90 @@ struct ScrollTrigger: Equatable {
 struct ScrollMetrics: Equatable {
     let contentHeight: CGFloat
     let containerHeight: CGFloat
+    /// In `ScrollPosition`'s terms: the content offset plus the top inset.
+    let offset: CGFloat
     let distanceFromBottom: CGFloat
 }
 
 // See docs/notes/implementation-notes.md#following-the-thread
-nonisolated enum ScrollFollow {
+nonisolated struct ScrollFollow: Equatable {
     static let threshold: CGFloat = 120
+    static let bottomSlack: CGFloat = 1
+    static let toggleSettleTime = Duration.milliseconds(350)
 
-    struct Decision: Equatable {
-        let isFollowing: Bool
-        let scrollsToBottom: Bool
-    }
+    private(set) var isFollowing = true
+    private(set) var offset: CGFloat?
+    private var isReaderScrolling = false
+    private var distanceFromBottom: CGFloat = 0
+    private var toggleCount = 0
+    /// Set while a reader's toggle settles: whether the thread follows if the end is then in view.
+    private var followsIfToggleEndsAtTheEnd: Bool?
 
-    static func update(_ current: Bool, from old: ScrollMetrics, to new: ScrollMetrics) -> Decision {
-        guard new.contentHeight == old.contentHeight, new.containerHeight == old.containerHeight else {
-            return Decision(isFollowing: current, scrollsToBottom: current)
+    private var isAtTheEnd: Bool { distanceFromBottom <= Self.bottomSlack }
+
+    mutating func phaseChanged(to phase: ScrollPhase) {
+        switch phase {
+        case .tracking, .interacting, .decelerating:
+            isReaderScrolling = true
+        case .idle, .animating:
+            if isReaderScrolling, isAtTheEnd { follow() }
+            isReaderScrolling = false
         }
-        return Decision(isFollowing: new.distanceFromBottom < threshold, scrollsToBottom: false)
     }
+
+    /// Returns whether the thread should scroll to its end.
+    mutating func scrolled(from old: ScrollMetrics, to new: ScrollMetrics) -> Bool {
+        offset = new.offset
+        distanceFromBottom = new.distanceFromBottom
+        if isReaderScrolling, new.offset != old.offset {
+            followsIfToggleEndsAtTheEnd = nil
+            if new.offset < old.offset, !isAtTheEnd {
+                isFollowing = false
+            } else if new.offset > old.offset, new.distanceFromBottom < Self.threshold {
+                isFollowing = true
+            }
+        }
+        return isFollowing && !isAtTheEnd
+    }
+
+    mutating func readerSent() {
+        follow()
+    }
+
+    /// Returns the toggle to pass to `toggleSettled` once the row has its new height.
+    mutating func readerToggledRow(expanding: Bool) -> Int {
+        toggleCount += 1
+        let wasFollowing = isFollowing || followsIfToggleEndsAtTheEnd == true
+        if expanding {
+            followsIfToggleEndsAtTheEnd = wasFollowing
+            isFollowing = false
+        } else if wasFollowing {
+            follow()
+        } else {
+            followsIfToggleEndsAtTheEnd = true
+        }
+        return toggleCount
+    }
+
+    mutating func toggleSettled(_ toggle: Int) {
+        guard toggle == toggleCount, let followsIfAtTheEnd = followsIfToggleEndsAtTheEnd else { return }
+        followsIfToggleEndsAtTheEnd = nil
+        isFollowing = followsIfAtTheEnd && isAtTheEnd
+    }
+
+    private mutating func follow() {
+        followsIfToggleEndsAtTheEnd = nil
+        isFollowing = true
+    }
+}
+
+/// Lets an expandable row tell the thread that the reader, not the agent, changed its height.
+final class RowToggleRelay {
+    var onToggle: (_ expanding: Bool) -> Void = { _ in }
+}
+
+extension EnvironmentValues {
+    @Entry var rowToggleRelay: RowToggleRelay?
 }
 
 /// At most one pending scroll; a request while one is pending joins it.

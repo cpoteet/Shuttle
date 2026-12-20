@@ -1,8 +1,11 @@
 // Copied from Clarc (https://github.com/ttnear/Clarc), Packages/Tests/ClarcChatKitTests/DensityRowsTests.swift, Apache License 2.0. Changed: rebuilt on SessionModel turns and ToolKind.
 
+import AppKit
 import Foundation
 import ShuttleCore
+import SwiftUI
 import Testing
+@testable import ClaudeEngine
 @testable import ShuttleUI
 
 @MainActor
@@ -50,6 +53,7 @@ struct ThreadRowsTests {
         case .assistant(let id, let text): [.assistantText(messageID: id, text: text)]
         case .thinking(let id, let text, let durationMs): [.thinking(id: id, text: text, durationMs: durationMs)]
         case .tool(let call, let result): [.toolCall(call)] + (result.map { [.toolResult($0)] } ?? [])
+        case .commandOutput(let id, let text): [.commandOutput(id: id, text: text)]
         case .user, .notice: []
         }
     }
@@ -61,8 +65,9 @@ struct ThreadRowsTests {
         return model
     }
 
-    private func userTurn(_ model: SessionModel, _ id: UUID, _ text: String, _ items: [ThreadItem]) {
-        model.recordUserMessage(text, id: id)
+    private func userTurn(_ model: SessionModel, _ id: UUID, _ text: String, _ items: [ThreadItem],
+                          attachments: [ShuttleCore.Attachment] = [], isCommand: Bool = false) {
+        model.recordUserMessage(UserMessage(id: id, text: text, attachments: attachments, isCommand: isCommand))
         model.apply(.turnStarted(.user))
         model.apply(.userMessage(id: id, delivery: .started))
         for item in items { Self.events(for: item).forEach(model.apply) }
@@ -241,7 +246,7 @@ struct ThreadRowsTests {
     @Test func onlyTheLastTurnRuns() {
         let model = SessionModel(now: { Date(timeIntervalSince1970: 0) })
         model.loadHistory([
-            .userMessage(id: firstMessage, text: "Old"),
+            .userMessage(UserMessage(id: firstMessage, text: "Old")),
             .event(.turnStarted(.user)),
             .event(.toolCall(Self.call("r1", .read, path: "/p/a.swift"))),
         ])
@@ -332,7 +337,7 @@ struct ThreadRowsTests {
     @Test func userBetweenFoldedItemsStaysWhereItIs() {
         let model = model { model in
             userTurn(model, firstMessage, "First", [Self.read])
-            model.recordUserMessage("Second", id: secondMessage)
+            model.recordUserMessage(UserMessage(id: secondMessage, text: "Second"))
             model.apply(.userMessage(id: secondMessage, delivery: .queued))
             [Self.bash, Self.edit, Self.answer].flatMap(Self.events(for:)).forEach(model.apply)
         }
@@ -349,7 +354,7 @@ struct ThreadRowsTests {
     @Test func queuedUserShowsWhereItIs() {
         let model = model { model in
             userTurn(model, firstMessage, "First", [Self.read])
-            model.recordUserMessage("Second", id: secondMessage)
+            model.recordUserMessage(UserMessage(id: secondMessage, text: "Second"))
             model.apply(.userMessage(id: secondMessage, delivery: .queued))
             Self.events(for: Self.answer).forEach(model.apply)
         }
@@ -390,6 +395,69 @@ struct ThreadRowsTests {
         }
     }
 
+    // MARK: - Commands and attachments
+
+    @Test func commandOutputShowsInEveryDensity() {
+        let model = model { model in
+            userTurn(model, firstMessage, "/context", [.commandOutput(id: "c1", text: "| Tokens | 12k |")],
+                     isCommand: true)
+            model.apply(Self.finished(40))
+        }
+        for density in ThreadDensity.allCases {
+            #expect(ThreadRows.build(model: model, density: density) == [
+                .user(id: firstMessage, text: "/context", isCommand: true, isQueued: false),
+                .commandOutput(id: "command-c1", text: "| Tokens | 12k |"),
+            ], "\(density)")
+        }
+    }
+
+    @Test func userRowCarriesAttachments() {
+        let image = ShuttleCore.Attachment(kind: .image, name: "Image 1", mediaType: "image/png", fileURL: nil, data: Data([1]))
+        let pdf = ShuttleCore.Attachment(kind: .document, name: "spec.pdf", mediaType: "application/pdf",
+                             fileURL: URL(fileURLWithPath: "/p/spec.pdf"), data: Data([2]))
+        let notes = ShuttleCore.Attachment(kind: .file, name: "notes.txt", mediaType: nil,
+                               fileURL: URL(fileURLWithPath: "/p/notes.txt"), data: nil)
+        let model = model { model in
+            userTurn(model, firstMessage, "Look", [Self.answer], attachments: [image, pdf, notes])
+        }
+        let rows = ThreadRows.build(model: model, density: .summary)
+        #expect(rows.first == .user(id: firstMessage, text: "Look",
+                                    attachments: [ThreadAttachment(image), ThreadAttachment(pdf),
+                                                  ThreadAttachment(notes)],
+                                    isQueued: false))
+        guard case .user(_, _, let attachments, _, _) = rows.first else {
+            Issue.record("\(rows)")
+            return
+        }
+        #expect(attachments.map(\.id) == [image.id, pdf.id, notes.id])
+        #expect(attachments.map(\.kind) == [.image, .document, .file])
+        #expect(attachments.map(\.name) == ["Image 1", "spec.pdf", "notes.txt"])
+        #expect(attachments.map(\.fileURL) == [nil, pdf.fileURL, notes.fileURL])
+    }
+
+    @Test func rowsCompareAttachmentsByIdentityNotBytes() {
+        let id = UUID()
+        func build(_ bytes: UInt8) -> [ThreadRow] {
+            let image = ShuttleCore.Attachment(id: id, kind: .image, name: "Image 1", mediaType: "image/png", fileURL: nil,
+                                   data: Data(repeating: bytes, count: 64))
+            return ThreadRows.build(model: model { userTurn($0, firstMessage, "", [], attachments: [image]) },
+                                    density: .full)
+        }
+        #expect(build(1) == build(2))
+    }
+
+    @Test func commandUserRowIsMarked() {
+        let model = model { model in
+            userTurn(model, firstMessage, "/model sonnet", [], isCommand: true)
+            model.recordUserMessage(UserMessage(id: secondMessage, text: "/model is a word"))
+        }
+        let rows = ThreadRows.build(model: model, density: .summary)
+        #expect(rows == [
+            .user(id: firstMessage, text: "/model sonnet", isCommand: true, isQueued: false),
+            .user(id: secondMessage, text: "/model is a word", isQueued: false),
+        ])
+    }
+
     @Test func densityStorage() {
         #expect(ThreadDensity.storageKey == "showToolActivity")
         #expect(ThreadDensity.defaultValue == .summary)
@@ -400,4 +468,160 @@ struct ThreadRowsTests {
 private final class TestClock: @unchecked Sendable {
     var now: Date
     init(_ now: Date) { self.now = now }
+}
+
+struct CommandOutputTests {
+    @Test func tablesAreRenderedAsMarkdown() {
+        #expect(CommandOutputView.holdsTable("Context\n\n| Category | Tokens |\n|---|---|\n| System | 3k |"))
+        #expect(CommandOutputView.holdsTable("| a | b |\n| :-- | --: |\n| 1 | 2 |"))
+    }
+
+    @Test func contextOutputIsATable() {
+        let output = "## Context Usage\n\n**Tokens:** 32.9k / 1m (3%)\n\n### Estimated usage by category\n\n"
+            + "| Category | Tokens | Percentage |\n|----------|--------|------------|\n| System prompt | 2.6k | 0.3% |"
+        #expect(CommandOutputView.holdsTable(output))
+    }
+
+    @Test func plainOutputStaysMonospaced() {
+        #expect(!CommandOutputView.holdsTable("Set model to sonnet"))
+        #expect(!CommandOutputView.holdsTable("a | b\nc | d"))
+        #expect(!CommandOutputView.holdsTable("| only one row |"))
+        #expect(!CommandOutputView.holdsTable(""))
+    }
+}
+
+struct SentImageTests {
+    private static var png: Data {
+        let image = NSImage(size: NSSize(width: 400, height: 300), flipped: false) { rect in
+            NSColor.systemTeal.setFill()
+            rect.fill()
+            return true
+        }
+        let rep = NSBitmapImageRep(data: image.tiffRepresentation!)!
+        return rep.representation(using: .png, properties: [:])!
+    }
+
+    private static func historyImage(_ id: UUID = UUID()) -> ThreadAttachment {
+        ThreadAttachment(ShuttleCore.Attachment(id: id, kind: .image, name: "Image 1", mediaType: "image/png",
+                                                fileURL: nil, data: nil))
+    }
+
+    @Test func thumbnailIsDecodedOnceAndCachedByID() async throws {
+        let cache = ThumbnailCache()
+        let id = UUID()
+        #expect(cache.cached(id) == nil)
+        let source = ImageSource(fileURL: nil, data: Self.png)
+        let first = try #require(await cache.thumbnail(for: id, from: source, maxPixelSize: 192))
+        #expect(max(first.cgImage.width, first.cgImage.height) == 192)
+        let again = try #require(await cache.thumbnail(for: id, from: ImageSource(fileURL: nil, data: nil),
+                                                       maxPixelSize: 192))
+        #expect(again.cgImage === first.cgImage)
+        #expect(cache.cached(id)?.cgImage === first.cgImage)
+    }
+
+    @Test func undecodableBytesCacheNothing() async {
+        let cache = ThumbnailCache()
+        let id = UUID()
+        #expect(await cache.thumbnail(for: id, from: ImageSource(fileURL: nil, data: Data([1, 2, 3])),
+                                      maxPixelSize: 192) == nil)
+        #expect(cache.cached(id) == nil)
+    }
+
+    @Test func historyImageIsWrittenForPreview() throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "shuttle-viewer-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let attachment = Self.historyImage()
+        let url = try #require(try ImageViewer.file(for: attachment, source: ImageSource(fileURL: nil, data: Self.png),
+                                                    in: directory))
+        #expect(url.lastPathComponent == attachment.id.uuidString.lowercased() + ".png")
+        #expect(try Data(contentsOf: url) == Self.png)
+    }
+
+    @Test func imageWithAFileOpensThatFile() throws {
+        let file = URL(fileURLWithPath: "/tmp/shot.png")
+        let directory = FileManager.default.temporaryDirectory.appending(path: "shuttle-viewer-\(UUID())")
+        let url = try ImageViewer.file(for: Self.historyImage(), source: ImageSource(fileURL: file, data: nil),
+                                       in: directory)
+        #expect(url == file)
+        #expect(!FileManager.default.fileExists(atPath: directory.path(percentEncoded: false)))
+    }
+
+    @MainActor
+    @Test func userMessageLaysOutThumbnailsAndChips() {
+        let pdf = ThreadAttachment(ShuttleCore.Attachment(kind: .document, name: "spec.pdf",
+                                                          mediaType: "application/pdf",
+                                                          fileURL: URL(fileURLWithPath: "/p/spec.pdf"), data: nil))
+        let images = (0..<8).map { _ in Self.historyImage() }
+        let host = NSHostingView(rootView: UserMessageView(text: "Look", attachments: images + [pdf],
+                                                           isQueued: false).frame(width: 680))
+        host.frame.size = host.fittingSize
+        #expect(host.fittingSize.height > 2 * AttachmentThumbnails.size)
+        let alone = NSHostingView(rootView: UserMessageView(text: "Look", isQueued: false).frame(width: 680))
+        #expect(alone.fittingSize.height < AttachmentThumbnails.size)
+    }
+
+    private static func png(_ color: NSColor) -> Data {
+        let image = NSImage(size: NSSize(width: 40, height: 30), flipped: false) { rect in
+            color.setFill()
+            rect.fill()
+            return true
+        }
+        return NSBitmapImageRep(data: image.tiffRepresentation!)!.representation(using: .png, properties: [:])!
+    }
+
+    private static func isMostlyRed(_ image: CGImage) -> Bool {
+        var pixel = [UInt8](repeating: 0, count: 4)
+        let context = CGContext(data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                                space: CGColorSpaceCreateDeviceRGB(),
+                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        context.draw(image, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        return pixel[0] > 200 && pixel[2] < 100
+    }
+
+    @MainActor
+    @Test func aSentImageShowsTheBytesThatWereSent() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "shuttle-sent-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appending(path: "shot.png")
+        try Self.png(.systemTeal).write(to: file)
+        let intake = AttachmentIntake(store: folder.appending(path: "store"))
+        guard case .attachment(let picked) = intake.intake(fileURL: file) else {
+            Issue.record("not attached")
+            return
+        }
+        let sent = try #require(try intake.prepareForSend([picked]).get().first)
+        #expect(sent.fileURL == file.standardizedFileURL)
+        #expect(sent.data == Self.png(.systemTeal))
+        let controller = SessionController(
+            engine: ClaudeEngine(executableOverride: URL(fileURLWithPath: "/usr/bin/false"),
+                                 projectsRoot: URL(fileURLWithPath: "/nonexistent")),
+            request: SessionRequest(folder: folder))
+        await controller.send("look", attachments: [sent])
+        try Self.png(.systemRed).write(to: file)
+
+        let shown = try #require(ThreadRows.build(model: controller.model, density: .full).compactMap { row in
+            if case .user(_, _, let attachments, _, _) = row { attachments.first } else { nil }
+        }.first)
+        let bytes = { (attachment: ThreadAttachment) -> Data? in
+            controller.model.items.reversed().lazy.compactMap { item -> Data? in
+                guard case .user(let message) = item else { return nil }
+                return message.attachments.first { $0.id == attachment.id }?.data
+            }.first
+        }
+        let source = ImageSource(shown, bytes: { bytes(shown) })
+        let image = try #require(source.decode(maxPixelSize: 64))
+        #expect(!Self.isMostlyRed(image.cgImage))
+        await controller.close()
+    }
+
+    @MainActor
+    @Test func missingFileFallsBackToTheMessageBytes() {
+        let gone = ThreadAttachment(ShuttleCore.Attachment(kind: .image, name: "gone.png", mediaType: "image/png",
+                                                           fileURL: URL(fileURLWithPath: "/nonexistent/gone.png"),
+                                                           data: nil))
+        let source = ImageSource(gone, bytes: { Self.png })
+        #expect(source.fileURL == nil)
+        #expect(source.data == Self.png)
+    }
 }

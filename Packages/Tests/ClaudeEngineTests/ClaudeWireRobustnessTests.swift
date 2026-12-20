@@ -47,8 +47,10 @@ enum FixtureLine {
                   durationMs: firstResultUsage.durationMs, outcome: outcome)
     }
 
+    /// Without the fast mode state the fixture's `result` lines also carry.
     private func map(_ objects: [[String: Any]], into mapper: inout ClaudeEventMapper) throws -> [EngineEvent] {
         try objects.flatMap { mapper.map(line: try FixtureLine.data($0)) }
+            .filter { if case .fastModeChanged = $0 { false } else { true } }
     }
 
     private func map(_ object: [String: Any]) throws -> [EngineEvent] {

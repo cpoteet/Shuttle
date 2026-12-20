@@ -1,0 +1,160 @@
+import AppKit
+import SwiftUI
+
+public nonisolated struct FolderMenuItems: Sendable, Equatable {
+    public enum Action: Sendable, Equatable {
+        case reveal
+        case copyPath
+        case openInTerminal
+        case changeFolder
+        case addFolder
+        case recent(URL)
+    }
+
+    public static let recentLimit = 5
+
+    public let folder: URL
+    /// With the home folder as `~`.
+    public let path: String
+    public let extraPaths: [String]
+    public let recent: [URL]
+
+    public init(folder: URL, extraFolders: [URL], recentFolders: [URL],
+                home: URL = FileManager.default.homeDirectoryForCurrentUser) {
+        self.folder = folder
+        path = Self.displayPath(folder, home: home)
+        extraPaths = extraFolders.map { Self.displayPath($0, home: home) }
+        let current = Self.absolutePath(folder)
+        recent = Array(recentFolders.filter { Self.absolutePath($0) != current }.prefix(Self.recentLimit))
+    }
+
+    public var name: String { folder.lastPathComponent }
+
+    /// Standardized, with no trailing slash: what "Copy path" puts on the pasteboard.
+    public static func absolutePath(_ url: URL) -> String {
+        let path = url.standardizedFileURL.path(percentEncoded: false)
+        return path.count > 1 && path.hasSuffix("/") ? String(path.dropLast()) : path
+    }
+
+    public static func displayPath(_ url: URL, home: URL) -> String {
+        let path = absolutePath(url)
+        let homePath = absolutePath(home)
+        if path == homePath { return "~" }
+        if path.hasPrefix(homePath + "/") { return "~" + path.dropFirst(homePath.count) }
+        return path
+    }
+
+    /// Runs a menu choice; a cancelled folder panel changes nothing.
+    @MainActor
+    public func perform(_ action: Action, with actions: any FolderActions, onChangeFolder: (URL) -> Void,
+                        onAddFolder: (URL) -> Void) async {
+        switch action {
+        case .reveal: actions.reveal(folder)
+        case .copyPath: actions.copyPath(folder)
+        case .openInTerminal: actions.openInTerminal(folder)
+        case .changeFolder:
+            if let chosen = await actions.chooseFolder(prompt: "Change Folder") { onChangeFolder(chosen) }
+        case .addFolder:
+            if let chosen = await actions.chooseFolder(prompt: "Add Folder") { onAddFolder(chosen) }
+        case .recent(let url): onChangeFolder(url)
+        }
+    }
+}
+
+public struct FolderMenu: View {
+    @Binding private var menu: ComposerMenu?
+    private let items: FolderMenuItems
+    private let actions: any FolderActions
+    private let onChangeFolder: (URL) -> Void
+    private let onAddFolder: (URL) -> Void
+
+    /// `onChangeFolder` gets a chosen or recent folder, `onAddFolder` a folder for the session to reach as well.
+    public init(menu: Binding<ComposerMenu?>, items: FolderMenuItems, actions: any FolderActions,
+                onChangeFolder: @escaping (URL) -> Void, onAddFolder: @escaping (URL) -> Void) {
+        _menu = menu
+        self.items = items
+        self.actions = actions
+        self.onChangeFolder = onChangeFolder
+        self.onAddFolder = onAddFolder
+    }
+
+    public var body: some View {
+        let isOpen = menu == .folder
+        Button { menu = isOpen ? nil : .folder } label: {
+            ComposerChipLabel(items.name, systemImage: "folder", tone: .secondary)
+        }
+        .buttonStyle(ComposerChipButtonStyle(isOpen: isOpen))
+        .help(items.path)
+        .accessibilityLabel("Folder")
+        .accessibilityValue(items.name)
+        .background {
+            Button("Copy Path") { run(.copyPath) }
+                .keyboardShortcut("c", modifiers: [.command, .option])
+                .opacity(0)
+                .frame(width: 0, height: 0)
+                .accessibilityHidden(true)
+        }
+        .composerMenu(isPresented: isOpen, edge: .leading, onDismiss: { menu = nil }) {
+            FolderMenuContent(items: items, onAction: run)
+        }
+    }
+
+    private func run(_ action: FolderMenuItems.Action) {
+        menu = nil
+        Task { await items.perform(action, with: actions, onChangeFolder: onChangeFolder, onAddFolder: onAddFolder) }
+    }
+}
+
+struct FolderMenuContent: View {
+    let items: FolderMenuItems
+    let onAction: (FolderMenuItems.Action) -> Void
+
+    var body: some View {
+        ComposerMenuCard(width: 260) {
+            VStack(alignment: .leading, spacing: 2) {
+                path(items.path)
+                ForEach(items.extraPaths, id: \.self) { path($0) }
+            }
+            .padding(EdgeInsets(top: 6, leading: 10, bottom: 8, trailing: 10))
+            row("Show in Finder", .reveal)
+            Button { onAction(.copyPath) } label: {
+                HStack(spacing: 10) {
+                    Text("Copy path")
+                    Spacer(minLength: 8)
+                    MenuTrailingText(text: "⌥⌘C")
+                }
+            }
+            .buttonStyle(MenuRowStyle())
+            .keyboardShortcut("c", modifiers: [.command, .option])
+            row("Open in Terminal", .openInTerminal)
+            MenuDivider()
+            row("Change folder…", .changeFolder)
+            row("Add another folder…", .addFolder)
+            if !items.recent.isEmpty {
+                MenuDivider()
+                MenuSectionHeader(title: "Recent")
+                ForEach(items.recent, id: \.self) { folder in
+                    Button(folder.lastPathComponent) { onAction(.recent(folder)) }
+                        .buttonStyle(MenuRowStyle())
+                        .help(FolderMenuItems.absolutePath(folder))
+                }
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Folder")
+    }
+
+    private func path(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 12, design: .monospaced))
+            .foregroundStyle(ShuttleTheme.secondaryText)
+            .lineLimit(1)
+            .truncationMode(.middle)
+            .help(text)
+    }
+
+    private func row(_ title: String, _ action: FolderMenuItems.Action) -> some View {
+        Button(title) { onAction(action) }
+            .buttonStyle(MenuRowStyle())
+    }
+}

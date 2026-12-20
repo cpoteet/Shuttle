@@ -8,6 +8,7 @@ struct ThinkingRowView: View {
     let isStreaming: Bool
 
     @State private var isExpanded: Bool
+    @Environment(\.rowToggleRelay) private var rowToggles
 
     init(text: String, durationMs: Int?, isStreaming: Bool, expanded: Bool = false) {
         self.text = text
@@ -27,6 +28,7 @@ struct ThinkingRowView: View {
 
     private var header: some View {
         Button {
+            rowToggles?.onToggle(!isExpanded)
             withAnimation(.easeInOut(duration: 0.2)) { isExpanded.toggle() }
         } label: {
             HStack(spacing: 6) {

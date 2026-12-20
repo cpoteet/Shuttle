@@ -145,4 +145,109 @@ import Testing
             else { Issue.record("no taskUpdated for \(raw)") }
         }
     }
+    // MARK: - Plan 4 lines
+
+    private func commandOutputs(_ events: [EngineEvent]) -> [(id: String, text: String)] {
+        events.compactMap { if case let .commandOutput(id, text) = $0 { (id, text) } else { nil } }
+    }
+
+    private func assistantTexts(_ events: [EngineEvent]) -> [String] {
+        events.compactMap { if case let .assistantText(_, text) = $0 { text } else { nil } }
+    }
+
+    @Test func syntheticAssistantBecomesCommandOutput() throws {
+        let all = try events(fixture: "claude-slash-commands")
+        let outputs = commandOutputs(all)
+        #expect(outputs.count == 9)
+        #expect(outputs.first?.id == "f81895c1-396c-4d1f-b0f5-9cd9b9ace455")
+        #expect(outputs.first?.text.hasPrefix("## Context Usage") == true)
+        let texts = outputs.map(\.text)
+        #expect(texts.contains("/help isn't available in this environment."))
+        #expect(texts.contains { $0.hasPrefix("Current model: `Haiku 5.5`") })
+        #expect(texts.contains("Set model to `Sonnet 5.5` for this session only"))
+        #expect(texts.contains { $0.hasPrefix("Usage: /config key=value") })
+        #expect(!texts.contains { $0.contains("local-command-stdout") })
+
+        let replies = assistantTexts(all)
+        #expect(replies.contains("HELLO world"))
+        #expect(replies.contains("ECHO BANANA"))
+        for output in texts { #expect(!replies.contains(output), "\(output.prefix(40))") }
+        #expect(!replies.contains { $0.contains("Compacted") })
+    }
+
+    @Test func commandOutputTagsAreRemoved() {
+        var mapper = ClaudeEventMapper()
+        let line = #"{"type":"assistant","message":{"id":"m1","model":"<synthetic>","content":[{"type":"text","text":"<local-command-stdout>Done</local-command-stdout>"}]},"local_command_source":"<local-command-stdout>Done</local-command-stdout>"}"#
+        #expect(mapper.map(line: Data(line.utf8)) == [.turnStarted(.agent), .commandOutput(id: "m1", text: "Done")])
+        let plain = #"{"type":"assistant","message":{"id":"m2","model":"<synthetic>","content":[{"type":"text","text":"Not a command"}]}}"#
+        #expect(mapper.map(line: Data(plain.utf8)) == [.assistantText(messageID: "m2#0", text: "Not a command")])
+    }
+
+    @Test func fastModeStateFromInit() throws {
+        let all = try events(fixture: "claude-fast-mode-flag-settings")
+        let states = all.compactMap { event -> String? in
+            if case let .fastModeChanged(isOn, reason) = event { "\(isOn) \(reason ?? "-")" } else { nil }
+        }
+        #expect(all.contains(.fastModeChanged(isOn: false,
+                                              unavailableReason: "Fast mode needs extra usage turned on for this account.")))
+        #expect(states == ["false -", "true -", "false Fast mode needs extra usage turned on for this account.",
+                           "false -"])
+    }
+
+    @Test func initListsFoldersAndCommands() {
+        var mapper = ClaudeEventMapper()
+        _ = mapper.userMessageSent(id: UUID().uuidString.lowercased())
+        let first = #"{"type":"system","subtype":"init","session_id":"s1","model":"claude-opus-5-5","additional_directories":["/tmp/b2"],"slash_commands":["compact","context","plug:skill","brand-new"],"fast_mode_state":"on"}"#
+        let events = mapper.map(line: Data(first.utf8))
+        #expect(events.contains(.sessionStarted(id: "s1", model: "claude-opus-5-5")))
+        #expect(events.contains(.extraFoldersChanged([URL(fileURLWithPath: "/tmp/b2")])))
+        #expect(events.contains(.fastModeChanged(isOn: true, unavailableReason: nil)))
+        let catalog = events.compactMap { if case let .catalog(c) = $0 { c } else { nil } }.first
+        let bundled = ClaudeBundledCatalog.catalog
+        #expect(catalog?.current == bundled.current)
+        #expect(catalog?.commands.map(\.name) == ["compact", "context", "help", "status", "permissions", "memory",
+                                                  "add-dir", "plug:skill", "brand-new"])
+        #expect(catalog?.commands.first == bundled.commands.first)
+        #expect(catalog?.commands.last == SlashCommand(name: "brand-new", summary: "", argumentHint: nil, aliases: [],
+                                                       isAvailable: true))
+
+        let again = mapper.map(line: Data(first.utf8))
+        #expect(again.isEmpty, "\(again)")
+        let moved = #"{"type":"system","subtype":"init","session_id":"s1","additional_directories":[]}"#
+        #expect(mapper.map(line: Data(moved.utf8)) == [.extraFoldersChanged([])])
+    }
+
+    @Test func qualifiedNameKeepsTheBareCommandsSummary() throws {
+        var mapper = ClaudeEventMapper()
+        let payload: JSONValue = [
+            "models": [["value": "opus", "resolvedModel": "claude-opus-5-5", "displayName": "Opus 5.5"]],
+            "commands": [["name": "skill", "description": "Does the skill", "argumentHint": "[x]"]],
+        ]
+        _ = mapper.initialized(payload)
+        let line = #"{"type":"system","subtype":"init","session_id":"s1","slash_commands":["plug:skill"]}"#
+        let catalog = mapper.map(line: Data(line.utf8)).compactMap { if case let .catalog(c) = $0 { c } else { nil } }.first
+        #expect(catalog?.commands.first == SlashCommand(name: "plug:skill", summary: "Does the skill",
+                                                        argumentHint: "[x]", aliases: [], isAvailable: true))
+        #expect(catalog?.commands.map(\.name) == ["plug:skill", "help", "status", "permissions", "memory", "add-dir"])
+        #expect(catalog?.commands.dropFirst().allSatisfy { !$0.isAvailable } == true)
+        #expect(catalog?.current.map(\.id) == ["opus"])
+    }
+
+    @Test func controlEventsUpdateWhatInitComparesWith() {
+        var mapper = ClaudeEventMapper()
+        let line = #"{"type":"system","subtype":"init","session_id":"s1","additional_directories":["/tmp/b2"]}"#
+        #expect(mapper.map(line: Data(line.utf8)).contains(.extraFoldersChanged([URL(fileURLWithPath: "/tmp/b2")])))
+        #expect(mapper.applied([.extraFoldersChanged([])]) == [.extraFoldersChanged([])])
+        #expect(mapper.map(line: Data(line.utf8)) == [.extraFoldersChanged([URL(fileURLWithPath: "/tmp/b2")])])
+    }
+
+    @Test func fastStateFromResultLine() {
+        var mapper = ClaudeEventMapper()
+        _ = mapper.userMessageSent(id: UUID().uuidString.lowercased())
+        let result = #"{"type":"result","is_error":false,"fast_mode_state":"off","fast_mode_disabled_reason":"extra_usage_disabled"}"#
+        let events = mapper.map(line: Data(result.utf8))
+        #expect(events.contains(.fastModeChanged(isOn: false,
+                                                 unavailableReason: "Fast mode needs extra usage turned on for this account.")))
+        #expect(events.contains { if case .turnFinished = $0 { true } else { false } })
+    }
 }

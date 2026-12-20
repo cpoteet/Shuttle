@@ -25,7 +25,7 @@ actor ClaudeLiveSession: LiveSession {
     private struct ControlWaiter {
         /// nil for a request whose reply only its caller reads.
         let control: SessionControl?
-        let continuation: CheckedContinuation<Result<JSONValue?, ClaudeEngineError>, Never>
+        let resume: @Sendable (Result<JSONValue?, ClaudeEngineError>) -> Void
         let timer: Task<Void, Never>
     }
 
@@ -57,11 +57,13 @@ actor ClaudeLiveSession: LiveSession {
     private var endWaiters: [UUID: (continuation: CheckedContinuation<Bool, Never>, timer: Task<Void, Never>)] = [:]
     private var controlsSent = 0
     private var controlWaiters: [String: ControlWaiter] = [:]
+    private var awaitingInitialize: Bool
 
     /// Throws if the process cannot be launched. Graces: docs/notes/implementation-notes.md#closing-a-session
     init(executable: URL, arguments: [String], environment: [String: String], folder: URL,
          closeGrace: Duration = .seconds(5), killGrace: Duration = .seconds(2),
-         drainAfterExit: Duration = .seconds(2), controlTimeout: Duration = .seconds(30)) throws {
+         drainAfterExit: Duration = .seconds(2), controlTimeout: Duration = .seconds(30),
+         initializes: Bool = false, fastModeAtOpen: Bool = false) throws {
         _ = ignoreSIGPIPE
         let (events, continuation) = AsyncStream.makeStream(of: EngineEvent.self)
         let (rawItems, raw) = AsyncStream.makeStream(of: Raw.self)
@@ -89,13 +91,18 @@ actor ClaudeLiveSession: LiveSession {
         self.launchArguments = arguments
         self.process = process
         self.group = group
-        self.stdin = StdinWriter(stdinPipe.fileHandleForWriting)
+        let stdin = StdinWriter(stdinPipe.fileHandleForWriting)
+        self.stdin = stdin
         self.continuation = continuation
         self.raw = raw
         self.closeGrace = closeGrace
         self.killGrace = killGrace
         self.drainAfterExit = drainAfterExit
         self.controlTimeout = controlTimeout
+        self.awaitingInitialize = initializes
+        let fastModeLine = initializes && fastModeAtOpen
+            ? try? ClaudeControl.requestLine(id: "shuttle-1", .setFastMode(true)) : nil
+        if fastModeLine != nil { controlsSent = 1 }
 
         try process.run()
         group.launched(process.processIdentifier)
@@ -103,6 +110,11 @@ actor ClaudeLiveSession: LiveSession {
                   chunk: { raw.yield(.stdout($0)) }, eof: { raw.yield(.stdoutEOF) })
         Self.read(stderrPipe.fileHandleForReading, name: "stderr",
                   chunk: { raw.yield(.stderr($0)) }, eof: { raw.yield(.stderrEOF) })
+        if initializes, let line = try? ClaudeInitialize.requestLine() {
+            stdin.write(line) { _ in }
+            // No waiter: its reply changes nothing; see docs/notes/implementation-notes.md#opening-a-session
+            if let fastModeLine { stdin.write(fastModeLine) { _ in } }
+        }
         // The single pump; see docs/notes/implementation-notes.md#event-ordering
         Task { [weak self] in
             for await item in rawItems {
@@ -123,7 +135,7 @@ actor ClaudeLiveSession: LiveSession {
 
     func send(_ input: UserInput) async throws {
         guard closing == nil, !hasEnded, exitCode == nil else { throw ClaudeEngineError.sessionNotRunning }
-        let line = try Self.userMessageLine(input)
+        let line = try ClaudeUserLine.line(for: input)
         // Before the write, so output caused by this message can't be mapped first.
         emit(mapper.userMessageSent(id: input.id.uuidString.lowercased()))
         let writer = stdin
@@ -153,22 +165,35 @@ actor ClaudeLiveSession: LiveSession {
         controlsSent += 1
         let id = "shuttle-\(controlsSent)"
         let line = try makeLine(id)
-        if control == .interrupt { mapper.noteInterruptSent() }
-        let writer = stdin
-        let timeout = controlTimeout
         let result: Result<JSONValue?, ClaudeEngineError> = await withCheckedContinuation { continuation in
-            let timer = Task { [weak self] in
-                try? await Task.sleep(for: timeout)
-                guard !Task.isCancelled else { return }
-                await self?.settleControl(id, .failure(.controlTimedOut))
-            }
-            controlWaiters[id] = ControlWaiter(control: control, continuation: continuation, timer: timer)
-            writer.write(line) { [weak self] written in
-                guard case .failure(let error) = written else { return }
-                Task { await self?.settleControl(id, .failure(Self.sendError(error))) }
-            }
+            queueControl(control, id: id, line: line) { continuation.resume(returning: $0) }
         }
         return try result.get()
+    }
+
+    /// Stores the waiter and queues the write in one actor step, so the reply can't come first.
+    private func queueControl(_ control: SessionControl?, id: String, line: Data,
+                              resume: @escaping @Sendable (Result<JSONValue?, ClaudeEngineError>) -> Void) {
+        if control == .interrupt { mapper.noteInterruptSent() }
+        let timeout = controlTimeout
+        let timer = Task { [weak self] in
+            try? await Task.sleep(for: timeout)
+            guard !Task.isCancelled else { return }
+            await self?.settleControl(id, .failure(.controlTimedOut))
+        }
+        controlWaiters[id] = ControlWaiter(control: control, resume: resume, timer: timer)
+        stdin.write(line) { [weak self] written in
+            guard case .failure(let error) = written else { return }
+            Task { await self?.settleControl(id, .failure(Self.sendError(error))) }
+        }
+    }
+
+    /// For a control no caller waits on; a failure leaves the state the CLI reports.
+    private func queueUnwaitedControl(_ control: SessionControl) {
+        controlsSent += 1
+        let id = "shuttle-\(controlsSent)"
+        guard let line = try? ClaudeControl.requestLine(id: id, control) else { return }
+        queueControl(control, id: id, line: line) { _ in }
     }
 
     // See docs/notes/implementation-notes.md#approvals
@@ -178,6 +203,7 @@ actor ClaudeLiveSession: LiveSession {
         let writer = stdin
         let result: Result<Void, any Error> = await withCheckedContinuation { continuation in
             writer.write(line) { continuation.resume(returning: $0) }
+            if case .deny(_, interrupt: true) = decision { queueUnwaitedControl(.interrupt) }
         }
         if case .failure(let error) = result { throw Self.sendError(error) }
     }
@@ -300,10 +326,17 @@ actor ClaudeLiveSession: LiveSession {
     // MARK: - Control replies
 
     private func controlReplied(_ id: String, _ reply: ClaudeControlReply) {
+        if id == ClaudeInitialize.requestID, awaitingInitialize {
+            awaitingInitialize = false
+            if case .success(let payload) = reply { emit(mapper.initialized(payload)) }
+            return
+        }
         guard let waiter = controlWaiters[id] else { return }
         switch reply {
         case .success(let payload):
-            if let control = waiter.control { emit(ClaudeControl.events(after: control, payload: payload)) }
+            if let control = waiter.control {
+                emit(mapper.applied(ClaudeControl.events(after: control, payload: payload)))
+            }
             settleControl(id, .success(payload))
         case .error(let text):
             settleControl(id, .failure(.controlRejected(text)))
@@ -313,7 +346,7 @@ actor ClaudeLiveSession: LiveSession {
     private func settleControl(_ id: String, _ result: Result<JSONValue?, ClaudeEngineError>) {
         guard let waiter = controlWaiters.removeValue(forKey: id) else { return }
         waiter.timer.cancel()
-        waiter.continuation.resume(returning: result)
+        waiter.resume(result)
     }
 
     private func failPendingControls() {
@@ -362,27 +395,6 @@ actor ClaudeLiveSession: LiveSession {
             return .sessionNotRunning
         }
         return .writeFailed(error.localizedDescription)
-    }
-
-    /// Always a single line: JSON escapes newlines in the text.
-    static func userMessageLine(_ input: UserInput) throws -> Data {
-        struct Message: Encodable {
-            struct Body: Encodable {
-                struct Block: Encodable {
-                    let type = "text"
-                    let text: String
-                }
-                let role = "user"
-                let content: [Block]
-            }
-            let type = "user"
-            let message: Body
-            let uuid: String
-        }
-        let message = Message(message: .init(content: [.init(text: input.text)]), uuid: input.id.uuidString.lowercased())
-        var line = try JSONEncoder().encode(message)
-        line.append(0x0A)
-        return line
     }
 
     /// Blocking reads on a thread of its own keep the chunks of one pipe strictly in order.

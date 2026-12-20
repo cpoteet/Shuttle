@@ -1,0 +1,327 @@
+import AppKit
+import ShuttleCore
+import SwiftUI
+import Testing
+@testable import ClaudeEngine
+@testable import ShuttleUI
+
+/// Lays out the menus and drives the menu panel in a window; no Finder, Terminal or open panel is used.
+@MainActor @Suite(.serialized)
+struct ComposerMenuTests {
+    private static let modes = ClaudeEngine().descriptor.capabilities.permissionModes
+    private static let catalog = ClaudeEngine().descriptor.bundledCatalog
+
+    // MARK: - Placement
+
+    @Test func leadingMenuOpensAboveItsAnchor() {
+        let frame = MenuPlacement.frame(size: CGSize(width: 252, height: 160),
+                                        anchor: CGRect(x: 100, y: 100, width: 32, height: 32),
+                                        edge: .leading, gap: 6, visible: CGRect(x: 0, y: 0, width: 1440, height: 900))
+        #expect(frame == CGRect(x: 100, y: 138, width: 252, height: 160))
+    }
+
+    @Test func trailingMenuEndsAtItsAnchorsTrailingEdge() {
+        let frame = MenuPlacement.frame(size: CGSize(width: 268, height: 200),
+                                        anchor: CGRect(x: 900, y: 50, width: 120, height: 28),
+                                        edge: .trailing, gap: 4, visible: CGRect(x: 0, y: 0, width: 1440, height: 900))
+        #expect(frame == CGRect(x: 752, y: 82, width: 268, height: 200))
+    }
+
+    @Test func menuStaysOnScreen() {
+        let visible = CGRect(x: 0, y: 0, width: 1000, height: 600)
+        let right = MenuPlacement.frame(size: CGSize(width: 300, height: 100),
+                                        anchor: CGRect(x: 900, y: 100, width: 40, height: 28),
+                                        edge: .leading, gap: 4, visible: visible)
+        #expect(right.maxX == 1000)
+        let tall = MenuPlacement.frame(size: CGSize(width: 200, height: 400),
+                                       anchor: CGRect(x: 10, y: 400, width: 40, height: 28),
+                                       edge: .leading, gap: 4, visible: visible)
+        #expect(tall.maxY == 396)
+    }
+
+    // MARK: - Modes
+
+    @Test func currentModeIsCheckedAndNamed() {
+        let items = PermissionModeItems(modes: Self.modes, current: "plan")
+        #expect(items.currentID == "plan")
+        #expect(items.currentName == "Plan")
+        #expect(items.modes.map(\.name) == ["Manual", "Accept edits", "Plan", "Auto", "Bypass permissions"])
+    }
+
+    @Test func noReportedModeShowsTheFirstAndAnUnknownOneItsID() {
+        #expect(PermissionModeItems(modes: Self.modes, current: nil).currentID == "default")
+        #expect(PermissionModeItems(modes: Self.modes, current: nil).currentName == "Manual")
+        let unknown = PermissionModeItems(modes: Self.modes, current: "dontAsk")
+        #expect(unknown.currentID == nil)
+        #expect(unknown.currentName == "dontAsk")
+    }
+
+    // MARK: - Layout
+
+    private static func size(_ view: some View) -> CGSize {
+        let host = NSHostingView(rootView: view.fixedSize())
+        host.layoutSubtreeIfNeeded()
+        return host.fittingSize
+    }
+
+    @Test func plusMenuIsTwoHundredFiftyTwoWideAndSubmenusSitBesideIt() {
+        let items = PermissionModeItems(modes: Self.modes, current: "auto")
+        func content(_ side: PlusMenuSide?) -> some View {
+            PlusMenuContent(side: side, modes: items, commands: Self.catalog.commands, actions: .init())
+        }
+        let plain = Self.size(content(nil))
+        #expect(plain.width == 252)
+        #expect(plain.height > 120)
+        let withModes = Self.size(content(.permissionModes))
+        let withCommands = Self.size(content(.slashCommands))
+        #expect(withModes.width == 578)
+        #expect(withCommands.width == 578)
+        #expect(withCommands.height > plain.height)
+    }
+
+    @Test func modelPickerAndFolderMenuLayOut() {
+        let items = ModelMenuItems(groups: [ModelGroup(title: "Claude", models: Self.catalog.current)],
+                                   current: "opus", lockedTo: nil)
+        let picker = ModelPickerContent(items: items, effort: "high", fastMode: true, fastUnavailableReason: nil,
+                                        side: nil, actions: .init())
+        let pickerSize = Self.size(picker)
+        #expect(pickerSize.width == 268)
+        #expect(pickerSize.height > 200)
+        let effort = ModelPickerContent(items: items, effort: "high", fastMode: true, fastUnavailableReason: nil,
+                                        side: .effort, actions: .init())
+        #expect(Self.size(effort).width > 268)
+
+        let folder = FolderMenuItems(folder: URL(fileURLWithPath: "/work/Shuttle", isDirectory: true),
+                                     extraFolders: [URL(fileURLWithPath: "/work/dotfiles", isDirectory: true)],
+                                     recentFolders: [URL(fileURLWithPath: "/work/Studio", isDirectory: true)])
+        let folderSize = Self.size(FolderMenuContent(items: folder, onAction: { _ in }))
+        #expect(folderSize.width == 260)
+        #expect(folderSize.height > 200)
+    }
+
+    // MARK: - Panel
+
+    private final class Probe {
+        var dismissed = 0
+        var keys: [Int] = []
+    }
+
+    private struct Harness: View {
+        let isPresented: Bool
+        let probe: Probe
+
+        var body: some View {
+            VStack {
+                Spacer()
+                Text("Anchor")
+                    .frame(width: 80, height: 28)
+                    .composerMenu(isPresented: isPresented, edge: .leading, gap: 4,
+                                  onDismiss: { probe.dismissed += 1 },
+                                  onKey: { key in
+                                      guard let digit = key.digit else { return false }
+                                      probe.keys.append(digit)
+                                      return true
+                                  }) {
+                        ComposerMenuCard(width: 200) {
+                            Text("Menu").frame(height: 60)
+                        }
+                    }
+            }
+            .frame(width: 400, height: 300)
+        }
+    }
+
+    private static func settle() async {
+        for _ in 0..<5 { try? await Task.sleep(for: .milliseconds(20)) }
+    }
+
+    @Test func panelOpensAboveTheAnchorAndCloses() async {
+        let probe = Probe()
+        let host = NSHostingView(rootView: Harness(isPresented: false, probe: probe))
+        let window = NSWindow(contentRect: NSRect(x: 200, y: 200, width: 400, height: 300), styleMask: [.titled],
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.orderFront(nil)
+        await Self.settle()
+        #expect(window.childWindows?.isEmpty ?? true)
+
+        host.rootView = Harness(isPresented: true, probe: probe)
+        await Self.settle()
+        let panel = window.childWindows?.first
+        #expect(panel != nil)
+        if let panel {
+            #expect(panel.isVisible)
+            #expect(panel.frame.width == 200)
+            #expect(panel.frame.minY > window.frame.minY)
+            #expect(panel.frame.minY < window.frame.minY + 60)
+
+            let key = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                       windowNumber: panel.windowNumber, context: nil, characters: "2",
+                                       charactersIgnoringModifiers: "2", isARepeat: false, keyCode: 19)
+            let escape = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                          windowNumber: panel.windowNumber, context: nil, characters: "\u{1b}",
+                                          charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53)
+            if let key, let escape {
+                #expect(MenuPanelController.handle(key) == true)
+                #expect(probe.keys == [2])
+                #expect(MenuPanelController.handle(escape) == true)
+                #expect(probe.dismissed == 1)
+            }
+        }
+
+        host.rootView = Harness(isPresented: false, probe: probe)
+        await Self.settle()
+        #expect(window.childWindows?.isEmpty ?? true)
+        #expect(panel?.isVisible == false)
+        window.close()
+    }
+
+    // MARK: - Menus in a window
+
+    @Observable final class MenuState {
+        var menu: ComposerMenu?
+        var picked: [String] = []
+    }
+
+    private static func window(_ view: some View, width: CGFloat = 680, height: CGFloat = 420) -> NSWindow {
+        let window = NSWindow(contentRect: NSRect(x: 200, y: 200, width: width, height: height),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: view)
+        window.orderFront(nil)
+        return window
+    }
+
+    private static func key(_ characters: String, code: UInt16, flags: NSEvent.ModifierFlags = [],
+                            window: NSWindow) -> NSEvent {
+        NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
+                         windowNumber: window.windowNumber, context: nil, characters: characters,
+                         charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)!
+    }
+
+    private struct PickerHost: View {
+        @Bindable var state: MenuState
+
+        var body: some View {
+            VStack {
+                Spacer()
+                HStack {
+                    Spacer()
+                    ModelPicker(menu: $state.menu,
+                                items: ModelMenuItems(groups: [ModelGroup(title: "Claude", models: catalog.current)],
+                                                      current: "claude-opus-5-5", lockedTo: nil),
+                                effort: "high", fastMode: false, fastUnavailableReason: nil,
+                                onPickModel: { state.picked.append($0.id) }, onPickEffort: { _ in },
+                                onSetFast: { _ in })
+                }
+            }
+            .frame(width: 680, height: 420)
+        }
+    }
+
+    @Test func numberKeysPickAModelWhileThePickerIsOpen() async {
+        let state = MenuState()
+        let window = Self.window(PickerHost(state: state))
+        await Self.settle()
+        let unused = Self.key("3", code: 20, window: window)
+        #expect(MenuPanelController.handle(unused) == false)
+
+        state.menu = .model
+        await Self.settle()
+        let panel = window.childWindows?.first
+        #expect(panel != nil)
+        if let panel {
+            #expect(panel.frame.width == 268)
+            #expect(abs(panel.frame.maxX - (window.frame.maxX - 0)) < 20)
+        }
+        #expect(MenuPanelController.handle(Self.key("3", code: 20, flags: .command, window: window)) == false)
+        #expect(MenuPanelController.handle(Self.key("0", code: 29, window: window)) == false)
+        #expect(MenuPanelController.handle(Self.key("3", code: 20, window: window)) == true)
+        #expect(state.picked == ["sonnet"])
+        #expect(state.menu == nil)
+        await Self.settle()
+        #expect(window.childWindows?.isEmpty ?? true)
+        window.close()
+    }
+
+    private struct BoxHost: View {
+        @Bindable var state: MenuState
+        let drafts = ComposerDrafts()
+
+        var body: some View {
+            VStack {
+                Spacer()
+                MessageBox(controller: SessionController(
+                               engine: ClaudeEngine(executableOverride: URL(fileURLWithPath: "/usr/bin/false"),
+                                                    projectsRoot: URL(fileURLWithPath: "/nonexistent")),
+                               request: SessionRequest(folder: FileManager.default.temporaryDirectory)),
+                           catalog: catalog, intake: AttachmentIntake(store: FileManager.default.temporaryDirectory),
+                           drafts: drafts, draftKey: "a", onRoute: { _ in }, onExtraFolder: { _ in }) {
+                    PlusMenu(menu: $state.menu, modes: modes, permissionMode: "auto", commands: catalog.commands,
+                             onAddFiles: {}, onAddFolder: {}, onPickCommand: { state.picked.append($0.name) },
+                             onPickMode: { state.picked.append($0) })
+                } bar: {
+                    ComposerBar(folderName: "Shuttle", modeName: "Auto", modelName: "Opus 5.5")
+                }
+            }
+            .padding(EdgeInsets(top: 12, leading: 24, bottom: 18, trailing: 24))
+            .frame(width: 728, height: 420)
+        }
+    }
+
+    @Test func plusMenuOpensAboveTheWholeBox() async {
+        let state = MenuState()
+        let drafts = BoxHost(state: state)
+        drafts.drafts.draft(for: "a").text = "one\ntwo\nthree\nfour"
+        let window = Self.window(drafts, width: 728)
+        await Self.settle()
+        state.menu = .plus()
+        await Self.settle()
+        let panel = window.childWindows?.first
+        #expect(panel != nil)
+        if let panel {
+            #expect(panel.frame.width == 252)
+            #expect(abs(panel.frame.minX - (window.frame.minX + 24)) <= 1)
+            #expect(panel.frame.minY - window.frame.minY > 18 + 34 + 100)
+        }
+        state.menu = .plus(.permissionModes)
+        await Self.settle()
+        #expect(window.childWindows?.first?.frame.width == 578)
+        state.menu = nil
+        await Self.settle()
+        #expect(window.childWindows?.isEmpty ?? true)
+        window.close()
+    }
+
+    private struct FolderHost: View {
+        @Bindable var state: MenuState
+        let actions: FakeFolderActions
+
+        var body: some View {
+            VStack {
+                Spacer()
+                HStack {
+                    FolderMenu(menu: $state.menu,
+                               items: FolderMenuItems(folder: URL(fileURLWithPath: "/work/Shuttle", isDirectory: true),
+                                                      extraFolders: [], recentFolders: []),
+                               actions: actions, onChangeFolder: { _ in }, onAddFolder: { _ in })
+                    Spacer()
+                }
+            }
+            .frame(width: 400, height: 300)
+        }
+    }
+
+    @Test func optionCommandCCopiesThePath() async {
+        let state = MenuState()
+        let actions = FakeFolderActions()
+        let window = Self.window(FolderHost(state: state, actions: actions), width: 400, height: 300)
+        await Self.settle()
+        let shortcut = Self.key("c", code: 8, flags: [.command, .option], window: window)
+        #expect(window.performKeyEquivalent(with: shortcut))
+        await Self.settle()
+        #expect(actions.calls == [.copyPath(URL(fileURLWithPath: "/work/Shuttle", isDirectory: true))])
+        window.close()
+    }
+}

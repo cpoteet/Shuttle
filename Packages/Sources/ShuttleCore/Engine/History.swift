@@ -16,8 +16,22 @@ public struct SessionSummary: Sendable, Equatable, Identifiable {
     }
 }
 
+public struct UserMessage: Sendable, Equatable {
+    public let id: UUID
+    public let text: String
+    public let attachments: [Attachment]
+    public let isCommand: Bool
+
+    public init(id: UUID = UUID(), text: String, attachments: [Attachment] = [], isCommand: Bool = false) {
+        self.id = id
+        self.text = text
+        self.attachments = attachments
+        self.isCommand = isCommand
+    }
+}
+
 public enum HistoryEntry: Sendable, Equatable {
-    case userMessage(id: UUID, text: String)
+    case userMessage(UserMessage)
     case event(EngineEvent)
 }
 

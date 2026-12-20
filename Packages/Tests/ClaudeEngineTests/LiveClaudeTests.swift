@@ -1,6 +1,9 @@
+import CoreGraphics
 import Foundation
+import ImageIO
 import ShuttleCore
 import Testing
+import UniformTypeIdentifiers
 @testable import ClaudeEngine
 
 // See docs/notes/implementation-notes.md#live-cli-tests
@@ -106,7 +109,7 @@ import Testing
             #expect(Self.exists("one.txt", in: folder))
 
             let two = try await Self.runTurn(session, log, Self.bashPrompt("touch two.txt")) { request in
-                Self.isBash(request, running: "touch two.txt") ? .deny(message: "No") : Self.unexpected(request)
+                Self.isBash(request, running: "touch two.txt") ? .deny(message: "No", interrupt: false) : Self.unexpected(request)
             }
             #expect(Self.isBash(two.approvals.first, running: "touch two.txt"))
             #expect(two.outcome == .completed)
@@ -114,7 +117,8 @@ import Testing
 
             var offered = false
             let three = try await Self.runTurn(session, log, Self.bashPrompt("touch three.txt")) { request in
-                guard Self.isBash(request, running: "touch three.txt"), case .tool(_, _, _, true) = request.kind, !offered else {
+                guard Self.isBash(request, running: "touch three.txt"), case .tool(_, _, _, .some, _) = request.kind,
+                      !offered else {
                     return Self.unexpected(request)
                 }
                 offered = true
@@ -136,7 +140,7 @@ import Testing
             #expect(modes.allSatisfy { $0 == "default" }, "modes reported: \(modes)")
         }
         #expect(!Self.exists(".claude/settings.local.json", in: Self.repoRoot))
-        let settingsLines = Self.gitStatus().filter { $0.contains("settings") }
+        let settingsLines = Self.gitStatus().filter { $0.contains(".claude/settings") }
         #expect(settingsLines.isEmpty, "git status: \(settingsLines)")
         #expect(Self.modificationDate(userSettings) == userSettingsDate, "~/.claude/settings.json changed")
     }
@@ -149,7 +153,7 @@ import Testing
                 + "After I answer, reply with one short sentence that names the color I chose."
             let turn = try await Self.runTurn(session, log, prompt) { request in
                 guard case .questions(let questions) = request.kind, let first = questions.first else {
-                    return .deny(message: "Only the question was expected.")
+                    return .deny(message: "Only the question was expected.", interrupt: false)
                 }
                 return .answer([first.question: ["Purple"]])
             }
@@ -434,9 +438,134 @@ import Testing
         #expect(!resumedIDs.isEmpty && resumedIDs.allSatisfy { $0 == id }, "ids after resume: \(resumedIDs), first \(id)")
 
         let entries = try await ClaudeEngine().history(of: id, in: Self.scratchFolder(run: "p3-live", "resume"))
-        let users = entries.compactMap { if case .userMessage(_, let text) = $0 { text } else { nil } }
+        let users = entries.compactMap { if case .userMessage(let message) = $0 { message.text } else { nil } }
         print("LIVE| history user texts after resume: \(users)")
         #expect(users == ["Reply with exactly: first", "Reply with exactly: resumed"])
+    }
+
+    // MARK: - Message box
+
+    static let aliases = ["opus", "fable", "sonnet", "haiku"]
+
+    @Test(.enabled(if: enabled), .timeLimit(.minutes(3)))
+    func catalogArrivesBeforeFirstReply() async throws {
+        try await withLiveSession("catalog", run: "p4-live", mode: "auto") { session, log, _ in
+            let turn = try await Self.runTurn(session, log, "Reply with the single word ok. Do not use any tools.",
+                                              decide: Self.unexpected)
+            #expect(turn.outcome == .completed)
+            let events = log.events
+            let finished = try #require(events.firstIndex { if case .turnFinished = $0 { true } else { false } })
+            let catalogs = events[..<finished].compactMap { if case .catalog(let catalog) = $0 { catalog } else { nil } }
+            let catalog = try #require(catalogs.first, "no catalog before the first turnFinished")
+            print("LIVE| catalog current: \(catalog.current.map { "\($0.id)=\($0.resolvedID ?? "-")" }) "
+                + "more: \(catalog.more.map(\.id)) commands: \(catalog.commands.count)")
+            let ids = catalog.current.map(\.id)
+            #expect(Self.aliases.allSatisfy(ids.contains), "aliases: \(ids)")
+            #expect(catalog.current.filter(\.isRecommended).count == 1)
+            #expect(catalog != ClaudeBundledCatalog.catalog, "the catalog is the bundled one")
+            #expect(catalog.commands.contains { $0.name == "context" && $0.isAvailable })
+        }
+    }
+
+    @Test(.enabled(if: enabled), .timeLimit(.minutes(3)))
+    func imageIsSeen() async throws {
+        try await withLiveSession("image", run: "p4-live", mode: "auto") { session, log, folder in
+            let png = try Self.redSquarePNG()
+            let file = folder.appendingPathComponent("square.png")
+            try png.write(to: file)
+            let image = Attachment(kind: .image, name: "square.png", mediaType: "image/png", fileURL: file, data: png)
+            let input = UserInput(text: "What color is the square? One word.", attachments: [image])
+            let turn = try await Self.runTurn(session, log, input, decide: Self.unexpected)
+            #expect(turn.outcome == .completed)
+            #expect(turn.events.failures.isEmpty, "failures: \(turn.events.failures)")
+            #expect(turn.reply.localizedCaseInsensitiveContains("red"), "reply: \(turn.reply)")
+        }
+    }
+
+    @Test(.enabled(if: enabled), .timeLimit(.minutes(3)))
+    func localCommandIsOutput() async throws {
+        try await withLiveSession("context", run: "p4-live", mode: "auto") { session, log, _ in
+            let turn = try await Self.runTurn(session, log, "/context", decide: Self.unexpected)
+            #expect(turn.outcome == .completed)
+            let outputs = turn.events.compactMap { if case .commandOutput(_, let text) = $0 { text } else { nil } }
+            #expect(outputs.count == 1, "command outputs: \(outputs.map { $0.prefix(60) })")
+            #expect(outputs.first?.localizedCaseInsensitiveContains("context") == true,
+                    "output: \(outputs.first?.prefix(200) ?? "-")")
+            #expect(turn.reply.isEmpty, "assistant text: \(turn.reply)")
+        }
+    }
+
+    @Test(.enabled(if: enabled), .timeLimit(.minutes(3)))
+    func extraFolderInPlace() async throws {
+        let other = try Self.freshScratchFolder(run: "p4-live", "extra-b")
+        let token = "shuttle-\(UUID().uuidString.prefix(8).lowercased())"
+        let file = other.appendingPathComponent("x.txt")
+        try token.write(to: file, atomically: true, encoding: .utf8)
+        let prompt = "Use the Read tool, not Bash, to read the file \(file.path). Use no other tool. "
+            + "If it is refused, do not try again; reply with the single word refused. "
+            + "Otherwise reply with its exact content and nothing else."
+        try await withLiveSession("extra", run: "p4-live", mode: "default") { session, log, _ in
+            let outside = try await Self.runTurn(session, log, prompt)
+            #expect(outside.approvals.count == 1, "a read outside the folders should prompt: \(outside.approvals)")
+            #expect(!outside.reply.contains(token), "read without the folder: \(outside.reply)")
+
+            let mark = log.events.count
+            try await session.perform(.setExtraFolders([other]))
+            let folders = try await Self.first(log, after: mark, within: .seconds(10), "extraFoldersChanged") {
+                if case .extraFoldersChanged(let folders) = $0 { folders } else { nil }
+            }
+            #expect(folders.map(\.standardizedFileURL.path) == [other.standardizedFileURL.path])
+
+            let turn = try await Self.runTurn(session, log, prompt) { request in
+                Issue.record("prompted for a file in the extra folder: \(request.kind)")
+                return .deny(message: "Not expected.", interrupt: false)
+            }
+            #expect(turn.approvals.isEmpty)
+            #expect(turn.outcome == .completed)
+            let tools = turn.events.compactMap { if case .toolCall(let call) = $0 { call.name } else { nil } }
+            #expect(tools.contains("Read"), "tools: \(tools)")
+            #expect(turn.reply.contains(token), "reply: \(turn.reply)")
+        }
+    }
+
+    @MainActor
+    @Test(.enabled(if: enabled), .timeLimit(.minutes(3)))
+    func controlsBeforeStart() async throws {
+        try Self.requireCleanEnvironment()
+        let folder = try Self.freshScratchFolder(run: "p4-live", "controls-before-start")
+        let controller = SessionController(engine: ClaudeEngine(),
+                                           request: SessionRequest(folder: folder, model: "haiku", permissionMode: "auto"))
+        await controller.setModel("sonnet")
+        #expect(!controller.isStarted)
+        #expect(controller.request.model == "sonnet")
+
+        var started: [pid_t] = []
+        let send = Task { await controller.send("Reply with one word.") }
+        let deadline = ContinuousClock.now + .seconds(120)
+        while controller.model.turns.last?.outcome == nil, controller.model.lastError == nil,
+              !controller.model.hasEnded, ContinuousClock.now < deadline {
+            let seen = Self.descendants(of: getpid()).filter { !$0.command.hasPrefix("/bin/ps") }.map(\.pid)
+            started += seen.filter { !started.contains($0) }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        await send.value
+        let model = controller.model.model
+        let outcome = controller.model.turns.last?.outcome
+        let error = controller.model.lastError
+        let reply = controller.model.items.compactMap { if case .assistant(_, let text) = $0 { text } else { nil } }
+        await controller.close()
+        let gone = await Self.waitUntilGone(started, timeout: .seconds(15))
+        let survivors = started.filter { Self.isRunning($0) }
+        for pid in survivors { kill(pid, SIGKILL) }
+        print("LIVE[controls-before-start]| model=\(model ?? "-") outcome=\(outcome.map { "\($0)" } ?? "-") "
+            + "error=\(error ?? "-") reply=\(reply) processes=\(started)")
+
+        #expect(!started.isEmpty, "no process seen under the test")
+        #expect(gone, "still running after close: \(survivors)")
+        #expect(outcome == .completed)
+        #expect(error == nil)
+        let reported = try #require(model)
+        #expect(reported != "sonnet" && reported.localizedCaseInsensitiveContains("sonnet"), "model: \(reported)")
     }
 
     // MARK: - Live session helpers
@@ -496,7 +625,7 @@ import Testing
         var pending = turns[...]
         for (index, event) in events.enumerated() {
             while let next = pending.first, next.start <= index {
-                model.recordUserMessage(next.input.text, id: next.input.id)
+                model.recordUserMessage(UserMessage(id: next.input.id, text: next.input.text))
                 pending = pending.dropFirst()
             }
             model.apply(event)
@@ -508,7 +637,8 @@ import Testing
     @MainActor static func turnViews(_ model: SessionModel) -> [TurnView] {
         model.turns.compactMap { turn in
             let user = turn.userMessageID.flatMap { id in
-                model.items.lazy.compactMap { if case let .user(uid, text) = $0, uid == id { text } else { nil } }.first
+                model.items.lazy.compactMap { if case let .user(message) = $0, message.id == id { message.text } else { nil } }
+                    .first
             }
             if user?.hasPrefix("/") == true { return nil }
             var view = TurnView(user: user)
@@ -518,7 +648,7 @@ import Testing
                 case .tool(let call, let result):
                     view.tools.append("\(call.id) \(call.kind)")
                     view.fileChanges.append(result?.fileChange)
-                case .user, .thinking, .notice: break
+                case .user, .thinking, .notice, .commandOutput: break
                 }
             }
             return view
@@ -535,13 +665,13 @@ import Testing
     }
 
     static func isBash(_ request: ApprovalRequest?, running command: String) -> Bool {
-        guard case .tool("Bash", let summary, _, _) = request?.kind else { return false }
+        guard case .tool("Bash", let summary, _, _, _) = request?.kind else { return false }
         return summary.trimmingCharacters(in: .whitespacesAndNewlines) == command
     }
 
     static func unexpected(_ request: ApprovalRequest) -> ApprovalDecision {
         Issue.record("Unexpected request: \(request.kind)")
-        return .deny(message: "Unexpected request")
+        return .deny(message: "Unexpected request", interrupt: false)
     }
 
     static func exists(_ path: String, in folder: URL) -> Bool {
@@ -557,10 +687,7 @@ import Testing
     private func withLiveSession(_ name: String, run: String = "p2-live", mode: String, extraArguments: [String] = [],
                                  resumeSessionID: String? = nil,
                                  _ body: (ClaudeLiveSession, EventLog, URL) async throws -> Void) async throws {
-        let leaked = ProcessInfo.processInfo.environment.keys
-            .filter { key in ["CLAUDE", "ANTHROPIC", "MCP_"].contains { key.hasPrefix($0) } }.sorted()
-        try #require(leaked.isEmpty, "unset these before a live run: \(leaked)")
-        try #require(Self.exists(".git", in: Self.repoRoot))
+        try Self.requireCleanEnvironment()
         let folder = Self.scratchFolder(run: run, name)
         if resumeSessionID == nil {
             try? FileManager.default.removeItem(at: folder)
@@ -589,13 +716,46 @@ import Testing
         if let failure { throw failure }
     }
 
+    static func requireCleanEnvironment() throws {
+        let leaked = ProcessInfo.processInfo.environment.keys
+            .filter { key in ["CLAUDE", "ANTHROPIC", "MCP_"].contains { key.hasPrefix($0) } }.sorted()
+        try #require(leaked.isEmpty, "unset these before a live run: \(leaked)")
+        try #require(Self.exists(".git", in: Self.repoRoot))
+    }
+
+    /// Made fresh: any earlier run's folder is removed first.
+    static func freshScratchFolder(run: String, _ name: String) throws -> URL {
+        let folder = scratchFolder(run: run, name)
+        try? FileManager.default.removeItem(at: folder)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder
+    }
+
+    /// A red square on white, as a PNG.
+    static func redSquarePNG() throws -> Data {
+        let side = 128
+        let context = try #require(CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0,
+                                             space: CGColorSpaceCreateDeviceRGB(),
+                                             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: side, height: side))
+        context.setFillColor(CGColor(red: 1, green: 0, blue: 0, alpha: 1))
+        context.fill(CGRect(x: 16, y: 16, width: side - 32, height: side - 32))
+        let image = try #require(context.makeImage())
+        let data = NSMutableData()
+        let destination = try #require(CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil))
+        CGImageDestinationAddImage(destination, image, nil)
+        try #require(CGImageDestinationFinalize(destination))
+        return data as Data
+    }
+
     static func scratchFolder(run: String, _ name: String) -> URL {
         repoRoot.appendingPathComponent(".superpowers/spikes/runs/\(run)-\(name)", isDirectory: true)
     }
 
     static func runTurn(_ session: ClaudeLiveSession, _ log: EventLog, _ text: String,
                         timeout: Duration = .seconds(120),
-                        decide: (ApprovalRequest) -> ApprovalDecision = { _ in .deny(message: "Not expected.") })
+                        decide: (ApprovalRequest) -> ApprovalDecision = { _ in .deny(message: "Not expected.", interrupt: false) })
         async throws -> LiveTurn {
         try await runTurn(session, log, UserInput(text: text), timeout: timeout, decide: decide)
     }
@@ -603,7 +763,7 @@ import Testing
     /// Sends `input` and answers each prompt with `decide` until the turn finishes.
     static func runTurn(_ session: ClaudeLiveSession, _ log: EventLog, _ input: UserInput,
                         timeout: Duration = .seconds(120),
-                        decide: (ApprovalRequest) -> ApprovalDecision = { _ in .deny(message: "Not expected.") })
+                        decide: (ApprovalRequest) -> ApprovalDecision = { _ in .deny(message: "Not expected.", interrupt: false) })
         async throws -> LiveTurn {
         let text = input.text
         let start = log.events.count

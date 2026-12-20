@@ -29,6 +29,7 @@ skills, agents, hooks and MCP servers.
 | Q9 | Error result shape | **works** | Captured for a bad model, max turns, max budget and an interrupt. A bad model gives `subtype:"success"` with `is_error:true`. |
 | Q10 | Plan 2 captures | **works** | Plan approval reports the new mode (`default`) in a `status` line. An interrupt ends a foreground command's row with `task_notification` `stopped` and the command with `command_lifecycle` `cancelled`. `set_model` mid-turn does not break the turn. The Write prompts captured offered no `addRules`. |
 | Q11 | Plan 3 captures | **works** | A Bash edit to an already-checkpointed file is restored; files only Bash touched are not. Rewind to a message also reverts every later reply, survives `--resume`, and leaves the conversation alone. `--thinking-display summarized` streams thinking text. History files keep Shuttle's uuid on user lines. |
+| Q12 | Plan 4 captures | **works (fast mode blocked on this account)** | Image, PDF and text-document blocks work in user lines, and `@/path` expands. Controls work before the first message. Slash commands run under `-p`, some only as "isn't available". Fast mode and extra folders go through `apply_flag_settings`. Plan approval can switch straight into a mode. Free-text answers and MCP session rules work. |
 
 ### Step 1: candidate control messages in the binary
 
@@ -631,6 +632,353 @@ Undoing a reply also reverts every later reply, and the dry run's file list show
 the CLI started itself has no checkpoint of its own; its edits can only be undone together with the user's reply before it. Launch with `--include-partial-messages --thinking-display
 summarized`. The history reader skips meta lines, command caveats, compaction summaries and task notifications as user
 messages, shows a slash command as its name, and reads titles from `custom-title`.
+
+---
+
+## Q12. Plan 4 captures
+
+Every run used Shuttle's own launch (`ClaudeArguments.swift`): `claude -p --input-format stream-json --output-format
+stream-json --verbose --include-partial-messages --thinking-display summarized --permission-prompt-tool stdio
+--session-id <uuid> --permission-mode <mode> --model haiku`, plus `--settings '{"disableAllHooks":true}'` as in Q11, with
+`CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING=1` and `CLAUDE_CODE_ENABLE_TODO_TOOLS=1`, and the env cleaned as above. Opus
+was used for one fast-mode turn and Sonnet once through `set_model`. Scratch folders are `.superpowers/spikes/runs/p4-*`,
+scripts `p4_*.py`, and `p4_scrub.py` builds the fixtures. Prompts were answered only with replies built from `input`;
+`permission_suggestions` were never sent back as given, and no settings file appeared at the repo root.
+`~/.claude/settings.json` kept its modification time through `/model sonnet`, `/config` and `/fast`. History files were
+read from `~/.claude/projects/<dir>/<session id>.jsonl` and only read.
+
+Besides the usual scrub, the fixtures drop `rate_limit_info.usageScopes`, `overageDisabledReason` and
+`credential_expires_at` (as in Q10), cut the compaction summary, and keep only the `spike-ping` row of `mcp_status`.
+Where a reply or thinking block restated the owner's private instructions (CLAUDE.md, "What changed", commit rules), its
+text and its deltas were replaced with `Done.` or `I'm working out the reply.`; the deltas still add up to the final
+block. Plan text and tool inputs are kept as written. As in every fixture, the `init` lines keep only the scrub's
+`INIT_KEYS`, so `slash_commands`, `skills`, `additional_directories` and the rest are not in them.
+
+### 1. Images and files in user messages
+
+**Verdict: works.** A stream-json user line takes the same content blocks as the Messages API. Every case got the
+right answer (`claude-user-attachments.ndjson` + `.sent`):
+
+| Sent | Claude's reply |
+|---|---|
+| `[{"type":"text","text":"What color is the square? One word."},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw0…"}}]` (64×64 red PNG) | `Red` |
+| the same with `"media_type":"image/jpeg"` (green, made with `sips`) | `Green` |
+| `"Look at /Users/me/…/blue.png and tell me what color the square is. One word."` | called `Read` (no prompt inside cwd), then `Blue` |
+| `"@/Users/me/…/note.txt What is the secret word in that file? One word."` | `PINEAPPLE`, with no tool call |
+| `"@/Users/me/…/blue.png What color is this square? One word."` | `Blue`, with no tool call |
+| `"@/Users/me/…/p4-at-outside-B/note.txt …"`, a file **outside** cwd, mode `default` (`p4-at-outside`) | `WALNUT`, with no tool call and **no prompt**; the history has the same `attachment` line |
+| `{"type":"document","source":{"type":"base64","media_type":"application/pdf","data":…}}` | read the rendered page (it said "MANG…", because the test PDF's line ran off the page) |
+| `{"type":"document","source":{"type":"text","media_type":"text/plain","data":"The secret word is KIWI."},"title":"note2.txt"}` | `KIWI` |
+
+Live, none of this adds a line: the CLI does not echo the user line, and an `@` mention is expanded silently. A `Read`
+of an image returns an image block in the tool_result and
+`tool_use_result {"type":"image","file":{"base64":…,"type":"image/png","originalSize":133,"dimensions":{"originalWidth":64,"originalHeight":64,"displayWidth":64,"displayHeight":64}}}`.
+
+**Size and bad data** (`p4-image-large`, `p4-image-limits`, no fixture). Noise PNGs of 3.0 MB, 6.3 MB and 25 MB (a
+34 MB stdin line) all went through, with no error and no size limit hit. The CLI re-encodes a large image before the
+API call: the history kept each as a ~660 KB base64 `image/jpeg`, and the 25 MB one's meta line says
+`original 2900x2900, displayed at 1932x1932. Multiply coordinates by 1.50 to map to original image.` A block whose data
+is not an image is not an error either. The CLI swaps it for a text block and the turn succeeds:
+`[Image could not be processed: Unable to resize image — image processing is unavailable and dimensions could not be read from the file header. Please convert the image to PNG, JPEG, GIF, or WebP.]`
+
+**History** (`claude-history-image.jsonl`, trimmed; the 25 MB image's data is swapped for the 64×64 JPEG):
+- An image block stays in the user line **with its full base64** (re-encoded if it was large), plus `"imagePasteIds":[1]`.
+  The next line is an `isMeta` user line, `[Image: source: /private/tmp/claude-502/<project dir>/<session id>/images/1.png]`:
+  the CLI also saves the original under `$TMPDIR`. The history file of the session with the 3 MB and 6.3 MB images
+  was 2.3 MB.
+- A document block stays as sent, base64 included.
+- An `@` mention keeps the raw text (`@/Users/me/…/note.txt What is…`) in the user line, followed by an `attachment`
+  line: `{"type":"attachment","attachment":{"type":"file","filename":"/Users/me/…/note.txt","content":{"type":"text","file":{"filePath":…,"content":"The secret word is PINEAPPLE.\n","numLines":2,"startLine":1,"totalLines":2}},"displayPath":"note.txt"}}`.
+  For an image file, `content` is `{"type":"image","file":{"base64":…,"type":"image/png",…}}`.
+
+`imagePasteIds` and the saved copy suggest the CLI's own convention: a pasted image is an image block, and a file is an
+`@` mention.
+
+**`@` mentions in an array** (`p4_at_array*.py`, `p4-at-array*`, no fixture; mode `default`, every case told Claude
+not to use a tool). A mention is expanded only when it is in the **last** block of the content array:
+`[text "…\n@/abs/n1.txt"]` and `[image, text "…\n@/abs/n4.txt"]` both gave the secret word with no tool call and an
+`attachment` `file` line in the history, but `[text "…\n@/abs/notes.txt", image]` and `[text "@/abs/n2.txt …", image]`
+did not (Claude saw only the path). A path with a space needs quotes: `@/abs/b c.txt` was not expanded, while
+`@"/abs/d e.txt"` was, in an array and as string content. One message `[image, PDF document, text]` whose text ended
+with `@"/abs/n6.txt"` and `@"/abs/n 7.txt"` on lines of their own got the image's color and both files' words. So
+Shuttle sends images and documents first, the text block last, and every mention as `@"<path>"`.
+
+**Consequence for Plan 4:** send images as base64 `image` blocks (PNG, JPEG, GIF, WebP) and PDFs as base64 `document`
+blocks, first, with the text block last. Send any other file as `@"<path>"` (quoted, absolute) at the end of that
+text: the CLI reads it once, with no tool call and no prompt (even outside the working folders, so the mention is
+itself the user's permission), and the history keeps the mention. No size check is needed for the CLI's sake, but
+every image lands in the history file in full, so downscale big pictures before sending. The thread shows what
+Shuttle sent, since nothing is echoed. The history reader renders image and document blocks from the user line, skips
+the `isMeta` `[Image: source: …]` line, and shows an `attachment` `file` line as a chip on the user message before it.
+
+### 2. `initialize` and controls before the first message
+
+**Verdict: works.** `claude-initialize-before-first-message.ndjson` + `.sent`. Right after spawn:
+`{"type":"control_request","request_id":"i1","request":{"subtype":"initialize"}}` answered at once. Its keys:
+`account`, `agents`, `analytics_disabled`, `available_output_styles`, `capabilities`, `claude_code_version`, `commands`,
+`current_permission_mode`, `fast_mode_disabled_reason`, `fast_mode_state`, `feedback_mode`, `hook_on_failure_supported`,
+`hooks_when_unanswered_kept`, `host_worded_ask_rules`, `host_worded_asks`, `ide_rc_auto_enable_gate`, `models`,
+`other_hook_ask_outranks_host`, `output_style`, `pid`, `remote_control_*` (4 keys), `sandbox_enabled`, `session_state`
+(`"idle"`), `stored_login_organization_uuid`, `user_output_styles_dir`, `work_in_flight`
+(`{background_tasks, session_crons, session_cron_list, busy}`).
+- `commands` (100 entries) are objects: `name`, `description`, `argumentHint`, and as needed `aliases`, `builtin:true`,
+  `menuDescription`, `hostLineRunsOwn:true`, `source` (`"user"`, `"synced"`, `"workflow"`) and `descriptionEnding`.
+  55 are built-in. The fixture keeps 54 of them (the one with `source:"workflow"` is dropped), with descriptions cut
+  to 80 characters.
+- `agents` (11) are `{name, description}`. `available_output_styles` is a list of 6 names, `output_style` the current
+  one.
+- The `init` line has its own lists: `slash_commands` (100 names only), `skills` (65 names), `agents` (11 names),
+  `plugins` (19 `{name, path, source, version}`), `output_style`, plus `additional_directories`,
+  `fast_mode_state`, `terminal_slash_commands` (`doctor`, `color`, `focus`, `reload-plugins`). Twelve names differ
+  between the two lists: `initialize` gives some synced skills bare (`<name>`) where `init` qualifies them
+  (`<plugin>:<name>`).
+
+Then, still before any user message:
+```
+>> {"subtype":"set_model","model":"sonnet"}                         << {"model":"claude-sonnet-5-5"}
+>> {"subtype":"set_permission_mode","mode":"acceptEdits"}           << {"mode":"acceptEdits"}, then system/status permissionMode "acceptEdits"
+>> {"subtype":"apply_flag_settings","settings":{"effortLevel":"low"}} << success, no payload
+>> {"subtype":"get_settings"}                                        << applied {"model":"claude-sonnet-5-5","effort":"low",…}, effective.effortLevel "low"
+```
+No `init` line came before the first message: in 7 s of waiting only the `status` line arrived. The first `init` came
+right after the user line, already saying `model:"claude-sonnet-5-5"` and `permissionMode:"acceptEdits"`, and both
+assistant lines and `modelUsage` were Sonnet. Unlike `set_model` mid-turn (Q10), no replayed `<local-command-stdout>`
+user line appeared.
+
+**Consequence for Plan 4:** send `initialize` first and fill the model picker, mode and fast-mode state from it. A
+choice made in the composer before the first message can go out as controls at once; there is no need to wait for
+`init` or to relaunch. Take the command list from `initialize.commands` (descriptions and argument hints), and refresh
+the names from each `init.slash_commands`. `account` and `stored_login_organization_uuid` must never be logged.
+
+### 3. Slash commands under `-p`
+
+**Verdict: works, three ways.** One session sent each command as a plain user line with a `uuid`
+(`claude-slash-commands.ndjson` + `.sent`; `/cost` and `/init` are left out of the fixture, the first because its
+output shows the account's plan usage, the second because it ran seven tool turns). Every command got
+`command_lifecycle` `queued`/`started`/`completed` with its uuid, and its own `init`.
+
+| Sent | Live | `result` |
+|---|---|---|
+| `/context` | synthetic assistant (`"model":"<synthetic>"`) with the markdown table, `local_command_source:"<local-command-stdout>…"` and `context_usage` | `num_turns:0`, `result` = the text |
+| `/cost` | synthetic: plan usage text (it is an alias of `/usage`) | `num_turns:0` |
+| `/model` | synthetic: ``Current model: `Haiku 5.5` Usage: /model <name>. Available: sonnet, opus, haiku, fable, best, …`` | `num_turns:0` |
+| `/model sonnet` | synthetic: ``Set model to `Sonnet 5.5` for this session only``; the next `init` says Sonnet | `num_turns:0` |
+| `/config` | synthetic: `Usage: /config key=value [key=value ...]` and the list of keys | `num_turns:0` |
+| `/help`, `/permissions`, `/status`, `/memory` | synthetic: ``/help isn't available in this environment.`` | `num_turns:0` |
+| `/hello world` (`.claude/commands/hello.md`, `$ARGUMENTS`) | an ordinary model turn: `HELLO world` | `num_turns:1` |
+| `/echo-skill banana` (`.claude/skills/echo-skill/SKILL.md`) | an ordinary model turn: `ECHO BANANA` | `num_turns:1` |
+| `/nosuchcommand` | sent to Claude as text; Claude said it isn't a command | `num_turns:1` |
+| `/compact` | `status` `compacting`, `status` `compact_result:"success"`, `init`, `compact_boundary`, the summary as a user line with `isSynthetic:true`, then a replayed user line `<local-command-stdout>Compacted </local-command-stdout>` with `isReplay:true` and `local_command_run {"command":"compact","args":""}` | `num_turns:0`, `result:""` |
+| `/init` | an ordinary model turn that wrote `CLAUDE.md` in the scratch folder | `num_turns:7` |
+| `/clear` | `{"type":"conversation_reset","new_conversation_id":"73e915fa-…","trigger":"clear","user_message_uuid":"<the /clear uuid>","session_id":"<old id>"}`, `background_tasks_changed []`, then an `init` with a **new `session_id`** | `num_turns:0`, `result:""`, cost 0 |
+
+`/review` is an alias of the built-in `code-review` and was not run. No plugin or user skill was run either. Of the
+commands asked about, `/help`, `/status`, `/permissions` and `/memory` are not in the command list, and they are the
+ones that answer "isn't available". `/model sonnet` and `/fast` say "this session only" and left the settings file
+alone. After `/clear` the process keeps running under the new session id; `new_conversation_id` is **not** that id (it
+equals the line's own `uuid`), so the new id comes from the next `init` or `result`.
+
+**History** (`claude-history-slash-commands.jsonl`, both files of the session; `/cost` and `/init` removed). Three
+shapes, and all keep Shuttle's uuid on the command's user line:
+- **Local command** (`/context`, `/usage`, `/model`, `/config`, `/compact`, `/clear`): an `isMeta` user line
+  `<local-command-caveat>…</local-command-caveat>`, then a user line
+  `<command-name>/model</command-name>\n            <command-message>model</command-message>\n            <command-args>sonnet</command-args>`
+  (no `turnOrigin`), then a `system` `local_command` line whose `content` is `<local-command-stdout>…</local-command-stdout>`.
+  `/cost` is recorded under its real name, `<command-name>/usage</command-name>`. `/compact` has the
+  `compact_boundary` and summary lines first, and its output is a `user` line, not a `system` one.
+- **Unavailable command** (`/help`, `/permissions`, `/status`, `/memory`): no caveat and no tags. Two `system`
+  `local_command` lines: `content:"/help"`, then `content:"<local-command-stdout>/help isn't available in this environment.</local-command-stdout>"`.
+- **Prompt command** (custom command, skill, `/init`): a user line with `turnOrigin:"sdk"` and the tags in another
+  order, unindented: `<command-message>hello</command-message>\n<command-name>/hello</command-name>\n<command-args>world</command-args>`
+  (`/init` has no `<command-args>`). Then an `isMeta` user line holds the expanded prompt (for a skill it starts
+  `Base directory for this skill: …`), then the normal assistant lines.
+- An unknown command is an ordinary user line, `/nosuchcommand`.
+- `/clear` starts a second file. Its first lines are `{"type":"derived-from","sessions":[{"id":"<old id>","via":"clear"}]}`
+  and the `/clear` command itself; the old file has no line for it. `/compact` writes `derived-from` `via:"compact"` into
+  the same file.
+
+**Consequence for Plan 4:** the composer can send any slash command as a user line, with a uuid. Show a turn as a
+command when the text Shuttle sent starts with a name from the command list. Live, render a `<synthetic>` assistant
+line with `local_command_source` (or a turn with `num_turns:0`) as command output, not as Claude speaking. In history,
+read the three shapes above: `<command-name>` in either tag order, a `system` `local_command` line whose content starts
+with `/` (an unavailable command), and its `<local-command-stdout>` output; skip `isMeta` caveats and expanded prompts.
+On `conversation_reset`, keep the thread but take the new session id from the next `init`, and list both history files
+as one thread through `derived-from`. Hide or grey out `/help`, `/status`, `/permissions` and `/memory`; they don't
+work under `-p`.
+
+### 4. Fast mode
+
+**Verdict: the switch works; this account cannot use fast mode.** `claude-fast-mode-flag-settings.ndjson` + `.sent`
+(Opus), plus `p4-fast-mode-haiku` and `p4-flags` (no fixtures).
+- `initialize` and the first `init` say `fast_mode_state:"off"`, `fast_mode_disabled_reason:"sdk_opt_in_required"`.
+  The binary's text for that reason is "Fast mode is not available in the Agent SDK".
+- No control exists for it: `set_fast_mode`, `fast_mode`, `toggle_fast_mode` and `set_fast` all answer
+  `Unsupported control request subtype`. `--help` has no flag.
+- `/fast on` before the opt-in: ``Fast mode unavailable: Fast mode is not available in the Agent SDK``.
+- `{"subtype":"apply_flag_settings","settings":{"fastMode":true}}` is the opt-in. It answers success with no payload,
+  and `get_settings` then shows `effective.fastMode:true` (seen in the Haiku run) with the user settings untouched. In
+  the fixture, the next `init` lines said `fast_mode_state:"on"`, `/fast on` answered
+  `↯ Fast mode ON · $8/$40 per Mtok (this session only) · draws from usage credits`, and `/fast off` answered
+  `Fast mode OFF (this session only)`.
+- The one Opus turn in that run still reported `usage.speed:"standard"`, with no notice on stdout. In `p4-flags` the
+  same flag gave `init` `fast_mode_state:"off"`, `fast_mode_disabled_reason:"extra_usage_disabled"`: the account has
+  no usage credits (`rate_limit_event` says `overageStatus:"rejected"`). The early "on" looks like a state shown before
+  the CLI's availability check finished; that is an inference.
+- `{"fastMode":false}` sets `effective.fastMode:false`, and the reason goes back to `sdk_opt_in_required`.
+- On Haiku (`supportsFastMode:null`), the flag set `effective.fastMode:true` but `init` stayed `"off"`, with no
+  reason given.
+- Models with `supportsFastMode:true`: `default`/`opus` (Opus 5.5), `fable`, `claude-opus-5`, `claude-opus-4-8`.
+  `/fast`'s own description says "Toggle fast mode (Opus 5.5)".
+
+**Consequence for Plan 4:** turn fast mode on and off with `apply_flag_settings {"fastMode":true|false}` (or a
+`/fast on|off` user line). Read the state from each `init.fast_mode_state`, and show `fast_mode_disabled_reason`
+(`extra_usage_disabled` means no usage credits) instead of a switch that does nothing. Offer the switch only for models
+with `supportsFastMode:true`. `usage.speed` in the `result` says whether a turn really ran fast.
+
+### 5. An extra folder mid-session
+
+**Verdict: works through `apply_flag_settings` and through a prompt answer. The `add_directory` control is not for
+local sessions.** `p4-adddir`, no fixture. Folders `B1`…`B4` sat beside the scratch cwd, mode `default`.
+- Read of `B1/f.txt` before anything: a `can_use_tool` prompt whose only suggestion is
+  `{"type":"addRules","rules":[{"toolName":"Read","ruleContent":"//Users/me/…/p4-adddir-B1/**"}],"behavior":"allow","destination":"session"}`
+  (note the `//` before an absolute path). There was no `addDirectories` suggestion for a Read.
+- `{"subtype":"add_directory",…}` exists, but needs `mount_path`, and then answers
+  `mount_path must be under /uploads/ or /outputs/, under /connector-downloads/ or /desktop-browser-downloads/ on a managed remote session, …`
+  for any local folder. It is for cloud sessions.
+- `{"subtype":"apply_flag_settings","settings":{"permissions":{"additionalDirectories":["/Users/me/…/B2"]}}}`: success.
+  The next `init` listed it in `additional_directories`, and the Read in `B2` ran with **no prompt**.
+- Answering a prompt with
+  `"updatedPermissions":[{"type":"addDirectories","directories":["/Users/me/…/B3"],"destination":"session"}]`: allowed,
+  the next `init` listed `B3` too, and a second file in `B3` was read with no prompt.
+- `--resume <id> --add-dir B4` in a new process: `init.additional_directories` was `[B4]` only, and the Read in `B4`
+  had no prompt. Folders added mid-session (`B2`, `B3`) **did not** survive the resume.
+- Other suggestion shapes seen in passing: a Write outside cwd offered `setMode acceptEdits` and
+  `{"type":"addDirectories","directories":[…],"destination":"session"}`, with `decision_reason_type:"workingDir"`.
+
+**Merge or replace** (`p4-flags`, Opus, no model turn). `apply_flag_settings` merges top-level keys:
+`{"effortLevel":"low"}` then `{"fastMode":true}` left both in force. A list inside `permissions` is replaced: B2 then
+B3 left only B3 in `effective.permissions.additionalDirectories` and in the next `init.additional_directories`, and
+`[]` cleared it. The `/model` command's `init` showed each change, so a free local command is enough to read it back.
+
+**Consequence for Plan 4:** "Add folder" sends `apply_flag_settings` with the **whole** list of extra folders under
+`permissions.additionalDirectories`, because each call replaces the list. Removing a folder is the same call without
+it. Keep the list in Shuttle's session record and pass each as `--add-dir` on
+every relaunch or `--resume`, because the CLI forgets them. `init.additional_directories` confirms what is in force.
+
+### 6. Plan approval
+
+**Verdict: works.** Each run: `--permission-mode plan`, "Plan how you would create a file hello.txt containing hi…".
+Every `ExitPlanMode` request had `"auto_mode_offered":true,"requires_user_interaction":true`.
+
+| Answer | Mode lines after it | First Write |
+|---|---|---|
+| allow (`claude-plan-mode-approve.ndjson`, Q10) | `default` | prompted |
+| allow with `"updatedPermissions":[{"type":"setMode","mode":"acceptEdits","destination":"session"}]` (`claude-plan-mode-approve-accept-edits.ndjson`) | one `status`, `acceptEdits` | no prompt |
+| allow with `setMode` `auto` (`p4-plan-setmode-auto`) | one `status`, `auto` | no prompt |
+| allow, then `set_permission_mode acceptEdits` at once (`p4-plan-then-acceptEdits`) | `default`, then `acceptEdits` | no prompt |
+| allow, then `set_permission_mode auto` at once (`claude-plan-mode-approve-then-auto.ndjson`) | `default`, then `auto` | no prompt |
+| deny with `"message":"Make the file say hello instead of hi, then show me the plan again."` (`claude-plan-mode-reject-feedback.ndjson`) | none: still `plan` | — |
+
+On the deny, Claude read exactly the message as an error tool_result (`is_error:true`,
+`permission_decision {"decision":"reject","source":"user_reject"}`), edited its plan file, and called `ExitPlanMode`
+again with `hello`. The host allowed that one, the session went to `default`, and the Write prompted as usual. The tool
+result for an approval still begins "User has approved your plan. You can now start coding."
+
+The CLI's own approval menu could not be seen, only strings that sit near each other in the binary, so the grouping is
+unconfirmed: "Yes, auto-accept edits", "Yes, manually approve edits", "Yes, clear context", "No, keep planning", "Tell
+Claude what to change and auto-accept edits", "approve with this feedback", "Would you like to proceed?", the prefix
+"User feedback on this plan: ", and option values `yes-resume-auto-mode`, `yes-accept-edits-keep-context`,
+`yes-default-keep-context` and `yes-auto-clear-context`. "Yes, and use auto mode" sits among the Bash-prompt strings
+instead. The clear-context choices were not tried.
+
+**Consequence for Plan 4:** the plan card offers "Approve and auto mode", "Approve and accept edits", "Approve" (ask
+for edits) and "Keep planning" with a feedback box. Send an approval with `setMode` (`auto` or `acceptEdits`) in
+`updatedPermissions` (`destination:"session"`), which gives one clean `status` line; allowing and then sending
+`set_permission_mode` also works. "Keep planning" is a deny whose `message` is the user's feedback; the session stays in plan mode and Claude
+sends a new plan, which is a new card. Offer auto only when `auto_mode_offered` is true.
+
+### 7. AskUserQuestion with a free-text answer
+
+**Verdict: works.** `claude-ask-user-question-free-text.ndjson` + `.sent`. The tool's input schema, from the binary's
+descriptions: `questions[]` (1–4) of `{question, header, options[] (2–4) {label, description, preview?}, multiSelect}`,
+plus host-filled `answers` (keyed by question text), optional `annotations` ("per-question annotations from the user
+… keyed by question text": `{notes?, preview?}`) and `metadata` (`{source?}`, analytics only). "Other" is never in
+`options`; the host offers it.
+- A free-text answer is the typed text as the value: `"answers":{"Which color do you want?":"Purple, actually"}`.
+  Claude read `The user answered: "Which color do you want?"="Purple, actually". Read the answers carefully — they may
+  request clarification, changes, or that you not proceed — and follow what they actually say.` and replied
+  `Purple, actually`.
+- An option plus a note: `"answers":{"Which size do you want?":"Small"},"annotations":{"Which size do you want?":{"notes":"Only if it fits in the box."}}`.
+  Claude read `…"Which size do you want?"="Small" notes: Only if it fits in the box.. …` and replied
+  `Small, only if it fits in the box.` `tool_use_result` echoed both `answers` and `annotations`.
+- Both of these tool results open "The user answered:", where a plain option pick (Q1, Q10) gave "Your questions have
+  been answered:". Which inputs switch the wording was not pinned down.
+
+**Consequence for Plan 4:** the question card has an "Other" text field. Its text goes in `answers` as is. A note on a
+choice goes in `annotations[question].notes`. Multi-select stays `", "`-joined labels (Q10), and an "Other" text can be
+joined in the same way (untested).
+
+### 8. MCP permission prompts and rule shapes
+
+**Verdict: works.** `claude-mcp-prompt-session-rule.ndjson` + `.sent`. A one-tool stdio server written for the spike
+(`p4_ping_server.py`, tool `ping`) was passed with `--mcp-config` in mode `default`:
+```
+<< {"subtype":"can_use_tool","tool_name":"mcp__spike-ping__ping","mcp_server":{"name":"spike-ping","source":"dynamic"},"display_name":"Ping","input":{},
+    "permission_suggestions":[{"type":"addRules","rules":[{"toolName":"mcp__spike-ping__ping"}],"behavior":"allow","destination":"localSettings"}],
+    "server_policy_ask_only":true,"tool_use_id":"toolu_01P6…"}
+>> {"behavior":"allow","updatedInput":{},"updatedPermissions":[{"type":"addRules","rules":[{"toolName":"mcp__spike-ping__ping"}],"behavior":"allow","destination":"session"}]}
+```
+The rule has `toolName` only, no `ruleContent`. The second call in the next turn ran with **no prompt**
+(`permission_decision {"decision":"accept","source":"user_temporary","reason_type":"rule"}`). The Q7 fixture's MCP
+prompts have the same shape.
+
+Other shapes, seen in the same session (denied, not in the fixture):
+- WebFetch: `{"type":"addRules","rules":[{"toolName":"WebFetch","ruleContent":"domain:example.com"}],"behavior":"allow","destination":"localSettings"}`.
+  This request also carried `"agent_id":"ad2d…"`: the call came from a subagent.
+- Bash `ls` outside cwd: `addRules` Bash with `ruleContent` = the full command (`localSettings`), **and** `addRules`
+  Read `//<folder>/**` (`session`), with `blocked_path`.
+- Write outside cwd: `setMode acceptEdits` and `addDirectories` (both `session`), `decision_reason:"Path is outside allowed working directories"`.
+- Read outside cwd: `addRules` Read `//<folder>/**` (`session`) only (section 5).
+
+**Consequence for Plan 4:** "Allow for session" works for MCP tools. Rebuild each `addRules` rule from `toolName` and,
+when present, `ruleContent`, with `destination:"session"`. Never send `localSettings`. Show `display_name` and
+`mcp_server.name` on the card. The Write case also offers `addDirectories`, which could back an "Allow this folder"
+choice.
+
+### 9. Model list
+
+**Verdict: works.** `initialize.models` for this account, 13 entries, in order (`supportsAutoMode` is `true` for all
+but Haiku 4.5, where it is null):
+
+| `value` | `displayName` | `description` | `supportedEffortLevels` | `supportsFastMode` |
+|---|---|---|---|---|
+| `default` | Default (recommended) | Opus 5.5 · For complex work and everyday tasks | low, medium, high, xhigh, max | true |
+| `opus` | Opus 5.5 | For complex work and everyday tasks | low…max | true |
+| `fable` | Fable 5.2 | For your toughest challenges | low…max | true |
+| `sonnet` | Sonnet 5.5 | Most efficient for simpler tasks | low…max | null |
+| `haiku` | Haiku 5.5 | Fastest for quick answers | low…max | null |
+| `claude-fable-5-1` | Fable 5.1 | For your toughest challenges | low…max | null |
+| `claude-haiku-4-5-20251001` | Haiku 4.5 | Fastest for quick answers | null (`supportsEffort` null) | null |
+| `claude-sonnet-5` | Sonnet 5 | Most efficient for simpler tasks | low…max | null |
+| `claude-opus-5` | Opus 5 | For complex work and everyday tasks | low…max | true |
+| `claude-fable-5` | Fable 5 | For your toughest challenges | low…max | null |
+| `claude-opus-4-8` | Opus 4.8 | For complex work and everyday tasks | low…max | true |
+| `claude-opus-4-7` | Opus 4.7 | For complex work and everyday tasks | low…max | null |
+| `claude-opus-4-6` | Opus 4.6 | For complex work and everyday tasks | low, medium, high, max | null |
+
+`resolvedModel` maps the aliases: `default`/`opus` → `claude-opus-5-5`, `fable` → `claude-fable-5-2`, `sonnet` →
+`claude-sonnet-5-5`, `haiku` → `claude-haiku-5-5`. `/model` also accepts `best`, `sonnet[1m]`, `opus[1m]`,
+`fable[1m]` and `opusplan`, which are not in this list.
+
+**Consequence for Plan 4:** the bundled fallback is the five aliases above with these names, descriptions, effort
+levels and fast-mode flags. Treat `null` as false. Replace the list with `initialize.models` as soon as a session
+starts.
+
+Fixtures: `claude-user-attachments.ndjson`, `claude-initialize-before-first-message.ndjson`,
+`claude-slash-commands.ndjson`, `claude-fast-mode-flag-settings.ndjson`, `claude-plan-mode-approve-accept-edits.ndjson`,
+`claude-plan-mode-approve-then-auto.ndjson`, `claude-plan-mode-reject-feedback.ndjson`,
+`claude-ask-user-question-free-text.ndjson`, `claude-mcp-prompt-session-rule.ndjson`, each with a `.sent.ndjson`;
+history excerpts `claude-history-image.jsonl` and `claude-history-slash-commands.jsonl`.
 
 ---
 

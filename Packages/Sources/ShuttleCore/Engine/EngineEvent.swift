@@ -86,6 +86,11 @@ public enum EngineEvent: Sendable, Equatable {
     case modelChanged(String)
     case effortChanged(String)
     case userMessage(id: UUID, delivery: MessageDelivery)
+    case catalog(EngineCatalog)
+    case fastModeChanged(isOn: Bool, unavailableReason: String?)
+    case extraFoldersChanged([URL])
+    /// What a local command printed, as its own row.
+    case commandOutput(id: String, text: String)
     /// The agent summarized earlier messages to free context.
     case compacted
     case failure(message: String)

@@ -53,9 +53,7 @@ import Testing
     }
 
     private static func messageText(_ object: NSDictionary) -> String? {
-        let message = object["message"] as? NSDictionary
-        let content = message?["content"] as? [NSDictionary]
-        return content?.first?["text"] as? String
+        (object["message"] as? NSDictionary)?["content"] as? String
     }
 
     private static func requestIDs(_ objects: [NSDictionary]) -> [String] {
@@ -72,6 +70,11 @@ import Testing
             (.setPermissionMode("plan"), ["subtype": "set_permission_mode", "mode": "plan"]),
             (.setPermissionMode("default"), ["subtype": "set_permission_mode", "mode": "default"]),
             (.stopTask(id: "bur4x3daf"), ["subtype": "stop_task", "task_id": "bur4x3daf"]),
+            (.setFastMode(true), ["subtype": "apply_flag_settings", "settings": ["fastMode": true]]),
+            (.setFastMode(false), ["subtype": "apply_flag_settings", "settings": ["fastMode": false]]),
+            (.setExtraFolders([URL(fileURLWithPath: "/a/B2"), URL(fileURLWithPath: "/b/B 3")]),
+             ["subtype": "apply_flag_settings", "settings": ["permissions": ["additionalDirectories": ["/a/B2", "/b/B 3"]]]]),
+            (.setExtraFolders([]), ["subtype": "apply_flag_settings", "settings": ["permissions": ["additionalDirectories": []]]]),
         ]
         for (control, request) in cases {
             let line = try ClaudeControl.requestLine(id: "shuttle-7", control)
@@ -151,6 +154,47 @@ import Testing
             #expect(await log.waitUntilFinished())
             #expect(log.events == [.ended(exitCode: 0)])
             await session.close()
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func fastControlSendsFlagSettings() async throws {
+        try await withControlSession("ok") { session, log, folder in
+            try await session.perform(.setFastMode(true))
+            try await session.perform(.setFastMode(false))
+            await session.close()
+            #expect(await log.waitUntilFinished())
+            let settings = Self.stdinObjects(folder).map { ($0["request"] as? NSDictionary)?["settings"] as? NSDictionary }
+            #expect(settings == [["fastMode": true], ["fastMode": false]])
+            #expect(log.events == [.ended(exitCode: 0)])
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func extraFoldersControlSendsWholeList() async throws {
+        let folders = [URL(fileURLWithPath: "/tmp/B2"), URL(fileURLWithPath: "/tmp/B3")]
+        try await withControlSession("ok") { session, log, folder in
+            try await session.perform(.setExtraFolders(folders))
+            await session.close()
+            #expect(await log.waitUntilFinished())
+            let objects = Self.stdinObjects(folder)
+            #expect(objects.count == 1)
+            let request = objects.first?["request"] as? NSDictionary
+            #expect(request == ["subtype": "apply_flag_settings",
+                                "settings": ["permissions": ["additionalDirectories": ["/tmp/B2", "/tmp/B3"]]]])
+            #expect(log.events == [.extraFoldersChanged(folders), .ended(exitCode: 0)])
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func rejectedFolderChangeYieldsNothing() async throws {
+        try await withControlSession("error") { session, log, _ in
+            await #expect(throws: ClaudeEngineError.self) {
+                try await session.perform(.setExtraFolders([URL(fileURLWithPath: "/tmp/B2")]))
+            }
+            await session.close()
+            #expect(await log.waitUntilFinished())
+            #expect(log.events == [.ended(exitCode: 0)])
         }
     }
 

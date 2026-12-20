@@ -2,7 +2,7 @@ import Foundation
 
 // See docs/notes/implementation-notes.md#lenient-decoding
 enum ClaudeWireEvent {
-    case systemInit(sessionID: String?, model: String?, permissionMode: String?)
+    case systemInit(WireInit)
     case status(permissionMode: String)
     case permissionDenied(toolUseID: String?, toolName: String, message: String)
     case taskStarted(WireTaskStarted)
@@ -10,6 +10,8 @@ enum ClaudeWireEvent {
     case taskNotification(WireTaskNotification)
     case backgroundTasksChanged([WireTask])
     case assistant(WireAssistantMessage, thinkingDurationMs: Int?)
+    /// A local command's output, which the CLI sends as an assistant line of its own.
+    case commandOutput(id: String, text: String)
     case streamEvent(WireStreamEvent)
     case user(WireToolResults)
     case result(WireResult)
@@ -28,11 +30,11 @@ enum ClaudeWireEvent {
         case "system":
             switch head.subtype {
             case "init":
-                let init_ = try? decoder.decode(WireInit.self, from: line)
-                return .systemInit(sessionID: init_?.session_id, model: init_?.model,
-                                   permissionMode: init_?.permissionMode)
+                return .systemInit((try? decoder.decode(WireInit.self, from: line)) ?? WireInit())
             case "status":
-                return (try? decoder.decode(WireStatus.self, from: line))?.permissionMode.map { .status(permissionMode: $0) }
+                return (try? decoder.decode(WireStatus.self, from: line))?.permissionMode.map {
+                    .status(permissionMode: $0)
+                }
             case "permission_denied":
                 return (try? decoder.decode(WirePermissionDenied.self, from: line)).map {
                     .permissionDenied(toolUseID: $0.tool_use_id, toolName: $0.tool_name, message: $0.message ?? "")
@@ -49,9 +51,10 @@ enum ClaudeWireEvent {
             default: return nil
             }
         case "assistant":
-            guard !SubagentMarker.marks(line, decoder) else { return nil }
-            return (try? decoder.decode(WireAssistantLine.self, from: line))
-                .map { .assistant($0.message, thinkingDurationMs: $0.thinking_duration_ms) }
+            guard !SubagentMarker.marks(line, decoder),
+                  let wire = try? decoder.decode(WireAssistantLine.self, from: line) else { return nil }
+            if let output = wire.commandOutput { return .commandOutput(id: output.id, text: output.text) }
+            return .assistant(wire.message, thinkingDurationMs: wire.thinking_duration_ms)
         case "stream_event":
             guard !SubagentMarker.marks(line, decoder) else { return nil }
             return WireStreamEvent.decode(line, decoder).map { .streamEvent($0) }
@@ -78,10 +81,13 @@ enum ClaudeWireEvent {
             return (try? decoder.decode(WireControlResponse.self, from: line))
                 .map { .controlResponse(requestID: $0.requestID, reply: $0.reply) }
         case "control_request":
-            guard (try? decoder.decode(WireControlRequestHead.self, from: line))?.request.subtype == "can_use_tool" else { return nil }
+            let head = try? decoder.decode(WireControlRequestHead.self, from: line)
+            guard head?.request.subtype == "can_use_tool" else { return nil }
             return (try? decoder.decode(WirePermissionPrompt.self, from: line)).map { .permissionPrompt($0) }
         case "control_cancel_request":
-            return (try? decoder.decode(WireCancelRequest.self, from: line)).map { .promptWithdrawn(requestID: $0.request_id) }
+            return (try? decoder.decode(WireCancelRequest.self, from: line)).map {
+                .promptWithdrawn(requestID: $0.request_id)
+            }
         case "command_lifecycle":
             return (try? decoder.decode(WireCommandLifecycle.self, from: line))
                 .map { .commandLifecycle(commandID: $0.command_uuid, state: $0.state) }
@@ -155,17 +161,30 @@ private struct ReplayMarker: Decodable {
     }
 }
 
-private struct WireInit: Decodable {
-    let session_id: String?
-    let model: String?
-    let permissionMode: String?
+/// Each field is nil when missing or unreadable.
+struct WireInit: Decodable {
+    var session_id: String?
+    var model: String?
+    var permissionMode: String?
+    var fast_mode_state: String?
+    var fast_mode_disabled_reason: String?
+    var additional_directories: [String]?
+    var slash_commands: [String]?
+    init() {}
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         session_id = container.lenient(String.self, forKey: .session_id)
         model = container.lenient(String.self, forKey: .model)
         permissionMode = container.lenient(String.self, forKey: .permissionMode)
+        fast_mode_state = container.lenient(String.self, forKey: .fast_mode_state)
+        fast_mode_disabled_reason = container.lenient(String.self, forKey: .fast_mode_disabled_reason)
+        additional_directories = container.lossyArray(of: String.self, forKey: .additional_directories)?.elements
+        slash_commands = container.lossyArray(of: String.self, forKey: .slash_commands)?.elements
     }
-    enum CodingKeys: String, CodingKey { case session_id, model, permissionMode }
+    enum CodingKeys: String, CodingKey {
+        case session_id, model, permissionMode, fast_mode_state, fast_mode_disabled_reason, additional_directories,
+             slash_commands
+    }
 }
 
 private struct WireStatus: Decodable {
@@ -305,32 +324,51 @@ struct WireContentBlock: Decodable {
 struct WireAssistantMessage: Decodable {
     /// nil when missing or not a string.
     let id: String?
+    let model: String?
     /// A `content` that is not an array fails the message, so it neither opens a turn nor shows anything.
     let content: [WireContentBlock]
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = container.lenient(String.self, forKey: .id)
+        model = container.lenient(String.self, forKey: .model)
         guard let blocks = container.lossyArray(of: WireContentBlock.self, forKey: .content) else {
             throw DecodingError.dataCorruptedError(forKey: .content, in: container,
                                                    debugDescription: "assistant content is not an array")
         }
         content = blocks.elements
     }
-    enum CodingKeys: String, CodingKey { case id, content }
+    enum CodingKeys: String, CodingKey { case id, model, content }
 }
 
 private struct WireAssistantLine: Decodable {
     let message: WireAssistantMessage
     let thinking_duration_ms: Int?
+    let commandOutput: (id: String, text: String)?
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         message = try container.decode(WireAssistantMessage.self, forKey: .message)
         thinking_duration_ms = (container.lenient(Double.self, forKey: .thinking_duration_ms)
             ?? container.lenient(Double.self, forKey: .thinkingDurationMs))
             .flatMap { Int(exactly: $0.rounded()) }
+        // See docs/notes/implementation-notes.md#local-command-output
+        if message.model == "<synthetic>", container.contains(.local_command_source),
+           !((try? container.decodeNil(forKey: .local_command_source)) ?? true) {
+            let text = message.content.filter { $0.type == "text" }.compactMap(\.text).joined(separator: "\n")
+            commandOutput = (message.id ?? UUID().uuidString.lowercased(), LocalCommandText.stripped(text))
+        } else {
+            commandOutput = nil
+        }
     }
     /// `thinkingDurationMs` is the history file's name for the field.
-    enum CodingKeys: String, CodingKey { case message, thinking_duration_ms, thinkingDurationMs }
+    enum CodingKeys: String, CodingKey { case message, thinking_duration_ms, thinkingDurationMs, local_command_source }
+}
+
+enum LocalCommandText {
+    static func stripped(_ text: String) -> String {
+        text.replacingOccurrences(of: "<local-command-stdout>", with: "")
+            .replacingOccurrences(of: "</local-command-stdout>", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
 }
 
 struct WireToolResult {
@@ -419,6 +457,8 @@ struct WireResult: Decodable {
     var errors: [String]?
     /// For example `completed`, `aborted_tools` or `max_turns`.
     var terminal_reason: String?
+    var fast_mode_state: String?
+    var fast_mode_disabled_reason: String?
     init() {}
     init(from decoder: Decoder) {
         guard let container = try? decoder.container(keyedBy: CodingKeys.self) else { return }
@@ -429,8 +469,13 @@ struct WireResult: Decodable {
         result = container.lenient(String.self, forKey: .result)
         errors = container.lossyArray(of: String.self, forKey: .errors)?.elements
         terminal_reason = container.lenient(String.self, forKey: .terminal_reason)
+        fast_mode_state = container.lenient(String.self, forKey: .fast_mode_state)
+        fast_mode_disabled_reason = container.lenient(String.self, forKey: .fast_mode_disabled_reason)
     }
-    enum CodingKeys: String, CodingKey { case usage, duration_ms, is_error, subtype, result, errors, terminal_reason }
+    enum CodingKeys: String, CodingKey {
+        case usage, duration_ms, is_error, subtype, result, errors, terminal_reason, fast_mode_state,
+             fast_mode_disabled_reason
+    }
 }
 
 struct WireRateLimitWindow {

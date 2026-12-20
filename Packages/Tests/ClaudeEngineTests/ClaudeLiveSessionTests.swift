@@ -58,6 +58,10 @@ final class EventLog: Sendable {
         case let .modelChanged(model): "modelChanged \(model)"
         case let .effortChanged(effort): "effortChanged \(effort)"
         case let .userMessage(id, delivery): "userMessage \(id) \(delivery)"
+        case let .catalog(catalog): "catalog models=\(catalog.current.count)+\(catalog.more.count) commands=\(catalog.commands.count)"
+        case let .fastModeChanged(isOn, reason): "fastModeChanged \(isOn) \(reason ?? "-")"
+        case let .extraFoldersChanged(folders): "extraFoldersChanged \(folders.map(\.path))"
+        case let .commandOutput(id, text): "commandOutput \(id): \(text.prefix(80))"
         case .compacted: "compacted"
         case let .failure(message): "failure: \(message)"
         case let .ended(code): "ended(exitCode: \(code))"
@@ -192,7 +196,7 @@ func withTempFolder<T>(_ body: (URL) async throws -> T) async throws -> T {
             #expect(written.hasSuffix("\n"))
             let object = try JSONSerialization.jsonObject(with: Data(written.utf8)) as? NSDictionary
             let expected: NSDictionary = ["type": "user", "uuid": input.id.uuidString.lowercased(),
-                                          "message": ["role": "user", "content": [["type": "text", "text": "go"]]]]
+                                          "message": ["role": "user", "content": "go"]]
             #expect(object == expected)
         }
     }
@@ -279,8 +283,7 @@ func withTempFolder<T>(_ body: (URL) async throws -> T) async throws -> T {
             await session.close()
             let written = try Data(contentsOf: folder.appendingPathComponent("stdin.log"))
             let object = try #require(try JSONSerialization.jsonObject(with: written) as? [String: Any])
-            let content = (object["message"] as? [String: Any])?["content"] as? [[String: Any]]
-            #expect(content?.first?["text"] as? String == text)
+            #expect((object["message"] as? [String: Any])?["content"] as? String == text)
         }
     }
 
@@ -539,19 +542,20 @@ func withTempFolder<T>(_ body: (URL) async throws -> T) async throws -> T {
 @Suite struct ClaudeEngineAvailabilityTests {
     @Test func descriptorNamesClaude() {
         let modes = [
-            PermissionModeOption(id: "default", name: "Ask permissions", summary: "Asks before edits and commands."),
-            PermissionModeOption(id: "acceptEdits", name: "Accept edits",
-                                 summary: "Edits files without asking. Asks before other commands."),
-            PermissionModeOption(id: "plan", name: "Plan mode",
-                                 summary: "Reads and plans. Changes nothing until you approve the plan."),
-            PermissionModeOption(id: "auto", name: "Auto",
-                                 summary: "Runs most actions without asking. A safety check still stops risky ones."),
+            PermissionModeOption(id: "default", name: "Manual", summary: "Asks before edits and most commands"),
+            PermissionModeOption(id: "acceptEdits", name: "Accept edits", summary: "Edits project files without asking"),
+            PermissionModeOption(id: "plan", name: "Plan", summary: "Explores and proposes a plan before editing"),
+            PermissionModeOption(id: "auto", name: "Auto", summary: "A safety check reviews each action"),
+            PermissionModeOption(id: "bypassPermissions", name: "Bypass permissions",
+                                 summary: "Runs everything without asking"),
         ]
         let capabilities = EngineCapabilities(acceptsInputMidTurn: true, canInterrupt: true, canStopTasks: true,
                                               changesModelInPlace: true, changesEffortInPlace: true,
-                                              canUndoFiles: true, permissionModes: modes)
+                                              canUndoFiles: true, permissionModes: modes, supportsFastMode: true,
+                                              attachmentKinds: [.image, .document, .file], addsFoldersInPlace: true)
         #expect(ClaudeEngine().descriptor == EngineDescriptor(id: .claude, displayName: "Claude", cliName: "claude",
-                                                              capabilities: capabilities))
+                                                              capabilities: capabilities,
+                                                              bundledCatalog: ClaudeBundledCatalog.catalog))
     }
 
     @Test func overrideIsInstalled() async {

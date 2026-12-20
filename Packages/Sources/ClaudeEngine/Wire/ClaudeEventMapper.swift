@@ -22,6 +22,28 @@ struct ClaudeEventMapper {
     /// Calls waiting for their result, which names neither the tool nor its input.
     private var openCalls: [String: (name: String, input: JSONValue?)] = [:]
 
+    // See docs/notes/implementation-notes.md#opening-a-session
+    private var catalog = ClaudeBundledCatalog.catalog
+    private var fastMode: EngineEvent?
+    private var extraFolders: [URL]?
+
+    /// The `initialize` reply's catalog and fast mode state; nothing when it lists no model.
+    mutating func initialized(_ payload: JSONValue?) -> [EngineEvent] {
+        guard let reported = ClaudeInitialize.catalog(from: payload) else { return [] }
+        catalog = reported
+        var events: [EngineEvent] = [.catalog(reported)]
+        if let state = payload?["fast_mode_state"]?.stringValue {
+            events += fastModeChanged(state: state, reason: payload?["fast_mode_disabled_reason"]?.stringValue)
+        }
+        return events
+    }
+
+    /// Notes what a control changed, so a later `init` saying the same yields nothing.
+    mutating func applied(_ events: [EngineEvent]) -> [EngineEvent] {
+        for case let .extraFoldersChanged(folders) in events { extraFolders = folders }
+        return events
+    }
+
     /// `id` is the lowercase uuid written with the message.
     mutating func userMessageSent(id: String) -> [EngineEvent] {
         sentMessageIDs.insert(id)
@@ -45,10 +67,17 @@ struct ClaudeEventMapper {
 
     mutating func map(_ wire: ClaudeWireEvent) -> [EngineEvent] {
         switch wire {
-        case let .systemInit(sessionID, model, mode):
-            guard !sessionAnnounced, let sessionID else { return [] }
-            sessionAnnounced = true
-            return [.sessionStarted(id: sessionID, model: model)] + (mode.map { [.permissionModeChanged($0)] } ?? [])
+        case let .systemInit(line):
+            var events: [EngineEvent] = []
+            if !sessionAnnounced, let sessionID = line.session_id {
+                sessionAnnounced = true
+                events.append(.sessionStarted(id: sessionID, model: line.model))
+                if let mode = line.permissionMode { events.append(.permissionModeChanged(mode)) }
+            }
+            return events + sessionState(line)
+
+        case let .commandOutput(id, text):
+            return openAgentTurn() + [.commandOutput(id: id, text: text)]
 
         case let .status(mode):
             return [.permissionModeChanged(mode)]
@@ -111,7 +140,10 @@ struct ClaudeEventMapper {
             blocksSeen.removeAll()
             streamed.reset()
             let usage = result.usage
-            return [.turnFinished(TurnUsage(
+            let fast = result.fast_mode_state.map {
+                fastModeChanged(state: $0, reason: result.fast_mode_disabled_reason)
+            } ?? []
+            return fast + [.turnFinished(TurnUsage(
                 inputTokens: usage.input_tokens ?? 0,
                 outputTokens: usage.output_tokens ?? 0,
                 cacheCreationTokens: usage.cache_creation_input_tokens ?? 0,
@@ -151,6 +183,38 @@ struct ClaudeEventMapper {
         case .controlResponse:
             return []
         }
+    }
+
+    // MARK: - Session state
+
+    private mutating func sessionState(_ line: WireInit) -> [EngineEvent] {
+        var events: [EngineEvent] = []
+        if let state = line.fast_mode_state {
+            events += fastModeChanged(state: state, reason: line.fast_mode_disabled_reason)
+        }
+        if let paths = line.additional_directories {
+            let folders = paths.map { URL(fileURLWithPath: $0) }
+            if folders != extraFolders {
+                extraFolders = folders
+                events.append(.extraFoldersChanged(folders))
+            }
+        }
+        if let names = line.slash_commands {
+            let commands = ClaudeInitialize.commands(named: names, over: catalog.commands)
+            if commands != catalog.commands {
+                catalog = EngineCatalog(current: catalog.current, more: catalog.more, commands: commands)
+                events.append(.catalog(catalog))
+            }
+        }
+        return events
+    }
+
+    private mutating func fastModeChanged(state: String, reason: String?) -> [EngineEvent] {
+        let fast = ClaudeInitialize.fastMode(state: state, reason: reason)
+        let event = EngineEvent.fastModeChanged(isOn: fast.isOn, unavailableReason: fast.reason)
+        guard event != fastMode else { return [] }
+        fastMode = event
+        return [event]
     }
 
     // MARK: - Turns
@@ -241,11 +305,14 @@ struct ClaudeEventMapper {
         return line.results.map { wire in
             let call = openCalls.removeValue(forKey: wire.toolUseID)
             let fileChange = single && !wire.isError
-                ? call.flatMap { ClaudeTools.fileChange(toolName: $0.name, input: $0.input, result: line.toolUseResult) }
+                ? call.flatMap {
+                    ClaudeTools.fileChange(toolName: $0.name, input: $0.input, result: line.toolUseResult)
+                }
                 : nil
             return ToolResult(toolCallID: wire.toolUseID, isError: wire.isError,
                               text: ClaudeTools.resultText(wire.content),
-                              deniedByUser: single && ClaudeTools.deniedByUser(toolCallID: wire.toolUseID, meta: line.meta),
+                              deniedByUser: single
+                                  && ClaudeTools.deniedByUser(toolCallID: wire.toolUseID, meta: line.meta),
                               fileChange: fileChange)
         }
     }

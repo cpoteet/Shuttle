@@ -1,0 +1,77 @@
+import Foundation
+import ShuttleCore
+
+// See docs/notes/implementation-notes.md#opening-a-session
+enum ClaudeInitialize {
+    static let requestID = "shuttle-initialize"
+
+    static func requestLine() throws -> Data {
+        try ClaudeControl.requestLine(id: requestID, request: ["subtype": "initialize"])
+    }
+
+    /// nil when the reply lists no model. See docs/notes/implementation-notes.md#catalog-from-initialize
+    static func catalog(from payload: JSONValue?) -> EngineCatalog? {
+        let entries = payload?["models"]?.arrayValue ?? []
+        let recommendedID = entries.first { $0["value"]?.stringValue == "default" }?["resolvedModel"]?.stringValue
+        var current: [ModelOption] = []
+        var more: [ModelOption] = []
+        for entry in entries {
+            guard let id = entry["value"]?.stringValue, !id.isEmpty, id != "default" else { continue }
+            let resolvedID = entry["resolvedModel"]?.stringValue
+            let isAlias = !id.contains("-")
+            let isRecommended = isAlias && resolvedID != nil && resolvedID == recommendedID
+                && !current.contains(where: \.isRecommended)
+            let option = ModelOption(
+                id: id, displayName: entry["displayName"]?.stringValue ?? id,
+                summary: entry["description"]?.stringValue, resolvedID: resolvedID,
+                effortLevels: (entry["supportedEffortLevels"]?.arrayValue ?? []).compactMap(\.stringValue),
+                supportsFast: entry["supportsFastMode"]?.boolValue == true, isRecommended: isRecommended)
+            if isAlias { current.append(option) } else { more.append(option) }
+        }
+        guard !current.isEmpty || !more.isEmpty else { return nil }
+        let commands = (payload?["commands"]?.arrayValue ?? []).compactMap { entry -> SlashCommand? in
+            guard let name = entry["name"]?.stringValue, !name.isEmpty else { return nil }
+            let hint = entry["argumentHint"]?.stringValue
+            return SlashCommand(name: name, summary: entry["description"]?.stringValue ?? "",
+                                argumentHint: hint?.isEmpty == false ? hint : nil,
+                                aliases: (entry["aliases"]?.arrayValue ?? []).compactMap(\.stringValue),
+                                isAvailable: true, action: ClaudeBundledCatalog.action(for: name))
+        }
+        let reportedNames = Set(commands.map(\.name))
+        let unavailable = ClaudeBundledCatalog.catalog.commands.filter {
+            !$0.isAvailable && !reportedNames.contains($0.name)
+        }
+        return EngineCatalog(current: current, more: more, commands: commands + unavailable)
+    }
+
+    // See docs/notes/implementation-notes.md#fast-mode
+    static func fastMode(state: String, reason: String?) -> (isOn: Bool, reason: String?) {
+        switch reason {
+        case nil: (state == "on", nil)
+        case "extra_usage_disabled": (false, "Fast mode needs extra usage turned on for this account.")
+        default: (false, nil)
+        }
+    }
+
+    /// The init line's names over `commands`. See docs/notes/implementation-notes.md#catalog-from-initialize
+    static func commands(named names: [String], over commands: [SlashCommand]) -> [SlashCommand] {
+        var unclaimed = names
+        var merged: [SlashCommand] = []
+        for command in commands {
+            if let index = unclaimed.firstIndex(of: command.name) {
+                unclaimed.remove(at: index)
+                merged.append(command)
+            } else if let index = unclaimed.firstIndex(where: { $0.hasSuffix(":" + command.name) }) {
+                merged.append(SlashCommand(name: unclaimed.remove(at: index), summary: command.summary,
+                                           argumentHint: command.argumentHint, aliases: command.aliases,
+                                           isAvailable: command.isAvailable))
+            } else if !command.isAvailable {
+                merged.append(command)
+            }
+        }
+        return merged + unclaimed.map {
+            SlashCommand(name: $0, summary: "", argumentHint: nil, aliases: [], isAvailable: true,
+                         action: ClaudeBundledCatalog.action(for: $0))
+        }
+    }
+}

@@ -29,7 +29,8 @@ private struct MainWindowRoot: View {
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        MainWindow(workspace: appDelegate.workspace, engine: appDelegate.engine)
+        MainWindow(workspace: appDelegate.workspace, engine: appDelegate.engine, intake: appDelegate.intake,
+                   pasteFallback: appDelegate.pasteFallback)
             .onAppear {
                 appDelegate.openMainWindow = { openWindow(id: AppDelegate.mainWindowID) }
             }
@@ -38,6 +39,7 @@ private struct MainWindowRoot: View {
 
 private struct ShuttleCommands: Commands {
     @FocusedValue(\.sidebarActions) private var sidebar
+    @FocusedValue(\.composerActions) private var composer
     @AppStorage(ThreadDensity.storageKey) private var density = ThreadDensity.defaultValue
     @Environment(\.openWindow) private var openWindow
 
@@ -51,6 +53,11 @@ private struct ShuttleCommands: Commands {
                 }
             }
             .keyboardShortcut("n")
+        }
+        CommandGroup(after: .newItem) {
+            Button("Add Files or Photos…") { composer?.addFiles() }
+                .keyboardShortcut("u")
+                .disabled(composer == nil)
         }
         CommandGroup(before: .textEditing) {
             Button("Search Sessions") { sidebar?.focusSearch() }
@@ -74,6 +81,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     let engine: EngineDescriptor
     let workspace: Workspace
+    let intake: AttachmentIntake
+    let pasteFallback = ComposerPasteFallback()
     var openMainWindow: (() -> Void)?
 
     override init() {
@@ -82,7 +91,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let storage = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appending(path: "Shuttle", directoryHint: .isDirectory)
         workspace = Workspace(engines: [claude], storage: storage)
+        intake = AttachmentIntake(store: storage.appending(path: "Attachments", directoryHint: .isDirectory))
         super.init()
+        workspace.startWatchingHistory()
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -97,6 +108,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        workspace.stopWatchingHistory()
         workspace.terminateAllNow()
     }
 }

@@ -5,7 +5,8 @@ import Foundation
 public final class SessionController {
     public let model: SessionModel
     private let engine: any AgentEngine
-    public let request: SessionRequest
+    /// What a launch or resume uses; see docs/notes/implementation-notes.md#controls-before-the-first-message
+    public private(set) var request: SessionRequest
     public let agentName: String
     private let drainTimeout: Duration
     private let flushInterval: Duration
@@ -25,10 +26,13 @@ public final class SessionController {
     /// `.ended` arrived or the event stream finished.
     private var sessionEnded = false
     private var queuedWhileOpening: [UserInput] = []
+    /// See docs/notes/implementation-notes.md#controls-before-the-first-message
+    private var settingsWhileOpening: [Setting] = []
+    private var hasSent = false
     /// Sent, but no delivery state or turn start has reached the model yet.
     private var unanswered: Set<UUID> = []
     private var rewindsInFlight = 0
-    /// Each new delivery waits for this one; see docs/notes/implementation-notes.md#send-order
+    /// Each new delivery or setting change waits for this one; see docs/notes/implementation-notes.md#send-order
     private var lastDelivery: Task<Void, Never>?
     /// Kept for `terminateNow()` once a `close()` in progress no longer holds it in `phase`.
     private var openedSession: (any LiveSession)?
@@ -44,6 +48,9 @@ public final class SessionController {
     public var onUndone: (([UUID]) -> Void)?
     /// A running turn stopped running.
     var onTurnEnded: (() -> Void)?
+    public var onRequestChanged: ((SessionRequest) -> Void)?
+    var onFirstSend: (() -> Void)?
+    var onCatalog: ((EngineCatalog) -> Void)?
 
     /// `drainTimeout` bounds how long `close()` waits for the last events after the session's own close.
     public init(engine: any AgentEngine, request: SessionRequest, drainTimeout: Duration = .seconds(2),
@@ -55,10 +62,32 @@ public final class SessionController {
         self.flushInterval = flushInterval
         self.model = SessionModel(now: now)
         model.canSend = true
+        showRequestedSettings()
     }
 
     /// False once closed or ended; a send to an idle controller starts it. Observable through `model.canSend`.
     public var canSend: Bool { model.canSend }
+
+    /// A process exists or is opening.
+    public var isStarted: Bool { mayHaveProcess }
+
+    public var bundledCatalog: EngineCatalog { engine.descriptor.bundledCatalog }
+
+    /// `request` with the settings still queued while opening, as the session will have them.
+    var requestWithQueuedSettings: SessionRequest {
+        var result = request
+        result.model = modelToLaunch
+        for setting in settingsWhileOpening {
+            if let control = control(for: setting, in: result) { Self.apply(control, to: &result) }
+        }
+        return result
+    }
+
+    /// A resume without a requested model launches with the one history showed.
+    private var modelToLaunch: String? {
+        guard request.model == nil, request.resumeSessionID != nil else { return request.model }
+        return model.model
+    }
 
     public func start() async {
         guard let completion = beginStart() else { return }
@@ -69,7 +98,11 @@ public final class SessionController {
     @discardableResult
     func beginStart() -> Task<Void, Never>? {
         guard case .idle = phase else { return nil }
-        model.seed(model: request.model, effort: request.effort, permissionMode: request.permissionMode)
+        if request.model == nil, let shown = modelToLaunch {
+            request.model = shown
+            onRequestChanged?(request)
+        }
+        model.seed(request)
         let engine = engine
         let request = request
         let opening = Task { try await engine.open(request) }
@@ -94,9 +127,13 @@ public final class SessionController {
             phase = .idle
             openFailure = Self.describe(error)
             model.apply(.failure(message: Self.describe(error)))
+            keepInRequest(settingsWhileOpening)
+            settingsWhileOpening = []
         case .success(let live):
             let queued = queuedWhileOpening
+            let settings = settingsWhileOpening
             queuedWhileOpening = []
+            settingsWhileOpening = []
             adopt(live)
             phase = .open(live, eventLoop: runEventLoop(live))
             // Same main-actor step as the open, so any later send chains after these.
@@ -105,6 +142,7 @@ public final class SessionController {
             } else {
                 _ = deliverInOrder(queued)
             }
+            if !settings.isEmpty { sendAfterQueuedMessages(settings) }
         }
     }
 
@@ -117,37 +155,43 @@ public final class SessionController {
             guard isIdle, model.items.isEmpty else { return }
             model.loadHistory(entries)
             model.markUndone(messageIDs: undone)
+            showRequestedSettings()
         } catch {
             guard isIdle else { return }
             model.apply(.failure(message: Self.describe(error)))
         }
     }
 
-    public func send(_ text: String) async {
-        let input = UserInput(text: text)
+    public func send(_ text: String, attachments: [Attachment] = []) async {
+        let input = UserInput(text: text, attachments: attachments)
+        let message = UserMessage(id: input.id, text: text, attachments: attachments, isCommand: isCommand(text))
         // See docs/notes/implementation-notes.md#stream-coalescing
         flushHeldEvents()
+        if !hasSent && !isClosed {
+            hasSent = true
+            onFirstSend?()
+        }
         switch phase {
         case .opening:
-            model.recordUserMessage(text, id: input.id, clearsError: openFailure == nil)
+            model.recordUserMessage(message, clearsError: openFailure == nil)
             unanswered.insert(input.id)
             queuedWhileOpening.append(input)
         case .open where sessionEnded:
             // See docs/notes/implementation-notes.md#sends-after-the-session-ended
-            model.recordUserMessage(text, id: input.id, clearsError: false)
+            model.recordUserMessage(message, clearsError: false)
             if model.lastError == nil { model.apply(.failure(message: "The session has ended.")) }
         case .open:
-            model.recordUserMessage(text, id: input.id)
+            model.recordUserMessage(message)
             unanswered.insert(input.id)
             await deliverInOrder([input]).value
         case .idle:
-            model.recordUserMessage(text, id: input.id, clearsError: openFailure == nil)
+            model.recordUserMessage(message, clearsError: openFailure == nil)
             unanswered.insert(input.id)
             queuedWhileOpening.append(input)
             await startOrWaitForOpen()
             await lastDelivery?.value
         case .closed:
-            model.recordUserMessage(text, id: input.id)
+            model.recordUserMessage(message)
             model.apply(.failure(message: "No live session to send to."))
         }
     }
@@ -187,11 +231,16 @@ public final class SessionController {
 
     public func interrupt() async { await perform(.interrupt) }
 
-    public func setModel(_ model: String) async { await perform(.setModel(model)) }
+    public func setModel(_ model: String) async { await change(.model(model)) }
 
-    public func setEffort(_ effort: String) async { await perform(.setEffort(effort)) }
+    public func setEffort(_ effort: String) async { await change(.effort(effort)) }
 
-    public func setPermissionMode(_ mode: String) async { await perform(.setPermissionMode(mode)) }
+    public func setPermissionMode(_ mode: String) async { await change(.permissionMode(mode)) }
+
+    public func setFastMode(_ on: Bool) async { await change(.fastMode(on)) }
+
+    /// Does nothing for the main folder or a folder already added.
+    public func addExtraFolder(_ folder: URL) async { await change(.extraFolder(folder)) }
 
     /// The row changes only when the engine reports the task's end.
     public func stopTask(id: String) async {
@@ -223,6 +272,147 @@ public final class SessionController {
         } catch {
             report(error)
         }
+    }
+
+    // MARK: - Settings
+
+    private enum Setting {
+        case model(String)
+        case effort(String)
+        case permissionMode(String)
+        case fastMode(Bool)
+        case extraFolder(URL)
+    }
+
+    // See docs/notes/implementation-notes.md#controls-before-the-first-message
+    private func change(_ setting: Setting) async {
+        switch phase {
+        case .idle:
+            keepInRequest([setting])
+        case .opening:
+            settingsWhileOpening.append(setting)
+        case .open:
+            guard liveSession != nil else { return }
+            let previous = lastDelivery
+            let sending = Task { [weak self] in
+                await previous?.value
+                await self?.sendSetting(setting)
+            }
+            lastDelivery = sending
+            await sending.value
+        case .closed:
+            return
+        }
+    }
+
+    private func sendAfterQueuedMessages(_ settings: [Setting]) {
+        let previous = lastDelivery
+        let sending = Task { [weak self] in
+            await previous?.value
+            for setting in settings { await self?.sendSetting(setting) }
+        }
+        lastDelivery = sending
+    }
+
+    private func sendSetting(_ setting: Setting) async {
+        guard let session = liveSession, let control = control(for: setting, in: request) else { return }
+        do {
+            try await session.perform(control)
+            var updated = request
+            Self.apply(control, to: &updated)
+            changeRequest(to: updated)
+        } catch {
+            report(error)
+        }
+    }
+
+    private func keepInRequest(_ settings: [Setting]) {
+        var changed = false
+        for setting in settings {
+            guard let control = control(for: setting, in: request) else { continue }
+            Self.apply(control, to: &request)
+            if let event = Self.event(for: control) { model.apply(event) }
+            changed = true
+        }
+        if changed { onRequestChanged?(request) }
+    }
+
+    /// nil when the setting changes nothing.
+    private func control(for setting: Setting, in request: SessionRequest) -> SessionControl? {
+        switch setting {
+        case .model(let model): return .setModel(model)
+        case .effort(let effort): return .setEffort(effort)
+        case .permissionMode(let mode): return .setPermissionMode(mode)
+        case .fastMode(let on): return .setFastMode(on)
+        case .extraFolder(let folder):
+            let folder = folder.standardizedFileURL
+            let known = [request.folder] + request.extraFolders
+            guard !known.contains(where: { Self.samePath($0, folder) }) else { return nil }
+            return .setExtraFolders(request.extraFolders + [folder])
+        }
+    }
+
+    private static func apply(_ control: SessionControl, to request: inout SessionRequest) {
+        switch control {
+        case .setModel(let model): request.model = model
+        case .setEffort(let effort): request.effort = effort
+        case .setPermissionMode(let mode): request.permissionMode = mode
+        case .setFastMode(let on): request.fastMode = on
+        case .setExtraFolders(let folders): request.extraFolders = folders
+        case .interrupt, .stopTask: break
+        }
+    }
+
+    private func changeRequest(to updated: SessionRequest) {
+        guard updated != request else { return }
+        request = updated
+        onRequestChanged?(request)
+    }
+
+    /// nil when the event reports no setting. Fast mode is never taken from a report: it stays the user's choice.
+    private static func reported(_ event: EngineEvent, onto request: SessionRequest) -> SessionRequest? {
+        var updated = request
+        switch event {
+        case .modelChanged(let model): updated.model = model
+        case .effortChanged(let effort): updated.effort = effort
+        case .permissionModeChanged(let mode): updated.permissionMode = mode
+        case .extraFoldersChanged(let folders): updated.extraFolders = folders
+        default: return nil
+        }
+        return updated
+    }
+
+    private static func event(for control: SessionControl) -> EngineEvent? {
+        switch control {
+        case .setModel(let model): .modelChanged(model)
+        case .setEffort(let effort): .effortChanged(effort)
+        case .setPermissionMode(let mode): .permissionModeChanged(mode)
+        case .setFastMode(let on): .fastModeChanged(isOn: on, unavailableReason: nil)
+        case .setExtraFolders(let folders): .extraFoldersChanged(folders)
+        case .interrupt, .stopTask: nil
+        }
+    }
+
+    /// Only the values the request sets, so a value history showed stays when the request has none.
+    private func showRequestedSettings() {
+        if let value = request.model { model.apply(.modelChanged(value)) }
+        if let effort = request.effort { model.apply(.effortChanged(effort)) }
+        if let mode = request.permissionMode { model.apply(.permissionModeChanged(mode)) }
+        if let on = request.fastMode { model.apply(.fastModeChanged(isOn: on, unavailableReason: nil)) }
+        if !request.extraFolders.isEmpty { model.apply(.extraFoldersChanged(request.extraFolders)) }
+    }
+
+    private func isCommand(_ text: String) -> Bool {
+        guard text.hasPrefix("/") else { return false }
+        let name = String(text.dropFirst().prefix { !$0.isWhitespace })
+        guard !name.isEmpty else { return false }
+        return [model.catalog, bundledCatalog].contains { catalog in
+            catalog?.commands.contains { $0.name == name || $0.aliases.contains(name) } ?? false
+        }
+    }
+
+    private static func samePath(_ a: URL, _ b: URL) -> Bool {
+        FolderPath.key(a) == FolderPath.key(b)
     }
 
     // MARK: - Undo
@@ -427,6 +617,7 @@ public final class SessionController {
         model.noteUserCloseRequested()
         model.canSend = false
         queuedWhileOpening = []
+        settingsWhileOpening = []
         unanswered = []
         let work: Task<Void, Never>
         switch phase {
@@ -546,8 +737,10 @@ public final class SessionController {
             case .userMessage(let id, _): unanswered.remove(id)
             case .turnStarted: unanswered = []
             case .ended: markSessionEnded()
+            case .catalog(let catalog): onCatalog?(catalog)
             default: break
             }
+            if let reported = Self.reported(event, onto: request) { changeRequest(to: reported) }
             if case .toolResult(let result) = event, let change = result.fileChange, let turnID = model.openTurnID {
                 recordFileHash(change.path, turnID: turnID)
             }

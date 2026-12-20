@@ -7,7 +7,7 @@ import Testing
     private let folder = URL(fileURLWithPath: "/tmp/project")
     private let base = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
                          "--include-partial-messages", "--thinking-display", "summarized"]
-    private let prompt = ["--permission-prompt-tool", "stdio"]
+    private let prompt = ["--permission-prompt-tool", "stdio", "--allow-dangerously-skip-permissions"]
 
     @Test func newSessionWithDefaults() {
         let args = ClaudeArguments.build(SessionRequest(folder: folder), newSessionID: "abc", extra: [])
@@ -18,7 +18,7 @@ import Testing
         let request = SessionRequest(folder: folder, model: "haiku", effort: "high", permissionMode: "plan")
         let args = ClaudeArguments.build(request, newSessionID: "abc", extra: ["--allowedTools", "Bash"])
         #expect(args == base + ["--session-id", "abc", "--model", "haiku", "--effort", "high",
-                                "--permission-mode", "plan", "--permission-prompt-tool", "stdio", "--allowedTools", "Bash"])
+                                "--permission-mode", "plan"] + prompt + ["--allowedTools", "Bash"])
     }
 
     @Test func eachOptionAppearsOnlyWhenSet() {
@@ -51,5 +51,14 @@ import Testing
         let plan = ClaudeArguments.build(SessionRequest(folder: folder, permissionMode: "plan"),
                                          newSessionID: "abc", extra: [])
         #expect(plan == base + ["--session-id", "abc", "--permission-mode", "plan"] + prompt)
+    }
+
+    @Test func argumentsCarryAddDirAndAllowBypass() {
+        let request = SessionRequest(folder: folder, permissionMode: "bypassPermissions", fastMode: true,
+                                     extraFolders: [URL(fileURLWithPath: "/tmp/B2"), URL(fileURLWithPath: "/tmp/with space")])
+        let args = ClaudeArguments.build(request, newSessionID: "abc", extra: ["--x"])
+        #expect(args == base + ["--session-id", "abc", "--permission-mode", "bypassPermissions"] + prompt
+            + ["--add-dir", "/tmp/B2", "--add-dir", "/tmp/with space", "--x"])
+        #expect(!args.contains { $0.localizedCaseInsensitiveContains("fast") })
     }
 }

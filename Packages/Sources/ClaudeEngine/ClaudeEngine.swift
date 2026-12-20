@@ -29,15 +29,16 @@ public struct ClaudeEngine: AgentEngine {
             acceptsInputMidTurn: true, canInterrupt: true, canStopTasks: true,
             changesModelInPlace: true, changesEffortInPlace: true, canUndoFiles: true,
             permissionModes: [
-                PermissionModeOption(id: "default", name: "Ask permissions",
-                                     summary: "Asks before edits and commands."),
+                PermissionModeOption(id: "default", name: "Manual", summary: "Asks before edits and most commands"),
                 PermissionModeOption(id: "acceptEdits", name: "Accept edits",
-                                     summary: "Edits files without asking. Asks before other commands."),
-                PermissionModeOption(id: "plan", name: "Plan mode",
-                                     summary: "Reads and plans. Changes nothing until you approve the plan."),
-                PermissionModeOption(id: "auto", name: "Auto",
-                                     summary: "Runs most actions without asking. A safety check still stops risky ones."),
-            ]))
+                                     summary: "Edits project files without asking"),
+                PermissionModeOption(id: "plan", name: "Plan", summary: "Explores and proposes a plan before editing"),
+                PermissionModeOption(id: "auto", name: "Auto", summary: "A safety check reviews each action"),
+                PermissionModeOption(id: "bypassPermissions", name: "Bypass permissions",
+                                     summary: "Runs everything without asking"),
+            ],
+            supportsFastMode: true, attachmentKinds: [.image, .document, .file], addsFoldersInPlace: true),
+        bundledCatalog: ClaudeBundledCatalog.catalog)
 
     private let locator: CLILocator
     private let executableOverride: URL?
@@ -52,7 +53,9 @@ public struct ClaudeEngine: AgentEngine {
     /// The overrides are for tests; `extraEnvironment` wins over the spawn environment.
     public init(locator: CLILocator = .shared, executableOverride: URL? = nil, extraArguments: [String] = [],
                 extraEnvironment: [String: String] = [:], projectsRoot: URL = defaultProjectsRoot,
-                trash: @escaping @Sendable (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }) {
+                trash: @escaping @Sendable (URL) throws -> Void = {
+                    try FileManager.default.trashItem(at: $0, resultingItemURL: nil)
+                }) {
         self.locator = locator
         self.executableOverride = executableOverride
         self.extraArguments = extraArguments
@@ -80,7 +83,8 @@ public struct ClaudeEngine: AgentEngine {
         let newSessionID = resuming ? nil : requested ?? UUID().uuidString.lowercased()
         let arguments = ClaudeArguments.build(request, newSessionID: newSessionID, extra: extraArguments)
         return try ClaudeLiveSession(executable: executable, arguments: arguments, environment: environment,
-                                     folder: request.folder)
+                                     folder: request.folder, initializes: true,
+                                     fastModeAtOpen: request.fastMode == true)
     }
 
     public func sessions(in folder: URL) async -> [SessionSummary] {
@@ -105,6 +109,11 @@ public struct ClaudeEngine: AgentEngine {
             }
             try trash(file)
         }
+    }
+
+    public func historyDirectories(for folder: URL) -> [URL] {
+        let directories = ClaudeProjectDirectory.directories(for: folder, root: projectsRoot)
+        return directories.isEmpty ? [projectsRoot] : directories
     }
 
     /// Every `<id>.jsonl` for the folder; throws when `sessionID` is not a UUID or has no file.

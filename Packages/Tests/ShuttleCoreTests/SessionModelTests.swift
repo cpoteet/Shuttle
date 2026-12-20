@@ -12,7 +12,7 @@ struct SessionModelTests {
 
     private func toolApproval(_ id: String, name: String = "Bash") -> ApprovalRequest {
         ApprovalRequest(id: id, toolCallID: "call-" + id,
-                        kind: .tool(name: name, summary: "ls", detail: nil, canAllowForSession: false))
+                        kind: .tool(name: name, summary: "ls", detail: nil, sessionRule: nil, switchMode: nil))
     }
 
     private func snapshot(_ id: String, kind: TaskKind = .command, description: String = "d",
@@ -199,8 +199,8 @@ struct SessionModelTests {
     @Test func recordUserMessageAppendsUserItem() {
         let model = SessionModel()
         let id = UUID()
-        model.recordUserMessage("hi", id: id)
-        #expect(model.items == [.user(id: id, text: "hi")])
+        model.recordUserMessage(UserMessage(id: id, text: "hi"))
+        #expect(model.items == [.user(UserMessage(id: id, text: "hi"))])
     }
 
     // MARK: Failures that show nothing; lastError clears
@@ -237,9 +237,9 @@ struct SessionModelTests {
         let model = SessionModel()
         model.apply(.failure(message: "boom"))
         let id = UUID()
-        model.recordUserMessage("again", id: id)
+        model.recordUserMessage(UserMessage(id: id, text: "again"))
         #expect(model.lastError == nil)
-        #expect(model.items == [.user(id: id, text: "again")])
+        #expect(model.items == [.user(UserMessage(id: id, text: "again"))])
     }
 
     @Test func streamEndNotRequestedByUserIsAnError() {
@@ -481,7 +481,8 @@ struct SessionModelTests {
 
     @Test func modeModelEffortFollowEvents() {
         let model = SessionModel()
-        model.seed(model: "opus", effort: "high", permissionMode: "auto")
+        model.seed(SessionRequest(folder: URL(fileURLWithPath: "/tmp"), model: "opus", effort: "high",
+                                  permissionMode: "auto"))
         #expect(model.model == "opus")
         #expect(model.effort == "high")
         #expect(model.permissionMode == "auto")
@@ -571,7 +572,7 @@ struct SessionModelTests {
     @Test func turnCollectsItsItems() throws {
         let model = fixedClockModel()
         let u = UUID()
-        model.recordUserMessage("go", id: u)
+        model.recordUserMessage(UserMessage(id: u, text: "go"))
         model.apply(.turnStarted(.user))
         model.apply(.userMessage(id: u, delivery: .started))
         model.apply(.thinking(id: "m#0", text: "hmm", durationMs: nil))
@@ -721,7 +722,7 @@ struct SessionModelTests {
         let u = UUID()
         model.loadHistory([
             .event(.turnStarted(.user)),
-            .userMessage(id: u, text: "hi"),
+            .userMessage(UserMessage(id: u, text: "hi")),
             .event(.userMessage(id: u, delivery: .started)),
             .event(.assistantText(messageID: "m#0", text: "hello")),
             .event(.turnFinished(usage(input: 5, output: 7, ms: 900))),
@@ -730,7 +731,7 @@ struct SessionModelTests {
             .event(.toolCall(call("t1"))),
             .event(.taskStarted(snapshot("t"))),
         ])
-        #expect(model.items.first == .user(id: u, text: "hi"))
+        #expect(model.items.first == .user(UserMessage(id: u, text: "hi")))
         #expect(model.isTurnRunning == false)
         #expect(model.tasks.map(\.status) == [.ended])
         #expect(model.hasEnded == false)
@@ -749,7 +750,7 @@ struct SessionModelTests {
         var entries: [HistoryEntry] = []
         for turn in 0..<turnCount {
             let message = UUID()
-            entries += [.userMessage(id: message, text: "go \(turn)"), .event(.turnStarted(.user)),
+            entries += [.userMessage(UserMessage(id: message, text: "go \(turn)")), .event(.turnStarted(.user)),
                         .event(.userMessage(id: message, delivery: .started))]
             for tool in 0..<toolsPerTurn {
                 let id = "t\(turn)-\(tool)"
@@ -780,7 +781,87 @@ struct SessionModelTests {
     @Test func loadHistoryKeepsTheError() {
         let model = SessionModel()
         model.apply(.failure(message: "kept"))
-        model.loadHistory([.userMessage(id: UUID(), text: "hi")])
+        model.loadHistory([.userMessage(UserMessage(id: UUID(), text: "hi"))])
         #expect(model.lastError == "kept")
+    }
+
+    // MARK: Catalog, fast mode, folders and command output
+
+    @Test func catalogEventIsKept() {
+        let model = SessionModel()
+        let option = ModelOption(id: "opus", displayName: "Opus 5.5", summary: nil, resolvedID: "claude-opus-5-5",
+                                 effortLevels: ["low", "high"], supportsFast: true, isRecommended: true)
+        let catalog = EngineCatalog(current: [option], more: [],
+                                    commands: [SlashCommand(name: "context", summary: "Show context",
+                                                            argumentHint: nil, aliases: [], isAvailable: true)])
+        model.apply(.catalog(catalog))
+        #expect(model.catalog == catalog)
+    }
+
+    @Test func fastModeChangeIsKept() {
+        let model = SessionModel()
+        model.apply(.fastModeChanged(isOn: true, unavailableReason: nil))
+        #expect(model.fastMode == true)
+        #expect(model.fastUnavailableReason == nil)
+        model.apply(.fastModeChanged(isOn: false, unavailableReason: "Not on this plan"))
+        #expect(model.fastMode == false)
+        #expect(model.fastUnavailableReason == "Not on this plan")
+    }
+
+    @Test func extraFoldersChangeIsKept() {
+        let model = SessionModel()
+        let folders = [URL(fileURLWithPath: "/tmp/a"), URL(fileURLWithPath: "/tmp/b")]
+        model.apply(.extraFoldersChanged(folders))
+        #expect(model.extraFolders == folders)
+        model.apply(.extraFoldersChanged([]))
+        #expect(model.extraFolders.isEmpty)
+    }
+
+    @Test func commandOutputJoinsTheOpenTurn() throws {
+        let model = SessionModel()
+        model.apply(.turnStarted(.user))
+        model.apply(.commandOutput(id: "c1", text: "Context usage"))
+        #expect(model.items == [.commandOutput(id: "c1", text: "Context usage")])
+        #expect(model.items[0].id == "command-c1")
+        let turn = try #require(model.turns.first)
+        #expect(turn.itemIDs == ["command-c1"])
+    }
+
+    @Test func commandOutputReplacesByID() throws {
+        let model = SessionModel()
+        model.apply(.turnStarted(.user))
+        model.apply(.commandOutput(id: "c1", text: "first"))
+        model.apply(.commandOutput(id: "c1", text: "second"))
+        model.apply(.commandOutput(id: "c2", text: "other"))
+        #expect(model.items == [.commandOutput(id: "c1", text: "second"), .commandOutput(id: "c2", text: "other")])
+        let turn = try #require(model.turns.first)
+        #expect(turn.itemIDs == ["command-c1", "command-c2"])
+    }
+
+    @Test func userMessageKeepsAttachments() {
+        let model = SessionModel()
+        let image = Attachment(id: UUID(), kind: .image, name: "shot.png", mediaType: "image/png",
+                               fileURL: URL(fileURLWithPath: "/tmp/shot.png"), data: Data([1, 2, 3]))
+        let message = UserMessage(id: UUID(), text: "look", attachments: [image], isCommand: false)
+        model.recordUserMessage(message)
+        #expect(model.items == [.user(message)])
+        guard case .user(let recorded) = model.items[0] else { Issue.record("not user"); return }
+        #expect(recorded.attachments == [image])
+        #expect(model.items[0].id == message.id.uuidString)
+    }
+
+    @Test func seedTakesFastAndFolders() {
+        let model = SessionModel()
+        let folders = [URL(fileURLWithPath: "/tmp/extra")]
+        var request = SessionRequest(folder: URL(fileURLWithPath: "/tmp/project"), model: "opus", effort: "high",
+                                     permissionMode: "plan")
+        request.fastMode = true
+        request.extraFolders = folders
+        model.seed(request)
+        #expect(model.model == "opus")
+        #expect(model.effort == "high")
+        #expect(model.permissionMode == "plan")
+        #expect(model.fastMode == true)
+        #expect(model.extraFolders == folders)
     }
 }

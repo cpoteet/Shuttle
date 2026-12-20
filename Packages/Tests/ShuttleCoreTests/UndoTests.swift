@@ -102,7 +102,9 @@ private final class UndoEngine: AgentEngine {
             id: .claude, displayName: "Fake", cliName: "fake",
             capabilities: EngineCapabilities(acceptsInputMidTurn: true, canInterrupt: true, canStopTasks: true,
                                              changesModelInPlace: true, changesEffortInPlace: true,
-                                             canUndoFiles: canUndoFiles, permissionModes: []))
+                                             canUndoFiles: canUndoFiles, permissionModes: [],
+                                             supportsFastMode: false, attachmentKinds: [], addsFoldersInPlace: false),
+            bundledCatalog: .empty)
         self.session = session
         self.log = log
         self.entries = entries
@@ -140,6 +142,7 @@ private final class UndoEngine: AgentEngine {
     func sessions(in folder: URL) async -> [SessionSummary] { [] }
     func history(of sessionID: String, in folder: URL) async throws -> [HistoryEntry] { entries }
     func deleteSession(_ sessionID: String, in folder: URL) async throws {}
+    func historyDirectories(for folder: URL) -> [URL] { [] }
 }
 
 private let finished = TurnUsage(inputTokens: 0, outputTokens: 0, cacheCreationTokens: 0, cacheReadTokens: 0,
@@ -784,7 +787,7 @@ struct UndoTests {
     private static let resumed = SessionRequest(folder: URL(fileURLWithPath: "/tmp"), resumeSessionID: "s1")
 
     private static func history(_ messageID: UUID, editing paths: [String]) -> [HistoryEntry] {
-        [.userMessage(id: messageID, text: "edit")]
+        [.userMessage(UserMessage(id: messageID, text: "edit"))]
             + userTurn(messageID, editing: paths, finishing: false).map(HistoryEntry.event)
     }
 

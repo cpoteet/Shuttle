@@ -63,12 +63,14 @@ import Testing
     }
 
     private static func userTexts(_ model: SessionModel) -> [String] {
-        model.items.compactMap { if case let .user(_, text) = $0 { text } else { nil } }
+        model.items.compactMap { if case let .user(message) = $0 { message.text } else { nil } }
     }
 
     private static func text(of item: ThreadItem) -> String? {
         switch item {
-        case .user(_, let text), .assistant(_, let text), .thinking(_, let text, _), .notice(_, _, let text): text
+        case .user(let message): message.text
+        case .assistant(_, let text), .thinking(_, let text, _), .notice(_, _, let text), .commandOutput(_, let text):
+            text
         case .tool(let call, let result): (call.input ?? "") + (result?.text ?? "")
         }
     }
@@ -78,6 +80,15 @@ import Testing
             guard case let .tool(call, result) = item, call.name == name else { return nil }
             return result?.fileChange
         }.first
+    }
+
+    @Test func historyDirectoriesAreTheConfirmedOnesElseTheRoot() async throws {
+        try await Self.withRoot { root in
+            #expect(Self.engine(root).historyDirectories(for: Self.fixtureFolder) == [root])
+            let file = try Self.write(try Self.fixture(), root: root)
+            #expect(Self.engine(root).historyDirectories(for: Self.fixtureFolder)
+                .map(\.standardizedFileURL.path) == [file.deletingLastPathComponent().standardizedFileURL.path])
+        }
     }
 
     // MARK: - Loading
@@ -112,7 +123,7 @@ import Testing
                 #expect(!model.items.contains { Self.text(of: $0)?.contains(marker) == true }, "\(marker)")
             }
             #expect(model.items(of: model.turns[2]).contains {
-                if case .assistant(_, "## Context Usage (trimmed)") = $0 { true } else { false }
+                if case .commandOutput(_, "## Context Usage (trimmed)") = $0 { true } else { false }
             })
 
             let thinkings = model.items.compactMap { if case let .thinking(_, text, ms) = $0 { (text, ms) } else { nil } }
@@ -121,12 +132,12 @@ import Testing
 
             #expect(model.turns.allSatisfy { ($0.durationMs ?? -1) >= 0 && $0.outcome == .completed })
             #expect(!model.isTurnRunning)
-            guard case let .user(firstID, _) = try #require(model.items.first) else {
+            guard case let .user(first) = try #require(model.items.first) else {
                 Issue.record("first item is not a user message")
                 return
             }
-            #expect(firstID == UUID(uuidString: Self.firstUUID))
-            #expect(model.turns[0].userMessageID == firstID)
+            #expect(first.id == UUID(uuidString: Self.firstUUID))
+            #expect(model.turns[0].userMessageID == first.id)
         }
     }
 
@@ -164,7 +175,7 @@ import Testing
         }
         for line in try FixtureLine.lines("claude-history-session-live") {
             if let next = sends.first, String(decoding: line, as: UTF8.self).contains(next.id) {
-                model.recordUserMessage(next.text, id: try #require(UUID(uuidString: next.id)))
+                model.recordUserMessage(UserMessage(id: try #require(UUID(uuidString: next.id)), text: next.text))
                 mapper.userMessageSent(id: next.id).forEach(model.apply)
                 sends.removeFirst()
             }
@@ -187,7 +198,8 @@ import Testing
     private static func turnViews(_ model: SessionModel) -> [TurnView] {
         model.turns.compactMap { turn in
             let user = turn.userMessageID.flatMap { id in
-                model.items.lazy.compactMap { if case let .user(uid, text) = $0, uid == id { text } else { nil } }.first
+                model.items.lazy.compactMap { if case let .user(message) = $0, message.id == id { message.text } else { nil } }
+                    .first
             }
             if user?.hasPrefix("/") == true { return nil }
             var view = TurnView(origin: turn.origin, user: user)
@@ -198,7 +210,7 @@ import Testing
                 case .tool(let call, let result):
                     view.tools.append("\(call.id) \(call.kind)")
                     view.fileChanges.append(result?.fileChange)
-                case .user, .notice: break
+                case .user, .notice, .commandOutput: break
                 }
             }
             return view
@@ -222,7 +234,8 @@ import Testing
 
     private static func userText(of turn: TurnRecord?, in model: SessionModel) -> String? {
         guard let id = turn?.userMessageID else { return nil }
-        return model.items.lazy.compactMap { if case let .user(uid, text) = $0, uid == id { text } else { nil } }.first
+        return model.items.lazy
+            .compactMap { if case let .user(message) = $0, message.id == id { message.text } else { nil } }.first
     }
 
     @Test func compactionNoticeSitsInTheCompactTurn() async throws {
@@ -234,7 +247,7 @@ import Testing
                 #expect(notices.count == 1)
                 let turn = notices.first.flatMap { model.turn(containingItem: $0.id) }
                 #expect(Self.userText(of: turn, in: model) == "/compact")
-                let command = model.items.firstIndex { if case .user(_, "/compact") = $0 { true } else { false } }
+                let command = model.items.firstIndex { if case .user(let message) = $0 { message.text == "/compact" } else { false } }
                 let notice = notices.first.flatMap { found in model.items.firstIndex { $0.id == found.id } }
                 #expect(command != nil && notice != nil && command! < notice!)
             }

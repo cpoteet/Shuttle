@@ -10,6 +10,7 @@ struct WirePermissionPrompt: Decodable {
     let description: String?
     let suggestions: [JSONValue]
     let toolUseID: String?
+    let autoModeOffered: Bool
 
     init(from decoder: Decoder) throws {
         let outer = try decoder.container(keyedBy: OuterKeys.self)
@@ -21,11 +22,12 @@ struct WirePermissionPrompt: Decodable {
         description = body.lenient(String.self, forKey: .description)
         suggestions = body.lenient([JSONValue].self, forKey: .permission_suggestions) ?? []
         toolUseID = body.lenient(String.self, forKey: .tool_use_id)
+        autoModeOffered = body.lenient(Bool.self, forKey: .auto_mode_offered) ?? false
     }
 
     private enum OuterKeys: String, CodingKey { case request_id, request }
     private enum BodyKeys: String, CodingKey {
-        case tool_name, display_name, input, description, permission_suggestions, tool_use_id
+        case tool_name, display_name, input, description, permission_suggestions, tool_use_id, auto_mode_offered
     }
 }
 
@@ -37,28 +39,37 @@ enum ClaudeApprovals {
     }
 
     static let answerSeparator = ", "
+    static let defaultDenyMessage = "The user denied this action."
+
+    static let switchToAcceptEdits = ModeSwitch(title: "Allow and switch to Accept edits", modeID: "acceptEdits")
+    static let approveIntoAuto = ModeSwitch(title: "Approve and use Auto", modeID: "auto")
+    static let planApprovals = [
+        ModeSwitch(title: "Approve and accept edits", modeID: "acceptEdits"),
+        ModeSwitch(title: "Approve, ask before edits", modeID: "default"),
+    ]
 
     static func request(from prompt: WirePermissionPrompt,
                         summary: (String, JSONValue?) -> String) -> (ApprovalRequest, Pending) {
         let input = prompt.input ?? [:]
-        let sessionRules = prompt.suggestions
-            .filter { $0["type"]?.stringValue == "addRules" }
-            .compactMap { suggestion -> JSONValue? in
-                guard var fields = suggestion.objectValue else { return nil }
-                fields["destination"] = "session"
-                return .object(fields)
-            }
+        let rules = allowRules(in: prompt.suggestions)
+        let displayName = prompt.displayName.flatMap { $0.isEmpty ? nil : $0 } ?? prompt.toolName
         let kind: ApprovalRequest.Kind
         if prompt.toolName == "AskUserQuestion", let questions = questions(in: input) {
             kind = .questions(questions)
         } else if prompt.toolName == "ExitPlanMode", let plan = input["plan"]?.stringValue {
-            kind = .plan(text: plan)
+            kind = .plan(text: plan, approvals: (prompt.autoModeOffered ? [approveIntoAuto] : []) + planApprovals)
         } else {
-            let name = prompt.displayName.flatMap { $0.isEmpty ? nil : $0 } ?? prompt.toolName
-            kind = .tool(name: name, summary: summary(prompt.toolName, input), detail: prompt.description,
-                         canAllowForSession: !sessionRules.isEmpty)
+            let editsFiles = ClaudeTools.call(id: "", name: prompt.toolName, input: input).kind == .edit
+            kind = .tool(name: displayName, summary: summary(prompt.toolName, input), detail: prompt.description,
+                         sessionRule: sessionRuleText(rules, toolName: prompt.toolName, displayName: displayName),
+                         switchMode: editsFiles ? switchToAcceptEdits : nil)
         }
         let request = ApprovalRequest(id: prompt.requestID, toolCallID: prompt.toolUseID, kind: kind)
+        let sessionRules: [JSONValue] = rules.map { rule in
+            var fields: [String: JSONValue] = ["toolName": .string(rule.toolName)]
+            if let content = rule.ruleContent { fields["ruleContent"] = .string(content) }
+            return ["type": "addRules", "rules": [.object(fields)], "behavior": "allow", "destination": "session"]
+        }
         return (request, Pending(input: input, sessionRules: sessionRules))
     }
 
@@ -72,8 +83,11 @@ enum ClaudeApprovals {
             var fields: [String: JSONValue] = ["behavior": "allow", "updatedInput": pending.input]
             if !pending.sessionRules.isEmpty { fields["updatedPermissions"] = .array(pending.sessionRules) }
             response = .object(fields)
-        case .deny(let message):
-            response = ["behavior": "deny", "message": .string(message)]
+        case .allowAndSetMode(let mode):
+            response = ["behavior": "allow", "updatedInput": pending.input,
+                        "updatedPermissions": [["type": "setMode", "mode": .string(mode), "destination": "session"]]]
+        case .deny(let message, _):
+            response = ["behavior": "deny", "message": .string(message ?? defaultDenyMessage)]
         case .answer(let answers):
             var input = pending.input.objectValue ?? [:]
             input["answers"] = .object(answers.mapValues { .string($0.joined(separator: answerSeparator)) })
@@ -88,6 +102,34 @@ enum ClaudeApprovals {
         guard var line = try? encoder.encode(envelope) else { return nil }
         line.append(0x0A)
         return line
+    }
+
+    private struct Rule {
+        let toolName: String
+        let ruleContent: String?
+    }
+
+    /// Only `toolName` and `ruleContent` of `addRules` allow suggestions; nothing else is kept.
+    private static func allowRules(in suggestions: [JSONValue]) -> [Rule] {
+        suggestions
+            .filter { $0["type"]?.stringValue == "addRules" && $0["behavior"]?.stringValue == "allow" }
+            .flatMap { $0["rules"]?.arrayValue ?? [] }
+            .compactMap { rule in
+                guard let toolName = rule["toolName"]?.stringValue, !toolName.isEmpty else { return nil }
+                let content = rule["ruleContent"]?.stringValue
+                return Rule(toolName: toolName, ruleContent: content?.isEmpty == false ? content : nil)
+            }
+    }
+
+    private static func sessionRuleText(_ rules: [Rule], toolName: String, displayName: String) -> String? {
+        guard !rules.isEmpty else { return nil }
+        return rules.map { rule in
+            switch (rule.toolName, rule.ruleContent) {
+            case ("Bash", let content?): "`\(content)`"
+            case (let name, let content?): "\(name)(\(content))"
+            case (let name, nil): "every \(name == toolName ? displayName : name) call"
+            }
+        }.joined(separator: ", ")
     }
 
     /// nil when no question reads, so the prompt falls back to a plain tool card.

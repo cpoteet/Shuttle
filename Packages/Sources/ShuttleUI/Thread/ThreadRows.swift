@@ -4,20 +4,40 @@ import Foundation
 import ShuttleCore
 
 public nonisolated enum ThreadRow: Identifiable, Equatable, Sendable {
-    case user(id: UUID, text: String, isQueued: Bool)
+    case user(id: UUID, text: String, attachments: [ThreadAttachment] = [], isCommand: Bool = false, isQueued: Bool)
     case item(ThreadItem)
     case work(turnID: String, summary: WorkSummary, items: [ThreadItem], isRunning: Bool, startedAt: Date)
     case changedFiles(turnID: String, files: [FileChange], ranCommands: Bool)
     case notice(id: String, kind: NoticeKind, text: String)
+    case commandOutput(id: String, text: String)
 
     public var id: String {
         switch self {
-        case .user(let id, _, _): id.uuidString
+        case .user(let id, _, _, _, _): id.uuidString
         case .item(let item): item.id
         case .work(let turnID, _, _, _, _): "work-" + turnID
         case .changedFiles(let turnID, _, _): "files-" + turnID
         case .notice(let id, _, _): id
+        case .commandOutput(let id, _): id
         }
+    }
+}
+
+/// An attachment as a row shows it, without its bytes, so comparing rows never compares image data.
+public nonisolated struct ThreadAttachment: Identifiable, Equatable, Sendable {
+    public let id: UUID
+    public let kind: Attachment.Kind
+    public let name: String
+    public let mediaType: String?
+    /// nil for a history image; its bytes stay in the model's message.
+    public let fileURL: URL?
+
+    public init(_ attachment: Attachment) {
+        id = attachment.id
+        kind = attachment.kind
+        name = attachment.name
+        mediaType = attachment.mediaType
+        fileURL = attachment.fileURL
     }
 }
 
@@ -61,15 +81,19 @@ public enum ThreadRows {
 
     private static func row(showing item: ThreadItem, queued: Set<UUID>) -> ThreadRow? {
         switch item {
-        case .user(let id, let text): .user(id: id, text: text, isQueued: queued.contains(id))
+        case .user(let message):
+            .user(id: message.id, text: message.text, attachments: message.attachments.map(ThreadAttachment.init),
+                  isCommand: message.isCommand, isQueued: queued.contains(message.id))
         case .notice(let id, let kind, let text): .notice(id: "notice-" + id, kind: kind, text: text)
+        case .commandOutput(_, let text): isBlank(item) ? nil : .commandOutput(id: item.id, text: text)
         case .assistant, .thinking, .tool: isBlank(item) ? nil : .item(item)
         }
     }
 
     fileprivate static func isBlank(_ item: ThreadItem) -> Bool {
         switch item {
-        case .assistant(_, let text), .thinking(_, let text, _): text.allSatisfy(\.isWhitespace)
+        case .assistant(_, let text), .thinking(_, let text, _), .commandOutput(_, let text):
+            text.allSatisfy(\.isWhitespace)
         case .user, .tool, .notice: false
         }
     }
@@ -120,7 +144,7 @@ private struct TurnPlan {
         if density == .full { return .show }
         let work: Disposition = density == .summary ? .folded : .hidden
         switch item {
-        case .user, .notice:
+        case .user, .notice, .commandOutput:
             return .show
         case .assistant:
             return item.id == answerID ? .show : work

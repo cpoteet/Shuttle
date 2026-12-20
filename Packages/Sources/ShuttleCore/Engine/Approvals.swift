@@ -24,11 +24,24 @@ public struct AgentQuestion: Sendable, Equatable {
     }
 }
 
+/// An approval that also switches the session's permission mode, with the engine's wording for it.
+public struct ModeSwitch: Sendable, Equatable {
+    public let title: String
+    public let modeID: String
+
+    public init(title: String, modeID: String) {
+        self.title = title
+        self.modeID = modeID
+    }
+}
+
 public struct ApprovalRequest: Sendable, Equatable, Identifiable {
     public enum Kind: Sendable, Equatable {
-        case tool(name: String, summary: String, detail: String?, canAllowForSession: Bool)
+        /// `sessionRule`: what "Allow for session" grants, as display text; nil when it is not offered.
+        case tool(name: String, summary: String, detail: String?, sessionRule: String?, switchMode: ModeSwitch?)
         case questions([AgentQuestion])
-        case plan(text: String)
+        /// `approvals` in the order the card offers them.
+        case plan(text: String, approvals: [ModeSwitch])
     }
 
     public let id: String
@@ -42,11 +55,15 @@ public struct ApprovalRequest: Sendable, Equatable, Identifiable {
     }
 }
 
-/// `.plan` takes `.allow` or `.deny`; `.questions` takes `.answer` (question text to chosen labels) or `.deny`.
+/// `.tool` and `.plan`: allow, allowAndSetMode, deny, and `.tool` also allowForSession. `.questions`: answer, deny.
 public enum ApprovalDecision: Sendable, Equatable {
     case allow
     case allowForSession
-    case deny(message: String)
+    /// A tool prompt's switch to another mode, or a plan approved into a mode.
+    case allowAndSetMode(String)
+    /// A nil message leaves the wording to the engine.
+    case deny(message: String?, interrupt: Bool)
+    /// Question text to chosen labels; an "Other" answer is its typed text as one element.
     case answer([String: [String]])
 }
 

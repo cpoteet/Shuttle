@@ -16,6 +16,10 @@ struct ClaudeHistoryReader {
     private var openTurn: OpenTurn?
     private var compactionHeld = false
     private var localOutputs = 0
+    /// The model of the last assistant line, which the session ran when it was left.
+    private var lastModel: String?
+    /// The entry of a user message that is still its turn's last row, which an `attachment` line adds to.
+    private var chipTarget: Int?
     private let decoder = JSONDecoder()
 
     static func entries(from data: Data) -> [HistoryEntry] {
@@ -25,6 +29,7 @@ struct ClaudeHistoryReader {
         }
         reader.releaseCompaction()
         reader.closeTurn()
+        if let model = reader.lastModel { reader.entries.append(.event(.modelChanged(model))) }
         return reader.entries
     }
 
@@ -46,7 +51,8 @@ struct ClaudeHistoryReader {
         var firstMessage: String?
         let decoder = JSONDecoder()
         func visit(_ line: Data, inHead: Bool) {
-            if line.range(of: Data("-title".utf8)) != nil, let titled = try? decoder.decode(TitleLine.self, from: line) {
+            if line.range(of: Data("-title".utf8)) != nil,
+               let titled = try? decoder.decode(TitleLine.self, from: line) {
                 switch titled.type {
                 case "custom-title": customTitle = titled.customTitle ?? customTitle
                 case "ai-title": aiTitle = titled.aiTitle ?? aiTitle
@@ -55,8 +61,9 @@ struct ClaudeHistoryReader {
             }
             guard inHead, firstMessage == nil, line.range(of: Data(#""user""#.utf8)) != nil,
                   let head = try? decoder.decode(HistoryLine.self, from: line),
-                  case .message(let text) = classify(head) else { return }
-            firstMessage = oneLine(text)
+                  case .message(let text, _) = classify(head),
+                  !oneLine(withoutMentions(text)).isEmpty else { return }
+            firstMessage = oneLine(withoutMentions(text))
         }
         JSONLines.forEachLine(of: file, limit: headLines) { visit($0, inHead: true); return true }
         JSONLines.wholeLines(inLast: tailBytes, of: file).forEach { visit($0, inHead: false) }
@@ -71,11 +78,10 @@ struct ClaudeHistoryReader {
         switch head.type {
         case "user":
             switch Self.classify(head) {
-            case .message(let text):
-                startTurn(.user, at: head.timestamp)
+            case .message(let text, let isCommand):
                 let id = head.uuid.flatMap(UUID.init(uuidString:)) ?? UUID()
-                entries += [.userMessage(id: id, text: text), .event(.userMessage(id: id, delivery: .started))]
-                releaseCompaction()
+                startUserTurn(UserMessage(id: id, text: text, attachments: Self.attachments(head.media, of: id),
+                                          isCommand: isCommand), at: head.timestamp)
             case .agentTurn:
                 startTurn(.agent, at: head.timestamp)
                 releaseCompaction()
@@ -91,18 +97,37 @@ struct ClaudeHistoryReader {
                 break
             }
         case "assistant":
+            if let model = head.assistantModel { lastModel = model }
             mapThroughMapper(line, at: head.timestamp)
             note(head.timestamp)
         case "system" where head.subtype == "compact_boundary":
             compactionHeld = true
         case "system" where head.subtype == "local_command":
-            guard let output = head.systemContent.flatMap({ Self.inner("local-command-stdout", of: $0) })?
-                .trimmingCharacters(in: .whitespacesAndNewlines), !output.isEmpty else { return }
+            guard let content = head.systemContent else { return }
+            let command = content.trimmingCharacters(in: .whitespacesAndNewlines)
+            if command.hasPrefix("/") {
+                let id = head.uuid.flatMap(UUID.init(uuidString:)) ?? UUID()
+                startUserTurn(UserMessage(id: id, text: command, isCommand: true), at: head.timestamp)
+                return
+            }
+            guard let output = Self.inner("local-command-stdout", of: content).map(LocalCommandText.stripped),
+                  !output.isEmpty else { return }
             if openTurn == nil { startTurn(.agent, at: head.timestamp) }
             releaseCompaction()
             localOutputs += 1
-            entries.append(.event(.assistantText(messageID: "local-command-\(localOutputs)", text: output)))
+            entries.append(.event(.commandOutput(id: head.uuid ?? "local-command-\(localOutputs)", text: output)))
+            chipTarget = nil
             note(head.timestamp)
+        case "attachment":
+            guard let path = head.attachedFile, let index = chipTarget,
+                  case .userMessage(let message) = entries[index],
+                  let text = Self.removingMention(of: path, from: message.text) else { return }
+            let file = URL(fileURLWithPath: path)
+            let chip = Attachment(id: Self.attachmentID(message.id, message.attachments.count), kind: .file,
+                                  name: file.lastPathComponent, mediaType: nil, fileURL: file, data: nil)
+            entries[index] = .userMessage(UserMessage(id: message.id, text: text,
+                                                      attachments: message.attachments + [chip],
+                                                      isCommand: message.isCommand))
         default:
             break
         }
@@ -120,6 +145,62 @@ struct ClaudeHistoryReader {
         if openTurn == nil { startTurn(.agent, at: timestamp) }
         releaseCompaction()
         entries += events.map(HistoryEntry.event)
+        chipTarget = nil
+    }
+
+    // MARK: - Attachments
+
+    private static func attachments(_ media: [HistoryLine.Media], of message: UUID) -> [Attachment] {
+        var counts: [Attachment.Kind: Int] = [:]
+        return media.enumerated().map { index, item in
+            counts[item.kind, default: 0] += 1
+            let name = (item.kind == .image ? "Image " : "Document ") + String(counts[item.kind, default: 0])
+            return Attachment(id: attachmentID(message, index), kind: item.kind, name: name,
+                              mediaType: item.mediaType, fileURL: nil,
+                              data: item.isBase64 ? Data(base64Encoded: item.data) : Data(item.data.utf8))
+        }
+    }
+
+    // See docs/notes/implementation-notes.md#reading-the-clis-session-history
+    private static func removingMention(of path: String, from text: String) -> String? {
+        let target = URL(fileURLWithPath: path).standardizedFileURL.path
+        var lines = text.components(separatedBy: "\n")
+        for index in lines.indices.reversed() {
+            guard let mentioned = mentionedPath(lines[index]) else { return nil }
+            if mentioned == target {
+                lines.remove(at: index)
+                return lines.joined(separator: "\n")
+            }
+        }
+        return nil
+    }
+
+    private static func withoutMentions(_ text: String) -> String {
+        var lines = text.components(separatedBy: "\n")
+        while let last = lines.last, mentionedPath(last) != nil { lines.removeLast() }
+        return lines.joined(separator: "\n")
+    }
+
+    /// The standardized path of a line that is only `@"<absolute path>"` or `@<absolute path>`.
+    private static func mentionedPath(_ line: String) -> String? {
+        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        guard trimmed.hasPrefix("@") else { return nil }
+        var path = trimmed.dropFirst()
+        if path.count > 1, path.hasPrefix("\""), path.hasSuffix("\"") {
+            path = path.dropFirst().dropLast()
+        } else if path.contains(where: \.isWhitespace) {
+            return nil
+        }
+        guard path.hasPrefix("/") else { return nil }
+        return URL(fileURLWithPath: String(path)).standardizedFileURL.path
+    }
+
+    /// The message's id with its last bytes stepped by the attachment's position, so a reload gives the same ids.
+    private static func attachmentID(_ message: UUID, _ index: Int) -> UUID {
+        var bytes = message.uuid
+        bytes.15 &+= UInt8(truncatingIfNeeded: index + 1)
+        bytes.14 &+= UInt8(truncatingIfNeeded: (index + 1) >> 8)
+        return UUID(uuid: bytes)
     }
 
     // MARK: - Turns
@@ -134,6 +215,14 @@ struct ClaudeHistoryReader {
         closeTurn()
         entries.append(.event(.turnStarted(origin)))
         openTurn = OpenTurn(first: timestamp, last: timestamp)
+        chipTarget = nil
+    }
+
+    private mutating func startUserTurn(_ message: UserMessage, at timestamp: Date?) {
+        startTurn(.user, at: timestamp)
+        chipTarget = entries.count
+        entries += [.userMessage(message), .event(.userMessage(id: message.id, delivery: .started))]
+        releaseCompaction()
     }
 
     /// The boundary line is written before the `/compact` line, so its notice waits for the turn it belongs to.
@@ -166,11 +255,11 @@ struct ClaudeHistoryReader {
     // MARK: - User lines
 
     private enum UserLine: Equatable {
-        case message(String)
+        case message(String, isCommand: Bool)
         case agentTurn
         case toolResults
         case interruption
-        /// A command's stdout or stderr: not shown, but it ends the command's turn.
+        /// Stdout or stderr in a user line (`/compact`'s): not shown, as live skips its replay, but it ends the turn.
         case commandOutput
         case skipped
     }
@@ -180,19 +269,19 @@ struct ClaudeHistoryReader {
     private static func classify(_ line: HistoryLine) -> UserLine {
         guard line.type == "user", !line.isSidechain, !line.isMeta, !line.isCompactSummary else { return .skipped }
         if line.hasToolResult { return .toolResults }
-        guard let text = line.userText else { return .skipped }
+        guard let text = line.userText ?? (line.media.isEmpty ? nil : "") else { return .skipped }
         let start = text.drop { $0.isWhitespace }
-        if start.isEmpty { return .skipped }
+        if start.isEmpty { return line.media.isEmpty ? .skipped : .message(text, isCommand: false) }
         if start.hasPrefix("<task-notification>") { return .agentTurn }
         if start.hasPrefix("[Request interrupted by user") { return .interruption }
         if start.hasPrefix("<command-name>") || start.hasPrefix("<command-message>") {
-            return command(text).map(UserLine.message) ?? .skipped
+            return command(text).map { .message($0, isCommand: true) } ?? .skipped
         }
         if start.hasPrefix("<local-command-stdout>") || start.hasPrefix("<local-command-stderr>") {
             return .commandOutput
         }
         if skippedPrefixes.contains(where: { start.hasPrefix($0) }) { return .skipped }
-        return .message(text)
+        return .message(text, isCommand: false)
     }
 
     /// `/name args`, from the CLI's `<command-name>` and `<command-args>` tags.
@@ -247,8 +336,13 @@ private struct HistoryLine: Decodable {
     let isMeta: Bool
     let isCompactSummary: Bool
     let userText: String?
+    let media: [Media]
     let hasToolResult: Bool
     let systemContent: String?
+    /// The path of an `attachment` line of type `file`.
+    let attachedFile: String?
+    /// The model an `assistant` line reports, without the CLI's `<synthetic>` stand-in.
+    let assistantModel: String?
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -262,25 +356,45 @@ private struct HistoryLine: Decodable {
         systemContent = type == "system" ? container.lenient(String.self, forKey: .content) : nil
         let message = type == "user" ? container.lenient(Message.self, forKey: .message) : nil
         userText = message?.text
+        media = message?.media ?? []
         hasToolResult = message?.hasToolResult ?? false
+        let attached = type == "attachment" ? container.lenient(Attached.self, forKey: .attachment) : nil
+        attachedFile = attached?.type == "file" ? attached?.filename : nil
+        let model = type == "assistant" ? container.lenient(ModelOnly.self, forKey: .message)?.model : nil
+        assistantModel = model.flatMap { $0.isEmpty || $0 == "<synthetic>" ? nil : $0 }
     }
     enum CodingKeys: String, CodingKey {
-        case type, subtype, uuid, timestamp, isSidechain, isMeta, isCompactSummary, content, message
+        case type, subtype, uuid, timestamp, isSidechain, isMeta, isCompactSummary, content, message, attachment
+    }
+
+    /// An image or document block; its data is decoded only when the reader builds the attachment.
+    struct Media: Equatable {
+        let kind: Attachment.Kind
+        let mediaType: String?
+        let isBase64: Bool
+        let data: String
+    }
+
+    struct ModelOnly: Decodable {
+        let model: String?
     }
 
     struct Message: Decodable {
         let text: String?
+        let media: [Media]
         let hasToolResult: Bool
         init(from decoder: Decoder) throws {
             let container = try decoder.container(keyedBy: CodingKeys.self)
             if let string = container.lenient(String.self, forKey: .content) {
                 text = string
+                media = []
                 hasToolResult = false
                 return
             }
             let blocks = container.lossyArray(of: Block.self, forKey: .content)?.elements ?? []
             let texts = blocks.compactMap { $0.type == "text" ? $0.text : nil }
             text = texts.isEmpty ? nil : texts.joined(separator: "\n\n")
+            media = blocks.compactMap(\.media)
             hasToolResult = blocks.contains { $0.type == "tool_result" }
         }
         enum CodingKeys: String, CodingKey { case content }
@@ -289,11 +403,50 @@ private struct HistoryLine: Decodable {
     struct Block: Decodable {
         let type: String?
         let text: String?
+        let media: Media?
         init(from decoder: Decoder) throws {
             let container = try decoder.container(keyedBy: CodingKeys.self)
             type = container.lenient(String.self, forKey: .type)
             text = container.lenient(String.self, forKey: .text)
+            let kind: Attachment.Kind? = switch type {
+            case "image": .image
+            case "document": .document
+            default: nil
+            }
+            media = kind.flatMap { kind in
+                container.lenient(Source.self, forKey: .source).flatMap { source in
+                    source.data.map { Media(kind: kind, mediaType: source.mediaType, isBase64: source.type != "text",
+                                            data: $0) }
+                }
+            }
         }
-        enum CodingKeys: String, CodingKey { case type, text }
+        enum CodingKeys: String, CodingKey { case type, text, source }
+    }
+
+    struct Source: Decodable {
+        let type: String?
+        let mediaType: String?
+        let data: String?
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            type = container.lenient(String.self, forKey: .type)
+            mediaType = container.lenient(String.self, forKey: .mediaType)
+            data = container.lenient(String.self, forKey: .data)
+        }
+        enum CodingKeys: String, CodingKey {
+            case type, data
+            case mediaType = "media_type"
+        }
+    }
+
+    struct Attached: Decodable {
+        let type: String?
+        let filename: String?
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            type = container.lenient(String.self, forKey: .type)
+            filename = container.lenient(String.self, forKey: .filename)
+        }
+        enum CodingKeys: String, CodingKey { case type, filename }
     }
 }

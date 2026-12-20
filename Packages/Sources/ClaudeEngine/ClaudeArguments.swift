@@ -16,7 +16,9 @@ enum ClaudeArguments {
         if let effort = nonEmpty(request.effort) { arguments += ["--effort", effort] }
         if let mode = nonEmpty(request.permissionMode) { arguments += ["--permission-mode", flagName(mode: mode)] }
         // See docs/notes/implementation-notes.md#approvals
-        arguments += ["--permission-prompt-tool", "stdio"]
+        arguments += ["--permission-prompt-tool", "stdio", "--allow-dangerously-skip-permissions"]
+        // See docs/notes/implementation-notes.md#extra-folders
+        for folder in request.extraFolders { arguments += ["--add-dir", folder.standardizedFileURL.path] }
         return arguments + extra
     }
 

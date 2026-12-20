@@ -7,10 +7,14 @@ import SwiftUI
 struct MainWindow: View {
     let workspace: Workspace
     let engine: EngineDescriptor
+    let intake: AttachmentIntake
+    /// Owned by the app delegate: a window's `nextResponder` doesn't retain it.
+    let pasteFallback: ComposerPasteFallback
 
     @AppStorage(ThreadDensity.storageKey) private var density = ThreadDensity.defaultValue
     @State private var shown: ShownSession?
     @State private var reload = 0
+    @State private var drafts = ComposerDrafts()
 
     private struct ShownSession {
         let ref: SessionRef
@@ -36,6 +40,8 @@ struct MainWindow: View {
         .background(WindowReader { window in
             window.setFrameUsingName(Self.frameName)
             window.setFrameAutosaveName(Self.frameName)
+            pasteFallback.install(in: window)
+            pasteFallback.target = pasteTarget
         })
         .task { await workspace.refresh() }
         .task(id: LoadKey(ref: workspace.selection, reload: reload)) {
@@ -49,8 +55,9 @@ struct MainWindow: View {
     @ViewBuilder
     private var detail: some View {
         if let shown, shown.ref == workspace.selection {
-            SessionDetail(controller: shown.controller, density: density,
-                          permissionModes: shown.ref.engine == engine.id ? engine.capabilities.permissionModes : [])
+            SessionDetail(workspace: workspace, ref: shown.ref, controller: shown.controller, density: density,
+                          permissionModes: shown.ref.engine == engine.id ? engine.capabilities.permissionModes : [],
+                          drafts: drafts, intake: intake)
                 .id(shown.ref)
         } else if workspace.selection == nil {
             Text("Choose a session or press ⌘N.")
@@ -71,6 +78,14 @@ struct MainWindow: View {
         return workspace.projects.first { $0.id == selection.projectID }?.name ?? ""
     }
 
+    private func pasteTarget() -> ComposerPasteTarget? {
+        guard let shown, shown.ref == workspace.selection, shown.controller.canSend else { return nil }
+        let controller = shown.controller
+        return ComposerPasteTarget(draft: drafts.draft(for: shown.ref.sessionID), intake: intake) { folder in
+            Task { await controller.addExtraFolder(folder) }
+        }
+    }
+
     private func load(_ ref: SessionRef?) async {
         guard let ref else {
             shown = nil
@@ -83,65 +98,186 @@ struct MainWindow: View {
     }
 }
 
+struct ComposerActions {
+    let addFiles: () -> Void
+}
+
+extension FocusedValues {
+    @Entry var composerActions: ComposerActions?
+}
+
 private struct SessionDetail: View {
+    let workspace: Workspace
+    let ref: SessionRef
     let controller: SessionController
     let density: ThreadDensity
     let permissionModes: [PermissionModeOption]
+    let drafts: ComposerDrafts
+    let intake: AttachmentIntake
+
+    @State private var openMenu: ComposerMenu?
+    @State private var approvalKeys = ApprovalKeyRouter()
+    private let folderActions = SystemFolderActions()
 
     private var model: SessionModel { controller.model }
+    private var draftKey: String { ref.sessionID }
+
+    private var catalog: EngineCatalog {
+        model.catalog ?? workspace.catalog(for: ref.engine, folder: controller.request.folder)
+    }
 
     var body: some View {
         HStack(spacing: 0) {
             VStack(spacing: 0) {
                 ThreadView(controller: controller, density: density)
-                Divider()
-                VStack(spacing: 8) {
-                    if let request = model.pendingApprovals.first {
-                        DevApprovalCard(request: request) { decision in
-                            Task { await controller.respond(to: request.id, with: decision) }
-                        }
-                        .id(request.id)
-                    }
-                    DevControlsBar(controller: controller, permissionModes: permissionModes)
-                    MessageField(controller: controller)
-                }
-                .padding()
+                    .frame(minHeight: 120)
+                composer
+                    .layoutPriority(1)
             }
             .frame(minWidth: 420, maxWidth: .infinity, maxHeight: .infinity)
             Divider()
             DevActivityView(controller: controller)
         }
+        .focusedSceneValue(\.composerActions, controller.canSend ? ComposerActions(addFiles: addFiles) : nil)
+    }
+
+    private var composer: some View {
+        VStack(spacing: 0) {
+            ApprovalSlot(controller: controller, keys: approvalKeys)
+            MessageBox(controller: controller, catalog: catalog, intake: intake, drafts: drafts, draftKey: draftKey,
+                       approvalKeys: approvalKeys, onRoute: route, onExtraFolder: addExtraFolder) {
+                PlusMenu(menu: $openMenu, modes: permissionModes, permissionMode: permissionMode,
+                         commands: catalog.commands, onAddFiles: addFiles, onAddFolder: chooseExtraFolder,
+                         onPickCommand: { drafts.draft(for: draftKey).insert($0) }, onPickMode: setPermissionMode)
+            } bar: {
+                ComposerBar {
+                    FolderMenu(menu: $openMenu, items: folderItems, actions: folderActions,
+                               onChangeFolder: changeFolder, onAddFolder: addExtraFolder)
+                } mode: {
+                    PermissionModeMenu(menu: $openMenu, modes: permissionModes, permissionMode: permissionMode,
+                                       onPickMode: setPermissionMode)
+                } context: {
+                    ContextMeterPlaceholder()
+                } model: {
+                    ModelChip(menu: $openMenu, controller: controller, catalog: catalog)
+                }
+            }
+            .disabled(!controller.canSend)
+        }
+        .padding(EdgeInsets(top: 12, leading: 24, bottom: 18, trailing: 24))
+        .frame(maxWidth: .infinity)
+    }
+
+    // MARK: - Menus
+
+    private var permissionMode: String? {
+        model.permissionMode ?? controller.request.permissionMode
+    }
+
+    private var folderItems: FolderMenuItems {
+        FolderMenuItems(folder: controller.request.folder, extraFolders: model.extraFolders,
+                        recentFolders: workspace.recentFolders)
+    }
+
+    // MARK: - Actions
+
+    private func route(_ route: CommandRoute) {
+        switch route {
+        case .send:
+            break
+        case .openModelPicker:
+            openMenu = .model
+        case .setModel(let value):
+            Task { await controller.setModel(value) }
+        case .toggleFast:
+            let isOn = model.fastMode ?? false
+            Task { await controller.setFastMode(!isOn) }
+        case .openPermissionModes:
+            openMenu = .permissionModes
+        case .openCommandList:
+            openMenu = .plus(.slashCommands)
+        case .addFolder:
+            chooseExtraFolder()
+        case .newSession:
+            workspace.selection = workspace.newSession(like: ref)
+        }
+    }
+
+    private func setPermissionMode(_ mode: String) {
+        Task { await controller.setPermissionMode(mode) }
+    }
+
+    private func addFiles() {
+        let draft = drafts.draft(for: draftKey)
+        Task {
+            let urls = await folderActions.chooseFiles()
+            await draft.add(fileURLs: urls, intake: intake, onExtraFolder: addExtraFolder)
+        }
+    }
+
+    private func chooseExtraFolder() {
+        Task {
+            guard let folder = await folderActions.chooseFolder(prompt: "Add Folder") else { return }
+            await controller.addExtraFolder(folder)
+        }
+    }
+
+    private func addExtraFolder(_ folder: URL) {
+        Task { await controller.addExtraFolder(folder) }
+    }
+
+    private func changeFolder(to folder: URL) {
+        let new = workspace.changeFolder(of: ref, to: folder)
+        drafts.move(from: draftKey, to: new.sessionID)
     }
 }
 
-private struct MessageField: View {
+/// Reads the thread's items only while a card shows, so streaming doesn't rebuild the whole composer.
+private struct ApprovalSlot: View {
     let controller: SessionController
-
-    @State private var draft = ""
+    let keys: ApprovalKeyRouter
 
     var body: some View {
-        HStack {
-            TextField("Message", text: $draft)
-                .onSubmit(send)
-            Button("Send", action: send)
-                .disabled(!canSubmit)
+        if let request = controller.model.pendingApprovals.first {
+            ApprovalView(request: request, agentName: controller.agentName, call: toolCall(for: request),
+                         keys: keys) { decision in
+                Task { await controller.respond(to: request.id, with: decision) }
+            }
+            .padding(.bottom, 10)
         }
-        .disabled(!controller.canSend)
     }
 
-    private var trimmedDraft: String {
-        draft.trimmingCharacters(in: .whitespacesAndNewlines)
+    private func toolCall(for request: ApprovalRequest) -> ToolCall? {
+        guard let id = request.toolCallID else { return nil }
+        for item in controller.model.items.reversed() {
+            if case .tool(let call, _) = item, call.id == id { return call }
+        }
+        return nil
+    }
+}
+
+private struct ModelChip: View {
+    @Binding var menu: ComposerMenu?
+    let controller: SessionController
+    let catalog: EngineCatalog
+
+    private var model: SessionModel { controller.model }
+
+    var body: some View {
+        ModelPicker(menu: $menu, items: items, effort: model.effort, fastMode: model.fastMode,
+                    fastUnavailableReason: model.fastUnavailableReason,
+                    onPickModel: { option in Task { await controller.setModel(option.id) } },
+                    onPickEffort: { level in Task { await controller.setEffort(level) } },
+                    onSetFast: { on in Task { await controller.setFastMode(on) } })
     }
 
-    private var canSubmit: Bool {
-        controller.canSend && !trimmedDraft.isEmpty
-    }
-
-    private func send() {
-        guard canSubmit else { return }
-        let text = trimmedDraft
-        draft = ""
-        Task { await controller.send(text) }
+    private var items: ModelMenuItems {
+        let engineName = controller.agentName
+        let hasMessages = model.items.contains { if case .user = $0 { true } else { false } }
+        return ModelMenuItems(groups: [ModelGroup(title: engineName, models: catalog.current)],
+                              more: [ModelGroup(title: engineName, models: catalog.more)],
+                              current: model.model ?? controller.request.model,
+                              lockedTo: hasMessages ? engineName : nil)
     }
 }
 
