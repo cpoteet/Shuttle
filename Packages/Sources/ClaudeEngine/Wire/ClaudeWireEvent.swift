@@ -9,14 +9,16 @@ enum ClaudeWireEvent {
     case taskUpdated(WireTaskUpdated)
     case taskNotification(WireTaskNotification)
     case backgroundTasksChanged([WireTask])
-    case assistant(WireAssistantMessage)
-    case user([WireToolResult])
+    case assistant(WireAssistantMessage, thinkingDurationMs: Int?)
+    case streamEvent(WireStreamEvent)
+    case user(WireToolResults)
     case result(WireResult)
     case rateLimit([WireRateLimitWindow])
     case controlResponse(requestID: String, reply: ClaudeControlReply)
     case permissionPrompt(WirePermissionPrompt)
     case promptWithdrawn(requestID: String)
     case commandLifecycle(commandID: String, state: String)
+    case compactBoundary
 
     /// Returns nil for lines that are not JSON, not an object, or not a type Shuttle uses.
     static func decode(_ line: Data) -> ClaudeWireEvent? {
@@ -35,6 +37,7 @@ enum ClaudeWireEvent {
                 return (try? decoder.decode(WirePermissionDenied.self, from: line)).map {
                     .permissionDenied(toolUseID: $0.tool_use_id, toolName: $0.tool_name, message: $0.message ?? "")
                 }
+            case "compact_boundary": return .compactBoundary
             case "task_started": return (try? decoder.decode(WireTaskStarted.self, from: line)).map { .taskStarted($0) }
             case "task_updated": return (try? decoder.decode(WireTaskUpdated.self, from: line)).map { .taskUpdated($0) }
             case "task_notification":
@@ -47,11 +50,17 @@ enum ClaudeWireEvent {
             }
         case "assistant":
             guard !SubagentMarker.marks(line, decoder) else { return nil }
-            return (try? decoder.decode(WireAssistantLine.self, from: line)).map { .assistant($0.message) }
+            return (try? decoder.decode(WireAssistantLine.self, from: line))
+                .map { .assistant($0.message, thinkingDurationMs: $0.thinking_duration_ms) }
+        case "stream_event":
+            guard !SubagentMarker.marks(line, decoder) else { return nil }
+            return WireStreamEvent.decode(line, decoder).map { .streamEvent($0) }
         case "user":
             guard !SubagentMarker.marks(line, decoder), !ReplayMarker.marks(line, decoder) else { return nil }
             guard let wire = try? decoder.decode(WireUserLine.self, from: line) else { return nil }
-            return .user(wire.message.content.compactMap { $0.type == "tool_result" ? $0.toolResult : nil })
+            return .user(WireToolResults(
+                results: wire.message.content.compactMap { $0.type == "tool_result" ? $0.toolResult : nil },
+                toolUseResult: wire.tool_use_result, meta: wire.tool_result_meta))
         case "result":
             // Every result closes the turn, whatever its fields hold.
             return .result((try? decoder.decode(WireResult.self, from: line)) ?? WireResult())
@@ -287,6 +296,7 @@ private struct WireBackgroundTasks: Decodable {
 struct WireContentBlock: Decodable {
     let type: String
     let text: String?
+    let thinking: String?
     let id: String?
     let name: String?
     let input: JSONValue?
@@ -309,25 +319,49 @@ struct WireAssistantMessage: Decodable {
     enum CodingKeys: String, CodingKey { case id, content }
 }
 
-private struct WireAssistantLine: Decodable { let message: WireAssistantMessage }
+private struct WireAssistantLine: Decodable {
+    let message: WireAssistantMessage
+    let thinking_duration_ms: Int?
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        message = try container.decode(WireAssistantMessage.self, forKey: .message)
+        thinking_duration_ms = (container.lenient(Double.self, forKey: .thinking_duration_ms)
+            ?? container.lenient(Double.self, forKey: .thinkingDurationMs))
+            .flatMap { Int(exactly: $0.rounded()) }
+    }
+    /// `thinkingDurationMs` is the history file's name for the field.
+    enum CodingKeys: String, CodingKey { case message, thinking_duration_ms, thinkingDurationMs }
+}
 
 struct WireToolResult {
     let toolUseID: String
     let isError: Bool
+    let content: JSONValue?
+}
+
+/// `toolUseResult` and `meta` are the line's own fields, kept as raw JSON.
+struct WireToolResults {
+    let results: [WireToolResult]
+    let toolUseResult: JSONValue?
+    let meta: JSONValue?
 }
 
 private struct WireUserBlock: Decodable {
     let type: String
     let tool_use_id: String?
     let is_error: Bool?
-    var toolResult: WireToolResult? { tool_use_id.map { WireToolResult(toolUseID: $0, isError: is_error ?? false) } }
+    let content: JSONValue?
+    var toolResult: WireToolResult? {
+        tool_use_id.map { WireToolResult(toolUseID: $0, isError: is_error ?? false, content: content) }
+    }
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         type = try container.decode(String.self, forKey: .type)
         tool_use_id = container.lenient(String.self, forKey: .tool_use_id)
         is_error = container.lenient(Bool.self, forKey: .is_error)
+        content = container.lenient(JSONValue.self, forKey: .content)
     }
-    enum CodingKeys: String, CodingKey { case type, tool_use_id, is_error }
+    enum CodingKeys: String, CodingKey { case type, tool_use_id, is_error, content }
 }
 
 private struct WireUserLine: Decodable {
@@ -341,6 +375,17 @@ private struct WireUserLine: Decodable {
         enum CodingKeys: String, CodingKey { case content }
     }
     let message: Message
+    let tool_use_result: JSONValue?
+    let tool_result_meta: JSONValue?
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        message = try container.decode(Message.self, forKey: .message)
+        tool_use_result = container.lenient(JSONValue.self, forKey: .tool_use_result)
+            ?? container.lenient(JSONValue.self, forKey: .toolUseResult)
+        tool_result_meta = container.lenient(JSONValue.self, forKey: .tool_result_meta)
+    }
+    /// `toolUseResult` is the history file's name for the field.
+    enum CodingKeys: String, CodingKey { case message, tool_use_result, tool_result_meta, toolUseResult }
 }
 
 /// Each field decodes on its own; one that cannot be read is nil.

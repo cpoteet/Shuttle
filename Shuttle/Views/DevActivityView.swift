@@ -41,7 +41,7 @@ struct DevActivityView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding()
         }
-        .frame(minWidth: 300, idealWidth: 300, maxWidth: 300, maxHeight: .infinity)
+        .frame(minWidth: 312, idealWidth: 312, maxWidth: 312, maxHeight: .infinity)
     }
 
     private func section(_ title: String, @ViewBuilder content: () -> some View) -> some View {

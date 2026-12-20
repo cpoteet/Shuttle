@@ -7,6 +7,7 @@ public enum ClaudeEngineError: Error, Equatable, LocalizedError {
     case writeFailed(String)
     case controlRejected(String)
     case controlTimedOut
+    case sessionNotFound(String)
 
     public var errorDescription: String? {
         switch self {
@@ -15,6 +16,7 @@ public enum ClaudeEngineError: Error, Equatable, LocalizedError {
         case .writeFailed(let detail): "The message could not be sent to Claude: \(detail)"
         case .controlRejected(let detail): "Claude did not accept the request: \(detail)"
         case .controlTimedOut: "Claude did not answer the request in time."
+        case .sessionNotFound: "This session's history was not found."
         }
     }
 }
@@ -25,7 +27,7 @@ public struct ClaudeEngine: AgentEngine {
         id: .claude, displayName: "Claude", cliName: "claude",
         capabilities: EngineCapabilities(
             acceptsInputMidTurn: true, canInterrupt: true, canStopTasks: true,
-            changesModelInPlace: true, changesEffortInPlace: true,
+            changesModelInPlace: true, changesEffortInPlace: true, canUndoFiles: true,
             permissionModes: [
                 PermissionModeOption(id: "default", name: "Ask permissions",
                                      summary: "Asks before edits and commands."),
@@ -41,14 +43,22 @@ public struct ClaudeEngine: AgentEngine {
     private let executableOverride: URL?
     private let extraArguments: [String]
     private let extraEnvironment: [String: String]
+    private let projectsRoot: URL
+    private let trash: @Sendable (URL) throws -> Void
+
+    public static let defaultProjectsRoot = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent(".claude/projects", isDirectory: true)
 
     /// The overrides are for tests; `extraEnvironment` wins over the spawn environment.
     public init(locator: CLILocator = .shared, executableOverride: URL? = nil, extraArguments: [String] = [],
-                extraEnvironment: [String: String] = [:]) {
+                extraEnvironment: [String: String] = [:], projectsRoot: URL = defaultProjectsRoot,
+                trash: @escaping @Sendable (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }) {
         self.locator = locator
         self.executableOverride = executableOverride
         self.extraArguments = extraArguments
         self.extraEnvironment = extraEnvironment
+        self.projectsRoot = projectsRoot
+        self.trash = trash
     }
 
     public func availability() async -> EngineAvailability {
@@ -66,9 +76,47 @@ public struct ClaudeEngine: AgentEngine {
         environment.merge(extraEnvironment) { _, extra in extra }
         // An empty resume id counts as none, as in `ClaudeArguments`; the CLI's own ids are lowercase.
         let resuming = !(request.resumeSessionID ?? "").isEmpty
-        let newSessionID = resuming ? nil : UUID().uuidString.lowercased()
+        let requested = (request.newSessionID ?? "").isEmpty ? nil : request.newSessionID
+        let newSessionID = resuming ? nil : requested ?? UUID().uuidString.lowercased()
         let arguments = ClaudeArguments.build(request, newSessionID: newSessionID, extra: extraArguments)
         return try ClaudeLiveSession(executable: executable, arguments: arguments, environment: environment,
                                      folder: request.folder)
+    }
+
+    public func sessions(in folder: URL) async -> [SessionSummary] {
+        ClaudeHistoryReader.sessions(from: ClaudeProjectDirectory.sessionFiles(for: folder, root: projectsRoot),
+                                     folder: folder)
+    }
+
+    public func history(of sessionID: String, in folder: URL) async throws -> [HistoryEntry] {
+        let files = try sessionFiles(sessionID, in: folder)
+        let newest = files.max { modified($0) < modified($1) } ?? files[0]
+        return ClaudeHistoryReader.entries(from: try Data(contentsOf: newest, options: .mappedIfSafe))
+    }
+
+    // See docs/notes/implementation-notes.md#deleting-a-session
+    public func deleteSession(_ sessionID: String, in folder: URL) async throws {
+        for file in try sessionFiles(sessionID, in: folder) {
+            let sessionFolder = file.deletingPathExtension()
+            var isDirectory: ObjCBool = false
+            if FileManager.default.fileExists(atPath: sessionFolder.path, isDirectory: &isDirectory),
+               isDirectory.boolValue {
+                try trash(sessionFolder)
+            }
+            try trash(file)
+        }
+    }
+
+    /// Every `<id>.jsonl` for the folder; throws when `sessionID` is not a UUID or has no file.
+    private func sessionFiles(_ sessionID: String, in folder: URL) throws -> [URL] {
+        guard UUID(uuidString: sessionID) != nil else { throw ClaudeEngineError.sessionNotFound(sessionID) }
+        let files = ClaudeProjectDirectory.sessionFiles(for: folder, root: projectsRoot)
+            .filter { $0.id == sessionID }.map(\.url)
+        guard !files.isEmpty else { throw ClaudeEngineError.sessionNotFound(sessionID) }
+        return files
+    }
+
+    private func modified(_ file: URL) -> Date {
+        (try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
     }
 }

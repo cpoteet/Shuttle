@@ -4,14 +4,16 @@ import Observation
 public enum ThreadItem: Sendable, Equatable, Identifiable {
     case user(id: UUID, text: String)
     case assistant(id: String, text: String)
-    case tool(id: String, name: String, summary: String, isError: Bool?)
+    case thinking(id: String, text: String, durationMs: Int?)
+    case tool(call: ToolCall, result: ToolResult?)
     case notice(id: String, kind: NoticeKind, text: String)
 
     public var id: String {
         switch self {
         case .user(let id, _): id.uuidString
         case .assistant(let id, _): "assistant-" + id
-        case .tool(let id, _, _, _): "tool-" + id
+        case .thinking(let id, _, _): "thinking-" + id
+        case .tool(let call, _): "tool-" + call.id
         case .notice(let id, _, _): "notice-" + id
         }
     }
@@ -49,7 +51,8 @@ public final class SessionModel {
     public internal(set) var model: String?
     public internal(set) var permissionMode: String?
     public internal(set) var effort: String?
-    public internal(set) var items: [ThreadItem] = []
+    public private(set) var items: [ThreadItem] = []
+    public internal(set) var turns: [TurnRecord] = []
     public internal(set) var isTurnRunning = false
     public internal(set) var isLive = false
     public internal(set) var tasks: [TaskItem] = []
@@ -68,6 +71,10 @@ public final class SessionModel {
     @ObservationIgnored private(set) var isUserCloseRequested = false
     // See docs/notes/implementation-notes.md#running-tasks-list-ends-only-listed-rows
     @ObservationIgnored private var listedTaskIDs: Set<String> = []
+    // See docs/notes/implementation-notes.md#turns-in-the-model
+    @ObservationIgnored private var openTurnIndex: Int?
+    // See docs/notes/implementation-notes.md#loading-history-into-the-model
+    @ObservationIgnored private var itemIndexes: [String: Int] = [:]
 
     /// `now` dates a task's end when the engine did not report one; tests pass a fixed clock.
     public init(now: @escaping @Sendable () -> Date = Date.init) {
@@ -77,7 +84,71 @@ public final class SessionModel {
     /// `clearsError: false` keeps an error that explains why the session ended.
     public func recordUserMessage(_ text: String, id: UUID, clearsError: Bool = true) {
         if clearsError { lastError = nil }
-        items.append(.user(id: id, text: text))
+        append(.user(id: id, text: text))
+    }
+
+    public func turn(id: String) -> TurnRecord? {
+        turns.first { $0.id == id }
+    }
+
+    public func turn(containingItem itemID: String) -> TurnRecord? {
+        turns.first { $0.itemIDs.contains(itemID) }
+    }
+
+    public func items(of turn: TurnRecord) -> [ThreadItem] {
+        turn.itemIDs.compactMap { itemIndexes[$0] }.sorted().map { items[$0] }
+    }
+
+    // See docs/notes/implementation-notes.md#loading-history-into-the-model
+    public func loadHistory(_ entries: [HistoryEntry]) {
+        let seededSessionID = sessionID
+        for entry in entries {
+            switch entry {
+            case .userMessage(let id, let text): recordUserMessage(text, id: id, clearsError: false)
+            case .event(let event): apply(event)
+            }
+        }
+        sessionID = seededSessionID
+        openTurnIndex = nil
+        isTurnRunning = false
+        isLive = false
+        hasEnded = false
+        for index in tasks.indices where tasks[index].status == .running {
+            tasks[index].status = .ended
+        }
+        stats = SessionStats()
+        pendingApprovals = []
+        queuedMessageIDs = []
+        stoppingTaskIDs = []
+    }
+
+    var openTurnID: String? {
+        openTurnIndex.map { turns[$0].id }
+    }
+
+    /// The turn itself when it has a message, else the nearest earlier turn that has one.
+    func undoAnchor(of turn: TurnRecord) -> TurnRecord? {
+        guard let index = turns.firstIndex(where: { $0.id == turn.id }) else { return nil }
+        return turns[...index].last { $0.userMessageID != nil }
+    }
+
+    func changedFiles(of turn: TurnRecord) -> [FileChange] {
+        ChangedFiles.collect(items(of: turn))
+    }
+
+    /// The turn itself, and every later turn before `end` that changed files.
+    func markUndone(from turnID: String, before end: Int) {
+        guard let start = turns.firstIndex(where: { $0.id == turnID }), start < end else { return }
+        turns[start].isUndone = true
+        for index in (start + 1)..<min(end, turns.count) where !changedFiles(of: turns[index]).isEmpty {
+            turns[index].isUndone = true
+        }
+    }
+
+    func markUndone(messageIDs: Set<UUID>) {
+        for index in turns.indices where turns[index].userMessageID.map(messageIDs.contains) == true {
+            turns[index].isUndone = true
+        }
     }
 
     func seed(model: String?, effort: String?, permissionMode: String?) {
@@ -107,29 +178,34 @@ public final class SessionModel {
             isLive = true
             lastError = nil
 
-        case .turnStarted:
+        case .turnStarted(let origin):
             isTurnRunning = true
+            turns.append(TurnRecord(id: "turn-\(turns.count + 1)", origin: origin, startedAt: now()))
+            openTurnIndex = turns.count - 1
 
         case .assistantText(let messageID, let text):
-            if let index = items.firstIndex(where: { if case .assistant(let id, _) = $0 { id == messageID } else { false } }) {
-                items[index] = .assistant(id: messageID, text: text)
+            upsert(.assistant(id: messageID, text: text))
+
+        case .thinking(let id, let text, let durationMs):
+            upsert(.thinking(id: id, text: text, durationMs: durationMs))
+
+        case .toolCall(let call):
+            let item = ThreadItem.tool(call: call, result: nil)
+            if let index = itemIndexes[item.id], case .tool(_, let result) = items[index] {
+                items[index] = .tool(call: call, result: result)
             } else {
-                items.append(.assistant(id: messageID, text: text))
+                appendToOpenTurn(item)
             }
 
-        case .toolCall(let id, let name, let summary):
-            if let index = items.firstIndex(where: { if case .tool(let existing, _, _, _) = $0 { existing == id } else { false } }),
-               case .tool(_, _, _, let isError) = items[index] {
-                items[index] = .tool(id: id, name: name, summary: summary, isError: isError)
-            } else {
-                items.append(.tool(id: id, name: name, summary: summary, isError: nil))
+        case .toolResult(let result):
+            if let index = itemIndexes["tool-" + result.toolCallID],
+               case .tool(let call, _) = items[index] {
+                items[index] = .tool(call: call, result: result)
             }
 
-        case .toolResult(let toolCallID, let isError):
-            if let index = items.firstIndex(where: { if case .tool(let id, _, _, _) = $0 { id == toolCallID } else { false } }),
-               case .tool(let id, let name, let summary, _) = items[index] {
-                items[index] = .tool(id: id, name: name, summary: summary, isError: isError)
-            }
+        case .compacted:
+            appendToOpenTurn(.notice(id: "compacted-" + UUID().uuidString, kind: .compacted,
+                                     text: "Earlier messages were summarized."))
 
         case .turnFinished(let usage):
             isTurnRunning = false
@@ -144,8 +220,13 @@ public final class SessionModel {
             case .failed(let message):
                 lastError = message
             case .interrupted:
-                items.append(.notice(id: "interrupted-" + UUID().uuidString, kind: .interrupted, text: "Stopped"))
+                appendToOpenTurn(.notice(id: "interrupted-" + UUID().uuidString, kind: .interrupted, text: "Stopped"))
             }
+            if let openTurnIndex {
+                turns[openTurnIndex].durationMs = usage.durationMs
+                turns[openTurnIndex].outcome = usage.outcome
+            }
+            openTurnIndex = nil
 
         case .taskStarted(let snapshot):
             merge(snapshot)
@@ -188,13 +269,8 @@ public final class SessionModel {
             removeApproval(id: id)
 
         case .permissionDenied(let toolCallID, let toolName, let message):
-            let notice = ThreadItem.notice(id: "denied-" + (toolCallID ?? UUID().uuidString), kind: .permissionDenied,
-                                           text: "\(toolName) was blocked: \(message)")
-            if let index = items.firstIndex(where: { $0.id == notice.id }) {
-                items[index] = notice
-            } else {
-                items.append(notice)
-            }
+            upsert(.notice(id: "denied-" + (toolCallID ?? UUID().uuidString), kind: .permissionDenied,
+                           text: "\(toolName) was blocked: \(message)"))
 
         case .permissionModeChanged(let mode):
             permissionMode = mode
@@ -209,6 +285,11 @@ public final class SessionModel {
             switch delivery {
             case .queued: queuedMessageIDs.insert(id)
             case .started, .completed: queuedMessageIDs.remove(id)
+            }
+            // See docs/notes/implementation-notes.md#turns-in-the-model
+            if delivery == .started, let openTurnIndex, turns[openTurnIndex].origin == .user,
+               turns[openTurnIndex].userMessageID == nil {
+                turns[openTurnIndex].userMessageID = id
             }
 
         case .failure(let message):
@@ -241,11 +322,34 @@ public final class SessionModel {
             if tasks[index].endedAt == nil { tasks[index].endedAt = now() }
         }
         isTurnRunning = false
+        openTurnIndex = nil
         isLive = false
         hasEnded = true
         pendingApprovals = []
         queuedMessageIDs = []
         stoppingTaskIDs = []
+    }
+
+    private func upsert(_ item: ThreadItem) {
+        if let index = itemIndexes[item.id] {
+            items[index] = item
+        } else {
+            appendToOpenTurn(item)
+        }
+    }
+
+    private func appendToOpenTurn(_ item: ThreadItem) {
+        let id = append(item)
+        if let openTurnIndex { turns[openTurnIndex].itemIDs.append(id) }
+    }
+
+    /// The first item with an id keeps the index, as a front-to-back search would find it.
+    @discardableResult
+    private func append(_ item: ThreadItem) -> String {
+        let id = item.id
+        if itemIndexes[id] == nil { itemIndexes[id] = items.count }
+        items.append(item)
+        return id
     }
 
     private func forgetStopsForEndedRows() {

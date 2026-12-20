@@ -201,6 +201,30 @@ import Testing
     }
 
     @Test(.enabled(if: enabled), .timeLimit(.minutes(3)))
+    func replyStreamsIntoOneRow() async throws {
+        try await withLiveSession("stream", mode: "auto") { session, log, _ in
+            let verbose = try #require(session.launchArguments.firstIndex(of: "--verbose"))
+            #expect(Array(session.launchArguments.dropFirst(verbose + 1).prefix(3))
+                == ["--include-partial-messages", "--thinking-display", "summarized"])
+            let turn = try await Self.runTurn(session, log, "Without using any tools, reply with the numbers "
+                + "1 to 60 in words, one per line, and nothing else.")
+            #expect(turn.outcome == .completed)
+            var texts: [String: [String]] = [:]
+            for case .assistantText(let id, let text) in turn.events { texts[id, default: []].append(text) }
+            #expect(texts.count == 1, "reply rows: \(texts.keys.sorted())")
+            let streamed = texts.values.filter { $0.count > 1 }
+            #expect(!streamed.isEmpty, "no row got more than one update: \(texts.mapValues(\.count))")
+            for list in texts.values {
+                for (earlier, later) in zip(list, list.dropFirst()) {
+                    #expect(later.hasPrefix(earlier), "\(earlier.suffix(40)) -> \(later.suffix(40))")
+                }
+            }
+            let reply = texts.values.compactMap(\.last).joined(separator: "\n").lowercased()
+            #expect(reply.contains("sixty"), "reply: \(reply.suffix(200))")
+        }
+    }
+
+    @Test(.enabled(if: enabled), .timeLimit(.minutes(3)))
     func modeModelAndEffortChangeInPlace() async throws {
         try await withLiveSession("controls", mode: "auto") { session, log, _ in
             let ready = try await Self.runTurn(session, log, "Reply with the single word ready. Do not use any tools.")
@@ -290,6 +314,131 @@ import Testing
         }
     }
 
+    // MARK: - Thread, undo and history
+
+    @Test(.enabled(if: enabled), .timeLimit(.minutes(3)))
+    func streamsTextInPieces() async throws {
+        try await withLiveSession("stream", run: "p3-live", mode: "auto") { session, log, _ in
+            let turn = try await Self.runTurn(session, log, "Without using any tools, write a 200-word paragraph "
+                + "about ocean tides.", decide: Self.unexpected)
+            #expect(turn.outcome == .completed)
+            let finished = try #require(turn.events.firstIndex { if case .turnFinished = $0 { true } else { false } })
+            var updates: [String: Int] = [:]
+            for case .assistantText(let id, _) in turn.events[..<finished] { updates[id, default: 0] += 1 }
+            print("LIVE| assistantText updates per row before turnFinished: \(updates)")
+            #expect(updates.values.contains { $0 >= 5 }, "updates per row: \(updates)")
+            #expect(turn.reply.split(whereSeparator: \.isWhitespace).count >= 100, "reply: \(turn.reply)")
+        }
+    }
+
+    @Test(.enabled(if: enabled), .timeLimit(.minutes(3)))
+    func undoRestoresAReplysFiles() async throws {
+        try await withLiveSession("undo", run: "p3-live", mode: "auto",
+                                  extraArguments: ["--allowedTools", "Read,Write,Edit"]) { session, log, folder in
+            let file = folder.appendingPathComponent("a.txt")
+            let one = try await Self.runTurn(session, log, "Use the Write tool to create the file a.txt containing "
+                + "exactly v1 and nothing else. Do not use the Bash tool. Then reply with the single word done.",
+                decide: Self.unexpected)
+            #expect(one.outcome == .completed)
+            let v1 = try String(contentsOf: file, encoding: .utf8)
+            #expect(v1.trimmingCharacters(in: .whitespacesAndNewlines) == "v1")
+
+            let two = try await Self.runTurn(session, log, "Use the Edit tool to change the content of a.txt from v1 "
+                + "to v2. Do not use the Bash tool. Then reply with the single word done.", decide: Self.unexpected)
+            #expect(two.outcome == .completed)
+            let kinds = two.events.compactMap { if case .toolCall(let call) = $0 { call.kind } else { nil } }
+            #expect(kinds.contains(.edit) && !kinds.contains(.command), "turn 2 tools: \(kinds)")
+            #expect(try String(contentsOf: file, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines) == "v2")
+
+            let preview = try await session.undoFiles(before: two.input.id, preview: true)
+            print("LIVE| undo preview: \(preview)")
+            #expect(preview.canUndo && preview.error == nil)
+            #expect(preview.files.count == 1 && preview.files.allSatisfy { $0.hasSuffix("/a.txt") || $0 == "a.txt" },
+                    "preview files: \(preview.files)")
+            #expect(try String(contentsOf: file, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines) == "v2",
+                    "the preview changed a.txt")
+
+            let undo = try await session.undoFiles(before: two.input.id, preview: false)
+            print("LIVE| undo: \(undo)")
+            #expect(undo.canUndo && undo.error == nil && undo.files.isEmpty)
+            #expect(try String(contentsOf: file, encoding: .utf8) == v1)
+        }
+    }
+
+    @Test(.enabled(if: enabled), .timeLimit(.minutes(4)))
+    func historyMatchesTheLiveThread() async throws {
+        var sessionID: String?
+        var turns: [LiveTurn] = []
+        var log: EventLog?
+        try await withLiveSession("history", run: "p3-live", mode: "auto",
+                                  extraArguments: ["--allowedTools", "Read,Write,Edit,Bash"]) { session, events, _ in
+            log = events
+            turns.append(try await Self.runTurn(session, events, "Use the Write tool to create the file notes.txt "
+                + "containing exactly hello. Then use the Bash tool to run exactly this command and nothing else: "
+                + "cat notes.txt. Then reply with the single word done.", decide: Self.unexpected))
+            turns.append(try await Self.runTurn(session, events, "Without using any tools, reply with one short "
+                + "sentence about the sea.", decide: Self.unexpected))
+            sessionID = events.events.lazy.compactMap { if case .sessionStarted(let id, _) = $0 { id } else { nil } }.first
+        }
+        let id = try #require(sessionID)
+        let events = try #require(log).events
+        #expect(turns.map(\.outcome) == [.completed, .completed])
+        let firstKinds = turns[0].events.compactMap { if case .toolCall(let call) = $0 { call.kind } else { nil } }
+        #expect(firstKinds.contains(.edit) && firstKinds.contains(.command), "turn 1 tools: \(firstKinds)")
+
+        let folder = Self.scratchFolder(run: "p3-live", "history")
+        let reader = ClaudeEngine()
+        let listed = await reader.sessions(in: folder)
+        print("LIVE| sessions(in:) for p3-live-history: \(listed.map { "\($0.id) \($0.title)" })")
+        #expect(listed.contains { $0.id == id }, "session \(id) not listed")
+        #expect(listed.first?.id == id, "not the newest: \(listed.map(\.id))")
+        let entries = try await reader.history(of: id, in: folder)
+
+        let (live, history) = await MainActor.run {
+            let live = Self.liveModel(events, turns: turns)
+            let history = SessionModel(now: { Date(timeIntervalSince1970: 0) })
+            history.loadHistory(entries)
+            return (Self.turnViews(live), Self.turnViews(history))
+        }
+        for view in live { print("LIVE| live    \(view)") }
+        for view in history { print("LIVE| history \(view)") }
+        #expect(live.count == 2)
+        #expect(live.map(\.user) == turns.map(\.input.text))
+        #expect(live.contains { $0.fileChanges.contains { $0 != nil } }, "no file change in the live thread")
+        #expect(live == history)
+    }
+
+    @Test(.enabled(if: enabled), .timeLimit(.minutes(4)))
+    func resumeContinuesHistory() async throws {
+        var sessionID: String?
+        var first: LiveTurn?
+        try await withLiveSession("resume", run: "p3-live", mode: "auto") { session, log, _ in
+            first = try await Self.runTurn(session, log, "Reply with exactly: first", decide: Self.unexpected)
+            sessionID = log.events.lazy.compactMap { if case .sessionStarted(let id, _) = $0 { id } else { nil } }.first
+        }
+        let id = try #require(sessionID)
+        #expect(first?.outcome == .completed)
+
+        var resumed: LiveTurn?
+        var resumedIDs: [String] = []
+        try await withLiveSession("resume", run: "p3-live", mode: "auto", resumeSessionID: id) { session, log, _ in
+            let flag = try #require(session.launchArguments.firstIndex(of: "--resume"))
+            #expect(session.launchArguments[flag + 1] == id)
+            #expect(!session.launchArguments.contains("--session-id"))
+            resumed = try await Self.runTurn(session, log, "Reply with exactly: resumed", decide: Self.unexpected)
+            resumedIDs = log.events.compactMap { if case .sessionStarted(let id, _) = $0 { id } else { nil } }
+        }
+        let turn = try #require(resumed)
+        #expect(turn.outcome == .completed)
+        #expect(turn.reply.localizedCaseInsensitiveContains("resumed"), "reply: \(turn.reply)")
+        #expect(!resumedIDs.isEmpty && resumedIDs.allSatisfy { $0 == id }, "ids after resume: \(resumedIDs), first \(id)")
+
+        let entries = try await ClaudeEngine().history(of: id, in: Self.scratchFolder(run: "p3-live", "resume"))
+        let users = entries.compactMap { if case .userMessage(_, let text) = $0 { text } else { nil } }
+        print("LIVE| history user texts after resume: \(users)")
+        #expect(users == ["Reply with exactly: first", "Reply with exactly: resumed"])
+    }
+
     // MARK: - Live session helpers
 
     struct LiveTestFailure: Error, CustomStringConvertible {
@@ -297,6 +446,9 @@ import Testing
     }
 
     struct LiveTurn {
+        let input: UserInput
+        /// The log's length when the input was sent.
+        let start: Int
         let events: [EngineEvent]
         let approvals: [ApprovalRequest]
 
@@ -305,14 +457,71 @@ import Testing
         }
 
         var commands: [String] {
-            events.compactMap { if case .toolCall(_, "Bash", let summary) = $0 { summary } else { nil } }
+            events.compactMap { if case .toolCall(let call) = $0, call.name == "Bash" { call.input ?? call.summary } else { nil } }
         }
 
+        var reply: String { text(from: 0) }
+
         func text(after request: ApprovalRequest) -> String {
-            let answered = events.firstIndex(of: .approvalRequested(request)).map { $0 + 1 } ?? 0
-            return events[answered...]
-                .compactMap { if case .assistantText(_, let text) = $0 { text } else { nil } }
-                .joined(separator: "\n")
+            text(from: events.firstIndex(of: .approvalRequested(request)).map { $0 + 1 } ?? 0)
+        }
+
+        /// Each row's last text, in the order the rows first appeared.
+        private func text(from index: Int) -> String {
+            var rows: [String] = []
+            var latest: [String: String] = [:]
+            for case .assistantText(let id, let text) in events[index...] {
+                if latest[id] == nil { rows.append(id) }
+                latest[id] = text
+            }
+            return rows.compactMap { latest[$0] }.joined(separator: "\n")
+        }
+    }
+
+    struct TurnView: Equatable, CustomStringConvertible {
+        var user: String?
+        var assistant: [String] = []
+        var tools: [String] = []
+        var fileChanges: [FileChange?] = []
+
+        var description: String {
+            "user=\(user ?? "-") assistant=\(assistant.map { String($0.prefix(60)) }) tools=\(tools) "
+                + "changes=\(fileChanges.map { $0.map { "\($0.path) +\($0.added) -\($0.removed)" } ?? "-" })"
+        }
+    }
+
+    /// Records each input where it was sent, as `SessionController` does, then applies the events.
+    @MainActor static func liveModel(_ events: [EngineEvent], turns: [LiveTurn]) -> SessionModel {
+        let model = SessionModel(now: { Date(timeIntervalSince1970: 0) })
+        var pending = turns[...]
+        for (index, event) in events.enumerated() {
+            while let next = pending.first, next.start <= index {
+                model.recordUserMessage(next.input.text, id: next.input.id)
+                pending = pending.dropFirst()
+            }
+            model.apply(event)
+        }
+        return model
+    }
+
+    /// Turns opened by a `/` command are left out: live and history record their output differently.
+    @MainActor static func turnViews(_ model: SessionModel) -> [TurnView] {
+        model.turns.compactMap { turn in
+            let user = turn.userMessageID.flatMap { id in
+                model.items.lazy.compactMap { if case let .user(uid, text) = $0, uid == id { text } else { nil } }.first
+            }
+            if user?.hasPrefix("/") == true { return nil }
+            var view = TurnView(user: user)
+            for item in model.items(of: turn) {
+                switch item {
+                case .assistant(_, let text): view.assistant.append(text)
+                case .tool(let call, let result):
+                    view.tools.append("\(call.id) \(call.kind)")
+                    view.fileChanges.append(result?.fileChange)
+                case .user, .thinking, .notice: break
+                }
+            }
+            return view
         }
     }
 
@@ -343,19 +552,24 @@ import Testing
         (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
     }
 
-    /// A session in `.superpowers/spikes/runs/p2-live-<name>`, always closed; nothing it started may outlive it.
-    private func withLiveSession(_ name: String, mode: String, extraArguments: [String] = [],
+    /// A session in `.superpowers/spikes/runs/<run>-<name>`, always closed; nothing it started may outlive it.
+    /// The folder is made fresh unless the session resumes.
+    private func withLiveSession(_ name: String, run: String = "p2-live", mode: String, extraArguments: [String] = [],
+                                 resumeSessionID: String? = nil,
                                  _ body: (ClaudeLiveSession, EventLog, URL) async throws -> Void) async throws {
         let leaked = ProcessInfo.processInfo.environment.keys
             .filter { key in ["CLAUDE", "ANTHROPIC", "MCP_"].contains { key.hasPrefix($0) } }.sorted()
         try #require(leaked.isEmpty, "unset these before a live run: \(leaked)")
         try #require(Self.exists(".git", in: Self.repoRoot))
-        let folder = Self.repoRoot.appendingPathComponent(".superpowers/spikes/runs/p2-live-\(name)", isDirectory: true)
-        try? FileManager.default.removeItem(at: folder)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let folder = Self.scratchFolder(run: run, name)
+        if resumeSessionID == nil {
+            try? FileManager.default.removeItem(at: folder)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        }
 
         let engine = ClaudeEngine(extraArguments: extraArguments)
-        let session = try await engine.open(SessionRequest(folder: folder, model: "haiku", permissionMode: mode))
+        let session = try await engine.open(SessionRequest(folder: folder, resumeSessionID: resumeSessionID,
+                                                           model: "haiku", permissionMode: mode))
         let log = EventLog(session.events)
         var failure: (any Error)?
         var started: [pid_t] = []
@@ -375,13 +589,25 @@ import Testing
         if let failure { throw failure }
     }
 
-    /// Sends `text` and answers each prompt with `decide` until the turn finishes.
+    static func scratchFolder(run: String, _ name: String) -> URL {
+        repoRoot.appendingPathComponent(".superpowers/spikes/runs/\(run)-\(name)", isDirectory: true)
+    }
+
     static func runTurn(_ session: ClaudeLiveSession, _ log: EventLog, _ text: String,
                         timeout: Duration = .seconds(120),
                         decide: (ApprovalRequest) -> ApprovalDecision = { _ in .deny(message: "Not expected.") })
         async throws -> LiveTurn {
+        try await runTurn(session, log, UserInput(text: text), timeout: timeout, decide: decide)
+    }
+
+    /// Sends `input` and answers each prompt with `decide` until the turn finishes.
+    static func runTurn(_ session: ClaudeLiveSession, _ log: EventLog, _ input: UserInput,
+                        timeout: Duration = .seconds(120),
+                        decide: (ApprovalRequest) -> ApprovalDecision = { _ in .deny(message: "Not expected.") })
+        async throws -> LiveTurn {
+        let text = input.text
         let start = log.events.count
-        try await session.send(UserInput(text: text))
+        try await session.send(input)
         var approvals: [ApprovalRequest] = []
         let deadline = ContinuousClock.now + timeout
         while true {
@@ -394,7 +620,7 @@ import Testing
                 try await session.respond(to: request.id, with: decision)
             }
             if events.contains(where: { if case .turnFinished = $0 { true } else { false } }) {
-                return LiveTurn(events: events, approvals: approvals)
+                return LiveTurn(input: input, start: start, events: events, approvals: approvals)
             }
             if events.contains(where: { if case .ended = $0 { true } else { false } }) {
                 throw LiveTestFailure(description: "the session ended during the turn for: \(text)")

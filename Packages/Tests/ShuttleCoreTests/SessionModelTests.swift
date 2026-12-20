@@ -20,6 +20,11 @@ struct SessionModelTests {
         TaskSnapshot(id: id, kind: kind, description: description, toolCallID: toolCallID, startedAt: nil)
     }
 
+    private func call(_ id: String, name: String = "Bash", kind: ToolKind = .command, summary: String = "ls",
+                      filePath: String? = nil) -> ToolCall {
+        ToolCall(id: id, name: name, kind: kind, summary: summary, filePath: filePath, input: nil)
+    }
+
     private nonisolated static let fixedNow = Date(timeIntervalSince1970: 1_000)
 
     private func fixedClockModel() -> SessionModel {
@@ -54,13 +59,28 @@ struct SessionModelTests {
 
     @Test func repeatedToolCallIDUpdatesInPlaceAndResultSetsError() {
         let model = SessionModel()
-        model.apply(.toolCall(id: "c1", name: "Bash", summary: "ls"))
-        model.apply(.toolCall(id: "c1", name: "Bash", summary: "ls -la"))
+        model.apply(.toolCall(call("c1", summary: "ls")))
+        model.apply(.toolCall(call("c1", summary: "ls -la")))
         #expect(model.items.count == 1)
-        model.apply(.toolResult(toolCallID: "c1", isError: true))
-        guard case .tool(_, _, let summary, let isError) = model.items[0] else { Issue.record("not tool"); return }
-        #expect(summary == "ls -la")
-        #expect(isError == true)
+        model.apply(.toolResult(ToolResult(toolCallID: "c1", isError: true)))
+        guard case .tool(let call, let result) = model.items[0] else { Issue.record("not tool"); return }
+        #expect(call.summary == "ls -la")
+        #expect(result?.isError == true)
+    }
+
+    @Test func repeatedToolCallKeepsItsResult() {
+        let model = SessionModel()
+        model.apply(.toolCall(call("c1", summary: "ls")))
+        model.apply(.toolResult(ToolResult(toolCallID: "c1", isError: false, text: "out")))
+        model.apply(.toolCall(call("c1", summary: "ls -la")))
+        #expect(model.items == [.tool(call: call("c1", summary: "ls -la"),
+                                      result: ToolResult(toolCallID: "c1", isError: false, text: "out"))])
+    }
+
+    @Test func resultForUnseenCallIsDropped() {
+        let model = SessionModel()
+        model.apply(.toolResult(ToolResult(toolCallID: "nope", isError: false)))
+        #expect(model.items.isEmpty)
     }
 
     @Test func taskLifecycle() {
@@ -536,5 +556,231 @@ struct SessionModelTests {
             .notice(id: "denied-t1", kind: .permissionDenied, text: "Bash was blocked: second"),
             .assistant(id: "m1", text: "ok"),
         ])
+    }
+
+    // MARK: Turns
+
+    private func edit(_ path: String, added: Int, removed: Int) -> FileChange {
+        let lines = Array(repeating: DiffLine(kind: .added, text: "+"), count: added)
+            + Array(repeating: DiffLine(kind: .removed, text: "-"), count: removed)
+            + [DiffLine(kind: .context, text: " ")]
+        let hunk = DiffHunk(oldStart: 1, oldLines: removed + 1, newStart: 1, newLines: added + 1, lines: lines)
+        return FileChange(path: path, isNewFile: false, hunks: [hunk])
+    }
+
+    @Test func turnCollectsItsItems() throws {
+        let model = fixedClockModel()
+        let u = UUID()
+        model.recordUserMessage("go", id: u)
+        model.apply(.turnStarted(.user))
+        model.apply(.userMessage(id: u, delivery: .started))
+        model.apply(.thinking(id: "m#0", text: "hmm", durationMs: nil))
+        model.apply(.assistantText(messageID: "m#1", text: "ok"))
+        model.apply(.toolCall(call("t1")))
+        model.apply(.toolResult(ToolResult(toolCallID: "t1", isError: false)))
+        model.apply(.turnFinished(usage(ms: 2000)))
+        #expect(model.turns.count == 1)
+        let turn = try #require(model.turns.first)
+        #expect(turn.id == "turn-1")
+        #expect(turn.origin == .user)
+        #expect(turn.startedAt == Self.fixedNow)
+        #expect(turn.userMessageID == u)
+        #expect(turn.itemIDs == ["thinking-m#0", "assistant-m#1", "tool-t1"])
+        #expect(turn.durationMs == 2000)
+        #expect(turn.outcome == .completed)
+        #expect(turn.isUndone == false)
+        #expect(model.turn(id: "turn-1") == turn)
+        #expect(model.turn(containingItem: "tool-t1") == turn)
+        #expect(model.turn(containingItem: u.uuidString) == nil)
+        #expect(model.items(of: turn).map(\.id) == turn.itemIDs)
+    }
+
+    @Test func openTurnHasNoOutcome() throws {
+        let model = SessionModel()
+        model.apply(.turnStarted(.user))
+        model.apply(.assistantText(messageID: "m#0", text: "working"))
+        let turn = try #require(model.turns.first)
+        #expect(turn.outcome == nil)
+        #expect(turn.durationMs == nil)
+    }
+
+    @Test func turnIDsCountFromOne() {
+        let model = SessionModel()
+        model.apply(.turnStarted(.user))
+        model.apply(.turnFinished(usage()))
+        model.apply(.turnStarted(.agent))
+        model.apply(.turnFinished(usage()))
+        #expect(model.turns.map(\.id) == ["turn-1", "turn-2"])
+        #expect(model.turns.map(\.origin) == [.user, .agent])
+    }
+
+    @Test func itemsOutsideATurnJoinNone() {
+        let model = SessionModel()
+        model.apply(.assistantText(messageID: "before", text: "x"))
+        model.apply(.turnStarted(.user))
+        model.apply(.assistantText(messageID: "inside", text: "y"))
+        model.apply(.turnFinished(usage()))
+        model.apply(.assistantText(messageID: "after", text: "z"))
+        #expect(model.turns.map(\.itemIDs) == [["assistant-inside"]])
+        #expect(model.turn(containingItem: "assistant-after") == nil)
+    }
+
+    @Test func replacedItemsJoinOnce() {
+        let model = SessionModel()
+        model.apply(.turnStarted(.user))
+        model.apply(.thinking(id: "m#0", text: "a", durationMs: nil))
+        model.apply(.thinking(id: "m#0", text: "ab", durationMs: nil))
+        model.apply(.assistantText(messageID: "m#1", text: "x"))
+        model.apply(.assistantText(messageID: "m#1", text: "xy"))
+        model.apply(.toolCall(call("t1")))
+        model.apply(.toolCall(call("t1", summary: "ls -la")))
+        model.apply(.permissionDenied(toolCallID: "t1", toolName: "Bash", message: "no"))
+        model.apply(.permissionDenied(toolCallID: "t1", toolName: "Bash", message: "still no"))
+        #expect(model.turns.first?.itemIDs == ["thinking-m#0", "assistant-m#1", "tool-t1", "notice-denied-t1"])
+    }
+
+    @Test func joiningMessageKeepsFirstID() {
+        let model = SessionModel()
+        let u = UUID()
+        let v = UUID()
+        model.apply(.turnStarted(.user))
+        model.apply(.userMessage(id: u, delivery: .started))
+        model.apply(.userMessage(id: v, delivery: .started))
+        #expect(model.turns.first?.userMessageID == u)
+    }
+
+    /// A message that joins a turn the agent started does not make it the user's; see implementation notes.
+    @Test func agentTurnHasNoMessage() {
+        let model = SessionModel()
+        model.apply(.turnStarted(.agent))
+        model.apply(.assistantText(messageID: "m#0", text: "task done"))
+        model.apply(.userMessage(id: UUID(), delivery: .started))
+        model.apply(.turnFinished(usage()))
+        #expect(model.turns.first?.userMessageID == nil)
+    }
+
+    @Test func thinkingReplacesInPlace() {
+        let model = SessionModel()
+        model.apply(.thinking(id: "m#0", text: "first", durationMs: nil))
+        model.apply(.assistantText(messageID: "m#1", text: "x"))
+        model.apply(.thinking(id: "m#0", text: "first and more", durationMs: 1200))
+        #expect(model.items == [
+            .thinking(id: "m#0", text: "first and more", durationMs: 1200),
+            .assistant(id: "m#1", text: "x"),
+        ])
+        #expect(model.items[0].id == "thinking-m#0")
+    }
+
+    @Test func toolResultCarriesFileChange() throws {
+        let model = SessionModel()
+        let change = edit("/p/a.swift", added: 2, removed: 1)
+        let result = ToolResult(toolCallID: "e1", isError: false, text: nil, deniedByUser: false, fileChange: change)
+        model.apply(.toolCall(call("e1", name: "Edit", kind: .edit, summary: "/p/a.swift", filePath: "/p/a.swift")))
+        model.apply(.toolResult(result))
+        guard case .tool(_, let stored) = model.items[0] else { Issue.record("not tool"); return }
+        #expect(stored == result)
+        let file = try #require(stored?.fileChange)
+        #expect(file.added == 2)
+        #expect(file.removed == 1)
+    }
+
+    @Test func compactedBecomesNotice() {
+        let model = SessionModel()
+        model.apply(.turnStarted(.user))
+        model.apply(.compacted)
+        model.apply(.compacted)
+        guard case .notice(_, .compacted, "Earlier messages were summarized.") = model.items.last else {
+            Issue.record("not a compacted notice: \(String(describing: model.items.last))"); return
+        }
+        #expect(model.items.count == 2)
+        #expect(model.items[0].id != model.items[1].id)
+        #expect(model.turns.first?.itemIDs == model.items.map(\.id))
+    }
+
+    @Test func stoppedNoticeJoinsTheTurnItEnds() {
+        let model = SessionModel()
+        model.apply(.turnStarted(.user))
+        model.apply(.assistantText(messageID: "m#0", text: "x"))
+        model.apply(.turnFinished(usage(outcome: .interrupted)))
+        #expect(model.turns.first?.itemIDs == model.items.map(\.id))
+        #expect(model.turns.first?.outcome == .interrupted)
+    }
+
+    @Test func sessionEndClosesTheOpenTurn() {
+        let model = SessionModel()
+        model.apply(.turnStarted(.user))
+        model.apply(.ended(exitCode: 0))
+        model.apply(.assistantText(messageID: "late", text: "x"))
+        #expect(model.turns.first?.itemIDs == [])
+        #expect(model.turns.first?.outcome == nil)
+    }
+
+    @Test func loadHistoryLeavesNothingRunning() {
+        let model = fixedClockModel()
+        model.sessionID = "seeded"
+        let u = UUID()
+        model.loadHistory([
+            .event(.turnStarted(.user)),
+            .userMessage(id: u, text: "hi"),
+            .event(.userMessage(id: u, delivery: .started)),
+            .event(.assistantText(messageID: "m#0", text: "hello")),
+            .event(.turnFinished(usage(input: 5, output: 7, ms: 900))),
+            .event(.sessionStarted(id: "other", model: nil)),
+            .event(.turnStarted(.user)),
+            .event(.toolCall(call("t1"))),
+            .event(.taskStarted(snapshot("t"))),
+        ])
+        #expect(model.items.first == .user(id: u, text: "hi"))
+        #expect(model.isTurnRunning == false)
+        #expect(model.tasks.map(\.status) == [.ended])
+        #expect(model.hasEnded == false)
+        #expect(model.isLive == false)
+        #expect(model.stats == SessionStats())
+        #expect(model.sessionID == "seeded")
+        #expect(model.turns.map(\.userMessageID) == [u, nil])
+        #expect(model.turns.map(\.itemIDs) == [["assistant-m#0"], ["tool-t1"]])
+
+        model.apply(.assistantText(messageID: "live", text: "x"))
+        #expect(model.turns.last?.itemIDs == ["tool-t1"])
+    }
+
+    @Test func longHistoryLoadsQuickly() {
+        let (turnCount, toolsPerTurn) = (200, 30)
+        var entries: [HistoryEntry] = []
+        for turn in 0..<turnCount {
+            let message = UUID()
+            entries += [.userMessage(id: message, text: "go \(turn)"), .event(.turnStarted(.user)),
+                        .event(.userMessage(id: message, delivery: .started))]
+            for tool in 0..<toolsPerTurn {
+                let id = "t\(turn)-\(tool)"
+                let path = "/p/\(id).swift"
+                entries += [
+                    .event(.thinking(id: "k\(id)", text: "thinking", durationMs: nil)),
+                    .event(.toolCall(call(id, name: "Edit", kind: .edit, summary: path, filePath: path))),
+                    .event(.toolResult(ToolResult(toolCallID: id, isError: false,
+                                                  fileChange: FileChange(path: path, isNewFile: false, hunks: [])))),
+                    .event(.assistantText(messageID: "m\(id)", text: "done")),
+                ]
+            }
+            entries.append(.event(.turnFinished(usage(ms: 10))))
+        }
+        let model = SessionModel()
+        let start = ContinuousClock.now
+        model.loadHistory(entries)
+        model.markUndone(from: "turn-1", before: model.turns.count)
+        let collected = model.turns.map { model.changedFiles(of: $0).count }
+        let elapsed = ContinuousClock.now - start
+        #expect(model.items.count == turnCount * (1 + 3 * toolsPerTurn))
+        #expect(model.items.allSatisfy { if case .tool(_, nil) = $0 { false } else { true } })
+        #expect(collected == Array(repeating: toolsPerTurn, count: turnCount))
+        #expect(model.turns.allSatisfy { $0.isUndone })
+        #expect(elapsed < .seconds(1), "\(elapsed)")
+    }
+
+    @Test func loadHistoryKeepsTheError() {
+        let model = SessionModel()
+        model.apply(.failure(message: "kept"))
+        model.loadHistory([.userMessage(id: UUID(), text: "hi")])
+        #expect(model.lastError == "kept")
     }
 }

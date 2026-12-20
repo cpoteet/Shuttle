@@ -41,8 +41,9 @@ final class EventLog: Sendable {
         case let .sessionStarted(id, model): "sessionStarted id=\(id) model=\(model ?? "-")"
         case let .turnStarted(origin): "turnStarted(\(origin))"
         case let .assistantText(id, text): "assistantText \(id): \(text.prefix(80))"
-        case let .toolCall(id, name, summary): "toolCall \(name) [\(id)]: \(summary)"
-        case let .toolResult(id, isError): "toolResult [\(id)] isError=\(isError)"
+        case let .thinking(id, text, _): "thinking \(id): \(text.prefix(80))"
+        case let .toolCall(call): "toolCall \(call.name) [\(call.id)]: \(call.summary)"
+        case let .toolResult(result): "toolResult [\(result.toolCallID)] isError=\(result.isError)"
         case let .turnFinished(usage):
             "turnFinished out=\(usage.outputTokens) ms=\(usage.durationMs.map(String.init) ?? "-") outcome=\(usage.outcome)"
         case let .taskStarted(task): "taskStarted \(task.id) \(task.kind): \(task.description)"
@@ -57,6 +58,7 @@ final class EventLog: Sendable {
         case let .modelChanged(model): "modelChanged \(model)"
         case let .effortChanged(effort): "effortChanged \(effort)"
         case let .userMessage(id, delivery): "userMessage \(id) \(delivery)"
+        case .compacted: "compacted"
         case let .failure(message): "failure: \(message)"
         case let .ended(code): "ended(exitCode: \(code))"
         }
@@ -105,11 +107,13 @@ func withTempFolder<T>(_ body: (URL) async throws -> T) async throws -> T {
 
     /// Opens a session on `fake-claude.sh` in a temp folder and always closes it.
     private func withFakeSession(_ environment: [String: String], resumeSessionID: String? = nil,
+                                 newSessionID: String? = nil,
                                  _ body: (any LiveSession, EventLog, URL) async throws -> Void) async throws {
         let engine = ClaudeEngine(locator: CLILocator(shell: NoLoginShell()), executableOverride: try Self.fakeScript(),
                                   extraEnvironment: environment)
         try await withTempFolder { folder in
-            let session = try await engine.open(SessionRequest(folder: folder, resumeSessionID: resumeSessionID))
+            let session = try await engine.open(SessionRequest(folder: folder, resumeSessionID: resumeSessionID,
+                                                               newSessionID: newSessionID))
             let log = EventLog(session.events)
             do {
                 try await body(session, log, folder)
@@ -247,6 +251,22 @@ func withTempFolder<T>(_ body: (URL) async throws -> T) async throws -> T {
             let idFlag = try #require(arguments.firstIndex(of: "--session-id"))
             #expect(UUID(uuidString: arguments[idFlag + 1]) != nil)
             #expect(arguments[idFlag + 1] == arguments[idFlag + 1].lowercased())
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func requestedSessionIDIsUsed() async throws {
+        let id = "0b0b0b0b-1111-4222-8333-444455556666"
+        try await withFakeSession(["FAKE_STDERR": "stop"], newSessionID: id) { session, log, _ in
+            #expect(await log.waitUntilFinished())
+            let arguments = try #require(session as? ClaudeLiveSession).launchArguments
+            let idFlag = try #require(arguments.firstIndex(of: "--session-id"))
+            #expect(arguments[idFlag + 1] == id)
+        }
+        try await withFakeSession(["FAKE_STDERR": "stop"], resumeSessionID: id, newSessionID: "ignored") { session, log, _ in
+            #expect(await log.waitUntilFinished())
+            let arguments = try #require(session as? ClaudeLiveSession).launchArguments
+            #expect(!arguments.contains("--session-id") && !arguments.contains("ignored"))
         }
     }
 
@@ -529,7 +549,7 @@ func withTempFolder<T>(_ body: (URL) async throws -> T) async throws -> T {
         ]
         let capabilities = EngineCapabilities(acceptsInputMidTurn: true, canInterrupt: true, canStopTasks: true,
                                               changesModelInPlace: true, changesEffortInPlace: true,
-                                              permissionModes: modes)
+                                              canUndoFiles: true, permissionModes: modes)
         #expect(ClaudeEngine().descriptor == EngineDescriptor(id: .claude, displayName: "Claude", cliName: "claude",
                                                               capabilities: capabilities))
     }

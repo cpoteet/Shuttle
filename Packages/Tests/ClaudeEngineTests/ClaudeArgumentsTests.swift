@@ -5,7 +5,8 @@ import Testing
 
 @Suite struct ClaudeArgumentsTests {
     private let folder = URL(fileURLWithPath: "/tmp/project")
-    private let base = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"]
+    private let base = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+                         "--include-partial-messages", "--thinking-display", "summarized"]
     private let prompt = ["--permission-prompt-tool", "stdio"]
 
     @Test func newSessionWithDefaults() {

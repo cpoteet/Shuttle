@@ -1,0 +1,152 @@
+import ShuttleCore
+import SwiftUI
+
+struct ChangedFilesCard: View {
+    let files: [FileChange]
+    let folder: URL
+    let agentName: String
+    let availability: UndoAvailability?
+    let ranCommands: Bool
+    /// This card's undo is being planned or sent.
+    let isUndoing: Bool
+    /// Any undo in the thread is in flight.
+    let undoLocked: Bool
+    let error: String?
+    let onUndo: () -> Void
+    let onOpen: (FileChange) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            header
+            ForEach(Array(files.enumerated()), id: \.element.path) { index, file in
+                if index > 0 { Divider().padding(.leading, 14) }
+                fileRow(file)
+            }
+            footnotes
+        }
+        .clipShape(ShuttleTheme.cardShape)
+        .overlay(ShuttleTheme.cardShape.strokeBorder(ShuttleTheme.hairline, lineWidth: 0.5))
+    }
+
+    private var header: some View {
+        HStack(spacing: 8) {
+            Text(verbatim: files.count == 1 ? "1 file changed" : "\(files.count) files changed")
+                .font(.system(size: 12.5))
+                .foregroundStyle(ShuttleTheme.secondaryText)
+            Spacer()
+            undoControl
+        }
+        .frame(minHeight: 26)
+        .padding(.leading, 14)
+        .padding(.trailing, 8)
+        .padding(.vertical, 5)
+        .background(ShuttleTheme.rowBackground)
+        .overlay(alignment: .bottom) { Divider() }
+    }
+
+    @ViewBuilder
+    private var undoControl: some View {
+        switch availability {
+        case .available, .availableFromEarlierReply, .running:
+            HStack(spacing: 6) {
+                if isUndoing { ProgressView().controlSize(.mini) }
+                Button("Undo", action: onUndo)
+                    .controlSize(.small)
+                    .disabled(availability == .running || undoLocked)
+                    .help(availability == .running ? "Wait for the current reply to finish, then undo." : "")
+            }
+        case .undone:
+            Text("Undone")
+                .font(.system(size: 12.5))
+                .foregroundStyle(ShuttleTheme.secondaryText)
+        case .noUndoPoint, .unsupported, nil:
+            EmptyView()
+        }
+    }
+
+    private func fileRow(_ file: FileChange) -> some View {
+        Button {
+            onOpen(file)
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "doc")
+                    .font(.system(size: 12))
+                    .foregroundStyle(ShuttleTheme.secondaryText)
+                Text(verbatim: URL(fileURLWithPath: file.path).lastPathComponent)
+                    .font(.system(size: 13.5))
+                    .lineLimit(1)
+                    .layoutPriority(1)
+                let parent = FilePaths.parent(of: file.path, in: folder)
+                if !parent.isEmpty {
+                    Text(verbatim: parent)
+                        .font(.system(size: 12))
+                        .foregroundStyle(ShuttleTheme.secondaryText)
+                        .lineLimit(1)
+                        .truncationMode(.head)
+                }
+                Spacer(minLength: 8)
+                LineCounts(added: file.added, removed: file.removed)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(FilePaths.display(file.path, in: folder))
+    }
+
+    @ViewBuilder
+    private var footnotes: some View {
+        let lines = footnoteLines
+        if !lines.isEmpty {
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(lines, id: \.text) { line in
+                    Text(verbatim: line.text)
+                        .foregroundStyle(line.isError ? ShuttleTheme.error : ShuttleTheme.secondaryText)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .font(.system(size: 12))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .overlay(alignment: .top) { Divider() }
+        }
+    }
+
+    var footnoteLines: [(text: String, isError: Bool)] {
+        var lines: [(text: String, isError: Bool)] = []
+        switch availability {
+        case .availableFromEarlierReply:
+            lines.append(("\(agentName) started this reply, so Undo also restores files the reply before it changed.",
+                          false))
+        case .noUndoPoint:
+            lines.append(("\(agentName) started this reply before any message of yours, so it can't be undone.", false))
+        default:
+            break
+        }
+        if ranCommands, availability != .unsupported {
+            lines.append(("Changes made by commands to other files aren't undone.", false))
+        }
+        if let error { lines.append((error, true)) }
+        return lines
+    }
+}
+
+nonisolated enum FilePaths {
+    /// The path relative to `folder`, or with `~` for the home folder when outside it.
+    static func display(_ path: String, in folder: URL) -> String {
+        let root = folder.standardizedFileURL.path
+        let prefix = root.hasSuffix("/") ? root : root + "/"
+        if path.hasPrefix(prefix) { return String(path.dropFirst(prefix.count)) }
+        return (path as NSString).abbreviatingWithTildeInPath
+    }
+
+    /// The containing folder as `display` shows it; empty for a file directly in `folder`.
+    static func parent(of path: String, in folder: URL) -> String {
+        let shown = display(path, in: folder)
+        guard let slash = shown.lastIndex(of: "/") else { return "" }
+        return String(shown[..<slash])
+    }
+}

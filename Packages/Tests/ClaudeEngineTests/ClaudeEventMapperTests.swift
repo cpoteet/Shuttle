@@ -36,7 +36,7 @@ import Testing
         expectInOrder(all, [
             ("turnStarted(.user)", { $0 == .turnStarted(.user) }),
             ("sessionStarted", { if case .sessionStarted(sessionID, _) = $0 { true } else { false } }),
-            ("toolCall Bash", { $0 == .toolCall(id: "toolu_01LsUSCezQt6ag1VwKnfs6Hq", name: "Bash", summary: "sleep 8 && echo bg-done") }),
+            ("toolCall Bash", { $0 == .toolCall(ToolCall(id: "toolu_01LsUSCezQt6ag1VwKnfs6Hq", name: "Bash", kind: .command, summary: "sleep 8 && echo bg-done", input: "sleep 8 && echo bg-done")) }),
             ("runningTasks", { if case let .runningTasks(t) = $0 { t.map(\.id) == [taskID] } else { false } }),
             ("taskStarted", { if case let .taskStarted(t) = $0 { t.id == taskID && t.kind == .command } else { false } }),
             ("turnFinished 1", { $0 == .turnFinished(usage1) }),
@@ -62,7 +62,8 @@ import Testing
         let text1 = #"{"type":"assistant","message":{"id":"msg_1","content":[{"type":"text","text":"a"}]}}"#
         let text2 = #"{"type":"assistant","message":{"id":"msg_1","content":[{"type":"text","text":"b"}]}}"#
         let out = [think, text1, text2].flatMap { mapper.map(line: Data($0.utf8)) }
-        #expect(out == [.assistantText(messageID: "msg_1#1", text: "a"), .assistantText(messageID: "msg_1#2", text: "b")])
+        #expect(out == [.thinking(id: "msg_1#0", text: "", durationMs: nil),
+                        .assistantText(messageID: "msg_1#1", text: "a"), .assistantText(messageID: "msg_1#2", text: "b")])
     }
 
     @Test func planUsageFromRateLimitEvent() throws {

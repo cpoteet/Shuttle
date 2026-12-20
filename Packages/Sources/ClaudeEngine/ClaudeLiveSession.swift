@@ -23,8 +23,9 @@ actor ClaudeLiveSession: LiveSession {
     }
 
     private struct ControlWaiter {
-        let control: SessionControl
-        let continuation: CheckedContinuation<Result<Void, ClaudeEngineError>, Never>
+        /// nil for a request whose reply only its caller reads.
+        let control: SessionControl?
+        let continuation: CheckedContinuation<Result<JSONValue?, ClaudeEngineError>, Never>
         let timer: Task<Void, Never>
     }
 
@@ -133,16 +134,29 @@ actor ClaudeLiveSession: LiveSession {
         if case .failure(let error) = result { throw Self.sendError(error) }
     }
 
-    // See docs/notes/implementation-notes.md#control-requests
     func perform(_ control: SessionControl) async throws {
+        _ = try await sendControl(control) { try ClaudeControl.requestLine(id: $0, control) }
+    }
+
+    // See docs/notes/implementation-notes.md#undo
+    func undoFiles(before messageID: UUID, preview: Bool) async throws -> FileUndo {
+        let payload = try await sendControl(nil) {
+            try ClaudeControl.rewindFilesLine(id: $0, userMessageID: messageID, preview: preview)
+        }
+        return ClaudeControl.fileUndo(from: payload, preview: preview)
+    }
+
+    /// The reply's `response`. See docs/notes/implementation-notes.md#control-requests
+    private func sendControl(_ control: SessionControl?, line makeLine: (String) throws -> Data) async throws
+        -> JSONValue? {
         guard closing == nil, !hasEnded, exitCode == nil else { throw ClaudeEngineError.sessionNotRunning }
         controlsSent += 1
         let id = "shuttle-\(controlsSent)"
-        let line = try ClaudeControl.requestLine(id: id, control)
+        let line = try makeLine(id)
         if control == .interrupt { mapper.noteInterruptSent() }
         let writer = stdin
         let timeout = controlTimeout
-        let result: Result<Void, ClaudeEngineError> = await withCheckedContinuation { continuation in
+        let result: Result<JSONValue?, ClaudeEngineError> = await withCheckedContinuation { continuation in
             let timer = Task { [weak self] in
                 try? await Task.sleep(for: timeout)
                 guard !Task.isCancelled else { return }
@@ -154,7 +168,7 @@ actor ClaudeLiveSession: LiveSession {
                 Task { await self?.settleControl(id, .failure(Self.sendError(error))) }
             }
         }
-        try result.get()
+        return try result.get()
     }
 
     // See docs/notes/implementation-notes.md#approvals
@@ -289,14 +303,14 @@ actor ClaudeLiveSession: LiveSession {
         guard let waiter = controlWaiters[id] else { return }
         switch reply {
         case .success(let payload):
-            emit(ClaudeControl.events(after: waiter.control, payload: payload))
-            settleControl(id, .success(()))
+            if let control = waiter.control { emit(ClaudeControl.events(after: control, payload: payload)) }
+            settleControl(id, .success(payload))
         case .error(let text):
             settleControl(id, .failure(.controlRejected(text)))
         }
     }
 
-    private func settleControl(_ id: String, _ result: Result<Void, ClaudeEngineError>) {
+    private func settleControl(_ id: String, _ result: Result<JSONValue?, ClaudeEngineError>) {
         guard let waiter = controlWaiters.removeValue(forKey: id) else { return }
         waiter.timer.cancel()
         waiter.continuation.resume(returning: result)

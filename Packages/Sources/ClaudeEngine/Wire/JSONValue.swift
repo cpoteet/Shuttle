@@ -1,4 +1,4 @@
-// Copied from Clarc (https://github.com/ttnear/Clarc), ClarcCore/Models/JSONValue.swift, Apache License 2.0. Changed: made internal.
+// Copied from Clarc (https://github.com/ttnear/Clarc), Packages/Sources/ClarcCore/Models/JSONValue.swift, Apache License 2.0. Changed: made internal.
 
 import Foundation
 

@@ -7,16 +7,23 @@ let package = Package(
     products: [
         .library(name: "ShuttleCore", targets: ["ShuttleCore"]),
         .library(name: "ClaudeEngine", targets: ["ClaudeEngine"]),
+        .library(name: "ShuttleUI", targets: ["ShuttleUI"]),
     ],
     targets: [
         .target(name: "ShuttleCore"),
         .target(name: "ClaudeEngine", dependencies: ["ShuttleCore"]),
+        .target(
+            name: "ShuttleUI",
+            dependencies: ["ShuttleCore"],
+            swiftSettings: [.defaultIsolation(MainActor.self)]
+        ),
         .testTarget(name: "ShuttleCoreTests", dependencies: ["ShuttleCore"]),
         .testTarget(
             name: "ClaudeEngineTests",
             dependencies: ["ClaudeEngine", "ShuttleCore"],
             resources: [.copy("Fixtures")]
         ),
+        .testTarget(name: "ShuttleUITests", dependencies: ["ShuttleUI", "ShuttleCore", "ClaudeEngine"]),
     ],
     swiftLanguageModes: [.v6]
 )

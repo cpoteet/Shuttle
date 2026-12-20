@@ -3,7 +3,6 @@ import ShuttleCore
 
 // See docs/notes/implementation-notes.md#control-requests
 enum ClaudeControl {
-    /// Always a single line, ending in a newline.
     static func requestLine(id: String, _ control: SessionControl) throws -> Data {
         let request: JSONValue = switch control {
         case .interrupt: ["subtype": "interrupt"]
@@ -12,12 +11,35 @@ enum ClaudeControl {
         case .setPermissionMode(let mode): ["subtype": "set_permission_mode", "mode": .string(mode)]
         case .stopTask(let id): ["subtype": "stop_task", "task_id": .string(id)]
         }
+        return try requestLine(id: id, request: request)
+    }
+
+    static func rewindFilesLine(id: String, userMessageID: UUID, preview: Bool) throws -> Data {
+        var request: [String: JSONValue] = ["subtype": "rewind_files",
+                                            "user_message_id": .string(userMessageID.uuidString.lowercased())]
+        if preview { request["dry_run"] = true }
+        return try requestLine(id: id, request: .object(request))
+    }
+
+    /// Always a single line, ending in a newline.
+    private static func requestLine(id: String, request: JSONValue) throws -> Data {
         let envelope: JSONValue = ["type": "control_request", "request_id": .string(id), "request": request]
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         var line = try encoder.encode(envelope)
         line.append(0x0A)
         return line
+    }
+
+    // See docs/notes/implementation-notes.md#undo
+    static func fileUndo(from payload: JSONValue?, preview: Bool) -> FileUndo {
+        let canUndo = payload?["canRewind"]?.boolValue ?? (payload != nil && !preview)
+        guard canUndo else {
+            return FileUndo(canUndo: false, files: [],
+                            error: payload?["error"]?.stringValue ?? "Claude can't undo these changes.")
+        }
+        let files = preview ? (payload?["filesChanged"]?.arrayValue ?? []).compactMap(\.stringValue) : []
+        return FileUndo(canUndo: true, files: files, error: nil)
     }
 
     static func events(after control: SessionControl, payload: JSONValue?) -> [EngineEvent] {

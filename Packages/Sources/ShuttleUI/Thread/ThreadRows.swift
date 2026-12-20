@@ -1,0 +1,135 @@
+// Copied from Clarc (https://github.com/ttnear/Clarc), Packages/Sources/ClarcChatKit/CompletedResponseView.swift, Apache License 2.0. Changed: rows built from SessionModel turns, branches on ToolKind, one work row per turn.
+
+import Foundation
+import ShuttleCore
+
+public nonisolated enum ThreadRow: Identifiable, Equatable, Sendable {
+    case user(id: UUID, text: String, isQueued: Bool)
+    case item(ThreadItem)
+    case work(turnID: String, summary: WorkSummary, items: [ThreadItem], isRunning: Bool, startedAt: Date)
+    case changedFiles(turnID: String, files: [FileChange], ranCommands: Bool)
+    case notice(id: String, kind: NoticeKind, text: String)
+
+    public var id: String {
+        switch self {
+        case .user(let id, _, _): id.uuidString
+        case .item(let item): item.id
+        case .work(let turnID, _, _, _, _): "work-" + turnID
+        case .changedFiles(let turnID, _, _): "files-" + turnID
+        case .notice(let id, _, _): id
+        }
+    }
+}
+
+// See docs/notes/implementation-notes.md#thread-rows
+public enum ThreadRows {
+    public static func build(model: SessionModel, density: ThreadDensity) -> [ThreadRow] {
+        let turnIndexByItem = Dictionary(
+            model.turns.enumerated().flatMap { index, turn in turn.itemIDs.map { ($0, index) } },
+            uniquingKeysWith: { first, _ in first })
+        var itemsByTurn = Array(repeating: [ThreadItem](), count: model.turns.count)
+        for item in model.items {
+            if let index = turnIndexByItem[item.id] { itemsByTurn[index].append(item) }
+        }
+        let plans = model.turns.indices.map { index in
+            TurnPlan(turn: model.turns[index], items: itemsByTurn[index], density: density,
+                     isRunning: index == model.turns.count - 1 && model.isTurnRunning
+                         && model.turns[index].outcome == nil)
+        }
+
+        var rows: [ThreadRow] = []
+        var seen = Array(repeating: 0, count: model.turns.count)
+        for item in model.items {
+            guard let index = turnIndexByItem[item.id] else {
+                if let row = row(showing: item, queued: model.queuedMessageIDs) { rows.append(row) }
+                continue
+            }
+            let plan = plans[index]
+            switch plan.disposition(of: item) {
+            case .show: if let row = row(showing: item, queued: model.queuedMessageIDs) { rows.append(row) }
+            case .anchor: rows.append(plan.workRow)
+            case .folded, .hidden: break
+            }
+            seen[index] += 1
+            if seen[index] == itemsByTurn[index].count, !plan.changedFiles.isEmpty {
+                rows.append(.changedFiles(turnID: plan.turn.id, files: plan.changedFiles,
+                                          ranCommands: plan.ranCommands))
+            }
+        }
+        return rows
+    }
+
+    private static func row(showing item: ThreadItem, queued: Set<UUID>) -> ThreadRow? {
+        switch item {
+        case .user(let id, let text): .user(id: id, text: text, isQueued: queued.contains(id))
+        case .notice(let id, let kind, let text): .notice(id: "notice-" + id, kind: kind, text: text)
+        case .assistant, .thinking, .tool: isBlank(item) ? nil : .item(item)
+        }
+    }
+
+    fileprivate static func isBlank(_ item: ThreadItem) -> Bool {
+        switch item {
+        case .assistant(_, let text), .thinking(_, let text, _): text.allSatisfy(\.isWhitespace)
+        case .user, .tool, .notice: false
+        }
+    }
+}
+
+private struct TurnPlan {
+    enum Disposition { case show, anchor, folded, hidden }
+
+    let turn: TurnRecord
+    let changedFiles: [FileChange]
+    let ranCommands: Bool
+    let workRow: ThreadRow
+    private let dispositions: [String: Disposition]
+
+    init(turn: TurnRecord, items: [ThreadItem], density: ThreadDensity, isRunning: Bool) {
+        self.turn = turn
+        changedFiles = ChangedFiles.collect(items)
+        ranCommands = items.contains { if case .tool(let call, _) = $0 { call.kind == .command } else { false } }
+        let shown = items.filter { !ThreadRows.isBlank($0) }
+        let answerID = Self.answerID(in: shown, isRunning: isRunning)
+        var dispositions: [String: Disposition] = [:]
+        var folded: [ThreadItem] = []
+        for item in shown {
+            var disposition = Self.disposition(of: item, answerID: answerID, density: density)
+            if disposition == .folded {
+                if folded.isEmpty { disposition = .anchor }
+                folded.append(item)
+            }
+            dispositions[item.id] = disposition
+        }
+        self.dispositions = dispositions
+        workRow = .work(turnID: turn.id, summary: WorkSummary(items: folded, durationMs: turn.durationMs),
+                        items: folded, isRunning: isRunning, startedAt: turn.startedAt)
+    }
+
+    func disposition(of item: ThreadItem) -> Disposition {
+        dispositions[item.id] ?? .hidden
+    }
+
+    /// A running turn's text is its answer only while nothing has followed it.
+    private static func answerID(in items: [ThreadItem], isRunning: Bool) -> String? {
+        let nonNotices = items.filter { if case .notice = $0 { false } else { true } }
+        let candidates = isRunning ? Array(nonNotices.suffix(1)) : nonNotices
+        return candidates.last { if case .assistant = $0 { true } else { false } }?.id
+    }
+
+    private static func disposition(of item: ThreadItem, answerID: String?, density: ThreadDensity) -> Disposition {
+        if density == .full { return .show }
+        let work: Disposition = density == .summary ? .folded : .hidden
+        switch item {
+        case .user, .notice:
+            return .show
+        case .assistant:
+            return item.id == answerID ? .show : work
+        case .thinking:
+            return work
+        case .tool(let call, let result):
+            if let result, result.isError || result.deniedByUser { return .show }
+            if call.kind == .question || call.kind == .plan { return .show }
+            return work
+        }
+    }
+}

@@ -1,0 +1,1 @@
+{"type":"user","message":{"role":"user","content":"Use the Write tool to create first.txt containing: 1. Then use the Bash tool with run_in_background=true to run: sleep 4 && echo done. Then reply with the single word started. When the background command finishes, use the Write tool to create after.txt containing exactly: bg"},"uuid":"8a16b38c-1510-445d-8eae-b71700ff88ad"}

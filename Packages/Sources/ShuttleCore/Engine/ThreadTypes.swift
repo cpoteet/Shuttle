@@ -1,0 +1,87 @@
+import Foundation
+
+public enum ToolKind: Sendable, Equatable { case read, edit, command, search, fetch, subagent, question, plan, other }
+
+public struct ToolCall: Sendable, Equatable {
+    public let id: String
+    public let name: String
+    public let kind: ToolKind
+    public let summary: String
+    public let filePath: String?
+    public let input: String?
+
+    public init(id: String, name: String, kind: ToolKind, summary: String, filePath: String? = nil,
+                input: String? = nil) {
+        self.id = id
+        self.name = name
+        self.kind = kind
+        self.summary = summary
+        self.filePath = filePath
+        self.input = input
+    }
+}
+
+public struct DiffLine: Sendable, Equatable {
+    public enum Kind: Sendable, Equatable { case context, added, removed }
+
+    public let kind: Kind
+    public let text: String
+
+    public init(kind: Kind, text: String) {
+        self.kind = kind
+        self.text = text
+    }
+}
+
+public struct DiffHunk: Sendable, Equatable {
+    public let oldStart: Int
+    public let oldLines: Int
+    public let newStart: Int
+    public let newLines: Int
+    public let lines: [DiffLine]
+
+    public init(oldStart: Int, oldLines: Int, newStart: Int, newLines: Int, lines: [DiffLine]) {
+        self.oldStart = oldStart
+        self.oldLines = oldLines
+        self.newStart = newStart
+        self.newLines = newLines
+        self.lines = lines
+    }
+}
+
+public struct FileChange: Sendable, Equatable {
+    public let path: String
+    public let isNewFile: Bool
+    public let hunks: [DiffHunk]
+
+    public init(path: String, isNewFile: Bool, hunks: [DiffHunk]) {
+        self.path = path
+        self.isNewFile = isNewFile
+        self.hunks = hunks
+    }
+
+    public var added: Int { count(.added) }
+    public var removed: Int { count(.removed) }
+
+    private func count(_ kind: DiffLine.Kind) -> Int {
+        hunks.reduce(0) { total, hunk in total + hunk.lines.count { $0.kind == kind } }
+    }
+}
+
+public struct ToolResult: Sendable, Equatable {
+    public let toolCallID: String
+    public let isError: Bool
+    /// Capped at 100_000 characters by the engine.
+    public let text: String?
+    public let deniedByUser: Bool
+    public let fileChange: FileChange?
+
+    public init(toolCallID: String, isError: Bool, text: String? = nil, deniedByUser: Bool = false,
+                fileChange: FileChange? = nil) {
+        self.toolCallID = toolCallID
+        self.isError = isError
+        self.text = text
+        self.deniedByUser = deniedByUser
+        self.fileChange = fileChange
+    }
+}

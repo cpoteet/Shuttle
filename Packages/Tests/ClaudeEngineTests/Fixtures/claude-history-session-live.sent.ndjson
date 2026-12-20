@@ -1,0 +1,7 @@
+{"type":"user","message":{"role":"user","content":"Use the Write tool to create a.txt containing these two lines: one, two. Do nothing else."},"uuid":"db046eb3-31a6-4202-af6a-0935631a5b7e"}
+{"type":"user","message":{"role":"user","content":"Use the Edit tool to change two to three in a.txt, then run this Bash command: printf x > b.txt. Then reply with a short markdown list naming both files."},"uuid":"cf89ff41-5054-4c8a-8053-dcf308e9e56a"}
+{"type":"user","message":{"role":"user","content":"/context"},"uuid":"d8be20b8-89f7-447c-8281-b6663df0fd4d"}
+{"type":"user","message":{"role":"user","content":"Use the Bash tool with run_in_background=true to run: sleep 3 && echo bg-done. Then reply with the single word started."},"uuid":"de0d4a76-233b-4a6b-b8f5-68b8d0a26cfe"}
+{"type":"user","message":{"role":"user","content":"/compact"},"uuid":"138fa4f3-e245-431c-8837-7ee9fba6c1a4"}
+{"type":"user","message":{"role":"user","content":"Reply with exactly: after compact"},"uuid":"34a694ca-4689-4f1e-b727-ebc2fd1bfa47"}
+{"type":"control_request","request_id":"rn","request":{"subtype":"rename_session","title":"Renamed by host"}}

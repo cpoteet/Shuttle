@@ -28,6 +28,7 @@ skills, agents, hooks and MCP servers.
 | Q8 | Claude's own task checklist | **partly** | The tools are `TaskCreate`/`TaskUpdate`/`TaskGet`/`TaskList`, only with `CLAUDE_CODE_ENABLE_TODO_TOOLS=1`. Haiku and Opus did not use them unprompted on a five-step job. |
 | Q9 | Error result shape | **works** | Captured for a bad model, max turns, max budget and an interrupt. A bad model gives `subtype:"success"` with `is_error:true`. |
 | Q10 | Plan 2 captures | **works** | Plan approval reports the new mode (`default`) in a `status` line. An interrupt ends a foreground command's row with `task_notification` `stopped` and the command with `command_lifecycle` `cancelled`. `set_model` mid-turn does not break the turn. The Write prompts captured offered no `addRules`. |
+| Q11 | Plan 3 captures | **works** | A Bash edit to an already-checkpointed file is restored; files only Bash touched are not. Rewind to a message also reverts every later reply, survives `--resume`, and leaves the conversation alone. `--thinking-display summarized` streams thinking text. History files keep Shuttle's uuid on user lines. |
 
 ### Step 1: candidate control messages in the binary
 
@@ -553,6 +554,83 @@ Task 7's "Allow for session" button follows `canAllowForSession` either way.
 Fixtures: `claude-plan-mode-approve.ndjson`, `claude-interrupt-foreground-command.ndjson`,
 `claude-interrupt-during-text.ndjson`, `claude-set-model-mid-turn.ndjson`,
 `claude-ask-user-question-multiselect.ndjson`, `claude-permission-prompt-write.ndjson`, each with a `.sent.ndjson`.
+
+---
+
+## Q11. Plan 3 captures
+
+Every run: `claude -p --input-format stream-json --output-format stream-json --verbose --model haiku
+--permission-prompt-tool stdio --settings '{"disableAllHooks":true}'`, env cleaned as above, scratch folders
+`.superpowers/spikes/runs/p3-*`, scripts `p3_*.py`, scrub `p3_scrub.sh`. No hook line appeared in any run.
+
+**Rewind with Bash edits** (`claude-rewind-files-bash-edit.ndjson` + `.sent`, `acceptEdits`,
+`CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING=1`). `pre.txt` = `orig` existed before the session. Turn 1 (u1): Write
+`notes.txt` = `v1`. Turn 2 (u2): three Bash calls, `printf v2 > notes.txt`, `printf x > bashmade.txt`,
+`printf changed > pre.txt`. Dry run to u2 then: `{"canRewind":true,"filesChanged":[".../notes.txt"],"insertions":1,
+"deletions":1}`. Turn 3 (u3): Write `other.txt` = `o1`, Edit `notes.txt` v2 → v3. Dry run to u2 now lists `notes.txt`
+and `other.txt`; dry run to u3 lists the same two. Rewind to u3: `notes.txt` = `v2` (the Bash state), `other.txt` gone.
+Rewind to u2: `notes.txt` = `v1`. `bashmade.txt` (`x`) and `pre.txt` (`changed`) stayed in every case and were never
+listed. A second rewind to u2 succeeded again with `{"canRewind":true,"skippedLinks":0}`. In the next turn Claude said it
+last wrote `v3` and that "the latest change notice shows the file now reads `v1`": the conversation is not rewound, and
+the CLI tells Claude about the change itself.
+
+**Rewind after `--resume`** (no fixture: its two replies have the shapes above). A session wrote `a.txt` = `v1` (u1),
+edited it to `v2` (u2) and closed. A new process with `--resume <id>` and the env var answered a dry run to u2 with
+`filesChanged:[a.txt]`, and the rewind restored `v1`. Checkpoints live in `~/.claude/file-history/<session id>/`.
+
+**A reply the CLI starts itself** (`claude-agent-turn-edits.ndjson` + `.sent`). Turn u1 wrote `first.txt` and started a
+background `sleep 4`; the CLI's follow-up turn wrote `after.txt`. Every assistant line, the follow-up's included,
+carried `user_message_uuid` = u1. In the history file the follow-up's `<task-notification>` user line has its own uuid,
+but no `file-history-snapshot` names it. After `--resume`, a dry run to that uuid answered `{"canRewind":false,
+"error":"No file checkpoint found for this message."}`; a dry run to u1 listed `first.txt` and `after.txt`. So a
+follow-up's edits come back only by rewinding to the user message before it, which also reverts that reply.
+
+**Write over an existing file** (seen in real history files, not captured here): `toolUseResult` is
+`{"type":"update","filePath":…,"content":…,"structuredPatch":[…],"originalFile":…,"userModified":false}`.
+
+**Thinking on Opus:** `--thinking-display summarized` with `--model opus` also streamed non-empty thinking deltas and a
+readable thinking block (`p3-opus-thinking`, not kept as a fixture).
+
+**History file** (`claude-history-session.jsonl`, the CLI's own `~/.claude/projects/<dir>/<id>.jsonl`, trimmed to the
+line types and keys the reader uses; the compaction summary and `/context` output are cut). The session: Write, then
+Read + Edit + Bash, `/context`, a background Bash whose follow-up turn the CLI started, `/compact`, one more turn, and
+`rename_session`. What the file holds:
+- A typed message is a `user` line with string `content`, the host's `uuid`, and `turnOrigin:"sdk"`. The CLI's own
+  follow-up is a `user` line whose content starts `<task-notification>` and `turnOrigin:"task_notification"`.
+- Assistant lines carry one content block each (`thinking`, `text`, `tool_use`); thinking lines have
+  `thinkingDurationMs`. Tool results are `user` lines with a `tool_result` block and `toolUseResult` (Edit:
+  `structuredPatch`, `originalFile`; Write create: `type:"create"`, `content`, empty `structuredPatch`).
+- A slash command is an `isMeta` `<local-command-caveat>` line, a `<command-name>/context</command-name>…` line, then
+  either a `system` `local_command` line (`/context`) or a `<local-command-stdout>` user line (`/compact`).
+- Compaction: `system` `compact_boundary` ("Conversation compacted"), then a `user` line with `isCompactSummary` and
+  `isVisibleInTranscriptOnly`, whose text begins "This session is being continued from a previous conversation".
+- `rename_session` (`{"subtype":"rename_session","title":"…"}`) answered success and appended
+  `{"type":"custom-title","customTitle":"…","sessionId":"…"}`.
+- Most lines are bookkeeping (`attachment`, `api-request*`, `queue-operation`, `file-history-*`, `cost-state`, …).
+  No line records a turn's duration; turns have `timestamp`s.
+- The session folder sits beside the file: `<dir>/<id>/` (subagent transcripts go in `<id>/subagents/`).
+- Folder names: `/`, `.` and spaces become `-`, and at least one real folder has a suffix
+  (`-Users-…-Reviews.21f3b6ac3fe59f3c`), so a folder's history directory must be confirmed by the `cwd` its lines
+  record, not by the name alone.
+
+**Partial messages** (`claude-partial-messages.ndjson` and `claude-partial-messages-thinking.ndjson`, each + `.sent`,
+`--include-partial-messages`, `--effort high`). Each API message streams as `stream_event` lines
+(`{"type":"stream_event","event":{…},"parent_tool_use_id":null,…}`): `message_start` (with `message.id`),
+`content_block_start` (`index`, `content_block.type` `thinking`/`text`/`tool_use` with `id` and `name`),
+`content_block_delta` (`text_delta.text`, `thinking_delta.thinking`, `input_json_delta.partial_json`,
+`signature_delta`), `content_block_stop`, `message_delta`, `message_stop`. The full `assistant` line for a block
+arrives after its deltas and before its `content_block_stop`, with the same `message.id`; it carries no block index.
+By default (`thinking_display:"updates"`) thinking deltas are empty and only `system` `thinking_tokens` estimates
+arrive. With `--thinking-display summarized` the deltas and the final thinking block hold readable summarized thinking,
+and the assistant line has `thinking_duration_ms`.
+
+**Consequence for Plans 3–7:** Undo uses `rewind_files` to the uuid of the user message that opened the reply, with a
+dry run first. It works for live and resumed sessions. Files changed by Edit/Write, and Bash changes to those same
+files, come back; a file only a command created or changed does not, so the card says so when the reply ran commands.
+Undoing a reply also reverts every later reply, and the dry run's file list shows which files that touches. A reply
+the CLI started itself has no checkpoint of its own; its edits can only be undone together with the user's reply before it. Launch with `--include-partial-messages --thinking-display
+summarized`. The history reader skips meta lines, command caveats, compaction summaries and task notifications as user
+messages, shows a slash command as its name, and reads titles from `custom-title`.
 
 ---
 

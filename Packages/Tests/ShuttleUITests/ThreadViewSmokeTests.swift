@@ -1,0 +1,494 @@
+import AppKit
+import Foundation
+import ShuttleCore
+import SwiftUI
+import Testing
+@testable import ClaudeEngine
+@testable import ShuttleUI
+
+/// Builds every thread view for models made from Claude fixtures; never starts a CLI.
+@MainActor
+@Suite struct ThreadViewSmokeTests {
+    private static let historySessionID = "7aa7b0c7-0f80-42c6-99a2-257011da2d7c"
+    private static let historyFolder =
+        URL(fileURLWithPath: "/Users/me/Documents/Claude/Shuttle/.superpowers/spikes/runs/p3-history")
+    private static let historyDirectory = "-Users-me-Documents-Claude-Shuttle--superpowers-spikes-runs-p3-history"
+
+    private static func fixture(_ name: String) -> URL {
+        URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("ClaudeEngineTests/Fixtures/" + name)
+    }
+
+    private static func withProjectsRoot(_ body: (URL) async throws -> Void) async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("shuttle-ui-\(UUID().uuidString)", isDirectory: true)
+        let folder = root.appendingPathComponent(historyDirectory, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.copyItem(at: fixture("claude-history-session.jsonl"),
+                                         to: folder.appendingPathComponent(historySessionID + ".jsonl"))
+        try await body(root)
+    }
+
+    private static func historyController(root: URL) async -> SessionController {
+        let controller = SessionController(
+            engine: ClaudeEngine(projectsRoot: root),
+            request: SessionRequest(folder: historyFolder, resumeSessionID: historySessionID))
+        await controller.loadHistory()
+        return controller
+    }
+
+    /// The thinking fixture replayed into a controller's model, up to the line count `keeping` returns.
+    private static func streamedController(keeping count: (Int) -> Int) throws -> SessionController {
+        let controller = SessionController(engine: ClaudeEngine(projectsRoot: URL(fileURLWithPath: "/nonexistent")),
+                                           request: SessionRequest(folder: URL(fileURLWithPath: "/tmp/p3")))
+        let sent = try String(contentsOf: fixture("claude-partial-messages-thinking.sent.ndjson"), encoding: .utf8)
+        let sentObject = try #require(try JSONSerialization.jsonObject(with: Data(sent.utf8)) as? [String: Any])
+        let uuid = try #require(sentObject["uuid"] as? String)
+        let id = try #require(UUID(uuidString: uuid))
+        let lines = try String(contentsOf: fixture("claude-partial-messages-thinking.ndjson"), encoding: .utf8)
+            .split(separator: "\n").map { Data($0.utf8) }
+        var mapper = ClaudeEventMapper()
+        let model = controller.model
+        model.apply(.sessionStarted(id: "s", model: nil))
+        model.recordUserMessage("Think, run echo, list fruits", id: id)
+        mapper.userMessageSent(id: uuid).forEach(model.apply)
+        model.apply(.userMessage(id: id, delivery: .started))
+        for line in lines.prefix(count(lines.count)) { mapper.map(line: line).forEach(model.apply) }
+        return controller
+    }
+
+    private static func lineTypes() throws -> [String?] {
+        try String(contentsOf: fixture("claude-partial-messages-thinking.ndjson"), encoding: .utf8)
+            .split(separator: "\n")
+            .map { ((try JSONSerialization.jsonObject(with: Data($0.utf8))) as? [String: Any])?["type"] as? String }
+    }
+
+    @discardableResult
+    private static func render(_ view: some View, width: CGFloat = 680) -> CGSize {
+        let renderer = ImageRenderer(content: view.frame(width: width))
+        renderer.proposedSize = ProposedViewSize(width: width, height: nil)
+        return renderer.cgImage.map { CGSize(width: $0.width, height: $0.height) } ?? .zero
+    }
+
+    private static func host(_ view: some View) {
+        let host = NSHostingView(rootView: view.frame(width: 900, height: 1_200))
+        host.frame = CGRect(x: 0, y: 0, width: 900, height: 1_200)
+        host.layoutSubtreeIfNeeded()
+        #expect(host.fittingSize.width > 0)
+    }
+
+    /// Each row as `ThreadView` shows it, collapsed and expanded.
+    private static func renderRows(of controller: SessionController, density: ThreadDensity) {
+        let model = controller.model
+        let running = RunningTurn(model: model)
+        for row in ThreadRows.build(model: model, density: density) {
+            switch row {
+            case .user(_, let text, let isQueued):
+                #expect(render(UserRowView(text: text, isQueued: isQueued)).height > 0)
+            case .item(let item):
+                let isRunning = running.itemIDs.contains(item.id)
+                let isStreaming = running.streamingItemID == item.id
+                for expanded in [false, true] {
+                    #expect(render(itemView(item, isRunning, isStreaming, expanded)).height > 0)
+                }
+            case .work(_, let summary, let items, let isRunning, let startedAt):
+                for expanded in [false, true] {
+                    #expect(render(WorkSummaryView(summary: summary, items: items, isRunning: isRunning,
+                                                   streamingItemID: running.streamingItemID, startedAt: startedAt,
+                                                   folder: controller.request.folder,
+                                                   expanded: expanded)).height > 0)
+                }
+            case .changedFiles(let turnID, let files, _):
+                let availability = controller.undoAvailability(turnID: turnID)
+                #expect(render(card(files, availability, folder: controller.request.folder)).height > 0)
+                for file in files {
+                    #expect(render(FileDiffView(change: file, displayPath: file.path,
+                                                rows: DiffRows.build(file.hunks)), width: 820).height > 0)
+                }
+            case .notice(_, let kind, let text):
+                #expect(render(NoticeRowView(kind: kind, text: text)).height > 0)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private static func itemView(_ item: ThreadItem, _ isRunning: Bool, _ isStreaming: Bool,
+                                 _ expanded: Bool) -> some View {
+        switch item {
+        case .assistant(_, let text): MarkdownView(text, isStreaming: isStreaming)
+        case .thinking(_, let text, let ms):
+            ThinkingRowView(text: text, durationMs: ms, isStreaming: isStreaming, expanded: expanded)
+        case .tool(let call, let result):
+            ToolRowView(call: call, result: result, isRunning: isRunning, expanded: expanded)
+        case .notice(_, let kind, let text): NoticeRowView(kind: kind, text: text)
+        case .user(_, let text): UserRowView(text: text, isQueued: false)
+        }
+    }
+
+    private static func card(_ files: [FileChange], _ availability: UndoAvailability?, folder: URL,
+                             error: String? = nil, ranCommands: Bool = true, isUndoing: Bool = false) -> some View {
+        ChangedFilesCard(files: files, folder: folder, agentName: "Fake", availability: availability,
+                         ranCommands: ranCommands,
+                         isUndoing: isUndoing, undoLocked: isUndoing, error: error, onUndo: {}, onOpen: { _ in })
+    }
+
+    // MARK: - History fixture
+
+    @Test func historyThreadBuildsInEveryDensity() async throws {
+        try await Self.withProjectsRoot { root in
+            let controller = await Self.historyController(root: root)
+            #expect(controller.model.items.count > 10)
+            for density in ThreadDensity.allCases {
+                let rows = ThreadRows.build(model: controller.model, density: density)
+                #expect(rows.contains { if case .changedFiles = $0 { true } else { false } }, "\(density)")
+                Self.renderRows(of: controller, density: density)
+                Self.host(ThreadView(controller: controller, density: density))
+            }
+        }
+    }
+
+    @Test func historyCardsOfferUndo() async throws {
+        try await Self.withProjectsRoot { root in
+            let controller = await Self.historyController(root: root)
+            let model = controller.model
+            let cards = ThreadRows.build(model: model, density: .summary).compactMap { row -> String? in
+                if case .changedFiles(let turnID, _, _) = row { turnID } else { nil }
+            }
+            #expect(!cards.isEmpty)
+            for turnID in cards {
+                #expect(controller.undoAvailability(turnID: turnID) == .available)
+            }
+        }
+    }
+
+    // MARK: - Streaming fixture
+
+    @Test func streamedThreadWhileToolRuns() throws {
+        let cut = try #require(try Self.lineTypes().firstIndex(of: "user"))
+        let controller = try Self.streamedController { _ in cut }
+        let model = controller.model
+        #expect(model.isTurnRunning)
+        #expect(model.items.contains { if case .tool(_, nil) = $0 { true } else { false } })
+        for density in ThreadDensity.allCases {
+            Self.renderRows(of: controller, density: density)
+            Self.host(ThreadView(controller: controller, density: density))
+        }
+        let work = ThreadRows.build(model: model, density: .summary).first { $0.isRunningWork }
+        guard case .work(let turnID, _, let items, true, _) = work else {
+            Issue.record("expected a running work row")
+            return
+        }
+        #expect(model.turn(id: turnID)?.startedAt != nil)
+        #expect(items.contains { if case .tool(_, nil) = $0 { true } else { false } })
+    }
+
+    @Test func streamedThreadWhileTextStreams() throws {
+        let cut = try #require(try Self.lineTypes().lastIndex(of: "assistant"))
+        let controller = try Self.streamedController { _ in cut }
+        let model = controller.model
+        #expect(model.isTurnRunning)
+        let running = RunningTurn(model: model)
+        #expect(model.items.contains { item in
+            if case .assistant(_, let text) = item { !text.isEmpty && running.itemIDs.contains(item.id) } else { false }
+        })
+        for density in ThreadDensity.allCases {
+            Self.renderRows(of: controller, density: density)
+            Self.host(ThreadView(controller: controller, density: density))
+        }
+    }
+
+    @Test func streamedThreadFinished() throws {
+        let controller = try Self.streamedController { $0 }
+        #expect(!controller.model.isTurnRunning)
+        #expect(controller.model.items.contains {
+            if case .thinking(_, let text, _) = $0 { !text.isEmpty } else { false }
+        })
+        for density in ThreadDensity.allCases {
+            Self.renderRows(of: controller, density: density)
+            Self.host(ThreadView(controller: controller, density: density))
+        }
+    }
+
+    // MARK: - Single views
+
+    private static let change = FileChange(path: "/p/Sources/a.swift", isNewFile: false, hunks: [
+        DiffHunk(oldStart: 3, oldLines: 3, newStart: 3, newLines: 4, lines: [
+            DiffLine(kind: .context, text: "a"),
+            DiffLine(kind: .removed, text: "b"),
+            DiffLine(kind: .added, text: "b1"),
+            DiffLine(kind: .added, text: "b2"),
+            DiffLine(kind: .context, text: "c"),
+        ]),
+        DiffHunk(oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: [
+            DiffLine(kind: .removed, text: "x"),
+            DiffLine(kind: .added, text: "y"),
+        ]),
+    ])
+
+    @Test func cardBuildsForEveryAvailability() {
+        let folder = URL(fileURLWithPath: "/p")
+        let states: [UndoAvailability?] = [nil, .available, .availableFromEarlierReply, .running, .noUndoPoint, .undone,
+                                           .unsupported]
+        for state in states {
+            #expect(Self.render(Self.card([Self.change], state, folder: folder)).height > 0,
+                    "\(String(describing: state))")
+        }
+        #expect(Self.render(Self.card([Self.change], .available, folder: folder, error: "No checkpoint",
+                                      isUndoing: true)).height > 0)
+    }
+
+    @Test func toolRowsBuildForEveryState() {
+        let call = ToolCall(id: "t", name: "Tool", kind: .command, summary: "swift test",
+                            input: #"{"command":"swift test"}"#)
+        let results: [ToolResult?] = [
+            nil,
+            ToolResult(toolCallID: "t", isError: false, text: "ok"),
+            ToolResult(toolCallID: "t", isError: true, text: "exit 1"),
+            ToolResult(toolCallID: "t", isError: true, text: "denied", deniedByUser: true),
+        ]
+        for result in results {
+            for isRunning in [false, true] {
+                #expect(Self.render(ToolRowView(call: call, result: result, isRunning: isRunning, expanded: true))
+                    .height > 0)
+            }
+        }
+    }
+
+    @Test func toolRowShowsASummaryOnlyWhenItAddsToTheName() {
+        func shown(_ name: String, _ summary: String) -> String? {
+            ToolRowView.shownSummary(of: ToolCall(id: "t", name: name, kind: .other, summary: summary))
+        }
+        #expect(shown("ToolSearch", "ToolSearch") == nil)
+        #expect(shown("Read", "") == nil)
+        #expect(shown("Bash", "swift test") == "swift test")
+    }
+
+    @Test func noticesBuildForEveryKind() {
+        for kind in [NoticeKind.interrupted, .permissionDenied, .compacted] {
+            #expect(Self.render(NoticeRowView(kind: kind, text: "Stopped")).height > 0)
+        }
+    }
+
+    // MARK: - Diff rows
+
+    @Test func diffRowsNumberOldAndNewLinesInHunkOrder() {
+        let rows = DiffRows.build(Self.change.hunks)
+        #expect(rows.map(\.kind) == [.hunk, .context, .removed, .added, .added, .context, .hunk, .removed, .added])
+        #expect(rows.map(\.oldNumber) == [nil, 3, 4, nil, nil, 5, nil, 1, nil])
+        #expect(rows.map(\.newNumber) == [nil, 3, nil, 4, 5, 6, nil, nil, 1])
+        #expect(rows[0].text == "@@ -3,3 +3,4 @@")
+        #expect(rows[6].text == "@@ -1,1 +1,1 @@")
+        #expect(rows.map(\.id) == Array(0..<rows.count))
+    }
+
+    @Test func hugeNewFileStaysCapped() {
+        let lines = (0..<100_000).map { DiffLine(kind: .added, text: "line \($0)") }
+        let file = FileChange(path: "/p/big.txt", isNewFile: true,
+                              hunks: [DiffHunk(oldStart: 0, oldLines: 0, newStart: 1, newLines: 100_000, lines: lines)])
+        let rows = DiffRows.build(file.hunks)
+        #expect(rows.count == 100_001)
+        #expect(rows.last?.newNumber == 100_000)
+        #expect(DiffRows.lineCap < rows.count)
+        Self.host(FileDiffView(change: file, displayPath: "big.txt", rows: rows))
+    }
+
+    // MARK: - Streaming and scrolling
+
+    private static func runningModel(_ events: [EngineEvent]) -> SessionModel {
+        let model = SessionModel(now: { Date(timeIntervalSince1970: 0) })
+        let id = UUID()
+        model.apply(.sessionStarted(id: "s", model: nil))
+        model.recordUserMessage("Go", id: id)
+        model.apply(.turnStarted(.user))
+        model.apply(.userMessage(id: id, delivery: .started))
+        events.forEach(model.apply)
+        return model
+    }
+
+    private static let editCall = ToolCall(id: "e1", name: "Tool", kind: .edit, summary: "a.swift",
+                                           filePath: "/p/Sources/a.swift")
+    private static let editEvents: [EngineEvent] = [
+        .toolCall(editCall),
+        .toolResult(ToolResult(toolCallID: "e1", isError: false, text: "ok", fileChange: change)),
+    ]
+
+    @Test func onlyTheRunningTurnsOpenItemStreams() {
+        let model = Self.runningModel([.assistantText(messageID: "m0#0", text: "Looking")] + Self.editEvents
+            + [.thinking(id: "m1#0", text: "Hmm", durationMs: nil), .assistantText(messageID: "m2#0", text: "Do")])
+        let running = RunningTurn(model: model)
+        #expect(running.streamingItemID == ThreadItem.assistant(id: "m2#0", text: "").id)
+        #expect(running.itemIDs.contains("assistant-m0#0"))
+
+        let toolLast = Self.runningModel([.assistantText(messageID: "m0#0", text: "Looking"),
+                                          .toolCall(Self.editCall)])
+        #expect(RunningTurn(model: toolLast).streamingItemID == nil)
+
+        let thinkingLast = Self.runningModel(Self.editEvents + [.thinking(id: "m3#0", text: "Hmm", durationMs: nil)])
+        #expect(RunningTurn(model: thinkingLast).streamingItemID
+            == ThreadItem.thinking(id: "m3#0", text: "", durationMs: nil).id)
+
+        model.apply(.turnFinished(TurnUsage(inputTokens: 1, outputTokens: 1, cacheCreationTokens: 0,
+                                            cacheReadTokens: 0, durationMs: 1_000, outcome: .completed)))
+        #expect(RunningTurn(model: model).streamingItemID == nil)
+        #expect(RunningTurn(model: model).itemIDs.isEmpty)
+    }
+
+    @Test func scrollTriggerFollowsTextStreamingAboveACard() {
+        let model = Self.runningModel(Self.editEvents + [.assistantText(messageID: "m1#0", text: "Do")])
+        func trigger() -> ScrollTrigger {
+            let rows = ThreadRows.build(model: model, density: .summary)
+            return ScrollTrigger(rows: rows, model: model, running: RunningTurn(model: model))
+        }
+        let rows = ThreadRows.build(model: model, density: .summary)
+        guard case .changedFiles = rows.last else {
+            Issue.record("expected the card last, got \(rows)")
+            return
+        }
+        let before = trigger()
+        model.apply(.assistantText(messageID: "m1#0", text: "Done, and more text"))
+        #expect(trigger() != before)
+        let grown = trigger()
+        model.apply(.thinking(id: "m2#0", text: "Next", durationMs: nil))
+        #expect(trigger() != grown)
+    }
+
+    @Test func scrollTriggerFollowsToolsAndSecondFiles() {
+        let model = Self.runningModel(Self.editEvents)
+        func trigger(_ density: ThreadDensity) -> ScrollTrigger {
+            ScrollTrigger(rows: ThreadRows.build(model: model, density: density), model: model,
+                          running: RunningTurn(model: model))
+        }
+        let secondCall = ToolCall(id: "e2", name: "Tool", kind: .edit, summary: "b.swift", filePath: "/p/b.swift")
+        var before = ThreadDensity.allCases.map(trigger)
+        model.apply(.toolCall(secondCall))
+        #expect(ThreadDensity.allCases.map(trigger).enumerated().allSatisfy { $0.element != before[$0.offset] })
+        before = ThreadDensity.allCases.map(trigger)
+        let second = FileChange(path: "/p/b.swift", isNewFile: true, hunks: [
+            DiffHunk(oldStart: 0, oldLines: 0, newStart: 1, newLines: 1, lines: [DiffLine(kind: .added, text: "b")]),
+        ])
+        model.apply(.toolResult(ToolResult(toolCallID: "e2", isError: false, text: "ok", fileChange: second)))
+        #expect(ThreadDensity.allCases.map(trigger).enumerated().allSatisfy { $0.element != before[$0.offset] })
+    }
+
+    @Test func followingChangesOnlyWhenTheReaderScrolls() {
+        let atBottom = ScrollMetrics(contentHeight: 1_000, containerHeight: 600, distanceFromBottom: 0)
+        let grown = ScrollMetrics(contentHeight: 1_400, containerHeight: 600, distanceFromBottom: 400)
+        let scrolledUp = ScrollMetrics(contentHeight: 1_400, containerHeight: 600, distanceFromBottom: 600)
+        let backDown = ScrollMetrics(contentHeight: 1_400, containerHeight: 600, distanceFromBottom: 40)
+        #expect(ScrollFollow.update(true, from: atBottom, to: grown) == .init(isFollowing: true, scrollsToBottom: true))
+        #expect(ScrollFollow.update(false, from: atBottom, to: grown)
+            == .init(isFollowing: false, scrollsToBottom: false))
+        #expect(ScrollFollow.update(true, from: grown, to: scrolledUp)
+            == .init(isFollowing: false, scrollsToBottom: false))
+        #expect(ScrollFollow.update(false, from: scrolledUp, to: backDown)
+            == .init(isFollowing: true, scrollsToBottom: false))
+    }
+
+    @Test func shorterWindowKeepsFollowing() {
+        let atBottom = ScrollMetrics(contentHeight: 1_400, containerHeight: 600, distanceFromBottom: 0)
+        let shrunk = ScrollMetrics(contentHeight: 1_400, containerHeight: 400, distanceFromBottom: 200)
+        #expect(ScrollFollow.update(true, from: atBottom, to: shrunk)
+            == .init(isFollowing: true, scrollsToBottom: true))
+        let scrolledUp = ScrollMetrics(contentHeight: 1_400, containerHeight: 600, distanceFromBottom: 500)
+        let taller = ScrollMetrics(contentHeight: 1_400, containerHeight: 800, distanceFromBottom: 300)
+        #expect(ScrollFollow.update(false, from: scrolledUp, to: taller)
+            == .init(isFollowing: false, scrollsToBottom: false))
+    }
+
+    @Test func scrollThrottleNeverPostponesAPendingScroll() {
+        var throttle = ScrollThrottle()
+        let answers = [throttle.request(), throttle.request(), throttle.request()]
+        #expect(answers == [true, false, false])
+        throttle.fired()
+        let afterFiring = throttle.request()
+        #expect(afterFiring)
+    }
+
+    // MARK: - Copy
+
+    @Test func undoConfirmationText() {
+        let folder = URL(fileURLWithPath: "/p")
+        func plan(_ changed: [String], isKnown: Bool, mustAsk: Bool) -> UndoPlan {
+            UndoPlan(turnID: "turn-1", files: ["/p/a.swift"], changedSince: changed, isKnown: isKnown,
+                     mustAsk: mustAsk, error: nil, turnCount: 1)
+        }
+        let unknown = "Shuttle can't tell whether these files changed since. "
+            + "Restore them to how they were before this reply?"
+        #expect(UndoFlow.confirmation(for: plan(["/p/a.swift", "/p/Sources/b.swift"], isKnown: true, mustAsk: true),
+                                      folder: folder)
+            == "These files changed after this reply: a.swift, Sources/b.swift. Undo restores them too.")
+        #expect(UndoFlow.confirmation(for: plan([], isKnown: false, mustAsk: true), folder: folder) == unknown)
+        #expect(UndoFlow.confirmation(for: plan(["/p/Sources/b.swift", "/p/c.swift"], isKnown: false, mustAsk: true),
+                                      folder: folder)
+            == "Shuttle can't tell whether this reply's files changed since. "
+            + "Later replies also changed: Sources/b.swift, c.swift. Undo restores them too.")
+        let anchored = UndoPlan(turnID: "turn-2", files: ["/p/a.swift", "/p/Sources/b.swift"], changedSince: [],
+                                isKnown: true, mustAsk: true, error: nil, turnCount: 2, anchorTurnID: "turn-1")
+        #expect(UndoFlow.confirmation(for: anchored, folder: folder)
+            == "Undo restores these files: a.swift, Sources/b.swift. "
+            + "This also restores files the reply before it changed.")
+        #expect(UndoFlow.confirmation(for: plan([], isKnown: true, mustAsk: false), folder: folder)
+            == "Restore these files to how they were before this reply?")
+    }
+
+    @Test func anchoredUndoConfirmationNamesFilesChangedSince() {
+        let folder = URL(fileURLWithPath: "/p")
+        func anchored(_ changed: [String], isKnown: Bool) -> UndoPlan {
+            UndoPlan(turnID: "turn-2", files: ["/p/a.swift", "/p/Sources/b.swift"], changedSince: changed,
+                     isKnown: isKnown, mustAsk: true, error: nil, turnCount: 2, anchorTurnID: "turn-1")
+        }
+        let restores = "Undo restores these files: a.swift, Sources/b.swift. "
+            + "This also restores files the reply before it changed."
+        #expect(UndoFlow.confirmation(for: anchored(["/p/Sources/b.swift"], isKnown: true), folder: folder)
+            == restores + " These changed after this reply: Sources/b.swift.")
+        #expect(UndoFlow.confirmation(for: anchored([], isKnown: false), folder: folder)
+            == restores + " Shuttle can't tell whether they changed since.")
+        #expect(UndoFlow.confirmation(for: anchored(["/p/Sources/b.swift"], isKnown: false), folder: folder)
+            == restores + " Shuttle can't tell whether they changed since. Later replies changed: Sources/b.swift.")
+    }
+
+    @Test func agentLinesNameTheEngine() {
+        func lines(_ availability: UndoAvailability) -> [String] {
+            ChangedFilesCard(files: [Self.change], folder: URL(fileURLWithPath: "/p"), agentName: "Fake",
+                             availability: availability, ranCommands: false, isUndoing: false, undoLocked: false,
+                             error: nil, onUndo: {}, onOpen: { _ in }).footnoteLines.map(\.text)
+        }
+        #expect(lines(.availableFromEarlierReply)
+            == ["Fake started this reply, so Undo also restores files the reply before it changed."])
+        #expect(lines(.noUndoPoint) == ["Fake started this reply before any message of yours, so it can't be undone."])
+        #expect(lines(.available) == [])
+    }
+
+    @Test func workingLine() {
+        #expect(WorkSummaryView.workingLine(tool: "swift test", elapsedMs: 12_000) == "Working · swift test · 12s")
+        #expect(WorkSummaryView.workingLine(tool: nil, elapsedMs: nil) == "Working")
+    }
+
+    @Test func workingLineShowsFilesRelativeToTheFolder() {
+        let folder = URL(fileURLWithPath: "/Users/me/p3-window")
+        let edit = ToolCall(id: "e", name: "Edit", kind: .edit, summary: "/Users/me/p3-window/docs/notes.md",
+                            filePath: "/Users/me/p3-window/docs/notes.md")
+        let read = ToolCall(id: "r", name: "Read", kind: .read, summary: "/Users/me/elsewhere/a.txt",
+                            filePath: "/Users/me/elsewhere/a.txt")
+        let command = ToolCall(id: "c", name: "Bash", kind: .command, summary: "cat /Users/me/p3-window/notes.md")
+        let done = ToolResult(toolCallID: "x", isError: false)
+        #expect(WorkSummaryView.currentTool(in: [.tool(call: edit, result: nil)], folder: folder) == "docs/notes.md")
+        #expect(WorkSummaryView.currentTool(in: [.tool(call: command, result: done), .tool(call: edit, result: done)], folder: folder)
+            == "docs/notes.md")
+        #expect(WorkSummaryView.currentTool(in: [.tool(call: read, result: nil)], folder: folder)
+            == ("/Users/me/elsewhere/a.txt" as NSString).abbreviatingWithTildeInPath)
+        #expect(WorkSummaryView.currentTool(in: [.tool(call: command, result: nil)], folder: folder)
+            == "cat /Users/me/p3-window/notes.md")
+    }
+
+    @Test func pathsRelativeToFolder() {
+        let folder = URL(fileURLWithPath: "/p/project")
+        #expect(FilePaths.display("/p/project/Sources/a.swift", in: folder) == "Sources/a.swift")
+        #expect(FilePaths.parent(of: "/p/project/Sources/a.swift", in: folder) == "Sources")
+        #expect(FilePaths.parent(of: "/p/project/a.swift", in: folder) == "")
+        #expect(FilePaths.display("/elsewhere/b.swift", in: folder) == "/elsewhere/b.swift")
+    }
+}

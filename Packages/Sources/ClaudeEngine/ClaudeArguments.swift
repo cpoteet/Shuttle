@@ -5,7 +5,8 @@ import ShuttleCore
 enum ClaudeArguments {
     /// `newSessionID` is ignored when `request` resumes a session; `extra` goes last (tests and spikes).
     static func build(_ request: SessionRequest, newSessionID: String?, extra: [String]) -> [String] {
-        var arguments = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"]
+        var arguments = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+                         "--include-partial-messages", "--thinking-display", "summarized"]
         if let resume = nonEmpty(request.resumeSessionID) {
             arguments += ["--resume", resume]
         } else if let newSessionID = nonEmpty(newSessionID) {

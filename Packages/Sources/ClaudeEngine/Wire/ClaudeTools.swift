@@ -1,0 +1,115 @@
+import Foundation
+import ShuttleCore
+
+enum ClaudeTools {
+    static let resultTextLimit = 100_000
+
+    static func call(id: String, name: String, input: JSONValue?) -> ToolCall {
+        func string(_ key: String) -> String? {
+            input?[key]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
+        }
+        switch name {
+        case "Read":
+            let path = string("file_path")
+            return ToolCall(id: id, name: name, kind: .read, summary: path ?? name, filePath: path)
+        case "Edit", "MultiEdit", "Write", "NotebookEdit":
+            let path = string(name == "NotebookEdit" ? "notebook_path" : "file_path")
+            return ToolCall(id: id, name: name, kind: .edit, summary: path ?? name, filePath: path)
+        case "Bash":
+            let command = input?["command"]?.stringValue
+            return ToolCall(id: id, name: name, kind: .command, summary: command.flatMap(firstLine) ?? name,
+                            input: command)
+        case "Grep", "Glob":
+            return ToolCall(id: id, name: name, kind: .search, summary: string("pattern") ?? name)
+        case "WebFetch", "WebSearch":
+            return ToolCall(id: id, name: name, kind: .fetch, summary: string("url") ?? string("query") ?? name)
+        case "Agent", "Task":
+            return ToolCall(id: id, name: name, kind: .subagent, summary: string("description") ?? name,
+                            input: input?["prompt"]?.stringValue)
+        case "AskUserQuestion":
+            return ToolCall(id: id, name: name, kind: .question, summary: name)
+        case "ExitPlanMode", "EnterPlanMode":
+            return ToolCall(id: id, name: name, kind: .plan, summary: name)
+        default:
+            return ToolCall(id: id, name: name, kind: .other, summary: name, input: prettyJSON(input))
+        }
+    }
+
+    /// nil for tools that do not edit files and for results that cannot be read.
+    static func fileChange(toolName: String, input: JSONValue?, result: JSONValue?) -> FileChange? {
+        guard ["Edit", "MultiEdit", "Write"].contains(toolName), let result, result.objectValue != nil else { return nil }
+        guard let path = result["filePath"]?.stringValue ?? input?["file_path"]?.stringValue, !path.isEmpty else {
+            return nil
+        }
+        let type = result["type"]?.stringValue
+        if toolName == "Write" && type == "create" {
+            return FileChange(path: path, isNewFile: true, hunks: createdHunk(result["content"]?.stringValue ?? ""))
+        }
+        guard toolName != "Write" || type == "update", let patch = result["structuredPatch"]?.arrayValue else {
+            return nil
+        }
+        return FileChange(path: path, isNewFile: false, hunks: patch.compactMap(hunk))
+    }
+
+    static func resultText(_ content: JSONValue?) -> String? {
+        let text: String?
+        switch content {
+        case .string(let value):
+            text = value
+        case .array(let blocks):
+            let texts = blocks.compactMap { $0["type"]?.stringValue == "text" ? $0["text"]?.stringValue : nil }
+            text = texts.isEmpty ? nil : texts.joined(separator: "\n")
+        default:
+            text = nil
+        }
+        return text.map { $0.count > resultTextLimit ? String($0.prefix(resultTextLimit)) : $0 }
+    }
+
+    static func deniedByUser(toolCallID: String, meta: JSONValue?) -> Bool {
+        guard let entry = meta?.arrayValue?.first(where: { $0["id"]?.stringValue == toolCallID }) else { return false }
+        let decision = entry["permission_decision"]
+        return decision?["decision"]?.stringValue == "reject" && decision?["source"]?.stringValue == "user_reject"
+    }
+
+    // MARK: - Helpers
+
+    private static func firstLine(_ text: String) -> String? {
+        let line = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            .split(maxSplits: 1, omittingEmptySubsequences: false, whereSeparator: \.isNewline).first.map(String.init)
+        return line?.isEmpty == false ? line : nil
+    }
+
+    private static func prettyJSON(_ input: JSONValue?) -> String? {
+        guard let input, input.objectValue?.isEmpty == false else { return nil }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        return (try? encoder.encode(input)).flatMap { String(data: $0, encoding: .utf8) }
+    }
+
+    private static func createdHunk(_ content: String) -> [DiffHunk] {
+        guard !content.isEmpty else { return [] }
+        var lines = content.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map(String.init)
+        if content.last?.isNewline == true { lines.removeLast() }
+        return [DiffHunk(oldStart: 0, oldLines: 0, newStart: 1, newLines: lines.count,
+                         lines: lines.map { DiffLine(kind: .added, text: $0) })]
+    }
+
+    private static func hunk(_ value: JSONValue) -> DiffHunk? {
+        guard value.objectValue != nil else { return nil }
+        func number(_ key: String) -> Int { value[key]?.numberValue.flatMap { Int(exactly: $0) } ?? 0 }
+        let lines = (value["lines"]?.arrayValue ?? []).compactMap { $0.stringValue.flatMap(diffLine) }
+        return DiffHunk(oldStart: number("oldStart"), oldLines: number("oldLines"), newStart: number("newStart"),
+                        newLines: number("newLines"), lines: lines)
+    }
+
+    /// Lines starting `\` ("No newline at end of file") are dropped.
+    private static func diffLine(_ raw: String) -> DiffLine? {
+        switch raw.first {
+        case "+": DiffLine(kind: .added, text: String(raw.dropFirst()))
+        case "-": DiffLine(kind: .removed, text: String(raw.dropFirst()))
+        case " ": DiffLine(kind: .context, text: String(raw.dropFirst()))
+        case "\\": nil
+        default: DiffLine(kind: .context, text: raw)
+        }
+    }
+}

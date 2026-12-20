@@ -9,6 +9,7 @@
 /* Begin PBXBuildFile section */
 		5A1C0010A1B2C3D4E5F60010 /* ShuttleCore in Frameworks */ = {isa = PBXBuildFile; productRef = 5A1C0011A1B2C3D4E5F60011 /* ShuttleCore */; };
 		5A1C0012A1B2C3D4E5F60012 /* ClaudeEngine in Frameworks */ = {isa = PBXBuildFile; productRef = 5A1C0013A1B2C3D4E5F60013 /* ClaudeEngine */; };
+		5A1C0014A1B2C3D4E5F60014 /* ShuttleUI in Frameworks */ = {isa = PBXBuildFile; productRef = 5A1C0015A1B2C3D4E5F60015 /* ShuttleUI */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -31,6 +32,7 @@
 			files = (
 				5A1C0010A1B2C3D4E5F60010 /* ShuttleCore in Frameworks */,
 				5A1C0012A1B2C3D4E5F60012 /* ClaudeEngine in Frameworks */,
+				5A1C0014A1B2C3D4E5F60014 /* ShuttleUI in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -76,6 +78,7 @@
 			packageProductDependencies = (
 				5A1C0011A1B2C3D4E5F60011 /* ShuttleCore */,
 				5A1C0013A1B2C3D4E5F60013 /* ClaudeEngine */,
+				5A1C0015A1B2C3D4E5F60015 /* ShuttleUI */,
 			);
 			productName = Shuttle;
 			productReference = 5A1C0020A1B2C3D4E5F60020 /* Shuttle.app */;
@@ -337,6 +340,10 @@
 		5A1C0013A1B2C3D4E5F60013 /* ClaudeEngine */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = ClaudeEngine;
+		};
+		5A1C0015A1B2C3D4E5F60015 /* ShuttleUI */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = ShuttleUI;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

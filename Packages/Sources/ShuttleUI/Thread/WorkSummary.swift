@@ -1,0 +1,68 @@
+// Copied from Clarc (https://github.com/ttnear/Clarc), Packages/Sources/ClarcChatKit/TurnWorkSummary.swift, Apache License 2.0. Changed: counts by ToolKind, edits from FileChange, Shuttle headline.
+
+import ShuttleCore
+
+public nonisolated struct WorkSummary: Equatable, Sendable {
+    public let durationMs: Int?
+    public let edited: [FileChange]
+    public let reads: Int
+    public let commands: Int
+    public let searches: Int
+    public let fetches: Int
+    public let subagents: Int
+    public let other: Int
+    /// Failed or denied tools, counted in their kind as well.
+    public let failures: Int
+
+    public init(durationMs: Int?, edited: [FileChange], reads: Int, commands: Int, searches: Int, fetches: Int,
+                subagents: Int, other: Int, failures: Int) {
+        self.durationMs = durationMs
+        self.edited = edited
+        self.reads = reads
+        self.commands = commands
+        self.searches = searches
+        self.fetches = fetches
+        self.subagents = subagents
+        self.other = other
+        self.failures = failures
+    }
+
+    /// Edit, question and plan calls add no count of their own; edits count through their `FileChange`.
+    public init(items: [ThreadItem], durationMs: Int?) {
+        var readPaths: Set<String> = []
+        var unnamedReads = 0
+        var counts: [ToolKind: Int] = [:]
+        var failures = 0
+        for case .tool(let call, let result) in items {
+            counts[call.kind, default: 0] += 1
+            if call.kind == .read {
+                if let path = call.filePath { readPaths.insert(path) } else { unnamedReads += 1 }
+            }
+            if let result, result.isError || result.deniedByUser { failures += 1 }
+        }
+        self.init(durationMs: durationMs, edited: ChangedFiles.collect(items), reads: readPaths.count + unnamedReads,
+                  commands: counts[.command] ?? 0, searches: counts[.search] ?? 0, fetches: counts[.fetch] ?? 0,
+                  subagents: counts[.subagent] ?? 0, other: counts[.other] ?? 0, failures: failures)
+    }
+
+    public var headline: String {
+        var parts: [String] = []
+        if let durationMs { parts.append("Worked " + DurationText.format(milliseconds: durationMs)) }
+        if !edited.isEmpty {
+            let added = edited.reduce(0) { $0 + $1.added }
+            let removed = edited.reduce(0) { $0 + $1.removed }
+            parts.append("Edited \(Self.count(edited.count, "file")) +\(added) \u{2212}\(removed)")
+        }
+        if reads > 0 { parts.append("Read " + Self.count(reads, "file")) }
+        if commands > 0 { parts.append(Self.count(commands, "command")) }
+        if searches > 0 { parts.append(Self.count(searches, "search", plural: "searches")) }
+        if fetches > 0 { parts.append(Self.count(fetches, "fetch", plural: "fetches")) }
+        if subagents > 0 { parts.append(Self.count(subagents, "subagent")) }
+        if other > 0 { parts.append(Self.count(other, "other tool")) }
+        return parts.joined(separator: " · ")
+    }
+
+    private static func count(_ n: Int, _ noun: String, plural: String? = nil) -> String {
+        "\(n) \(n == 1 ? noun : plural ?? noun + "s")"
+    }
+}

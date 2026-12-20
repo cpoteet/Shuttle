@@ -1,0 +1,411 @@
+// Copied from Clarc (https://github.com/ttnear/Clarc), Clarc/Views/Sidebar/ProjectSidebarView.swift and RenameProjectSheet in ProjectListView.swift, Apache License 2.0. Changed: Workspace data, session refs as selection, rename sheet, delete confirmation, running-session refusals, menu commands, no pin, completed filter or session id copy.
+
+import AppKit
+import ShuttleCore
+import SwiftUI
+
+public struct SidebarActions {
+    public let newSession: () -> Void
+    public let focusSearch: () -> Void
+}
+
+extension FocusedValues {
+    @Entry public var sidebarActions: SidebarActions?
+}
+
+public struct SidebarView: View {
+    private let workspace: Workspace
+    private let newSessionEngine: EngineID
+    private let newSessionPermissionMode: String?
+    private let onDeleteFinished: () -> Void
+
+    @AppStorage("sidebarExpandedProjects") private var expandedProjectsJSON = "[]"
+
+    @State private var searchText = ""
+    @State private var searchFocusRequest = 0
+    @State private var renaming: SidebarSession?
+    @State private var renameText = ""
+    @State private var deleting: SidebarSession?
+    @State private var refusal: String?
+    @State private var failure: String?
+    @State private var lastAddedProjectID: UUID?
+
+    public init(workspace: Workspace, newSessionEngine: EngineID, newSessionPermissionMode: String? = nil,
+                onDeleteFinished: @escaping () -> Void = {}) {
+        self.workspace = workspace
+        self.newSessionEngine = newSessionEngine
+        self.newSessionPermissionMode = newSessionPermissionMode
+        self.onDeleteFinished = onDeleteFinished
+    }
+
+    public var body: some View {
+        VStack(spacing: 0) {
+            VStack(spacing: 6) {
+                newSessionRow
+                SidebarSearchField(text: $searchText, focusRequest: searchFocusRequest)
+            }
+            .padding(.horizontal, 10)
+            .padding(.top, 6)
+            .padding(.bottom, 4)
+
+            projectList
+
+            Divider()
+            addProjectRow
+        }
+        .focusedSceneValue(\.sidebarActions, SidebarActions(newSession: newSession,
+                                                            focusSearch: { searchFocusRequest &+= 1 }))
+        .onChange(of: workspace.selection?.projectID, initial: true) { _, id in
+            if let id { setExpanded(id, true) }
+        }
+        .sheet(item: $renaming) { session in
+            RenameSessionSheet(title: $renameText) {
+                workspace.rename(session.ref, to: renameText)
+            }
+        }
+        .alert(deletionTitle, isPresented: isPresent($deleting), presenting: deleting) { session in
+            Button("Delete", role: .destructive) { delete(session) }
+            Button("Cancel", role: .cancel) {}
+        } message: { session in
+            Text(workspace.hasSavedHistory(session.ref)
+                ? "Its history moves to the Trash."
+                : "It has no saved history.")
+        }
+        .alert(refusal ?? "", isPresented: isPresent($refusal)) {
+            Button("OK", role: .cancel) {}
+        }
+        .alert("Couldn’t delete the session.", isPresented: isPresent($failure), presenting: failure) { _ in
+            Button("OK", role: .cancel) {}
+        } message: { message in
+            Text(verbatim: message)
+        }
+    }
+
+    // MARK: - Rows
+
+    private var newSessionRow: some View {
+        Button(action: newSession) {
+            Label("New session", systemImage: "square.and.pencil")
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .padding(.horizontal, 6)
+        .padding(.vertical, 4)
+        .help("New session (⌘N)")
+    }
+
+    private var projectList: some View {
+        let grouped = workspace.filtered(searchText)
+        let searching = !searchText.allSatisfy(\.isWhitespace)
+        let visibleProjects = searching
+            ? workspace.projects.filter { !(grouped[$0.id] ?? []).isEmpty }
+            : workspace.projects
+
+        return List(selection: selectionBinding) {
+            if searching && visibleProjects.isEmpty {
+                Text("No matching sessions")
+                    .foregroundStyle(.secondary)
+                    .selectionDisabled()
+            }
+            ForEach(visibleProjects) { project in
+                DisclosureGroup(isExpanded: expansionBinding(for: project.id, forced: searching)) {
+                    let sessions = grouped[project.id] ?? []
+                    if sessions.isEmpty {
+                        Text("No sessions yet")
+                            .foregroundStyle(.secondary)
+                            .selectionDisabled()
+                    }
+                    ForEach(sessions) { session in
+                        SessionRow(session: session, workspace: workspace)
+                            .tag(session.ref)
+                            .contextMenu { sessionContextMenu(session) }
+                    }
+                } label: {
+                    ProjectHeader(project: project,
+                                  onToggle: { toggleExpanded(project.id) },
+                                  onNewSession: { startSession(in: project.id) })
+                        .selectionDisabled()
+                        .contextMenu { projectContextMenu(project) }
+                }
+            }
+        }
+        .listStyle(.sidebar)
+        .scrollContentBackground(.hidden)
+    }
+
+    private var addProjectRow: some View {
+        Button {
+            guard let folder = Self.chooseFolder() else { return }
+            _ = add(folder)
+        } label: {
+            Label("Add project…", systemImage: "plus")
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .help("Add a project folder")
+    }
+
+    // MARK: - Context menus
+
+    @ViewBuilder
+    private func sessionContextMenu(_ session: SidebarSession) -> some View {
+        Button("Rename") {
+            renameText = session.title
+            renaming = session
+        }
+        Divider()
+        Button("Delete…", role: .destructive) {
+            if workspace.canDelete(session.ref) {
+                deleting = session
+            } else if !workspace.isDeleting(session.ref) {
+                refusal = Self.stopBeforeDeleting
+            }
+        }
+        .disabled(workspace.isDeleting(session.ref))
+    }
+
+    @ViewBuilder
+    private func projectContextMenu(_ project: Project) -> some View {
+        Button("New Session") { startSession(in: project.id) }
+        Divider()
+        Button("Remove project from sidebar") {
+            guard workspace.canRemoveProject(project.id) else {
+                refusal = Self.stopBeforeRemoving
+                return
+            }
+            Task {
+                do {
+                    try await workspace.removeProject(project.id)
+                } catch {
+                    refusal = Self.stopBeforeRemoving
+                }
+            }
+        }
+    }
+
+    // MARK: - Actions
+
+    private static let stopBeforeDeleting = "Stop the session before deleting it."
+    private static let stopBeforeRemoving = "Stop the session before removing the project."
+
+    private var deletionTitle: String {
+        "Delete “\(deleting?.title ?? "")”?"
+    }
+
+    private func newSession() {
+        if let projectID = newSessionProjectID {
+            startSession(in: projectID)
+        } else if let folder = Self.chooseFolder() {
+            startSession(in: add(folder).id)
+        }
+    }
+
+    private var newSessionProjectID: UUID? {
+        let ids = workspace.projects.map(\.id)
+        if let id = workspace.selection?.projectID, ids.contains(id) { return id }
+        if let id = lastAddedProjectID, ids.contains(id) { return id }
+        return ids.count == 1 ? ids[0] : nil
+    }
+
+    private func startSession(in projectID: UUID) {
+        searchText = ""
+        setExpanded(projectID, true)
+        workspace.selection = workspace.newSession(in: projectID, engine: newSessionEngine,
+                                                   permissionMode: newSessionPermissionMode)
+    }
+
+    private func add(_ folder: URL) -> Project {
+        let project = workspace.addProject(folder)
+        lastAddedProjectID = project.id
+        setExpanded(project.id, true)
+        Task { await workspace.refresh() }
+        return project
+    }
+
+    private func delete(_ session: SidebarSession) {
+        Task {
+            do {
+                try await workspace.delete(session.ref)
+            } catch is SessionIsRunning {
+                if !workspace.isDeleting(session.ref) { refusal = Self.stopBeforeDeleting }
+            } catch {
+                failure = error.localizedDescription
+            }
+            onDeleteFinished()
+        }
+    }
+
+    private static func chooseFolder() -> URL? {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Add Project"
+        guard panel.runModal() == .OK else { return nil }
+        return panel.url
+    }
+
+    private var selectionBinding: Binding<SessionRef?> {
+        Binding(
+            get: { workspace.selection },
+            set: { ref in
+                guard let ref, ref != workspace.selection else { return }
+                workspace.selection = ref
+            }
+        )
+    }
+
+    private func isPresent<Value>(_ value: Binding<Value?>) -> Binding<Bool> {
+        Binding(get: { value.wrappedValue != nil }, set: { if !$0 { value.wrappedValue = nil } })
+    }
+
+    // MARK: - Expansion
+
+    private var expandedProjects: Set<UUID> {
+        guard let data = expandedProjectsJSON.data(using: .utf8),
+              let strings = try? JSONDecoder().decode([String].self, from: data)
+        else { return [] }
+        return Set(strings.compactMap(UUID.init(uuidString:)))
+    }
+
+    private func setExpanded(_ id: UUID, _ expanded: Bool) {
+        var set = expandedProjects
+        guard set.contains(id) != expanded else { return }
+        if expanded { set.insert(id) } else { set.remove(id) }
+        if let data = try? JSONEncoder().encode(set.map(\.uuidString).sorted()),
+           let json = String(data: data, encoding: .utf8) {
+            expandedProjectsJSON = json
+        }
+    }
+
+    private func toggleExpanded(_ id: UUID) {
+        withAnimation(.easeInOut(duration: 0.15)) {
+            setExpanded(id, !expandedProjects.contains(id))
+        }
+    }
+
+    /// While searching, every project with matches shows expanded without changing the saved state.
+    private func expansionBinding(for id: UUID, forced: Bool) -> Binding<Bool> {
+        Binding(
+            get: { forced || expandedProjects.contains(id) },
+            set: { newValue in
+                guard !forced else { return }
+                setExpanded(id, newValue)
+            }
+        )
+    }
+}
+
+// MARK: - Project header
+
+private struct ProjectHeader: View {
+    let project: Project
+    let onToggle: () -> Void
+    let onNewSession: () -> Void
+
+    @State private var isHovering = false
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Text(verbatim: project.name)
+                .fontWeight(.semibold)
+                .lineLimit(1)
+                .truncationMode(.tail)
+            Spacer(minLength: 4)
+            Button(action: onNewSession) {
+                Image(systemName: "plus")
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.borderless)
+            .help("New session in \(project.name)")
+            .accessibilityLabel("New session in \(project.name)")
+            .opacity(isHovering ? 1 : 0)
+        }
+        .contentShape(Rectangle())
+        .onTapGesture(perform: onToggle)
+        .onHover { isHovering = $0 }
+        .help(project.folder.path(percentEncoded: false))
+    }
+}
+
+// MARK: - Rename sheet
+
+private struct RenameSessionSheet: View {
+    @Binding var title: String
+    let onConfirm: () -> Void
+
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(spacing: 20) {
+            Text("Rename Session")
+                .font(.headline)
+
+            TextField("Title", text: $title, prompt: Text("Leave empty to use the agent’s title"))
+                .textFieldStyle(.roundedBorder)
+                .frame(width: 280)
+                .onSubmit(confirm)
+
+            HStack(spacing: 12) {
+                Button("Cancel") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                Button("Rename", action: confirm)
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(24)
+    }
+
+    private func confirm() {
+        onConfirm()
+        dismiss()
+    }
+}
+
+// MARK: - Search field
+
+/// `focusRequest` changes move keyboard focus into the field.
+private struct SidebarSearchField: NSViewRepresentable {
+    @Binding var text: String
+    var focusRequest: Int
+
+    func makeCoordinator() -> Coordinator { Coordinator(text: $text) }
+
+    func makeNSView(context: Context) -> NSSearchField {
+        let field = NSSearchField()
+        field.placeholderString = "Search"
+        field.delegate = context.coordinator
+        field.sendsSearchStringImmediately = true
+        field.controlSize = .regular
+        field.focusRingType = .default
+        context.coordinator.lastFocusRequest = focusRequest
+        return field
+    }
+
+    func updateNSView(_ field: NSSearchField, context: Context) {
+        context.coordinator.text = $text
+        if field.stringValue != text { field.stringValue = text }
+        if context.coordinator.lastFocusRequest != focusRequest {
+            context.coordinator.lastFocusRequest = focusRequest
+            DispatchQueue.main.async { field.window?.makeFirstResponder(field) }
+        }
+    }
+
+    final class Coordinator: NSObject, NSSearchFieldDelegate {
+        var text: Binding<String>
+        var lastFocusRequest = 0
+
+        init(text: Binding<String>) { self.text = text }
+
+        func controlTextDidChange(_ obj: Notification) {
+            guard let field = obj.object as? NSSearchField else { return }
+            text.wrappedValue = field.stringValue
+        }
+    }
+}

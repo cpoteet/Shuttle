@@ -5,7 +5,16 @@ import Testing
 
 private extension EngineCapabilities {
     static let fake = EngineCapabilities(acceptsInputMidTurn: false, canInterrupt: false, canStopTasks: false,
-                                         changesModelInPlace: false, changesEffortInPlace: false, permissionModes: [])
+                                         changesModelInPlace: false, changesEffortInPlace: false, canUndoFiles: false,
+                                         permissionModes: [])
+}
+
+private protocol HistorylessEngine: AgentEngine {}
+
+extension HistorylessEngine {
+    func sessions(in folder: URL) async -> [SessionSummary] { [] }
+    func history(of sessionID: String, in folder: URL) async throws -> [HistoryEntry] { [] }
+    func deleteSession(_ sessionID: String, in folder: URL) async throws {}
 }
 
 private struct RecordedResponse: Equatable {
@@ -57,6 +66,8 @@ private final class FakeLiveSession: LiveSession {
 
     func terminateNow() { terminations.withLock { $0 += 1 } }
 
+    func emit(_ event: EngineEvent) { continuation.yield(event) }
+
     func perform(_ control: SessionControl) async throws {
         recordedControls.withLock { $0.append(control) }
         if let controlFailure, controlFailure.control == control { throw controlFailure.error }
@@ -70,6 +81,9 @@ private final class FakeLiveSession: LiveSession {
             }
         }
         if let respondError { throw respondError }
+    }
+    func undoFiles(before messageID: UUID, preview: Bool) async throws -> FileUndo {
+        FileUndo(canUndo: false, files: [], error: nil)
     }
 
     func releaseResponse() {
@@ -102,7 +116,7 @@ private final class FakeLiveSession: LiveSession {
 }
 
 /// `open` waits until the test calls `release()`; every successful open returns a new session.
-private final class GatedEngine: AgentEngine {
+private final class GatedEngine: HistorylessEngine {
     private struct State {
         var calls = 0
         var released = false
@@ -151,6 +165,42 @@ private final class GatedEngine: AgentEngine {
     }
 }
 
+/// The first open fails at once; every later one waits for `release()`, then returns `session`.
+private final class RetryEngine: HistorylessEngine {
+    private struct State {
+        var calls = 0
+        var waiter: CheckedContinuation<Void, Never>?
+    }
+
+    let descriptor = EngineDescriptor(id: .claude, displayName: "Fake", cliName: "fake", capabilities: .fake)
+    let session = FakeLiveSession(emitting: [], finishing: false)
+    private let state = Mutex(State())
+
+    var openCalls: Int { state.withLock { $0.calls } }
+    var isWaiting: Bool { state.withLock { $0.waiter != nil } }
+
+    func availability() async -> EngineAvailability { .missing(cliName: "fake") }
+
+    func open(_ request: SessionRequest) async throws -> any LiveSession {
+        let call = state.withLock { state in
+            state.calls += 1
+            return state.calls
+        }
+        if call == 1 { throw OpenFailure() }
+        await withCheckedContinuation { (waiter: CheckedContinuation<Void, Never>) in
+            state.withLock { $0.waiter = waiter }
+        }
+        return session
+    }
+
+    func release() {
+        state.withLock { state in
+            state.waiter?.resume()
+            state.waiter = nil
+        }
+    }
+}
+
 /// `send` and `perform` hang until `close()`, then throw, as a pipe write fails once the process is gone.
 private final class HangingSendSession: LiveSession {
     let events: AsyncStream<EngineEvent>
@@ -186,6 +236,9 @@ private final class HangingSendSession: LiveSession {
 
     func terminateNow() {}
     func respond(to requestID: String, with decision: ApprovalDecision) async throws {}
+    func undoFiles(before messageID: UUID, preview: Bool) async throws -> FileUndo {
+        FileUndo(canUndo: false, files: [], error: nil)
+    }
 }
 
 /// `send` and `perform` hang until released, then throw, after the CLI has ended with its own error meanwhile.
@@ -234,6 +287,9 @@ private final class EndsWhileSendingSession: LiveSession {
 
     func terminateNow() {}
     func respond(to requestID: String, with decision: ApprovalDecision) async throws {}
+    func undoFiles(before messageID: UUID, preview: Bool) async throws -> FileUndo {
+        FileUndo(canUndo: false, files: [], error: nil)
+    }
 }
 
 /// Ignores the stdin close: `close()` waits for `terminateNow()`, or records a timeout after `grace`.
@@ -261,6 +317,9 @@ private final class StubbornSession: LiveSession {
     func send(_ input: UserInput) async throws {}
     func perform(_ control: SessionControl) async throws {}
     func respond(to requestID: String, with decision: ApprovalDecision) async throws {}
+    func undoFiles(before messageID: UUID, preview: Bool) async throws -> FileUndo {
+        FileUndo(canUndo: false, files: [], error: nil)
+    }
 
     func close() async {
         let grace = grace
@@ -298,7 +357,7 @@ private final class StubbornSession: LiveSession {
     }
 }
 
-private struct OneSessionEngine: AgentEngine {
+private struct OneSessionEngine: HistorylessEngine {
     let descriptor = EngineDescriptor(id: .claude, displayName: "Fake", cliName: "fake", capabilities: .fake)
     let session: any LiveSession
 
@@ -320,7 +379,7 @@ private struct SendFailure: LocalizedError {
     var errorDescription: String? { message }
 }
 
-private struct FakeEngine: AgentEngine {
+private struct FakeEngine: HistorylessEngine {
     let descriptor = EngineDescriptor(id: .claude, displayName: "Fake", cliName: "fake", capabilities: .fake)
     let session: FakeLiveSession?
 
@@ -329,6 +388,35 @@ private struct FakeEngine: AgentEngine {
         guard let session else { throw OpenFailure() }
         return session
     }
+}
+
+private final class HistoryEngine: AgentEngine {
+    let descriptor = EngineDescriptor(id: .claude, displayName: "Fake", cliName: "fake", capabilities: .fake)
+    let session: FakeLiveSession?
+    private let entries: [HistoryEntry]
+    private let failure: (any Error)?
+    private let requests = Mutex<[SessionRequest]>([])
+
+    init(entries: [HistoryEntry], failure: (any Error)? = nil, session: FakeLiveSession? = nil) {
+        self.entries = entries
+        self.failure = failure
+        self.session = session
+    }
+
+    var openRequests: [SessionRequest] { requests.withLock { $0 } }
+
+    func availability() async -> EngineAvailability { .missing(cliName: "fake") }
+    func open(_ request: SessionRequest) async throws -> any LiveSession {
+        requests.withLock { $0.append(request) }
+        guard let session else { throw OpenFailure() }
+        return session
+    }
+    func sessions(in folder: URL) async -> [SessionSummary] { [] }
+    func history(of sessionID: String, in folder: URL) async throws -> [HistoryEntry] {
+        if let failure { throw failure }
+        return entries
+    }
+    func deleteSession(_ sessionID: String, in folder: URL) async throws {}
 }
 
 @MainActor
@@ -340,6 +428,11 @@ struct SessionControllerTests {
         while !condition() && ContinuousClock.now < deadline {
             try? await Task.sleep(for: .milliseconds(5))
         }
+    }
+
+    @Test func agentNameIsTheEngineDisplayName() {
+        let controller = SessionController(engine: FakeEngine(session: nil), request: request)
+        #expect(controller.agentName == "Fake")
     }
 
     @Test func sendRecordsUserMessageAndForwards() async {
@@ -371,6 +464,78 @@ struct SessionControllerTests {
         #expect(fake.isClosed)
     }
 
+    @Test func coalescedTextReachesModel() async {
+        let texts = (1...50).map { EngineEvent.assistantText(messageID: "m1", text: String(repeating: "a", count: $0)) }
+        let fake = FakeLiveSession(emitting: [.sessionStarted(id: "s1", model: nil), .turnStarted(.user)] + texts
+            + [.turnFinished(TurnUsage(inputTokens: 0, outputTokens: 0, cacheCreationTokens: 0, cacheReadTokens: 0,
+                                       durationMs: nil, outcome: .completed))], finishing: false)
+        let controller = SessionController(engine: FakeEngine(session: fake), request: request)
+        await controller.start()
+        await waitUntil { !controller.model.isTurnRunning && !controller.model.items.isEmpty }
+        let assistants = controller.model.items.compactMap { if case let .assistant(_, text) = $0 { text } else { nil } }
+        #expect(assistants == [String(repeating: "a", count: 50)])
+        await controller.close()
+
+        let slow = FakeLiveSession(emitting: [.sessionStarted(id: "s2", model: nil), .turnStarted(.user)]
+            + texts.prefix(2), finishing: false)
+        let held = SessionController(engine: FakeEngine(session: slow), request: request, flushInterval: .seconds(60))
+        await held.start()
+        await waitUntil { held.hasHeldEvents }
+        #expect(held.hasHeldEvents)
+        #expect(held.model.items.isEmpty)
+        slow.emit(.ended(exitCode: 0))
+        await waitUntil { held.model.hasEnded }
+        #expect(held.model.items == [.assistant(id: "m1", text: "aa")])
+        #expect(!held.hasHeldEvents)
+    }
+
+    @Test func heldTextIsFlushedAfterTheInterval() async {
+        let fake = FakeLiveSession(emitting: [
+            .sessionStarted(id: "s1", model: nil),
+            .turnStarted(.user),
+            .assistantText(messageID: "m1", text: "a"),
+        ], finishing: false)
+        let controller = SessionController(engine: FakeEngine(session: fake), request: request,
+                                           flushInterval: .milliseconds(20))
+        await controller.start()
+        await waitUntil { !controller.model.items.isEmpty }
+        #expect(controller.model.items == [.assistant(id: "m1", text: "a")])
+        #expect(controller.model.isLive)
+        await controller.close()
+    }
+
+    @Test func streamEndFlushesHeldText() async {
+        let fake = FakeLiveSession(emitting: [
+            .sessionStarted(id: "s1", model: nil),
+            .turnStarted(.user),
+            .assistantText(messageID: "m1", text: "tail"),
+        ])
+        let controller = SessionController(engine: FakeEngine(session: fake), request: request,
+                                           flushInterval: .seconds(60))
+        await controller.start()
+        await waitUntil { controller.model.hasEnded }
+        #expect(controller.model.items == [.assistant(id: "m1", text: "tail")])
+        #expect(controller.model.turns.first?.itemIDs == ["assistant-m1"])
+    }
+
+    @Test func sendAppliesHeldTextBeforeTheUserMessage() async {
+        let fake = FakeLiveSession(emitting: [
+            .sessionStarted(id: "s1", model: nil),
+            .turnStarted(.user),
+            .assistantText(messageID: "m1", text: "first"),
+        ], finishing: false)
+        let controller = SessionController(engine: FakeEngine(session: fake), request: request,
+                                           flushInterval: .seconds(60))
+        await controller.start()
+        await waitUntil { controller.hasHeldEvents }
+        #expect(controller.model.items.isEmpty)
+        await controller.send("next")
+        #expect(!controller.hasHeldEvents)
+        let order = controller.model.items.map { if case .user = $0 { "user" } else { $0.id } }
+        #expect(order == ["assistant-m1", "user"])
+        await controller.close()
+    }
+
     @Test func streamEndingWhileLiveClosesOutSession() async {
         let fake = FakeLiveSession(emitting: [
             .sessionStarted(id: "s1", model: nil),
@@ -392,11 +557,97 @@ struct SessionControllerTests {
         #expect(!controller.model.isLive)
     }
 
-    @Test func sendWithoutLiveSessionRecordsMessageAndSetsError() async {
+    @Test func sendWhileIdleStartsTheSession() async {
+        let fake = FakeLiveSession(emitting: [], finishing: false)
+        let controller = SessionController(engine: FakeEngine(session: fake), request: request)
+        #expect(controller.canSend)
+        await controller.send("hi")
+        #expect(fake.sent == ["hi"])
+        #expect(controller.model.items.count == 1)
+        #expect(controller.model.lastError == nil)
+        await controller.close()
+    }
+
+    @Test func sendWhileIdleShowsAFailedOpen() async {
         let controller = SessionController(engine: FakeEngine(session: nil), request: request)
         await controller.send("hi")
         #expect(controller.model.items.count == 1)
-        #expect(controller.model.lastError != nil)
+        #expect(controller.model.lastError == "cannot open")
+        #expect(controller.canSend)
+    }
+
+    @Test func openWithNothingQueuedClearsAnEarlierOpenFailure() async {
+        let engine = RetryEngine()
+        let controller = SessionController(engine: engine, request: request)
+        await controller.start()
+        #expect(controller.model.lastError == "cannot open")
+        let reopening = Task { await controller.startOrWaitForOpen() }
+        await waitUntil { engine.isWaiting }
+        #expect(controller.model.lastError == "cannot open")
+        engine.release()
+        await reopening.value
+        #expect(controller.model.lastError == nil)
+        #expect(engine.session.sent.isEmpty)
+        await controller.close()
+    }
+
+    @Test func releasedControllerStillBringsItsModelToRest() async {
+        let fake = FakeLiveSession(emitting: [.sessionStarted(id: "s1", model: nil), .turnStarted(.user)],
+                                   finishing: false)
+        var controller: SessionController? = SessionController(engine: FakeEngine(session: fake), request: request,
+                                                               flushInterval: .seconds(60))
+        await controller?.start()
+        guard let model = controller?.model else { Issue.record("no controller"); return }
+        await waitUntil { model.isTurnRunning }
+        fake.emit(.assistantText(messageID: "m1", text: "held"))
+        await waitUntil { controller?.hasHeldEvents == true }
+        weak let released = controller
+        controller = nil
+        #expect(released == nil)
+        fake.emit(.ended(exitCode: 0))
+        await waitUntil { model.hasEnded }
+        #expect(model.items == [.assistant(id: "m1", text: "held")])
+        #expect(!model.isTurnRunning)
+        #expect(!model.isLive)
+        #expect(!model.canSend)
+        await fake.close()
+    }
+
+    // MARK: History
+
+    @Test func loadHistoryShowsTheSessionWithoutOpening() async throws {
+        let messageID = UUID()
+        let engine = HistoryEngine(entries: [
+            .userMessage(id: messageID, text: "earlier"),
+            .event(.turnStarted(.user)),
+            .event(.assistantText(messageID: "m1", text: "reply")),
+        ], session: FakeLiveSession(emitting: [.sessionStarted(id: "s1", model: nil)], finishing: false))
+        let resumed = SessionRequest(folder: URL(fileURLWithPath: "/tmp"), resumeSessionID: "s1")
+        let controller = SessionController(engine: engine, request: resumed)
+        #expect(controller.request == resumed)
+        await controller.loadHistory()
+        #expect(controller.model.sessionID == "s1")
+        #expect(controller.model.items == [.user(id: messageID, text: "earlier"), .assistant(id: "m1", text: "reply")])
+        #expect(!controller.model.isTurnRunning)
+        #expect(engine.openRequests.isEmpty)
+        await controller.send("next")
+        #expect(engine.openRequests == [resumed])
+        let session = try #require(engine.session)
+        await waitUntil { controller.model.isLive }
+        #expect(session.sent == ["next"])
+        #expect(controller.model.items.count == 3)
+        #expect(controller.model.items.first == .user(id: messageID, text: "earlier"))
+        await controller.close()
+    }
+
+    @Test func historyFailureShowsItsMessage() async {
+        let engine = HistoryEngine(entries: [], failure: SendFailure("history unreadable"))
+        let controller = SessionController(
+            engine: engine, request: SessionRequest(folder: URL(fileURLWithPath: "/tmp"), resumeSessionID: "s1"))
+        await controller.loadHistory()
+        #expect(controller.model.lastError == "history unreadable")
+        #expect(controller.model.sessionID == "s1")
+        #expect(engine.openRequests.isEmpty)
     }
 
     @Test func sendAfterCloseSetsError() async {
@@ -672,7 +923,7 @@ struct SessionControllerTests {
     @Test func sendsWhileOpeningAreDeliveredInOrder() async throws {
         let engine = GatedEngine(emitting: [.sessionStarted(id: "s1", model: nil)])
         let controller = SessionController(engine: engine, request: request)
-        #expect(!controller.canSend)
+        #expect(controller.canSend)
         let start = Task { await controller.start() }
         await waitUntil { engine.openCalls == 1 }
         #expect(controller.canSend)
@@ -704,7 +955,28 @@ struct SessionControllerTests {
         await start.value
         #expect(controller.model.items.count == 2)
         #expect(controller.model.lastError == "cannot open")
-        #expect(!controller.canSend)
+        #expect(controller.canSend)
+        await controller.send("three")
+        #expect(engine.openCalls == 2)
+        #expect(controller.model.items.count == 3)
+    }
+
+    @Test func messagesFromAFailedOpenAreDeliveredWhenAnOpenSucceeds() async {
+        let engine = RetryEngine()
+        let controller = SessionController(engine: engine, request: request)
+        await controller.send("one")
+        #expect(controller.model.lastError == "cannot open")
+        let retry = Task { await controller.send("two") }
+        await waitUntil { engine.isWaiting }
+        #expect(controller.model.lastError == "cannot open")
+        #expect(controller.model.items.count == 2)
+        engine.release()
+        await retry.value
+        await waitUntil { engine.session.sent.count == 2 }
+        #expect(engine.session.sent == ["one", "two"])
+        #expect(engine.session.sentInputs.map(\.id.uuidString) == controller.model.items.map(\.id))
+        #expect(controller.model.lastError == nil)
+        await controller.close()
     }
 
     /// A send after the end is recorded, not forwarded, and keeps the error that explains the end.

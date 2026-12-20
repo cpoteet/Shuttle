@@ -31,7 +31,7 @@ public enum TurnOutcome: Sendable, Equatable {
 
 public enum MessageDelivery: Sendable, Equatable { case queued, started, completed }
 
-public enum NoticeKind: Sendable, Equatable { case permissionDenied, interrupted }
+public enum NoticeKind: Sendable, Equatable { case permissionDenied, interrupted, compacted }
 
 public struct TurnUsage: Sendable, Equatable {
     public let inputTokens: Int
@@ -69,8 +69,9 @@ public enum EngineEvent: Sendable, Equatable {
     case sessionStarted(id: String, model: String?)
     case turnStarted(TurnOrigin)
     case assistantText(messageID: String, text: String)
-    case toolCall(id: String, name: String, summary: String)
-    case toolResult(toolCallID: String, isError: Bool)
+    case thinking(id: String, text: String, durationMs: Int?)
+    case toolCall(ToolCall)
+    case toolResult(ToolResult)
     case turnFinished(TurnUsage)
     case taskStarted(TaskSnapshot)
     case taskUpdated(id: String, status: TaskStatus, endedAt: Date?)
@@ -85,6 +86,8 @@ public enum EngineEvent: Sendable, Equatable {
     case modelChanged(String)
     case effortChanged(String)
     case userMessage(id: UUID, delivery: MessageDelivery)
+    /// The agent summarized earlier messages to free context.
+    case compacted
     case failure(message: String)
     case ended(exitCode: Int32)
 }

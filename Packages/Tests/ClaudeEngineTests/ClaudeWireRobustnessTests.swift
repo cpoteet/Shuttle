@@ -171,8 +171,9 @@ enum FixtureLine {
         message["content"] = ([42, ["type": 7], NSNull()] as [Any]) + blocks
         line["message"] = message
         let events = try map(line)
-        #expect(events == [.turnStarted(.agent), .toolCall(id: "toolu_01LsUSCezQt6ag1VwKnfs6Hq", name: "Bash",
-                                                            summary: "sleep 8 && echo bg-done")])
+        #expect(events == [.turnStarted(.agent), .toolCall(ToolCall(id: "toolu_01LsUSCezQt6ag1VwKnfs6Hq", name: "Bash",
+                                                                     kind: .command, summary: "sleep 8 && echo bg-done",
+                                                                     input: "sleep 8 && echo bg-done"))])
     }
 
     @Test func userLineSkipsOnlyTheBadBlock() throws {
@@ -181,7 +182,12 @@ enum FixtureLine {
         let blocks = try #require(message["content"] as? [Any])
         message["content"] = (["oops", ["type": ["nested"]]] as [Any]) + blocks
         line["message"] = message
-        #expect(try map(line) == [.toolResult(toolCallID: "toolu_01LsUSCezQt6ag1VwKnfs6Hq", isError: false)])
+        let events = try map(line)
+        #expect(events.count == 1)
+        guard case let .toolResult(result)? = events.first else { Issue.record("no result"); return }
+        #expect(result.toolCallID == "toolu_01LsUSCezQt6ag1VwKnfs6Hq")
+        #expect(!result.isError)
+        #expect(result.text?.hasPrefix("Command running in background with ID: bdftg20uy.") == true)
     }
 
     @Test func backgroundTasksSkipOnlyTheBadTask() throws {
@@ -291,6 +297,52 @@ enum FixtureLine {
         message["content"] = [Any]()
         emptyArray["message"] = message
         #expect(try map(emptyArray) == [.turnStarted(.agent)])
+    }
+
+    // MARK: - Odd stream_event lines
+
+    private static let streamFixture = "claude-partial-messages"
+
+    private static func event(_ line: [String: Any]) -> [String: Any]? { line["event"] as? [String: Any] }
+
+    @Test(arguments: ["delta without index", "event not an object", "block start without type"])
+    func oddStreamEventYieldsNothing(_ oddity: String) throws {
+        let lines = try FixtureLine.lines(Self.streamFixture)
+        let objects = try lines.map { try #require(try JSONSerialization.jsonObject(with: $0) as? [String: Any]) }
+        let position = try #require(objects.firstIndex {
+            Self.event($0)?["type"] as? String == "content_block_delta"
+                && (Self.event($0)?["delta"] as? [String: Any])?["type"] as? String == "text_delta"
+        })
+        var odd = objects[position]
+        switch oddity {
+        case "delta without index":
+            var event = try #require(Self.event(odd))
+            event.removeValue(forKey: "index")
+            odd["event"] = event
+        case "event not an object":
+            odd["event"] = "content_block_delta"
+        default:
+            let start = try #require(objects.last { Self.event($0)?["type"] as? String == "content_block_start" })
+            odd = start
+            var event = try #require(Self.event(odd))
+            var block = try #require(event["content_block"] as? [String: Any])
+            block.removeValue(forKey: "type")
+            event["content_block"] = block
+            event["index"] = 99
+            odd["event"] = event
+        }
+
+        var baseline = ClaudeEventMapper()
+        _ = baseline.userMessageSent(id: UUID().uuidString.lowercased())
+        let expected = lines.flatMap { baseline.map(line: $0) }
+
+        var mapper = ClaudeEventMapper()
+        _ = mapper.userMessageSent(id: UUID().uuidString.lowercased())
+        var events = lines[..<position].flatMap { mapper.map(line: $0) }
+        #expect(mapper.map(line: try FixtureLine.data(odd)) == [])
+        events += lines[position...].flatMap { mapper.map(line: $0) }
+        #expect(events == expected)
+        #expect(events.contains { if case .assistantText = $0 { true } else { false } })
     }
 
     // MARK: - Task lines need only task_id

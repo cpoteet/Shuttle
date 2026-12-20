@@ -68,8 +68,11 @@ import Testing
         #expect(texts == facts.mainTexts, "\(fixture)")
         for event in events {
             switch event {
-            case let .toolCall(id, _, _), let .toolResult(id, _):
-                #expect(!facts.subagentToolIDs.contains(id), "\(fixture): subagent tool \(id) reached the thread")
+            case let .toolCall(call):
+                #expect(!facts.subagentToolIDs.contains(call.id), "\(fixture): subagent tool \(call.id) reached the thread")
+            case let .toolResult(result):
+                #expect(!facts.subagentToolIDs.contains(result.toolCallID),
+                        "\(fixture): subagent tool \(result.toolCallID) reached the thread")
             default: break
             }
         }

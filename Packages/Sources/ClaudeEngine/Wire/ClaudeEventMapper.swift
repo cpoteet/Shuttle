@@ -12,12 +12,15 @@ struct ClaudeEventMapper {
     }
 
     private var blocksSeen: [MessageKey: Int] = [:]
+    private var streamed = StreamedBlocks()
     /// Never reset, so each id-less line gets an id no other line in this session has.
     private var anonymousLines = 0
 
     private var interruptSent = false
     private var sentMessageIDs: Set<String> = []
     private var pendingPrompts: [String: ClaudeApprovals.Pending] = [:]
+    /// Calls waiting for their result, which names neither the tool nor its input.
+    private var openCalls: [String: (name: String, input: JSONValue?)] = [:]
 
     /// `id` is the lowercase uuid written with the message.
     mutating func userMessageSent(id: String) -> [EngineEvent] {
@@ -65,12 +68,8 @@ struct ClaudeEventMapper {
         case let .commandLifecycle(commandID, state):
             return lifecycle(commandID.lowercased(), state: state)
 
-        case let .assistant(message):
-            var events: [EngineEvent] = []
-            if !turnOpen {
-                turnOpen = true
-                events.append(.turnStarted(.agent))
-            }
+        case let .assistant(message, thinkingDurationMs):
+            var events = openAgentTurn()
             let key: MessageKey
             if let id = message.id, !id.isEmpty {
                 key = .real(id)
@@ -79,16 +78,19 @@ struct ClaudeEventMapper {
                 key = .anonymous(anonymousLines)
             }
             for block in message.content {
-                let index = blocksSeen[key, default: 0]
-                blocksSeen[key] = index + 1
+                let index = rowOfFinalBlock(block, key: key)
                 switch block.type {
                 case "text":
                     if let text = block.text, !text.isEmpty {
                         events.append(.assistantText(messageID: Self.messageID(key, block: index), text: text))
                     }
+                case "thinking":
+                    events.append(.thinking(id: Self.messageID(key, block: index), text: block.thinking ?? "",
+                                            durationMs: thinkingDurationMs))
                 case "tool_use":
                     if let id = block.id, let name = block.name {
-                        events.append(.toolCall(id: id, name: name, summary: Self.summary(name: name, input: block.input)))
+                        openCalls[id] = (name, block.input)
+                        events.append(.toolCall(ClaudeTools.call(id: id, name: name, input: block.input)))
                     }
                 default:
                     break
@@ -96,14 +98,18 @@ struct ClaudeEventMapper {
             }
             return events
 
-        case let .user(results):
-            return results.map { .toolResult(toolCallID: $0.toolUseID, isError: $0.isError) }
+        case let .streamEvent(event):
+            return stream(event)
+
+        case let .user(line):
+            return toolResults(line).map { .toolResult($0) }
 
         case let .result(result):
             let outcome = Self.outcome(result, interruptSent: interruptSent)
             turnOpen = false
             interruptSent = false
             blocksSeen.removeAll()
+            streamed.reset()
             let usage = result.usage
             return [.turnFinished(TurnUsage(
                 inputTokens: usage.input_tokens ?? 0,
@@ -139,6 +145,9 @@ struct ClaudeEventMapper {
                 UsageWindow(name: $0.name, fraction: $0.utilization, resetsAt: $0.resetsAt.map(Self.seconds))
             })]
 
+        case .compactBoundary:
+            return [.compacted]
+
         case .controlResponse:
             return []
         }
@@ -150,6 +159,12 @@ struct ClaudeEventMapper {
         guard !turnOpen else { return [] }
         turnOpen = true
         return [.turnStarted(.user)]
+    }
+
+    private mutating func openAgentTurn() -> [EngineEvent] {
+        guard !turnOpen else { return [] }
+        turnOpen = true
+        return [.turnStarted(.agent)]
     }
 
     private mutating func lifecycle(_ commandID: String, state: String) -> [EngineEvent] {
@@ -173,6 +188,43 @@ struct ClaudeEventMapper {
         return .failed(message: failureMessage(result))
     }
 
+    // MARK: - Streamed blocks
+
+    private mutating func nextRow(_ key: MessageKey) -> Int {
+        let index = blocksSeen[key, default: 0]
+        blocksSeen[key] = index + 1
+        return index
+    }
+
+    private mutating func rowOfFinalBlock(_ block: WireContentBlock, key: MessageKey) -> Int {
+        if case .real(let id) = key,
+           let row = streamed.claim(type: block.type, in: id, finalText: block.text ?? block.thinking) {
+            return row
+        }
+        return nextRow(key)
+    }
+
+    private mutating func stream(_ event: WireStreamEvent) -> [EngineEvent] {
+        switch event {
+        case let .messageStart(messageID):
+            let events = openAgentTurn()
+            streamed.messageStarted(messageID?.isEmpty == false ? messageID : nil)
+            return events
+        case let .blockStart(apiIndex, type):
+            guard let message = streamed.openMessage else { return [] }
+            streamed.blockStarted(apiIndex: apiIndex, type: type, row: nextRow(.real(message)), in: message)
+            return []
+        case let .textDelta(apiIndex, text):
+            guard !text.isEmpty, let message = streamed.openMessage,
+                  let block = streamed.append(text, apiIndex: apiIndex, type: "text") else { return [] }
+            return [.assistantText(messageID: Self.messageID(.real(message), block: block.row), text: block.text)]
+        case let .thinkingDelta(apiIndex, text):
+            guard !text.isEmpty, let message = streamed.openMessage,
+                  let block = streamed.append(text, apiIndex: apiIndex, type: "thinking") else { return [] }
+            return [.thinking(id: Self.messageID(.real(message), block: block.row), text: block.text, durationMs: nil)]
+        }
+    }
+
     // MARK: - Helpers
 
     /// `<id>#<block>` always ends in `#` and digits; `<block>#anon-<n>` never does.
@@ -180,6 +232,21 @@ struct ClaudeEventMapper {
         switch key {
         case .real(let id): "\(id)#\(block)"
         case .anonymous(let line): "\(block)#anon-\(line)"
+        }
+    }
+
+    /// The line's `tool_use_result` and `tool_result_meta` describe its result only when it has just one.
+    private mutating func toolResults(_ line: WireToolResults) -> [ToolResult] {
+        let single = line.results.count == 1
+        return line.results.map { wire in
+            let call = openCalls.removeValue(forKey: wire.toolUseID)
+            let fileChange = single && !wire.isError
+                ? call.flatMap { ClaudeTools.fileChange(toolName: $0.name, input: $0.input, result: line.toolUseResult) }
+                : nil
+            return ToolResult(toolCallID: wire.toolUseID, isError: wire.isError,
+                              text: ClaudeTools.resultText(wire.content),
+                              deniedByUser: single && ClaudeTools.deniedByUser(toolCallID: wire.toolUseID, meta: line.meta),
+                              fileChange: fileChange)
         }
     }
 
@@ -216,6 +283,7 @@ struct ClaudeEventMapper {
         }
     }
 
+    /// The approval card's summary keeps a command whole, unlike a tool row's.
     static func summary(name: String, input: JSONValue?) -> String {
         let key: String? = switch name {
         case "Bash": "command"

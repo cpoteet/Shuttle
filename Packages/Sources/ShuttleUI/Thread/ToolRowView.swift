@@ -1,0 +1,143 @@
+// Copied from Clarc (https://github.com/ttnear/Clarc), Packages/Sources/ClarcChatKit/ToolResultView.swift, Apache License 2.0. Changed: icons by ToolKind, input and result text from ToolCall and ToolResult, denied line, no image, edit-diff, terminal or Codex branches, Shuttle theme.
+
+import ShuttleCore
+import SwiftUI
+
+struct ToolRowView: View {
+    let call: ToolCall
+    let result: ToolResult?
+    let isRunning: Bool
+
+    @State private var isExpanded: Bool
+
+    init(call: ToolCall, result: ToolResult?, isRunning: Bool, expanded: Bool = false) {
+        self.call = call
+        self.result = result
+        self.isRunning = isRunning
+        _isExpanded = State(initialValue: expanded)
+    }
+
+    private var input: String? { Self.nonEmpty(call.input) }
+    private var output: String? { Self.nonEmpty(result?.text) }
+    private var isError: Bool { result?.isError == true }
+    private var isDenied: Bool { result?.deniedByUser == true }
+    private var canExpand: Bool { input != nil || output != nil }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.2)) { isExpanded.toggle() }
+            } label: {
+                header.contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!canExpand)
+
+            if isDenied {
+                Text("You denied this")
+                    .font(.system(size: 12))
+                    .foregroundStyle(ShuttleTheme.warning)
+            }
+
+            if isExpanded {
+                if let input { detail(input, color: .primary) }
+                if let output { detail(output, color: isError && !isDenied ? ShuttleTheme.error : .primary) }
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(ShuttleTheme.rowBackground, in: ShuttleTheme.cardShape)
+        .overlay(ShuttleTheme.cardShape.strokeBorder(borderColor, lineWidth: 0.5))
+    }
+
+    private var header: some View {
+        HStack(spacing: 8) {
+            Image(systemName: Self.symbol(for: call.kind))
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(ShuttleTheme.secondaryText)
+                .frame(width: 16, height: 16)
+            Text(verbatim: call.name)
+                .font(.system(size: 13, weight: .medium))
+                .layoutPriority(1)
+            if let summary = Self.shownSummary(of: call) {
+                Text(verbatim: summary)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(ShuttleTheme.secondaryText)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            Spacer(minLength: 4)
+            status
+            if canExpand {
+                Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(ShuttleTheme.tertiaryText)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var status: some View {
+        if isError && !isDenied {
+            Image(systemName: "exclamationmark.circle.fill")
+                .font(.system(size: 12))
+                .foregroundStyle(ShuttleTheme.error)
+                .accessibilityLabel(Text("Failed"))
+        } else if result == nil && isRunning {
+            ProgressView()
+                .controlSize(.mini)
+                .accessibilityLabel(Text("Running"))
+        }
+    }
+
+    private var borderColor: Color {
+        isError && !isDenied ? ShuttleTheme.error.opacity(0.5) : ShuttleTheme.hairline
+    }
+
+    private func detail(_ text: String, color: Color) -> some View {
+        CappedScrollText(text: text, color: color)
+            .padding(8)
+            .background(ShuttleTheme.codeBackground, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+    }
+
+    private static func nonEmpty(_ text: String?) -> String? {
+        guard let text, !text.allSatisfy(\.isWhitespace) else { return nil }
+        return text
+    }
+
+    static func shownSummary(of call: ToolCall) -> String? {
+        call.summary.isEmpty || call.summary == call.name ? nil : call.summary
+    }
+
+    static func symbol(for kind: ToolKind) -> String {
+        switch kind {
+        case .read: "doc.text"
+        case .edit: "pencil"
+        case .command: "terminal"
+        case .search: "magnifyingglass"
+        case .fetch: "globe"
+        case .subagent: "cpu"
+        case .question: "questionmark.bubble"
+        case .plan: "list.bullet.clipboard"
+        case .other: "wrench.and.screwdriver"
+        }
+    }
+}
+
+private struct CappedScrollText: View {
+    let text: String
+    let color: Color
+    @State private var contentHeight: CGFloat = 0
+
+    var body: some View {
+        ScrollView {
+            Text(verbatim: text)
+                .font(.system(size: 11.5, design: .monospaced))
+                .foregroundStyle(color)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
+        }
+        .frame(height: min(max(contentHeight, 16), 200))
+    }
+}
