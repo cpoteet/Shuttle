@@ -33,7 +33,7 @@ public nonisolated struct WorkSummary: Equatable, Sendable {
         var unnamedReads = 0
         var counts: [ToolKind: Int] = [:]
         var failures = 0
-        for case .tool(let call, let result) in items {
+        for case .tool(let call, let result) in items where call.kind != .checklist {
             counts[call.kind, default: 0] += 1
             if call.kind == .read {
                 if let path = call.filePath { readPaths.insert(path) } else { unnamedReads += 1 }

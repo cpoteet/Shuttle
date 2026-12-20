@@ -75,7 +75,7 @@ struct WireControlResponse: Decodable {
         requestID = try body.decode(String.self, forKey: .request_id)
         switch body.lenient(String.self, forKey: .subtype) {
         case "success":
-            reply = .success(body.lenient(JSONValue.self, forKey: .response))
+            reply = .success(Self.payload(of: body, requestID: requestID))
         case "error":
             let text = body.lenient(String.self, forKey: .error)?.trimmingCharacters(in: .whitespacesAndNewlines)
             reply = .error(text.flatMap { $0.isEmpty ? nil : $0 } ?? "No reason was given.")
@@ -85,6 +85,88 @@ struct WireControlResponse: Decodable {
         }
     }
 
+    // See docs/notes/implementation-notes.md#plan-usage-from-the-cli
+    private static func payload(of body: KeyedDecodingContainer<BodyKeys>, requestID: String) -> JSONValue? {
+        if requestID == ClaudeInitialize.requestID {
+            return body.lenient(NarrowInitializeReply.self, forKey: .response)?.value
+        }
+        if requestID.hasPrefix(ClaudeUsage.requestIDPrefix) {
+            return body.lenient(NarrowUsageReply.self, forKey: .response)?.value
+        }
+        return body.lenient(JSONValue.self, forKey: .response)
+    }
+
     private enum OuterKeys: String, CodingKey { case response }
     private enum BodyKeys: String, CodingKey { case subtype, request_id, response, error }
+}
+
+// MARK: - Replies decoded only in part
+
+/// The `initialize` keys Shuttle reads; of `account`, only `subscriptionType`.
+private struct NarrowInitializeReply: Decodable {
+    let value: JSONValue
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        var object: [String: JSONValue] = [:]
+        for key in [CodingKeys.models, .commands, .fast_mode_state, .fast_mode_disabled_reason] {
+            if let value = container.lenient(JSONValue.self, forKey: key) { object[key.rawValue] = value }
+        }
+        if let plan = (try? container.nestedContainer(keyedBy: AccountKeys.self, forKey: .account))?
+            .lenient(String.self, forKey: .subscriptionType) {
+            object["account"] = ["subscriptionType": .string(plan)]
+        }
+        value = .object(object)
+    }
+
+    enum CodingKeys: String, CodingKey { case models, commands, fast_mode_state, fast_mode_disabled_reason, account }
+    enum AccountKeys: String, CodingKey { case subscriptionType }
+}
+
+/// The `get_usage` keys Shuttle reads: `subscription_type` and the fields of each `rate_limits.limits` entry it maps.
+private struct NarrowUsageReply: Decodable {
+    let value: JSONValue
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        var object: [String: JSONValue] = [:]
+        if let plan = container.lenient(String.self, forKey: .subscription_type) {
+            object["subscription_type"] = .string(plan)
+        }
+        if let limits = (try? container.nestedContainer(keyedBy: RateLimitKeys.self, forKey: .rate_limits))?
+            .lossyArray(of: Limit.self, forKey: .limits) {
+            object["rate_limits"] = ["limits": .array(limits.elements.map(\.value))]
+        }
+        value = .object(object)
+    }
+
+    enum CodingKeys: String, CodingKey { case subscription_type, rate_limits }
+    enum RateLimitKeys: String, CodingKey { case limits }
+
+    struct Limit: Decodable {
+        let value: JSONValue
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            var object: [String: JSONValue] = [:]
+            for key in [CodingKeys.kind, .severity, .resets_at, .scope_key] {
+                if let text = container.lenient(String.self, forKey: key) { object[key.rawValue] = .string(text) }
+            }
+            for key in [CodingKeys.percent, .percent_precise] {
+                if let number = container.lenient(Double.self, forKey: key) { object[key.rawValue] = .number(number) }
+            }
+            if let name = (try? container.nestedContainer(keyedBy: ScopeKeys.self, forKey: .scope))
+                .flatMap({ try? $0.nestedContainer(keyedBy: ModelKeys.self, forKey: .model) })?
+                .lenient(String.self, forKey: .display_name) {
+                object["scope"] = ["model": ["display_name": .string(name)]]
+            }
+            value = .object(object)
+        }
+
+        enum CodingKeys: String, CodingKey {
+            case kind, severity, resets_at, scope_key, percent, percent_precise, scope
+        }
+        enum ScopeKeys: String, CodingKey { case model }
+        enum ModelKeys: String, CodingKey { case display_name }
+    }
 }

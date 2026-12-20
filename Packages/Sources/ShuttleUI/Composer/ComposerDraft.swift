@@ -149,16 +149,30 @@ nonisolated enum ComposerPasteboard {
         if let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: options) as? [URL], !urls.isEmpty {
             return .files(urls)
         }
-        for type in imageTypes(among: pasteboard.types ?? [], for: use) {
+        let types = pasteboard.types ?? []
+        let text = use == .paste && types.contains(.string) ? pasteboard.string(forType: .string) : nil
+        for type in imageTypes(among: types, text: text, for: use) {
             guard let data = pasteboard.data(forType: type) else { continue }
             return .image(data, typeIdentifier: type.rawValue)
         }
         return nil
     }
 
-    /// A paste with plain text is text: Office and web copies also carry an image of the selection.
-    static func imageTypes(among types: [NSPasteboard.PasteboardType], for use: Use) -> [NSPasteboard.PasteboardType] {
-        if use == .paste, types.contains(.string) { return [] }
+    // See docs/notes/implementation-notes.md#composer
+    static func imageTypes(among types: [NSPasteboard.PasteboardType], text: String?,
+                           for use: Use) -> [NSPasteboard.PasteboardType] {
+        if use == .paste, types.contains(.string), !(text.map(isLoneURL) ?? false) { return [] }
         return types.filter { UTType($0.rawValue)?.conforms(to: .image) == true }
+    }
+
+    static func isLoneURL(_ text: String) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.contains(where: \.isWhitespace), let url = URL(string: trimmed),
+              let scheme = url.scheme?.lowercased() else { return false }
+        switch scheme {
+        case "http", "https": return url.host?.isEmpty == false
+        case "file": return !url.path.isEmpty
+        default: return false
+        }
     }
 }

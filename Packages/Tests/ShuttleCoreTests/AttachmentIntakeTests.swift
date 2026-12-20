@@ -384,4 +384,33 @@ final class AttachmentIntakeTests {
                                 data: Data([1, 2, 3]))
         #expect(try prepared([inline]) == [inline])
     }
+
+    @Test func removeStoredFilesKeepsNewer() throws {
+        let files = FileManager.default
+        try files.createDirectory(at: store, withIntermediateDirectories: true)
+        let cutoff = Date(timeIntervalSince1970: 2_000_000)
+        let old = store.appendingPathComponent("old.png")
+        let new = store.appendingPathComponent("new.png")
+        let folder = store.appendingPathComponent("folder", isDirectory: true)
+        let nested = folder.appendingPathComponent("nested.png")
+        let outside = root.appendingPathComponent("outside.png")
+        try files.createDirectory(at: folder, withIntermediateDirectories: true)
+        for file in [old, new, nested, outside] { try Data([1]).write(to: file) }
+        for (url, date) in [(old, cutoff.addingTimeInterval(-1)), (new, cutoff), (nested, cutoff.addingTimeInterval(-60)),
+                            (folder, cutoff.addingTimeInterval(-60)), (outside, cutoff.addingTimeInterval(-60))] {
+            try files.setAttributes([.modificationDate: date], ofItemAtPath: url.path)
+        }
+
+        intake.removeStoredFiles(olderThan: cutoff)
+
+        #expect(!files.fileExists(atPath: old.path))
+        #expect(files.fileExists(atPath: new.path))
+        #expect(files.fileExists(atPath: nested.path))
+        #expect(files.fileExists(atPath: outside.path))
+    }
+
+    @Test func removeStoredFilesWithoutAStoreDoesNothing() {
+        intake.removeStoredFiles(olderThan: Date())
+        #expect(!FileManager.default.fileExists(atPath: store.path))
+    }
 }

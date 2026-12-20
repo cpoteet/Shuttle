@@ -1,0 +1,2 @@
+{"type":"user","message":{"role":"user","content":"Use the Bash tool with run_in_background set to false to run exactly: sleep 30; echo late. Then reply with its output."},"uuid":"c07e672d-3adc-4be7-bb5a-0b210a60e171"}
+{"type":"control_request","request_id":"stop1","request":{"subtype":"stop_task","task_id":"bw97hxekm"}}

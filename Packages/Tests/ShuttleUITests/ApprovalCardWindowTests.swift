@@ -45,7 +45,8 @@ struct ApprovalCardWindowTests {
 
     private static func controller() -> SessionController {
         let engine = ClaudeEngine(executableOverride: URL(fileURLWithPath: "/usr/bin/false"),
-                                  projectsRoot: URL(fileURLWithPath: "/nonexistent"))
+                                  projectsRoot: URL(fileURLWithPath: "/nonexistent"),
+                                  tasksRoot: URL(fileURLWithPath: "/nonexistent"))
         return SessionController(engine: engine,
                                  request: SessionRequest(folder: FileManager.default.temporaryDirectory))
     }

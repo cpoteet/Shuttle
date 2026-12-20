@@ -127,10 +127,15 @@ belong to another process.
 
 ## Quitting the app
 
-`AppDelegate.applicationWillTerminate` calls `Workspace.terminateAllNow()`, which calls `terminateNow()` on every
-controller the workspace holds. Closing the window closes no session, and a quit does not wait for a close, so a CLI
-left running (with any command it started) would outlive the app. Only a normal quit runs this: a force quit, a kill
-signal sent to the app, or a crash still leaves the CLI running.
+`AppDelegate.applicationShouldTerminate` asks first when `Workspace.runningWorkCount` is above zero: "2 tasks still
+running. Quit and stop them?" (one: "1 task still running. Quit and stop it?"), with "Quit" as the default button and
+"Cancel", which returns `.terminateCancel`. The count covers every session the workspace holds, not only the shown
+one, and a running turn counts as one task. With nothing running the app quits without asking.
+
+`AppDelegate.applicationWillTerminate` stops the idle check and calls `Workspace.terminateAllNow()`, which calls
+`terminateNow()` on every controller the workspace holds. Closing the window closes no session, and a quit does not wait
+for a close, so a CLI left running (with any command it started) would outlive the app. Only a normal quit runs this: a
+force quit, a kill signal sent to the app, or a crash still leaves the CLI running.
 
 The workspace keeps every controller it started until its session has ended (see [Workspace](#workspace)), so each
 one that may still have a process is reachable at quit. A controller dropped by a delete or a project removal stays
@@ -142,7 +147,8 @@ returns. It does not update the model.
 
 ## Session controller lifecycle
 
-A `SessionController` goes idle, opening, open, closed.
+A `SessionController` goes idle, opening, open, closed. An open controller can also suspend: through suspending
+back to idle, keeping its thread (see [Idle shutdown](#idle-shutdown)).
 
 - `start()` acts only when idle. A failed open goes back to idle, so `start()` can be tried again; the messages
   queued while opening stay in the thread and stay queued (see [Send order](#send-order)).
@@ -160,8 +166,15 @@ A `SessionController` goes idle, opening, open, closed.
   `sessionID` and loads the engine's history, which starts no process; when a send later resumes the session, its
   `sessionStarted` keeps the loaded items. A failed read shows its message. History that arrives after a send
   started the session is dropped, since it would land below the live thread.
-- `mayHaveProcess` is true while opening, while open and the session has not ended, and while a close is still
-  waiting for its work; the workspace refuses to delete a session while it is.
+- `mayHaveProcess` is true while opening, while open and the session has not ended, while suspending, and while a
+  close is still waiting for its work; the workspace refuses to delete a session while it is.
+- `onTurnEnded` and notices never fire while suspending. `onTasksChanged` fires after any batch of applied events
+  (or the stream's close-out) that changed `model.tasks`; `onPlanUsage` gets every `.planUsage` event.
+- `lastActivityAt` starts at creation and moves, by the injected `now`, on each send, control, setting change,
+  approval reply and applied batch of events. History loading does not move it.
+- `readOnly(engine:folder:entries:)` makes a controller that shows the entries through the model's history load and
+  is closed at once: `canSend` false, a send shows "No live session to send to.", `isReadOnly` true, and
+  `undoAvailability` nil for every turn. It is for a transcript, which has no process to resume.
 - The event loop holds the controller weakly. If the controller is released while its session still runs, the loop
   applies whatever the coalescer still holds and then every event as it comes (no flush timer survives the
   controller), so the session's end, or the stream's, still brings the model to rest: no turn left running, not
@@ -170,9 +183,75 @@ A `SessionController` goes idle, opening, open, closed.
   call returns only when the whole close has finished; a second call waits for the same work.
 - If `close()` runs while an open is in flight, that close owns the opened session: it waits for the open and closes
   what it returns. No event loop ever ran for it, so the model never saw that session.
+- If `close()` runs while suspending, it waits for the suspend's work and the controller stays closed: the suspend
+  does not return it to idle, and messages sent while suspending are dropped as on any close.
 - Closing an open session waits for the session's own `close()`, then up to `drainTimeout` for the remaining events
   to reach the model. If the event loop has not finished by then it is cancelled, and `close()` still waits for it to
   finish, so its closing work on the model is done when `close()` returns.
+
+## Idle shutdown
+
+The controller half: `suspend()` closes the live process of a session nobody is using and leaves the controller
+idle, so the next send resumes it. The workspace decides when (see [Workspace](#workspace)).
+
+**When.** `canSuspend` is true only while the controller is open, its session has not ended, it is not busy (see
+[Workspace](#workspace): no running turn or task, no approval waiting, no message queued in the CLI or still
+unanswered, no rewind), and no work is waiting on the session: no chained delivery or setting change, no control,
+approval reply or undo preview in flight. `suspend()` checks this in the same main-actor step in which it moves to
+suspending, and otherwise returns false having changed nothing. A session that got a message but whose id is
+unknown (no reported id and none in the request) is never suspended, since nothing could resume it. "Got a message"
+means the engine's `send` returned: a send that threw (an attachment that could not be read throws before anything is
+written) gave the CLI nothing to save.
+
+**Close.** Suspending closes the session as `close()` does, then waits up to `drainTimeout` for the last events. First
+`noteSuspending()` tells the model the close was asked for (see [User close is not an
+error](#user-close-is-not-an-error)) and that it is a suspend: until the suspend finishes, the model's close-out does
+not set `hasEnded`, and neither a `.failure` nor a failed turn sets `lastError`, so the thread never flashes "Session
+ended." or the close's own stderr, and the error shown before the suspend stays. The session's end closes out the model
+otherwise as usual: not live, no turn running, no approval pending (nothing was running, so it stops no row). Then, in
+one main-actor step, the controller goes idle and `noteSuspendFinished(reopened: true)` clears the model's flags, so a
+later crash shows its error again. `canSend` stays true throughout. The model keeps its thread, turns, tasks, checklist,
+stats and `sessionID`. The set of approval ids already notified starts empty again, since a new process may reuse an id.
+`suspend()` returns true once the controller is idle; if a `close()` took the suspend over it returns false, and
+`noteSuspendFinished(reopened: false)` leaves the model ended, as any close does.
+
+**Resume.** The request switches to resuming: `resumeSessionID` becomes the model's reported session id (else the
+request's resume or new id) and `newSessionID` nil, and `onRequestChanged` fires. A new session that never got a
+message saved nothing to resume (ruling T4b: a process given `--session-id X` and no message leaves no history, and a
+new process takes `--session-id X` again), so its request stays as it is and the next open starts it fresh with the same id.
+The id is chosen when the suspend begins, so a send made while suspending does not turn an unsaved session into a
+resume. The next send opens through the idle path, with every setting the request now holds as a launch flag.
+
+**Sends and controls while suspending.** A send is recorded, counted as unanswered (a turn start from the closing
+process does not clear it) and queued as on an idle controller, and waits for the suspend; the same main-actor step that
+returns to idle starts the open when anything is queued, so each message is delivered exactly once, to the new session,
+in order. A send while suspending clears the error as a send while idle does. A setting change goes straight into the
+request, as when idle. Interrupt, stop task and approval replies do nothing (no session is open). `planUndo` waits for
+the suspend, then starts the session as it does from idle. `terminateNow()` still reaches the closing session; after the
+suspend there is no process to stop.
+
+**The workspace half.** `Workspace.startIdleShutdown(after:checkEvery:)` runs a loop that sleeps `checkEvery` with the
+workspace's injected `sleep`, then suspends every hosted controller whose `canSuspend` is true and whose
+`lastActivityAt` is at least `after` before the injected `now`. The suspends run together; the next sleep starts once
+they have all returned. Calling it again replaces the loop. `stopIdleShutdown()` cancels it, and a cancelled loop runs
+no further check even when its sleep returns normally. Each session's task list is written before its suspend (see
+[Saved task lists](#saved-task-lists)): a suspended history controller reads as unused, so the selection moving away
+drops it, and its rows then come back only from the saved file.
+
+## Session notices
+
+`SessionController.onNotice` reports what the user may want to hear about while looking elsewhere. Notices come only
+from live events the controller applies, never from a history load, and never while suspending.
+
+- `replyFinished(failed:)`: a running turn finishes `completed` (false) or `failed` (true). An interrupted turn gives
+  none.
+- `taskFinished(title:failed:)`: a background row that was running moves to `completed` or `failed` on a
+  `taskUpdated` or `taskFinished`; the title is the row's description. A foreground row, a row the user asked to stop
+  (in `stoppingTaskIDs` before the event), a row ending as `stopped` or `ended` (a list, the session's end) and a row
+  an event creates already finished give none.
+- `waiting(isQuestion:)`: an approval id the controller has not seen since it opened the current process;
+  `isQuestion` is true for the questions kind. An update of a pending request, or the same id again after it was
+  answered, gives none.
 
 ## Stream coalescing
 
@@ -310,8 +389,11 @@ running row that appeared in an earlier list and is absent from this one has end
 (`.ended`).
 
 The model remembers every task id that has ever appeared in a list. Only those rows can end by being absent from a
-later list. A task that is never listed, such as a foreground subagent or command, ends only from its own
-`taskUpdated`/`taskFinished` events or when the session ends. Finished rows never change because of a list.
+later list. A task that is never listed, such as a foreground subagent (`isBackground == false`), ends only from its
+own `taskUpdated`/`taskFinished` events or when the session ends. Finished rows never change because of a list.
+
+Asking to stop a task changes nothing but `stoppingTaskIDs`: the row stays running until the engine's own task
+events (or a list) end it, so a stop the engine accepted but did not carry out never hides a running task.
 
 ## Task status precedence
 
@@ -323,6 +405,128 @@ later list. A task that is never listed, such as a foreground subagent or comman
 - An event for a task the model has not seen creates a running row of kind `.other`.
 - A kind of `.other` can mean the task type was unreadable, so it never replaces a known kind; a known kind replaces
   `.other`. A snapshot without a tool call id or start date does not erase the ones already known.
+- `taskProgress` is the exception to "an unseen task creates a row": it changes only a row the model already has
+  and never creates one, so progress for work the panel does not list (a foreground command, a subagent's own
+  command) adds no row.
+
+## Task rows
+
+A `TaskItem` is one row of the Activity panel. `isBackground` comes from the latest snapshot for the task (a
+`taskStarted` or a list entry); rows created from a later event for an unseen id are background. `activity` (a
+subagent's current step) and `output` (where its output can be read) come from `taskProgress`, whose nil fields leave
+the row's values alone. `outputFile` and `summary` still come from `taskFinished`. A finished or restored row keeps
+its last `activity`; views show activity only on running rows.
+
+An engine lists only background work in `runningTasks`. `isBackground` is display and counting data, not list
+protection: a foreground row survives a list only because its id was never listed (see
+[Running-tasks list ends only listed rows](#running-tasks-list-ends-only-listed-rows)).
+
+`runningTasks` is every row with status `.running`. `runningWorkCount` is the running rows, plus one for a running
+turn unless a running foreground row already stands for that turn (a foreground subagent runs inside the turn that
+started it, so it is not counted twice).
+
+`TaskItem` is `Codable` because the workspace saves each session's rows. `restoreTasks(_:)` runs after a history load:
+it adds saved rows whose id the model does not have, in their saved order after the rows already there, and turns a
+saved `.running` row into `.ended` (its outcome is unknown) without inventing an end date. Rows the model already has
+are left exactly as they are.
+
+**Saved format.** One JSON object per row, keyed by the property names: `id`, `kind`, `description`, `status`,
+`toolCallID`, `startedAt`, `endedAt`, `outputFile`, `summary`, `isBackground`, `activity`, `output`. `kind` and
+`status` are their case names as strings (`"command"`, `"running"`). `output` is `{"log":{"_0":"file:///…"}}` or
+`{"transcript":{"_0":"file:///…"}}`. Dates follow the coder's date strategy (the store's choice). Nil optionals are
+left out. `ActivityContractTests.taskItemDecodesTheSavedFormat` pins this shape.
+
+Decoding is lenient so a list saved by an older or newer build still loads: only `id` is required. A missing or
+unknown `kind` reads as `.other`, a missing or unknown `status` as `.ended`, a missing `description` as empty,
+a missing `isBackground` as true, and an unreadable `output` as nil; other missing fields are nil.
+
+## Saved task lists
+
+The workspace keeps each session's Activity rows in `<storage>/tasks/<session id>.json`: a JSON array of `TaskItem`
+in the saved format of [Task rows](#task-rows), dates as seconds since 2001-01-01 (`JSONEncoder`'s default). A session
+id that is not a plain file name (empty, starting with a dot, or holding anything but letters, digits, `-`, `_` and
+`.`) gets no file. The file is read row by row: a row that can't be decoded (no `id`, not an object) is skipped and
+the rest load, so the next write loses only that row. A file that is not a JSON array reads as no rows.
+
+**What is kept.** Every running row, then the most recently finished rows (by end, else start; a row with neither
+counts as oldest, and the later row in the list wins a tie), up to 200 rows in all, in the model's order. Running rows
+are never dropped, even past 200.
+
+**One queue.** `ActivityStore` does every read, write and removal of `usage.json` and the task files in order on one
+serial queue, off the main actor. The rows are copied on the main actor when a write is queued, so a later write always
+lands last, and a removal queued after a write wins. A read queued after a write sees it.
+
+**When a list is written.**
+- `onTasksChanged` fires on every task event, progress included. The first change writes at once and starts a
+  one-second timer; changes while it runs only mark the list dirty, and when it ends a dirty list is written and the
+  timer starts again. Timer writes come at most once a second, and a quiet list stops after one tick. A forced write
+  (below) cancels the timer, so the next change after it writes at once, possibly within the same second.
+- Before an idle suspend and before every drop (a finished session reopened from history, an unused history controller
+  replaced for another folder or left by the selection, a project removed, a session deleted), a dirty list is written
+  and its timer cancelled.
+- `terminateAllNow()` stops the idle check, writes every dirty list and waits for the queue, so a quit loses nothing.
+- Only the hosted controller writes: `onTasksChanged` from a controller the workspace dropped is ignored, so a late
+  close-out never brings back a removed list.
+
+**Restore.** `controller(for:)` reads the file after the history load, in the same task, and passes it to
+`model.restoreTasks` (the history's rows first, then saved rows the history lacks, a saved running row as ended).
+Until then a change only marks the list dirty, so a send that starts the session during the load cannot overwrite the
+saved rows before they are merged; a dirty list is written once the restore is done. A forced write (suspend, drop or
+quit) of a list still restoring does not wait: it reads the saved file synchronously (after the writes already queued)
+and writes the model's rows followed by the saved rows the model lacks, so neither side is lost. A session
+with no file shows only what its history gives. A transcript controller and a read-only controller for a session open
+in another project read and write nothing.
+
+**Removal.** A delete removes the file once the engine's delete succeeded; a failed delete keeps it. Forgetting an
+unsaved session (`changeFolder`) cancels its timer and removes the file at once.
+
+## Checklist
+
+`checklist` is the agent's own task checklist, replaced whole by each `.checklist` event; the model never edits it.
+It is nil until an engine reports one. An empty checklist is still a checklist (the agent cleared it), and the view
+hides the section in both cases. `updatedAt` is when the engine last saw it change, for the "Updated 3m ago" line.
+`ToolKind.checklist` marks the tool calls that change it.
+
+## Plan usage
+
+Plan usage belongs to the account, not to a session, so the model ignores `.planUsage`; the controller forwards it
+and the workspace keeps one reading per engine. A reading's windows are keyed by `UsageWindow.key`, which stays the
+same across readings, while `title` is display text from the engine.
+
+`PlanUsage.merged(onto:)` combines a new reading with the one already kept. A complete reading, or any reading with
+nothing to merge onto, is returned unchanged. A partial reading (one that may lack some windows, such as a rate-limit
+notice that names only the window it is about) replaces the older windows it has by key, keeps the older windows it
+lacks in their order, appends keys the older reading did not have, keeps the older plan name when its own is nil,
+takes its own `readAt` unless it has no windows, and is complete only if the older reading was. A partial reading
+with no windows (only a plan name) keeps the older `readAt`, so it never makes old windows look fresh. Taking a
+partial reading's `readAt` when it has windows makes the kept windows look as fresh as it is; that is accepted because
+Claude's partial reading comes at most once per process and a complete one follows each reply.
+
+**Storage.** `Workspace.planUsage` holds one reading per engine. Each `onPlanUsage` from a controller the workspace
+made (one being closed included: the reading is the account's) is merged onto the kept one; a result equal to the kept
+reading changes nothing, any other is kept and the whole map written to `<storage>/usage.json` on the store's queue
+(see [Saved task lists](#saved-task-lists)). The file is read once at init. Entries for engines the workspace does not
+have are kept aside and written back with every save, so a build with fewer engines does not erase them. A missing or
+unreadable file, or one that is not a JSON object, is ignored and left where it is, so the panel shows no reading until
+the next one arrives.
+
+**`usage.json` format.** One JSON object keyed by engine id (`"claude"`), each value a `PlanUsage`: `planName`
+(string, left out when nil), `windows` (array of objects with `key`, `title`, `fraction`, `resetsAt` (left out when
+nil) and `severity`), `readAt` and `isComplete`. `severity` is the `UsageSeverity` raw value as a bare string
+(`"normal"`, `"warning"`, `"critical"`). Dates use `JSONEncoder`'s default, seconds since 2001-01-01 as a number, so
+`readAt` round-trips exactly. Reading is lenient so a file from another build loads: unknown keys are ignored, an
+unknown or missing `severity` reads as normal, a missing `title` as the key, a missing `isComplete` as false and a
+missing `windows` as none; a window without `key` or `fraction` is skipped, and an entry without `readAt` (or not an
+object) is skipped.
+
+## Session stats
+
+`SessionStats` counts the main thread only. Each `.turnFinished` adds its tokens and duration. A turn whose token
+counts the engine could not read (`TurnUsage.tokensKnown == false`) adds its duration but no tokens, and sets
+`stats.tokensKnown` to false for good, so the view can show "—" instead of an undercount. Lines are the sum of every
+tool result's file change, counted when a tool row gets its first result; a result replacing an earlier one for the
+same call adds nothing, and a result with no tool row counts nothing. Stats are never saved: a history load replays
+the same events, so it rebuilds them, and live turns add on top.
 
 ## Turn tracking
 
@@ -497,7 +701,8 @@ waits for its reply: messages and controls written after it go out at once, and 
 Q12 §2). Its id is outside the `shuttle-<n>` counter. The pump routes its reply by that id:
 
 - success: the reply's models and commands become `.catalog` (see [Catalog from initialize](#catalog-from-initialize))
-  and its `fast_mode_state` a `.fastModeChanged`;
+  and its `fast_mode_state` a `.fastModeChanged`; its plan name goes out and `get_usage` follows (see
+  [Plan usage from the CLI](#plan-usage-from-the-cli));
 - an error: nothing is emitted, and the catalog stays the bundled one;
 - no reply at all, or a failed write: nothing is emitted, and the session goes on as before.
 
@@ -506,8 +711,8 @@ When the request asks for fast mode, `apply_flag_settings {"fastMode":true}` (`s
 control (the CLI answers in order). It has no waiter, so its reply is ignored. The order was checked against the fake
 CLI only, not live.
 
-The reply also holds `account` and `stored_login_organization_uuid`. Shuttle reads only `models`, `commands` and the
-fast mode keys, and logs nothing from it.
+The reply also holds `account` and `stored_login_organization_uuid`. Shuttle decodes only `models`, `commands`, the
+fast mode keys and `account.subscriptionType`, and logs nothing from it.
 
 Tests that build `ClaudeLiveSession` directly don't send `initialize`; `ClaudeEngine.open` always does.
 
@@ -594,7 +799,11 @@ unreadable file is refused at intake with "<name> can't be read."
 images and documents get `data`, so the engine reads nothing more. An image whose longest edge is over 2000 px or
 whose bytes exceed 1,500,000 is re-encoded as JPEG at quality 0.85, at most 2000 px, transparency flattened onto
 white, and stored as `<uuid>.jpg`: the CLI's history keeps every image in full (spike Q12). An attachment keeps its
-id, name and order through both steps. Shuttle never deletes store files.
+id, name and order through both steps.
+
+`removeStoredFiles(olderThan:)` deletes the regular files directly in the store whose modification date is earlier
+than the given date. Folders, anything inside them and files elsewhere stay, and a missing store does nothing. A sweep
+at launch with the launch date removes files from earlier runs and keeps this run's.
 
 ## Composer
 
@@ -633,12 +842,15 @@ so it grows upward from the box and never covers it.
 
 ⌘V reads file URLs first (a file copied in Finder also carries its icon as an image), then pastes plain text if there
 is any, and only then takes image data as a pasted image: a copy from Excel, Word or a web page carries an image of
-the selection beside its text, while a screenshot carries only the image. Unverified: a browser's "Copy Image" that
-also carries the image URL as text would paste as text. A drop keeps image before text, since a dragged web image
-also carries its URL as text. The text view takes file and image drops itself, since an `NSTextView` otherwise inserts
-a dropped file's path, and it enables Paste for an image-only pasteboard, which a plain-text view would refuse. The
-text view is rebuilt for each draft key, so typing never lands in the previous session's draft and undo stays per
-session. Its height is measured with TextKit at the proposed width, from 1 to 8 lines.
+the selection beside its text, while a screenshot carries only the image. The one exception: when the plain text,
+trimmed, is a single `http`, `https` or `file` URL with no whitespace, the image wins, since a browser's "Copy Image"
+writes PNG and TIFF data, `public.url` and the same URL as plain text (seen in the Plan 5 window run, where it pasted
+the URL). `ComposerPasteboard.content(of:for:)` makes this choice for ⌘V in the text view, Edit > Paste through the
+fallback and drops alike. A drop keeps image before text, since a dragged web image also carries its URL as text. The
+text view takes file and image drops itself, since an `NSTextView` otherwise inserts a dropped file's path, and it
+enables Paste for an image-only pasteboard, which a plain-text view would refuse. The text view is rebuilt for each
+draft key, so typing never lands in the previous session's draft and undo stays per session. Its height is measured with
+TextKit at the proposed width, from 1 to 8 lines.
 
 ## Composer menus
 
@@ -712,8 +924,9 @@ outcome alone.
 `loadHistory(_:)` runs on a fresh model before any live event. It records each user message without clearing
 `lastError` and applies each event through the same reducer as live events, so history and live threads build the
 same items and turns. Afterwards the model is at rest: no turn is open or running, the session is neither live nor
-ended, pending approvals, queued messages and stopping ids are cleared, and `stats` is zero (history carries no
-reliable usage). A task still running is set to `.ended` without an end date, since when it ended is unknown.
+ended, pending approvals, queued messages and stopping ids are cleared, and `stats` keeps what the replay added (see
+[Session stats](#session-stats)). A task still running is set to `.ended` without an end date, since when it ended
+is unknown.
 `sessionID` keeps the value the caller seeded, even if the entries carried a `sessionStarted`.
 
 **Item index.** A long session has tens of thousands of items, and every tool result, streamed text and permission
@@ -749,6 +962,16 @@ changes ends with `.changedFiles` after its last item, in every density and also
 turn's `startedAt` and the card whether the turn ran a `.command` tool, so views need no lookups in the model. While a
 turn runs, the work line names the tool still waiting for its result, else the last one; a tool whose summary is its
 `filePath` shows that path relative to the session folder (`FilePaths.display`, as the changed-files card does).
+
+Checklist tool calls (`ToolKind.checklist`) never show in any density, not even when they failed or were denied: the
+Activity panel's Checklist section is where the checklist shows. They join no `.work` row and `WorkSummary` counts them
+nowhere, failures included, so a turn whose only tools are checklist calls has no work row (and a running one shows the
+footer's "Working…" instead). A turn with running background tasks gets a `.taskChips` row (`tasks-<turn id>`) after
+its last item and before its card; see [Task chips](#task-chips).
+
+A changed-files card whose availability is nil (a read-only thread, see
+[Output and transcript sheet](#output-and-transcript-sheet)) offers no Undo and shows none of the undo footnotes,
+also not the line about commands.
 
 Local command output is its own `.commandOutput` row and shows in every density, as conversation. A user row carries
 `isCommand` and its attachments as `ThreadAttachment` (id, kind, name, media type, file URL) without their bytes, so
@@ -830,16 +1053,21 @@ would show (80 characters), else "New session". Titles come from the first 400 l
 cached by the file's modification date and size.
 
 **Loading.** Each line is decoded on its own; one that does not parse (a last line still being written, an unknown
-shape) is skipped. Lines marked `isSidechain` or `isMeta` are skipped: that covers a local command's
-`<local-command-caveat>`, a prompt command's expanded prompt (a skill's starts `Base directory for this skill:`) and the
-`[Image: source: …]` line after an image (spike Q12 §1, §3). A user line's text is its string content, or its text
-blocks joined (Shuttle sends text blocks, and the CLI may record them that way). Then:
+shape) is skipped. Lines marked `isSidechain` or `isMeta` are skipped, except a peer message (below): that covers a
+local command's `<local-command-caveat>`, a prompt command's expanded prompt (a skill's starts `Base directory for this
+skill:`) and the `[Image: source: …]` line after an image (spike Q12 §1, §3). A user line's text is its string content,
+or its text blocks joined (Shuttle sends text blocks, and the CLI may record them that way). Then:
 
 - `isCompactSummary`, and text starting `<local-command-`, `<system-reminder>` or `<artifact-`: skipped. The live
   thread shows none of them either.
 - Text starting `[Request interrupted by user`: not a message; it marks the open turn interrupted, so the turn ends
   with outcome interrupted and the model adds the "Stopped" notice, as live does.
 - `<task-notification>…`: opens an agent turn (the CLI's own follow-up).
+- `turnOrigin` `peer` on a main-thread line, meta or not: a message from another session, such as a background
+  subagent's handback (`Another Claude session sent a message: <agent-message …>`, written `isMeta`). It opens an agent
+  turn and shows nothing, since the CLI answers it in a turn of its own; read as meta, the reply would join the turn
+  before and that turn's span would cover the idle wait. The other meta user lines around it (`<system-reminder>` with
+  `<tools-used-before-summary>`, `turnOrigin` absent) stay skipped and open nothing.
 - `<command-name>/x</command-name>` with optional `<command-args>`, in either tag order and indented or not (a local
   command's tags come name first and indented, a custom command's or skill's `<command-message>` first): a user
   message `/x args` with `isCommand` true.
@@ -874,21 +1102,72 @@ blocks joined (Shuttle sends text blocks, and the CLI may record them that way).
 
 History has no `result` lines, so the reader owns turns: it keeps only the mapper's row events (text, thinking, tool
 call, tool result) and drops its turn events. A turn ends at the next turn start or at the end of the file with
-`.turnFinished`: zero tokens, outcome completed (interrupted when marked), and a duration from the turn's first
-line's `timestamp` to the last line of its own conversation before the next turn: an assistant line, a tool result,
-an interruption marker or a command's output (`system/local_command`, `<local-command-stdout>`). Meta, sidechain,
-compaction, title and other bookkeeping lines never count: the CLI writes some of them seconds after the turn. Lines
-are not always written in time order, so a negative duration becomes zero. A row arriving with no turn open opens an
-agent turn. The reader never emits `.sessionStarted`, so loading history never clears `lastError`.
+`.turnFinished`: the turn's tokens (see [Stats from history](#stats-from-history)), outcome completed (interrupted
+when marked), and a duration from the turn's first line's `timestamp` to the last line of its own conversation
+before the next turn: an assistant line, a tool result, an interruption marker or a command's output
+(`system/local_command`, `<local-command-stdout>`). Meta, sidechain, compaction, title and other bookkeeping lines
+never count: the CLI writes some of them seconds after the turn. Lines are not always written in time order, so a
+negative duration becomes zero. A row arriving with no turn open opens an agent turn. The reader never emits
+`.sessionStarted`, so loading history never clears `lastError`.
 
 The entries end with `.modelChanged` for the last main-thread assistant line's `message.model` (sidechain lines and
 the CLI's `<synthetic>` stand-in don't count), so a session opened from history shows the model it ran, matched
 through the catalog, rather than the recommended one. The request is untouched: `showRequestedSettings` still lets a
 model the request sets win, and a resume launches with the session's own settings.
 
+**Checklist at load.** After `.modelChanged` comes `.checklist`, last, when the session has one. `ClaudeEngine` reads
+the CLI's store for the session id under its `tasksRoot` ([Checklist store](#checklist-store)) and hands it to the
+reader, which then uses it as is. Without a store the reader rebuilds the list from the history's own main-thread
+`TaskCreate`, `TaskUpdate` and `TaskList` calls (spike Q13 §8–§9), matching each result line to its call by
+`tool_use_id`, since parallel results arrive in any order:
+
+- `TaskCreate`: a pending step with the id from the result's `task.id` and the subject and `activeForm` from the call's
+  input (the result has no `activeForm`).
+- `TaskUpdate`: nothing unless the result says `success: true`. `statusChange.to` sets the status, and `deleted`
+  removes the step. Every other name in `updatedFields` takes its value from the call's input: `subject`,
+  `activeForm`, `owner`, and `blockedBy` appends the input's `addBlockedBy`; `blocks` appends this id to the
+  `blockedBy` of each task in `addBlocks`. An id the list doesn't have changes nothing.
+- `TaskList`: its `tasks`, in their order, become the list, so a step a subagent created (whose own calls have no
+  results, §10) appears with the next listing. A listing omits `activeForm` and blockers that are already done, so a
+  step keeps the `activeTitle` and `blockedBy` ids it had; the replay of the captured session then equals its store.
+
+A result line holding more than one tool result changes nothing, since its `toolUseResult` can't be matched.
+`updatedAt` is the `timestamp` of the last result line that changed the list. A history with no such call gives no
+`.checklist`; one whose calls leave nothing gives an empty list. Sidechain lines never reach the replay.
+
 Head reads (`JSONLines.forEachLine`) stay linear in the bytes read: real history files have lines of several MB
 within their first 400 lines. Each chunk is searched only from where the last search stopped, and read lines are
 dropped from the buffer only once they fill half of it.
+
+## Stats from history
+
+History has no `result` lines, so each turn's `.turnFinished` carries the sum of `message.usage` (`input_tokens`,
+`output_tokens`, `cache_creation_input_tokens`, `cache_read_input_tokens`) over the turn's main-thread assistant
+lines. The CLI writes one API message as several assistant lines that repeat the same final usage, so each
+`message.id` counts once in the whole file (even if a turn starts between its lines), in the turn of the first of
+its lines with readable usage. Readable means `input_tokens` and `output_tokens` are numbers; a missing cache count
+is 0, as live. A message none of whose lines in the turn is readable, or a line with neither usage nor id, makes the
+turn `tokensKnown: false`. The CLI's `<synthetic>` stand-in replies (an API error, an empty answer) come from no API
+call and are not counted either way. A turn with no assistant line (an unanswered message, `/clear`) has zero
+tokens and stays known. Usage on an assistant line that arrives with no turn open and gives no row is not counted.
+
+Spike Q13 §7 found these sums equal to live `result.usage` in every turn, and `HistoryStatsTests` checks it against
+two captured pairs, one of them with file edits and a foreground subagent. Subagents are left out on both sides:
+their lines are sidechain lines (in their own files), and `result.usage` excludes them, which is what Chris chose for
+Tokens. Active is the reader's turn duration, which came 8–25 ms short of `result.duration_ms` per turn; Lines are
+the same tool-result file changes live counts. A background subagent's handback starts its own turn (see `peer`
+above): the window run's session read 44 s Active from history against 24 s live until it did
+(`claude-p5-history-peer-handback.jsonl`, the session up to the relaunch, now 24.2 s).
+
+## Subagent transcripts
+
+`ClaudeEngine.transcript(.transcript(url))` reads a subagent's `agent-<id>.jsonl` with the history reader in
+transcript mode: every line is a sidechain line, so those are kept (meta lines still are not), and only `user` and
+`assistant` lines are read, so there is no compaction notice, file chip, trailing `.modelChanged` or checklist. The
+first user line, the subagent's prompt, opens a user turn; tool calls, results and the final text follow as in a
+session (spike Q13 §3). The URL may be a raw `output_file` path when that was not a link; a file that can't be read
+throws `transcriptUnreadable` with its name, and a `.log` output throws `noTranscript`, since a log is plain text
+Shuttle tails itself.
 
 ## Deleting a session
 
@@ -936,7 +1215,9 @@ starts the controller synchronously.
 `controller(for:)` returns the existing controller, after its history load if one is in flight, or makes one with
 `resumeSessionID` and loads its history; nothing starts until a send (or an undo). A history controller that never
 started is closed and dropped when the selection moves away from it or its project is removed, so a view still
-holding it cannot start a process the workspace does not know; selecting it again loads it again. One whose open
+holding it cannot start a process the workspace does not know; selecting it again loads it again. A suspended history
+controller is idle and unused again, so it is dropped the same way once its task list is written (see
+[Saved task lists](#saved-task-lists)). One whose open
 failed while it holds unsent messages is kept (it is not unused): the messages and the error stay until a send
 delivers them or the session is deleted. An open failure with nothing unsent (an undo's) is not kept; it was shown in
 the card. A started
@@ -983,6 +1264,15 @@ ref. The old session leaves the sidebar, its process is closed and its title and
 when the workspace started it in this launch, it has no saved history (see **Saved history**) and it is not busy: a
 new session starts its process at once, so "no messages yet" is the test, not "no process". A session from history,
 or one with messages, stays where it is.
+
+**Activity.** The workspace keeps `planUsage` (see [Plan usage](#plan-usage)) and each session's task list (see
+[Saved task lists](#saved-task-lists)). `runningWorkCount` sums `model.runningWorkCount` over every hosted
+controller, for the quit confirmation and the title-bar count. `onNotice` passes each hosted controller's notices on as
+a `SessionNoticeEvent` with the ref, the session's sidebar title (else its override, else "New session") and the
+engine's display name; a dropped controller's notices are ignored. `transcriptController(for:of:)` asks the ref's
+engine for a transcript and returns a read-only controller in the ref's project folder, or nil when the engine
+throws; it is not hosted, so nothing counts, saves or suspends it. The idle check is described under
+[Idle shutdown](#idle-shutdown).
 
 **Refresh order.** Each project's fetch takes a generation number; a fetch that returns after a later one started
 is dropped, so an older listing never brings back a session a newer one (or a delete) no longer has.
@@ -1164,13 +1454,89 @@ Elements need only `task_id` for the same reason: a task dropped from the list w
 A subagent's own `assistant`, `user` and `stream_event` lines come through the main stream, marked by a non-null
 `parent_tool_use_id`. Shuttle skips them: they are not Claude's reply, and one arriving after `result` would open a
 turn the CLI never started. A subagent's `message_start` would also take over the open streamed message, so its
-`stream_event`s are dropped at decoding, before the mapper sees them. A later plan may show them nested.
+`stream_event`s are dropped at decoding, before the mapper sees them. A later plan may show them nested. Only the tool
+names and result ids of their tool calls are kept, for the checklist (see [Checklist store](#checklist-store)).
 
 ## Foreground agent start time
 
 A foreground agent's `task_started` has no `start_time`, and the agent never appears in `background_tasks_changed`,
 so the line's `written_at` (when the CLI wrote it) is its only start. It is used when `start_time` is missing or
 unreadable; a readable `start_time` wins. With it, elapsed time and duration can show.
+
+## Task events
+
+The CLI reports more work than the Activity panel lists (spike Q13 §4–5, ruling R1): the panel gets background
+commands and every top-level subagent, foreground or background. The mapper hides a task, remembers its id and drops
+every later event for it (updates, notifications, progress, list entries) when:
+
+- its `task_started` has `owned_by_subagent: true` or a `parent_task_id`, or is a `local_bash` with
+  `is_backgrounded: false` (a foreground command, which is already a thread tool row);
+- a `background_tasks_changed` entry has a `parent_task_id` (a subagent's background command is listed before its
+  `task_started`, and the entry has no `owned_by_subagent`);
+- a `task_notification` has `owned_by_subagent: true`.
+
+Every other task maps with `isBackground` from `is_backgrounded`, a missing flag counting as background.
+
+`.taskProgress` goes out only after the task's `.taskStarted`; progress that comes first is held and sent right after
+it. Activity is `task_progress.description`. A command gets at most one output; a subagent's may be replaced once by
+its notification. The outputs, in order:
+
+- a background command: its Bash tool result's `tool_use_result.backgroundOutputPath` as `.log`, matched to the task
+  by `tool_use_id`, whichever of the result and `task_started` comes first;
+- a subagent: `.transcript(<projects root>/<folder name>/<session id>/subagents/agent-<task id>.jsonl)` at
+  `task_started`. The folder name is `ClaudeProjectDirectory.candidateName`, with no disk probe; the session id is the
+  latest `init`'s, else the line's own. A mapper made without a projects folder names no transcript;
+- a `task_notification`'s non-empty `output_file`: for a `local_bash` with no output yet, `.log`; for a
+  `local_agent`, `.transcript` of the file that link names (the path itself when it is no link), sent whenever it
+  differs from the known output. The computed folder name can be wrong when the CLI's project folder has a suffixed
+  name, and the link in the temporary folder may not outlive a restart, while its target does. It goes out before
+  `.taskFinished`, whose `outputFile` stays the raw path.
+
+## Checklist store
+
+The CLI keeps each session's checklist in `<tasks root>/<session id>/<n>.json` (default `~/.claude/tasks`; spike Q13
+§9). `ClaudeChecklistStore.read` takes every `*.json` file, ordered by numeric id (other names after, by name), and
+maps `subject`, `activeForm`, `owner`, `blockedBy` and `status` (pending or missing → pending, in_progress → active,
+completed → done, anything else kept as `.other`). A file that is not a JSON object is skipped. `updatedAt` is the
+newest modification time of the `*.json` files and `.highwatermark` (deleting a task removes its file and bumps the
+high-water mark); `.lock` keeps its creation time, so it never counts. A missing folder reads nil, a folder with no
+task file an empty list, and a session id that is not a UUID nil, so it can't name another path.
+
+The live session reads the store after any tool result for a `TaskCreate` or `TaskUpdate` call and after every
+`result`. A subagent's calls change the same list (§10), so the decoder keeps the tool names and result ids of a
+subagent's lines (nothing else; those lines still yield no event), and the mapper reports the change out of band
+(`takeChecklistChange()`). Reads run detached, off the pump. Each is numbered: a read finishing after a newer one was
+applied is dropped, and so is one finishing once the session is closing or has ended. `.checklist` goes out only when
+a read differs from the last one sent; a missing store sends nothing. Sessions built without a tasks root never read.
+
+## Plan usage from the CLI
+
+`ClaudeUsage` maps two sources to `PlanUsage` (spike Q13 §11–12):
+
+- **`get_usage`**, sent after a successful `initialize` reply and after every `result`, only by sessions that send
+  `initialize`. Its ids are `shuttle-usage-<n>`, outside the `shuttle-<n>` counter. It is written straight to stdin
+  with no waiter or timer, so it never joins the controller's send order or counts as busy, and a send right after a
+  `result` goes out without waiting for its reply. An error reply, an unreadable one or none at all changes nothing.
+  `rate_limits.limits` map by `kind`: `session` → key `session`, "5-hour limit"; `weekly_all` → `weekly_all`,
+  "Weekly · all models"; `weekly_scoped` → `weekly_scoped:<scope_key, else the model name lowercased>`,
+  "Weekly · <scope.model.display_name>". The fraction is `percent_precise`, else `percent`, over 100; `resets_at` is
+  ISO-8601; `severity` `warning` and `critical` as named, anything else normal. Other kinds and limits without a
+  percent are skipped, and a reply with no readable limit gives no reading (an empty complete reading would wipe the
+  kept windows). These readings are complete.
+- **`rate_limit_event`**, once per process: `unifiedWindows.five_hour` → `session` and `seven_day` → `weekly_all`,
+  with the same titles; other windows are skipped. `utilization` is already a fraction, `resetsAt` is in epoch
+  seconds, severity comes from the window's `status` (`allowed_warning` warning, `rejected` critical, else normal),
+  and `readAt` is the line's `written_at`. These readings are partial.
+
+The plan name is `get_usage.subscription_type`, else `initialize.account.subscriptionType`, display-cased with a
+leading "Claude " removed ("max" and "Claude Max" both read "Max"). The `initialize` reply's name goes out at once as a
+partial reading with no windows, and later readings without a name of their own carry it.
+
+Both replies are decoded only in part, chosen by their request id, before anything sees them: of `initialize`,
+`models`, `commands`, the fast mode keys and `account.subscriptionType`; of `get_usage`, `subscription_type` and each
+limit's `kind`, `percent`, `percent_precise`, `severity`, `resets_at`, `scope_key` and `scope.model.display_name`.
+`behaviors`, the session totals, the other account fields and every billing or dollar field are never decoded.
+`descriptor.usagePageURL` is `https://claude.ai/settings/usage`.
 
 ## Finding the CLI
 
@@ -1213,7 +1579,14 @@ macOS restores no windows: a saved window from an older build otherwise failed t
 window at launch, and a scene id plus `.defaultLaunchBehavior(.presented)` did not prevent that, so the app sets
 `ApplePersistenceIgnoreState` app-wide. Shuttle restores its own state instead: the selected session (the workspace
 saves it; it is shown from history and starts no process until a send), which projects are expanded in the sidebar
-(`sidebarExpandedProjects` in user defaults), and the window frame (autosave name `ShuttleMain`).
+(`sidebarExpandedProjects` in user defaults), and the window frame. The frame has one key, SwiftUI's own autosave
+for the `Window` scene, `NSWindow Frame main` (the scene id), which SwiftUI writes on every move and resize and
+applies itself when it creates the window, with `ApplePersistenceIgnoreState` on: a probe app with the same scene
+setup found the saved frame already in place, before the window was visible, when its content first reached the
+window. Shuttle sets no frame of its own at launch, since a frame change at launch is a relayout the thread doesn't
+need. An own autosave name (`ShuttleMain`, Plan 3) didn't hold: in the Plan 5 window
+run, resizes were saved under `main` and never under `ShuttleMain`, which kept the first frame, and relaunch applied
+that stale frame over the resized one. A stale `NSWindow Frame ShuttleMain` key from those builds is no longer read.
 
 ## Main window
 
@@ -1231,15 +1604,23 @@ selection moved is discarded: that controller was closed when the selection move
 controller is fetched again, since a delete closes the session's controllers and a failed one leaves the selection on
 a closed controller. The session list refreshes itself when any session's turn ends (see [Workspace](#workspace)).
 
+**Minimum width.** The window's minimum width is 900. The split view keeps the sidebar at the width it has (256
+unless dragged, up to 400) and does not shrink it for the detail, so the detail can be as narrow as 900 − 400 = 500.
+When the detail's content is wider than its column, SwiftUI centres it and the window clips both outer edges (the
+Plan 5 window run: sidebar 256 + thread 420 + panel 312 = 988 in a 934 window, about 27 pt off each side). So the
+detail never asks for more than the thread column's 420: the Activity panel docks beside the thread only while the
+detail is at least 420 + 312 = 732 wide (a `GeometryReader` reads the column's width) and otherwise lies over the
+thread's trailing side at the same 312. 500 ≥ 420, so nothing clips at any window or sidebar width.
+
 **Layout.** The session detail is a `VStack` of the thread, then the first pending approval card, the message box and
-its bar, in the 680 pt column with 12/24/18 padding and no divider; the Activity panel (`DevActivityView` until Plan 5)
-sits on the right. The composer is a sibling below the thread, never a bottom safe-area inset: a taller box or a card
-must shrink the scroll view's viewport, which is what keeps [following](#following-the-thread) at the bottom. The
-composer column has `layoutPriority(1)` and the thread a 120 pt minimum, so a card gets its natural height (a long
-plan up to 360 pt) and the thread takes the rest; without it the `VStack` split a short window and left the plan at its
-100 pt floor. The
-approval slot and the model chip are their own views, so the detail itself never reads the streaming items. The
-composer is disabled while the controller can't send (closed, ended, or open in another project).
+its bar, in the 680 pt column with 12/24/18 padding and no divider; the Activity panel (see
+[Activity panel](#activity-panel)) sits on the right, drawing its own hairline. The composer is a sibling below the
+thread, never a bottom safe-area inset: a taller box or a card must shrink the scroll view's viewport, which is what
+keeps [following](#following-the-thread) at the bottom. The composer column has `layoutPriority(1)` and the thread a 120
+pt minimum, so a card gets its natural height (a long plan up to 360 pt) and the thread takes the rest; without it the
+`VStack` split a short window and left the plan at its 100 pt floor. The approval slot and the model chip are their own
+views, so the detail itself never reads the streaming items. The composer is disabled while the controller can't send
+(closed, ended, or open in another project).
 
 **State.** `ComposerDrafts` lives in the window, keyed by session id, so a draft survives switching sessions. The open
 menu (`ComposerMenu?`) and the `ApprovalKeyRouter` live in the detail, which is rebuilt per session, so a switch closes
@@ -1262,6 +1643,45 @@ through a focused scene value, and is disabled with no session. ⌥⌘C stays on
 `ComposerPasteFallback` is spliced into the window's responder chain right after the window, so Edit > Paste that no
 focused view handles reaches the shown session's draft: files and images go through intake, plain text is appended to
 the draft. The app delegate owns it, since `nextResponder` doesn't retain it and the window can close and reopen. A focused view that answers `paste:` but refuses it (a read-only text view) still disables the item.
+
+**Activity panel.** `activityPanelShown` in user defaults (default on) decides whether the session detail shows
+`ActivityPanel`; it is app-wide, so it stays as it was across sessions and launches. The title bar's primary-action
+item "Tasks" is `TasksToolbarChip`, a plain button that toggles that value, drawn as the mockup's chip: sidebar-right
+icon, "Tasks" and a blue count badge of the shown session's `runningTasks` (hidden at 0), 28 pt high, radius 7, with
+the `#EDEDF0` fill (`ActivityPalette.hover`) while the panel shows or the pointer is over it and no fill otherwise. On
+macOS 26 and later its toolbar item hides the shared glass background (`sharedBackgroundVisibility(.hidden)`), which
+otherwise wraps it in a capsule; a button-style toggle drew the open state as a filled blue capsule. The on state is
+exposed as the selected trait. The count is read in its own view, so task progress never rebuilds the window.
+Below 732 pt of detail the panel overlays the thread instead of docking (see Minimum width above). The panel's
+close button turns it off; a task chip in the thread turns it on and sets `focusedTaskID`. The panel gets
+one `AgentUsage` per engine the app has, from `Workspace.planUsage` with the engine's display name and
+`usagePageURL`, and `canStop` from the session's engine descriptor (`capabilities.canStopTasks`). Stop calls
+`stopTask(id:)`; opening a row presents `TaskOutputSheet` with `.sheet(item:)` keyed by the task, `currentTask`
+reading the live row by id, and transcripts loaded through `Workspace.transcriptController(for:of:)`.
+
+**At launch.** The delegate removes attachment files older than the launch (`removeStoredFiles(olderThan:)`, see
+[Attachment intake](#attachment-intake)) and starts the idle check (see [Idle
+shutdown](#idle-shutdown)) with a 60 s check and a 1200 s limit, or `ShuttleIdleShutdownSeconds` from user defaults
+when that is above zero.
+
+## Notifications
+
+`NotificationService` (owned by the app delegate, the notification center's delegate from launch) receives
+`Workspace.onNotice` and posts one notification per notice, only while the app is not active (checked when the notice
+arrives). The title is the session's title; the body is "<agent> finished." or "<agent> stopped with an error." for a
+reply, "Finished: <task>" or "Failed: <task>" for a background task ("background task" when it has no title), and
+"<agent> needs your approval." or "<agent> has a question." for a wait. Each has its own identifier, so a task notice
+and a reply notice that fire together both show.
+
+Authorization (alert, sound) is asked for the first time there is something to post, not at launch. While that
+request is unanswered, later notices are dropped rather than queued, so an ignored prompt can't release a burst of
+old notices once answered. Denied: nothing is posted and nothing is shown; the settings are read again at every
+post. `userInfo` holds the
+JSON-encoded `SessionRef`; clicking a notification activates the app, opens the window and calls
+`Workspace.selectNotified`, which selects the session only while its project exists and the session is still hosted
+or listed, so one deleted since is not reopened as an empty thread. On a cold launch the project may not be listed
+yet: the ref then waits, and the end of the first refresh that lists the project selects it if it is listed. Another
+session selected meanwhile drops the waiting ref; a selection cleared (a restored selection that is gone) does not.
 
 ## Live CLI tests
 
@@ -1305,3 +1725,76 @@ session model) in odd-sized chunks and checks that each capture ends with no tur
 fixture that legitimately ends mid-work goes in `exceptions`, with its reason and the exact leftover state (the turn
 open and the task ids still running), rather than loosening the check. The test also requires a minimum number of
 captures, so a lost resource bundle cannot pass with nothing to replay.
+
+## Activity panel
+
+`ActivityPanel` shows the session model as it stands: Checklist (only when the model has a non-empty checklist),
+Background tasks, Usage. Its rows are every `TaskItem` the model holds; the engine decides which work becomes a row
+(foreground commands and subagent-owned commands never do, foreground subagents do), so the view filters nothing.
+Running rows sort by start and finished rows by end (falling back to start), newest first; a row with no date sorts
+last, and append order breaks ties, so rows without dates read newest first too. A task with an empty description is
+titled by its kind ("Command", "Subagent", "Task"), which also names its stop button. A running card shows Stop
+only when the panel's `canStop` is true, so an engine that reports tasks but can't stop them needs no change here.
+
+A command card with a `.log` output polls `TaskLogTail` every second, off the main actor, for the last two lines of
+the last 4 KB. The tail reader splits at the byte level (Swift treats `\r\n` as one character), keeps only the text
+after the last `\r` of a line (a progress line redraws itself), skips blank lines, decodes lossily (the cut or the
+growing end can split a character) and drops the first line when the read started mid-line, unless nothing else
+would show (one long line, or a `\r` progress bar with no line break in the last 4 KB). A missing or unreadable file
+is nil; an empty one is `[]`.
+
+`focusedTaskID` expands the tasks section, scrolls to the card or row, highlights it for about 1.6 s and resets the
+binding to nil, also when the id is unknown. It runs on appear as well as on change, so opening the panel with an id
+already set works.
+
+Formats: tokens keep one decimal below 100 of a unit and none from 100 up ("1.3K", "812K", "16.6M"), round half up
+in integer math, and roll over to the next unit ("1M", never "1000K"). `resets` replaces the narrow no-break space
+that the system puts before AM/PM with a plain space, to match the copy. `updated` takes the current calendar and
+locale by default; tests pass fixed ones. Clocks: elapsed times tick every second, "Updated …" lines and staleness
+every 30 s. A usage window whose `resetsAt` has passed (`UsageWindowRow.hasReset`) has no reset line and is dimmed
+until the next reading replaces it: its percentage belongs to a window that is over. A reading with no windows (the
+plan name an engine reports before its first limits) reads as no reading: the heading keeps the plan name and the
+caption says "No usage reading yet", never "Updated …" (`AgentUsageGroup.caption`).
+
+Colors: light values are the mockup's; the dark values in `ActivityPalette` are provisional until the light/dark
+polish (order of work, step 7). The accent is `ShuttleTheme.accent`.
+
+## Task chips
+
+A turn's `.taskChips` row lists the session's tasks that are running, background (`isBackground`) and started by one
+of the turn's own tool calls (`TaskItem.toolCallID` equals a `ToolCall.id` among the turn's items). The match runs
+over all of the turn's items, not the shown rows, so a tool folded into a `.work` row or hidden in Answers only still
+gives its chip. Chips follow the order of those tool calls. A foreground task (it runs inside the turn and the work
+line already shows it), a task with no tool call id and a finished task give none, so a chip leaves as soon as its
+task ends. `build` first collects the running background tasks by tool call id and skips the per-turn match when
+there are none, the usual case, so the row build costs nothing extra then.
+
+A chip is a 30 pt capsule (the mockup's colors, `ActivityPalette.taskChip*`) with the panel's spinner, the task's
+title as the panel names it, and the elapsed time ticking every second. Clicking it calls `onShowTask(task id)`;
+the app opens the Activity panel focused on that task.
+
+## Output and transcript sheet
+
+`TaskOutputSheet` shows one task's output: its title, a status line, the output and Done. `TaskOutputLoader` does the
+reading so tests can drive it without hosting a window. A log is read once, then again every second while
+`isRunning()` is true, and its last read comes after `isRunning()` turned false, so the final output always shows.
+The sheet derives `isRunning()` from `currentTask()`.
+
+- **Log** (`.log`): the last 256 KB through `TaskLogTail`, every line, joined, read off the main actor every second.
+  The content changes only when the text did. A missing or unreadable file shows "The output is no longer
+  available."
+- **Transcript** (`.transcript`): `loadTranscript` returns a read-only `SessionController` (closed from the start,
+  nothing to undo: no composer, no Undo, no undo footnotes) and the sheet shows it in a `ThreadView` in Full density.
+  It is read once, never on a timer: a reload with new items swaps the controller, and `ThreadView` then starts again
+  at the end, which would throw the reader back every few seconds. Instead, while the last read happened with the task
+  running, the footer offers "Refresh"; it stays until a read made after the task ended, so the final lines can always
+  be loaded. A reload keeps the controller already shown when the items are equal, and when it returns nil (a passing
+  read failure). A first load that returns nil shows the same "no longer available" line.
+
+The sheet's `task` is the row as it was when it opened; the status line reads `currentTask()` every second, so a
+task that completes, fails or stops while the sheet is open shows its status and duration as the panel does. A row
+that is gone reads as the opened row, or "Ended" if that was still running. The loader is created with the sheet and
+reads the row's output again at every load (`currentTask()?.output`, else the opened row's), since a task
+notification may replace a computed transcript URL while the sheet is open (see [Task events](#task-events)); a run
+that starts on a transcript reads it once, as above. Present the sheet with `.sheet(item:)` keyed by task id so
+another task gets a new loader.

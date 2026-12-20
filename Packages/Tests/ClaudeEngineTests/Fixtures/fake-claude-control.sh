@@ -4,6 +4,7 @@
 #                    (exit still answers initialize, then quits at the next control request)
 #   FAKE_FIXTURE     if set: NDJSON file printed to stdout after the first stdin line that is not initialize
 #   FAKE_STDIN_LOG   if set: file that receives every stdin line
+#   FAKE_USAGE       silent: get_usage is never answered (other controls still follow FAKE_CONTROL)
 initialize_reply='{"models":[{"value":"default","resolvedModel":"claude-opus-5-5","displayName":"Default (recommended)","description":"Opus 5.5","supportedEffortLevels":["low","high"],"supportsFastMode":true},{"value":"opus","resolvedModel":"claude-opus-5-5","displayName":"Opus 5.5","description":"For complex work","supportedEffortLevels":["low","high"],"supportsFastMode":true},{"value":"claude-opus-4-8","resolvedModel":"claude-opus-4-8","displayName":"Opus 4.8","description":"Older","supportedEffortLevels":["low"],"supportsFastMode":null}],"commands":[{"name":"compact","description":"Free up context","argumentHint":"<instructions>"}],"fast_mode_state":"off","fast_mode_disabled_reason":"sdk_opt_in_required"}'
 first=1
 while IFS= read -r line; do
@@ -27,6 +28,9 @@ while IFS= read -r line; do
     id=$(printf '%s\n' "$line" | sed -n 's/.*"request_id":"\([^"]*\)".*/\1/p')
     subtype=$(printf '%s\n' "$line" | sed -n 's/.*"subtype":"\([^"]*\)".*/\1/p')
     mode="$FAKE_CONTROL"
+    if [ "$subtype" = get_usage ] && [ "$FAKE_USAGE" = silent ]; then
+        continue
+    fi
     if [ "$is_initialize" = 1 ] && [ "$mode" = exit ]; then
         mode=ok
     fi
@@ -36,6 +40,7 @@ while IFS= read -r line; do
                 initialize) payload="$initialize_reply" ;;
                 set_model) payload='{"model":"claude-sonnet-5-5"}' ;;
                 set_permission_mode) payload='{"mode":"default"}' ;;
+                get_usage) payload='{"subscription_type":"pro","rate_limits":{"limits":[{"kind":"session","percent":10,"percent_precise":10.5,"severity":"normal","resets_at":"2026-12-20T17:40:00Z"}]},"behaviors":{"advice":"fake-behaviors-text"}}' ;;
                 apply_flag_settings) payload='' ;;
                 rewind_files)
                     case "$line" in

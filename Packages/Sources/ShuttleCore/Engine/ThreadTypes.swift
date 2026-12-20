@@ -1,6 +1,8 @@
 import Foundation
 
-public enum ToolKind: Sendable, Equatable { case read, edit, command, search, fetch, subagent, question, plan, other }
+public enum ToolKind: Sendable, Equatable {
+    case read, edit, command, search, fetch, subagent, question, plan, checklist, other
+}
 
 public struct ToolCall: Sendable, Equatable {
     public let id: String

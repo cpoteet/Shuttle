@@ -30,6 +30,7 @@ skills, agents, hooks and MCP servers.
 | Q10 | Plan 2 captures | **works** | Plan approval reports the new mode (`default`) in a `status` line. An interrupt ends a foreground command's row with `task_notification` `stopped` and the command with `command_lifecycle` `cancelled`. `set_model` mid-turn does not break the turn. The Write prompts captured offered no `addRules`. |
 | Q11 | Plan 3 captures | **works** | A Bash edit to an already-checkpointed file is restored; files only Bash touched are not. Rewind to a message also reverts every later reply, survives `--resume`, and leaves the conversation alone. `--thinking-display summarized` streams thinking text. History files keep Shuttle's uuid on user lines. |
 | Q12 | Plan 4 captures | **works (fast mode blocked on this account)** | Image, PDF and text-document blocks work in user lines, and `@/path` expands. Controls work before the first message. Slash commands run under `-p`, some only as "isn't available". Fast mode and extra folders go through `apply_flag_settings`. Plan approval can switch straight into a mode. Free-text answers and MCP session rules work. |
+| Q13 | Plan 5 captures | **works (some gaps)** | `get_task_output` reads a running command's output, `task_progress.description` is a subagent's activity line, and `stop_task` stops foreground work too. History rebuilds tokens exactly (once per `message.id`) and the checklist from tool results; Active is approximate. A subagent's checklist changes carry no result. `get_usage` gives plan limits before the first message; `rate_limit_event` comes once per process. |
 
 ### Step 1: candidate control messages in the binary
 
@@ -979,6 +980,394 @@ Fixtures: `claude-user-attachments.ndjson`, `claude-initialize-before-first-mess
 `claude-plan-mode-approve-then-auto.ndjson`, `claude-plan-mode-reject-feedback.ndjson`,
 `claude-ask-user-question-free-text.ndjson`, `claude-mcp-prompt-session-rule.ndjson`, each with a `.sent.ndjson`;
 history excerpts `claude-history-image.jsonl` and `claude-history-slash-commands.jsonl`.
+
+---
+
+## Q13. Plan 5 captures
+
+Every run used Shuttle's launch as in Q12: `claude -p --input-format stream-json --output-format stream-json --verbose
+--include-partial-messages --thinking-display summarized --permission-prompt-tool stdio --settings
+'{"disableAllHooks":true}' --session-id <uuid> --permission-mode <mode> --model haiku`, with
+`CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING=1` and `CLAUDE_CODE_ENABLE_TODO_TOOLS=1`, and the env cleaned as above. The
+mode was `manual`, except `acceptEdits` for the checklist runs. Haiku did every step asked, so no other model was used.
+Scratch folders are `.superpowers/spikes/runs/p5-*` (task events, output files, subagents, stops, history) and
+`runs/p5u-*` (usage, checklist, `get_usage`). Scripts are `p5_*.py` and `p5u_*.py`; `p5_scrub.py` and `p5u_scrub.py`
+build the fixtures. Raw stdout is in `.superpowers/spikes/out/`. Prompts were answered only with `allow` and
+`updatedInput` copied from `input`. Only the scratch sessions' history, subagent and task files were read. Every process
+started has exited, no `sleep` was left running, and `~/.claude/settings.json` kept its modification time.
+
+Besides the usual scrub and Q10's account fields, the `initialize` response is cut to `account.subscriptionType`, and
+the `get_usage` response loses `behaviors` and the billing parts of `rate_limits` (`extra_usage`, `spend`,
+`seven_day_breakdown`, `weekly_scoped_shares`, `model_scoped`, `member_dashboard_available`). History and transcript
+samples keep only `user`, `assistant` and `cost-state` lines with the keys the readers use (the task-records sample also
+keeps `queue-operation` lines and the `queued_command` attachment, without its `prompt`). That drops `session-owner`
+(account and org uuids), `api-request*`, attachments and thinking signatures. Replies and thinking that restated the
+owner's private instructions were replaced with `Done.` as in Q12, and so was a foreground Agent's
+`toolUseResult.content`. Tool inputs, tool results and usage are as captured.
+
+**No run produced a `task_summary` or `post_turn_summary` line.** Of the older fixtures only
+`claude-background-bash-stdin-open.ndjson` and `claude-background-bash-stdin-closed.ndjson` have them. What turns them
+on is unknown, so Plan 5 must not depend on either.
+
+### 1. A background command's output while it runs
+
+**Verdict: works.** The output is live from the moment the task starts, in two places: the file
+`/private/tmp/claude-<uid>/<cwd slug>/<session id>/tasks/<task id>.output`, which grows line by line, and the
+`get_task_output` control, which returns its tail at any time. The path is in the Bash tool result
+(`tool_use_result.backgroundOutputPath`) at the same moment as `task_started`, so Shuttle never has to derive it.
+
+`claude-p5-background-bash-output.ndjson` + `.sent`, a loop printing one line a second for 12 s (session clock):
+```
+ 1.60 task_started {task_id:"biqpdrf29", is_backgrounded:true, task_type:"local_bash", …}   (no path)
+ 1.60 tool_result tool_use_result {…, backgroundTaskId:"biqpdrf29", backgroundOutputPath:"/private/tmp/claude-502/…/tasks/biqpdrf29.output"}
+ 2.03 file: 7 bytes "line 1\n", then 7 more bytes each second
+ 5.43 >> {"subtype":"get_task_output","task_id":"biqpdrf29"}
+      << {"output":"line 1\nline 2\nline 3\nline 4\n","total_bytes":28,"truncated":false,"task_id":"biqpdrf29"}
+13.86 task_updated completed · task_notification {status:"completed", output_file:"…/tasks/biqpdrf29.output", duration_ms:12259} · background_tasks_changed []
+13.86 << get_task_output → {"output":"line 1\n…line 12\n\n[exited with code 0]\n","total_bytes":109,"truncated":false,…}
+13.86 << get_task_output task_id:"nope123" → error "get_task_output: no shell or Monitor task with that task_id in this session"
+```
+- The CLI appends the `\n[exited with code N]\n` trailer to the file itself.
+- A `local_bash` task gets no `task_progress` at all, here or in the foreground stop run.
+- `<cwd slug>` is the cwd with `/` and `.` turned into `-`. The base is not `$TMPDIR` (the CLI's env kept
+  `/var/folders/…`), and the older `claude-background-bash-stdin-open.ndjson` shows `/tmp/capture/<sid>/tasks/…`, so
+  the base varies (cause unknown). The session folder also holds an empty `started/`.
+- A background command's file is still there after the task ends and after the process exits. A foreground command's
+  is not (section 4).
+- Per the binary's strings, `truncated:true` means `output` holds only the last 8 KiB (unverified).
+
+**Consequence for Plan 5:**
+- An expanded command row polls `get_task_output` on the live process, about once a second. The engine supplies it,
+  so the UI never sees the tmp layout. Show "—" on an error.
+- Keep `backgroundOutputPath` and `output_file` on the task, and read the file directly when no process is live.
+- Strip the exit trailer or show it as the exit status. The row's description comes from `task_started`.
+
+### 2. Subagent activity lines
+
+**Verdict: works.** `task_progress.description` is a ready-made activity line that the CLI writes from the tool input:
+Read gives "Reading <cwd-relative path>", Grep "Searching for <pattern>", Bash "Running <the Bash description>". One
+comes per tool call, in the same millisecond as the subagent's own tool_use line, for foreground and background agents
+alike (`claude-p5-foreground-subagent-activity.ndjson` and `claude-p5-background-subagent-activity.ndjson`, each +
+`.sent`):
+```
+fg  16:36:16.089 task_progress "Reading Sources/FileDiffView.swift"                  tool_uses:1 | 16:36:16.089 subagent tool_use Read
+fg  16:36:18.189 task_progress "Running Wait 4 seconds then list Sources directory"  tool_uses:3 | 16:36:18.188 subagent tool_use Bash
+fg  16:36:24.004 task_progress "Searching for TODO"                                  tool_uses:4 | 16:36:24.004 subagent tool_use Grep
+```
+- Shape: `{task_id, run_id, tool_use_id (the Agent call), description, subagent_type, usage:{total_tokens, tool_uses,
+  duration_ms}, last_tool_name}`. It comes when a call is made, not when it ends, and there is no heartbeat: nothing
+  came during the subagent's 4 s `sleep`. The first one came 2–3 s after `task_started`.
+- A failed call still gets one. Grep is not in this CLI's tool list and the call errored, but its line still said
+  "Searching for TODO".
+- Subagent `assistant` and `user` lines carry `agent_id` (= `task_id`), `subagent_type` and `task_description` beside
+  `parent_tool_use_id`, so a line maps to its task directly. They arrive whole: none of 190+ `stream_event` lines
+  carried `parent_tool_use_id`. A foreground agent's lines held only tool_use blocks (as in Q4); a background agent's
+  also held its thinking and text.
+- A `can_use_tool` raised inside a subagent carries `"agent_id":"<task id>"`
+  (`claude-p5-subagent-nested-background-bash.ndjson`).
+
+**Consequence for Plan 5:** a subagent row's latest activity is its last `task_progress.description`, with
+`usage.tool_uses`, `total_tokens` and `duration_ms` beside it. ShuttleUI needs no table of tool verbs. Don't show
+subagent thinking or text as activity, since only background agents send it. An approval card can name the agent that
+asked, through `agent_id`.
+
+### 3. Subagent transcript files
+
+**Verdict: works.** Each subagent writes `~/.claude/projects/<slug>/<session id>/subagents/agent-<task id>.jsonl` and
+`agent-<task id>.meta.json`. Both appear within about 0.5 s of `task_started`, and the `.jsonl` grows as the agent
+works. A `local_agent`'s `output_file` (`/private/tmp/claude-<uid>/<slug>/<sid>/tasks/<task id>.output`) is a symlink
+to that `.jsonl`, made before its target exists. The id in the file name is the `task_id`, the `agentId` in the Agent
+tool result and the `agent_id` on stream lines.
+
+In the background run, `task_started` came at 1.99 s, `meta.json` (329 bytes) and the dangling symlink at 2.03 s, and
+the `.jsonl` at 2.54 s, already 172 KB of attachments. It ended at 277716 bytes and 42 lines, at 12.63 s, when
+`meta.json` was rewritten with `"finished":true`.
+- `.meta.json` (`claude-p5-subagent-meta.json`, foreground):
+  `{"agentType":"general-purpose","isBuiltIn":true,"description":"Run file reads, grep, and ls","toolUseId":"toolu_01GFd…","spawnDepth":1,"requestShape":"foreground","requestNonInteractive":true,"model":"claude-haiku-5-5",…,"finished":true}`.
+  A background one has `"requestShape":"background"`. A stopped one has `"stoppedByUser":true` instead of `finished`.
+- The file is mostly attachments (skill listing, prompt snapshot, instructions, environment) and `api-request*`
+  records, around 8–9 `assistant` and 5–6 `user` lines. Lines have `isSidechain:true`, `agentId`, and a `sessionId`
+  that is the **parent** session's. The agent's final text is there even for a foreground agent, whose stream omits it.
+- The `<session id>/` folder sits beside `<session id>.jsonl` and exists only once a subagent has run.
+
+Fixtures: `claude-p5-subagent-transcript.jsonl` (the 12 user and assistant lines, trimmed keys; line 2's `parentUuid`
+points at a dropped attachment) and `claude-p5-subagent-meta.json`.
+
+**Consequence for Plan 5:** the engine resolves a task's transcript (the `output_file` symlink while live, the projects
+path for history) and hands the UI a URL. A transcript view keeps only `user` and `assistant` lines; never open the
+file as text. `.meta.json` alone can rebuild a subagent row: type, description, foreground or background, finished or
+stopped.
+
+### 4. Stopping foreground work
+
+**Verdict: works.** `stop_task` stops a running foreground subagent and a running foreground command. The reply is
+`{}` and the turn goes on. What Claude sees differs.
+
+Foreground agent (`claude-p5-stop-foreground-agent.ndjson` + `.sent`), stopped while its `sleep 25` ran:
+```
+>> {"subtype":"stop_task","task_id":"af4fbcf86cbc3cb8f"}
+<< task_updated {"status":"killed"} · task_notification {status:"stopped", summary:"Run delayed echo command"} (no usage) · control_response {}
+<< task_notification bn95rgdki {owned_by_subagent:true, status:"stopped", output_file:""}
+<< Agent tool_result is_error "[Request interrupted by user for tool use]"
+<< assistant "The Agent call didn't run. You interrupted it …" → result success, num_turns:2
+```
+The nested `sleep` was gone from `ps`, no follow-up turn started, and `.meta.json` gained `"stoppedByUser":true`.
+
+Foreground `sleep 30; echo late` (`claude-p5-stop-foreground-bash.ndjson` + `.sent`): its `.output` file existed at
+2.53 s, but `task_started` came only at 5.49 s. After `stop_task` came `task_updated` `killed`, a `task_notification`
+`stopped` naming an output file that was deleted 50 ms later, and the tool result `Exit code 137\n\n[killed]`. Nothing
+told Claude the user had stopped it. It ran the same command again, and the turn ended `success` 33 s later.
+- A completed foreground command's `task_notification` has `output_file:""`. A stopped one names a path that is
+  already gone: foreground output files are deleted when the command ends.
+- A foreground command has no task id until `task_started`, about 3 s in (3.03 s here, 3.04 s and 3.03 s for two
+  subagents' commands). A stop before that was not tried.
+- History records the stop as a `queue-operation` `enqueue` with `"stoppedTaskId"`, a `queued_command` attachment, and a
+  `queue-operation` `remove` with `reason:"absorbed_mid_turn"`.
+- `get_task_output` (`claude-p5-get-task-output-agent-and-foreground.ndjson` + `.sent`) refuses a subagent's id ("no
+  shell or Monitor task with that task_id") and returns a running foreground command's tail
+  (`"tick 1\ntick 2\ntick 3\n"`).
+- Not tried: `stop_task` sent straight to an `owned_by_subagent` command, the binary's optional `stop_task` fields ("a
+  person pressed Stop", "the stop starts no turn") and its `background_tasks` control (Ctrl+B).
+
+**Consequence for Plan 5:**
+- Stop goes on background commands and agents (Q2), foreground agents, and foreground commands once `task_started` has
+  named them. Rows with `owned_by_subagent` get no Stop; stopping their agent stops them.
+- End the row from `killed`/`stopped`, never from the `{}` reply.
+- After a stopped foreground command, Claude may simply run it again. For "stop and don't retry", `interrupt` is the
+  right control. Either label foreground Stop to say so, or send `interrupt` for it. Owner's call.
+- A foreground command's output vanishes when it ends, so copy the tail in at stop if the row should keep it.
+
+### 5. A background command inside a subagent
+
+**Verdict: works, and it ends with its agent.** `claude-p5-subagent-nested-background-bash.ndjson` + `.sent`: a
+foreground agent ran `sleep 40; echo nested > nested.txt` with `run_in_background:true`.
+```
+3.89 background_tasks_changed [{task_id:"bisa0bz9l", task_type:"local_bash", …, "parent_task_id":"a350087996c260dab"}]
+3.89 task_started bisa0bz9l {owned_by_subagent:true, is_backgrounded:true, parent_task_id:"a350087996c260dab", task_type:"local_bash"}
+5.84 task_updated bisa0bz9l {"status":"killed"}
+5.85 task_notification bisa0bz9l {owned_by_subagent:true, status:"stopped"} · background_tasks_changed []
+5.85 task_updated a350… completed · task_notification a350… completed
+```
+The CLI killed the command before ending the agent. Its file holds `\n[killed]\n`, `nested.txt` was never written, and
+no `sleep` was left. Q4's nested command was a foreground one; a backgrounded one **is** listed in
+`background_tasks_changed`. The list entry has `parent_task_id` but no `owned_by_subagent`. The same case under a
+**background** agent was not run; a background agent may wait for its children instead (unverified).
+
+**Consequence for Plan 5:** nest any row whose `parent_task_id` names an agent row, even when it is in
+`background_tasks_changed`. The rule "end backgrounded rows missing from the list" still holds. A command killed with
+its agent looks exactly like a user stop, so show it as stopped.
+
+### 6. Task records in the history file
+
+**Verdict: partly.** No `task_started`, `task_updated`, `task_notification` or `background_tasks_changed` line is
+stored. Background commands and agents can still be rebuilt with start, end status and summary. A completed foreground
+command leaves nothing task-shaped, and a stopped foreground agent is absent from the main file. Sample:
+`claude-p5-history-task-records.jsonl`.
+- **Background command:** the Bash tool result's `toolUseResult` has `backgroundTaskId` and `backgroundOutputPath`; the
+  `tool_use` has the command and description. At the end comes a `queue-operation` `enqueue`, then a user line with
+  `origin:{"kind":"task-notification","producer":"session-task",…}` whose content is:
+  ```
+  <task-notification>
+  <task-id>biqpdrf29</task-id>
+  <tool-use-id>toolu_018y…</tool-use-id>
+  <output-file>/private/tmp/claude-502/…/tasks/biqpdrf29.output</output-file>
+  <status>completed</status>
+  <summary>Background command "Run a 12-line countdown loop in the background" completed (exit code 0)</summary>
+  </task-notification>
+  ```
+- **Background agent:** `toolUseResult` `{isAsync:true, status:"async_launched", agentId, description, prompt,
+  outputFile, …}`. Its notification adds `<note>`, `<result>` (the agent's report) and
+  `<usage><subagent_tokens>…</subagent_tokens><tool_uses>…</tool_uses><duration_ms>…</duration_ms></usage>`.
+- **Foreground agent, completed:** `toolUseResult` `{status:"completed", agentId, agentType, totalDurationMs,
+  totalTokens, totalToolUseCount, toolStats, usage, …}`, and no notification line.
+- **Foreground agent, stopped:** the tool result is only "[Request interrupted by user for tool use]". Only
+  `subagents/agent-<id>.meta.json` (`toolUseId`, `stoppedByUser`) links it.
+- **Foreground command, stopped:** the `queue-operation` lines with `stoppedTaskId` (section 4) and the tool result
+  "Exit code 137\n\n[killed]".
+- A notification user line has `turnOrigin:"task_notification"`, `promptSource:"system"` and
+  `origin.kind:"task-notification"`. A typed prompt has `turnOrigin:"sdk"`, `promptSource:"sdk"` and `origin:null`.
+
+**Consequence for Plan 5:** a session opened from history shows a finished task list, built from the
+`backgroundTaskId`/`agentId` tool results, the tags of the matching notification, and `subagents/*.meta.json` for
+stopped foreground agents. `ClaudeHistoryReader.classify` already keeps `<task-notification>` lines out of the user
+bubbles; Plan 5 adds parsing the tags. Times come from line `timestamp`s only.
+
+### 7. Usage in the session file
+
+**Verdict: Tokens and Cache hit rebuild exactly from history, Active only approximately, Lines only as a session total
+at the last process exit.** Fixtures: `claude-p5-usage-turns.ndjson` + `.sent`, `claude-p5-history-usage.jsonl` and
+`claude-p5-history-usage-subagent.jsonl`.
+- **Count each `message.id` once.** In history, every `assistant` line of one API message repeats the same final
+  `message.usage`: `input_tokens`, `cache_creation_input_tokens`, `cache_read_input_tokens`, `output_tokens`, plus
+  `output_tokens_details.thinking_tokens`, `cache_creation.ephemeral_5m_input_tokens`/`ephemeral_1h_input_tokens`,
+  `service_tier`, `speed` and `iterations`.
+- **Live is different.** A live `assistant` line carries the usage from the start of the message (`output_tokens` 2 or
+  16 where the final was 102 or 74). The final per-message figure is in the `stream_event` `message_delta.usage`, and
+  the per-turn total in `result.usage`.
+- **History equals `result.usage`** in all 9 turns checked across two sessions, summing from each `turnOrigin:"sdk"`
+  user line over unique `message.id`s. For example, a three-Bash turn: 8 / 22898 / 130038 / 292 (input / cache creation
+  / cache read / output), 4 messages over 5 lines.
+- **Subagents:** `result.usage` and the parent history file leave them out. `result.model_usage_since_last_result` is
+  per turn, subagents included (a subagent turn: cache creation 31670 = 581 parent + 31089 subagent).
+  `result.modelUsage` is cumulative for the session, subagents included. The subagent's lines are only in
+  `subagents/agent-<id>.jsonl`, with the same repeat rule. In the parent, the Agent tool result's `toolUseResult.usage`
+  is the subagent's **last message** only; `totalTokens` is its total. Parent plus subagent files gave 18 / 54656 /
+  272784 / 664, equal to `cost-state.modelUsage` and the last `result.modelUsage`.
+- **After `--resume`** (checked in the raw `p5u-*` logs): the first `result.model_usage_since_last_result` covers only
+  that turn and does not include the totals restored from `cost-state`. `modelUsage` is cumulative and does include
+  them.
+- **Units:** `result.duration_ms` is per turn. `duration_api_ms` and `total_cost_usd` are cumulative for the session
+  (`duration_api_ms` 4811 → 5845 → 10401) and continue from the restored totals after `--resume`.
+  `result.usage.iterations` holds only the last API call. `result` itself is not stored in history.
+- **Active:** no `turn_duration` or other `system` line was written in these runs. The last assistant `timestamp` minus
+  the sdk user `timestamp` came 8–25 ms short of `duration_ms` in all 9 turns (5363 vs 5388 ms, 1026 vs 1043, …).
+  Interrupted turns, turns that end on a tool error and follow-ups the CLI starts were not tested.
+- **`cost-state`** holds the CLI's own session totals, written once at each process exit (stdin closed, and SIGTERM
+  too), never mid-process. After SIGKILL is unverified. Keys: `totalCostUSD`, `totalAPIDuration`,
+  `totalAPIDurationWithoutRetries`, `totalToolDuration`, `totalLinesAdded`, `totalLinesRemoved`, `totalDuration` (wall
+  time since `startTime`, across processes), `startTime`, `modelUsage` (per model: `inputTokens`, `outputTokens`,
+  `thinkingTokens`, `cacheReadInputTokens`, `cacheCreationInputTokens`, …) and `hasUnknownModelCost`. Every value is
+  cumulative across processes. `totalLinesAdded` was 2 after two one-line Writes; whether subagent edits count is
+  unverified.
+- Other history line types seen: `call-started` (tool name and input, written before the tool runs), `mode`,
+  `file-history-delta`, `atis-latch`, `tools-used`, `last-prompt`, and `session-owner` (account and org uuids: never
+  read or log it).
+
+**Consequence for Plan 5:**
+- The history reader sums usage per unique `message.id`, main thread only, to match live `result.usage`. Cache hit is
+  cache read / (input + cache creation + cache read).
+- Live, sum `result.usage` and `duration_ms` per turn. Never sum `modelUsage`, `duration_api_ms` or `total_cost_usd`.
+- Whether Tokens includes subagents is a design call. If it does, sum `model_usage_since_last_result` live (safe after
+  `--resume`, since it holds only the turn), and add `subagents/*.jsonl` or take the last `cost-state` for history.
+- Active from history is approximate: round it, and show "—" for a turn with no assistant line.
+- Lines from history is the last `cost-state`, else "—" (it can be missing after a crash). Counting per turn from Edit
+  `structuredPatch` and Write `content` is possible but unchecked against `cost-state`.
+
+### 8. Checklist tool shapes
+
+**Verdict: works.** All four tools were captured, with a delete, two tasks in progress at once, the extra fields and
+an unknown id (`claude-p5-checklist.ndjson` + `.sent`). A `TaskUpdate` result is enough for a status change; for any
+other change it names only the fields. This refines Q8's consequence.
+
+Schemas, from the session's own API request after `ToolSearch` loaded them (every use was preceded by `ToolSearch`
+`select:TaskCreate,TaskUpdate,TaskGet,TaskList`):
+- `TaskCreate {subject*, description*, activeForm?, metadata?}`
+- `TaskUpdate {taskId*, subject?, description?, activeForm?, status? (pending | in_progress | completed | deleted),
+  addBlocks?, addBlockedBy?, owner?, metadata? (merged; null deletes a key)}`
+- `TaskGet {taskId*}`, `TaskList {}`
+
+```
+TaskList {}                    → {"tasks":[{"id":"1","subject":"Create a.txt","status":"pending","blockedBy":[]},…]}
+TaskUpdate 1 and 2 in_progress (one message) → results arrive #2 first; both in_progress at once, accepted
+TaskUpdate {"taskId":"3","status":"deleted"}
+                               → {"success":true,"taskId":"3","updatedFields":["deleted"],"statusChange":{"from":"pending","to":"deleted"}}
+TaskUpdate {"taskId":"4","subject":…,"description":…,"activeForm":"Listing files","owner":"main","metadata":{"note":"x"},"addBlockedBy":["1"]}
+                               → {"success":true,"taskId":"4","updatedFields":["subject","description","activeForm","owner","metadata","blockedBy"]}   (no values)
+TaskGet {"taskId":"4"}         → {"task":{"id":"4","subject":…,"description":…,"status":"pending","blocks":[],"blockedBy":[]}}   (no activeForm, owner, metadata)
+TaskUpdate {"taskId":"99","status":"completed"}
+                               → "Task not found", is_error:false, {"success":false,"taskId":"99","updatedFields":[],"error":"Task not found"}
+TaskGet {"taskId":"99"}        → {"task":null}
+```
+- After the delete, TaskList omits #3. TaskList entries carry `owner` when it is set.
+- Task 4's file says `blockedBy:["1"]` (and task 1's gained `blocks:["4"]`), but TaskGet and TaskList return `[]`.
+  Task 1 was already completed, and TaskList's description says it lists "open task IDs", so resolved blockers look
+  hidden. No run blocked a task on an open one, so the cause is unverified.
+
+**Consequence for Plan 5:**
+- Create: the id from `tool_use_result.task.id`, the fields from the input (`activeForm` and `metadata` are only there).
+- Update: apply only when `success:true`; `is_error` stays false on a failure. Status comes from `statusChange.to`,
+  and `deleted` removes the row. Every other name in `updatedFields` takes its value from the same call's input,
+  matched by tool_use id, because results can arrive out of order. `addBlockedBy` and `addBlocks` append, with the
+  reverse link on the other task.
+- Several `in_progress` rows at once are normal.
+- A TaskList result is a full snapshot (id, subject, status, owner, open blockers). Resync the whole list from it.
+
+### 9. Checklist store and resume
+
+**Verdict: works.** The CLI keeps each session's list in `~/.claude/tasks/<session id>/<id>.json`. It survives
+`--resume`, ids start at `"1"` in each new session, and the history file keeps every main-thread `TaskCreate` and
+`TaskUpdate` with its `toolUseResult`, in the same shapes as live (`success:false` and `deleted` included).
+- A task file: `{"id":"4","subject":"List all files with ls -la","description":"…","activeForm":"Listing files","owner":"main","status":"pending","blocks":[],"blockedBy":["1"],"metadata":{"note":"x"}}`.
+  A deleted task's file is removed, and `.highwatermark` (content `3`) keeps its id from being reused. There is also a
+  `.lock`. No `~/.claude/todos/` exists.
+- A task file's mtime changes when that task changes, so it could serve as "last updated". `.lock` keeps its creation
+  mtime across later reads by a resumed process.
+- The checklist session's folder was copied as the fixture folder
+  `claude-p5-task-store/e394f11e-2986-470d-b1a0-f1ee960ceabd/` (`1.json`, `2.json`, `4.json`, `5.json`,
+  `.highwatermark`, `.lock`).
+- After `--resume`, TaskList returned the same list (`claude-p5-checklist-resume.ndjson` + `.sent`). A new session's
+  TaskList said "No tasks found" (`{"tasks":[]}`), and its first id was `"1"`
+  (`claude-p5-checklist-new-session.ndjson` + `.sent`).
+- History: `claude-p5-history-checklist.jsonl` (two processes, two `cost-state` lines).
+
+**Consequence for Plan 5:** at load, the last TaskList result in history is the most complete source, else a replay of
+the Task tool results. Neither has tasks a subagent created (section 10). The on-disk store is the most accurate but is
+a private CLI path: reading it belongs in ClaudeEngine only, and whether to read it is the owner's call. A "last
+updated" time can come from the `timestamp` of the tool result line that last changed the list.
+
+### 10. Checklist from a subagent
+
+**Verdict: partly.** The list is shared: a foreground subagent's `TaskCreate` made task #5 in the main list (the main
+TaskList and `5.json` both had it), and ids continue the shared sequence. But the subagent's calls carry no
+`tool_use_result`, live or in its transcript, and the parent history file doesn't have them.
+- Live, the subagent's user line has only the text result, `"Task #5 created successfully: Subagent task"`.
+- The transcript's user lines have no `toolUseResult` key (`claude-p5-history-checklist-subagent.jsonl`).
+
+**Consequence for Plan 5:** no event announces the change. Live, either parse the text (`Task #(\d+) created
+successfully: …`) or wait for the next main-thread TaskList. Mark the checklist as possibly stale while a subagent
+runs, and resync on the next TaskList. In history, a subagent's tasks show up only through a later TaskList or the
+on-disk store.
+
+### 11. Plan name and `rate_limit_event`
+
+**Verdict: works.** `initialize.account.subscriptionType` (`"Claude Max"`) and `get_usage.subscription_type` (`"max"`)
+give the plan. `init` has no plan or account field. `rate_limit_event` comes exactly once per process, at the first
+API call.
+- `initialize.account` also holds `apiProvider`, `email` and `organization`. Only `subscriptionType` was recorded.
+- `rate_limit_info`: `status` (`"allowed"`), `resetsAt`, `rateLimitType` (`"five_hour"`), `overageStatus`,
+  `isUsingOverage`, `fastWeeklyPace {utilization, resetsAt}`, and `unifiedWindows` with `five_hour` and `seven_day`,
+  each `{utilization, resetsAt, status}`. `utilization` is a fraction (0.74) and `resetsAt` is in epoch seconds.
+- One event per process in all six processes, right after the first assistant line. No second one came across 8 API
+  calls in 3 turns, 19 in 5 turns, or 3 turns 60 s apart, while utilization moved 0.75 → 0.77 between processes. So it
+  is not per turn or per API call. A second event on a status change (allowed to warning) is plausible but unverified.
+
+**Consequence for Plan 5:** the engine takes the plan name and never keeps or logs the other `account` fields.
+`rate_limit_event` can't keep the windows fresh; `get_usage` can.
+
+### 12. `get_usage`
+
+**Verdict: works.** `{"subtype":"get_usage"}` answers at once, before the first message, with the plan, both windows,
+every limit, the CLI's meter thresholds and the live session totals (`claude-p5-get-usage.ndjson` + `.sent`).
+`get_settings` and `initialize` carry no limits. It was not on Q2's list: it was found by scanning the binary's strings
+for `get_*`, and run because it only reads. No other new control was run.
+- Keys: `session`, `subscription_type`, `rate_limits_available`, `rate_limits`, `behaviors`.
+- `session`: `{total_cost_usd, total_api_duration_ms, total_duration_ms, total_lines_added, total_lines_removed,
+  model_usage}`. All 0 at launch; restored from `cost-state` after `--resume`.
+- `rate_limits` has 39 keys, mostly null. `five_hour` and `seven_day` are `{utilization (percent, 76),
+  utilization_precise (75.5), resets_at (ISO-8601), limit_dollars, used_dollars, remaining_dollars, locked_reason}`.
+  `limits` is a list of `{kind ("session" | "weekly_all" | "weekly_scoped"), group, percent, percent_precise, severity
+  ("normal" | "warning"), resets_at, is_active, scope (null or {model:{id, display_name}, surface}), scope_key}`.
+  `meter` is `{show_from:70, warning:75, critical:90}`.
+- `behaviors` is per-account usage advice that names the owner's plugins and habits. `skip_behaviors:true` and
+  `detached:true` were accepted, but it still came back.
+- Units differ from `rate_limit_event`: percent and ISO dates here, a fraction and epoch seconds there.
+- It answered again after a turn, with updated `session.model_usage`. Mid-turn was not tried, and no call came after an
+  edit, so `total_lines_added` as a live Lines figure is unverified beyond the field existing.
+
+**Consequence for Plan 5:** send `get_usage` right after `initialize`, fill the plan name and windows from `limits`
+(`percent`, `resets_at`, `severity`), and refresh after each `result` or on a timer while the panel shows. Never show or
+log `behaviors`. The CLI's `meter` thresholds or Shuttle's own: a design call. Decoding stays in ClaudeEngine, mapped to
+an engine-neutral plan-usage value.
+
+Fixtures, each with a `.sent.ndjson`: `claude-p5-background-bash-output.ndjson`,
+`claude-p5-foreground-subagent-activity.ndjson`, `claude-p5-background-subagent-activity.ndjson`,
+`claude-p5-stop-foreground-agent.ndjson`, `claude-p5-stop-foreground-bash.ndjson`,
+`claude-p5-get-task-output-agent-and-foreground.ndjson`, `claude-p5-subagent-nested-background-bash.ndjson`,
+`claude-p5-usage-turns.ndjson`, `claude-p5-checklist.ndjson`, `claude-p5-checklist-resume.ndjson`,
+`claude-p5-checklist-new-session.ndjson`, `claude-p5-get-usage.ndjson`. History and disk samples:
+`claude-p5-subagent-transcript.jsonl`, `claude-p5-subagent-meta.json`, `claude-p5-history-task-records.jsonl`,
+`claude-p5-history-usage.jsonl`, `claude-p5-history-usage-subagent.jsonl`, `claude-p5-history-checklist.jsonl`,
+`claude-p5-history-checklist-subagent.jsonl`, and the folder `claude-p5-task-store/<session id>/`.
 
 ---
 

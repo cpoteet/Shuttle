@@ -43,6 +43,20 @@ public struct SessionIsRunning: Error, Equatable {
     public init() {}
 }
 
+public struct SessionNoticeEvent: Sendable, Equatable {
+    public let ref: SessionRef
+    public let sessionTitle: String
+    public let agentName: String
+    public let notice: SessionNotice
+
+    public init(ref: SessionRef, sessionTitle: String, agentName: String, notice: SessionNotice) {
+        self.ref = ref
+        self.sessionTitle = sessionTitle
+        self.agentName = agentName
+        self.notice = notice
+    }
+}
+
 // See docs/notes/implementation-notes.md#workspace
 @MainActor @Observable
 public final class Workspace {
@@ -52,6 +66,7 @@ public final class Workspace {
     public var selection: SessionRef? {
         didSet {
             guard selection != oldValue else { return }
+            if selection != nil { notifiedSelection = nil }
             save()
             dropUnstartedControllers()
         }
@@ -83,6 +98,9 @@ public final class Workspace {
     public private(set) var catalogs: [EngineID: EngineCatalog] = [:]
     /// Newest first.
     public private(set) var recentFolders: [URL]
+    // See docs/notes/implementation-notes.md#plan-usage
+    public private(set) var planUsage: [EngineID: PlanUsage] = [:]
+    @ObservationIgnored public var onNotice: ((SessionNoticeEvent) -> Void)?
 
     @ObservationIgnored private let engines: [EngineID: any AgentEngine]
     @ObservationIgnored private let store: WorkspaceStore
@@ -101,6 +119,8 @@ public final class Workspace {
     @ObservationIgnored private var refreshGenerations: [UUID: Int] = [:]
     /// Checked against the first listing of its project; see docs/notes/implementation-notes.md#workspace
     @ObservationIgnored private var restoredSelection: SessionRef?
+    /// Waits for the first listing of its project; see docs/notes/implementation-notes.md#notifications
+    @ObservationIgnored private var notifiedSelection: SessionRef?
     @ObservationIgnored private let sleep: @Sendable (Duration) async throws -> Void
     @ObservationIgnored private var isWatchingHistory = false
     @ObservationIgnored private var historyWatcher: HistoryWatcher?
@@ -109,6 +129,20 @@ public final class Workspace {
     @ObservationIgnored private(set) var watchedHistoryDirectories: [String] = []
     @ObservationIgnored private var historyDirectoryUpdate: Task<Void, Never>?
     @ObservationIgnored private var scheduledHistoryRefreshes: [UUID: Task<Void, Never>] = [:]
+    @ObservationIgnored private let activityStore: ActivityStore
+    /// Readings for engines this build does not have, kept so a save does not erase them.
+    @ObservationIgnored private var otherEnginesUsage: [String: PlanUsage] = [:]
+    @ObservationIgnored private var taskSaves: [SessionKey: TaskSave] = [:]
+    /// History controllers whose saved list is not merged yet; their lists are not written until it is.
+    @ObservationIgnored private var restoringTasks: Set<SessionKey> = []
+    /// For tests.
+    @ObservationIgnored var taskSaveSleep: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+    @ObservationIgnored private var idleShutdown: Task<Void, Never>?
+
+    private struct TaskSave {
+        var isDirty = false
+        var cooldown: Task<Void, Never>?
+    }
 
     public init(engines: [any AgentEngine], storage: URL, now: @escaping @Sendable () -> Date = Date.init,
                 sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) {
@@ -119,6 +153,7 @@ public final class Workspace {
         self.engines = byID
         self.store = WorkspaceStore(storage: storage)
         self.catalogStore = CatalogStore(storage: storage)
+        self.activityStore = ActivityStore(storage: storage)
         self.now = now
         self.sleep = sleep
         let state = store.load()
@@ -128,6 +163,9 @@ public final class Workspace {
         sessionSettings = state.sessionSettings
         recentFolders = state.recentFolders
         loadCatalogs()
+        var usage = activityStore.loadUsage()
+        for id in byID.keys { planUsage[id] = usage.removeValue(forKey: id.rawValue) }
+        otherEnginesUsage = usage
         if let selection = state.selection, state.projects.contains(where: { $0.id == selection.projectID }),
            byID[selection.engine] != nil {
             self.selection = selection
@@ -157,7 +195,10 @@ public final class Workspace {
         guard projects.contains(where: { $0.id == id }) else { return }
         guard canRemoveProject(id) else { throw SessionIsRunning() }
         let matching = controllers.filter { $0.value.ref.projectID == id }
-        for key in matching.keys { controllers[key] = nil }
+        for key in matching.keys {
+            saveTasksNow(key)
+            controllers[key] = nil
+        }
         let closes = beginClosing(matching.values.map(\.controller))
         projects.removeAll { $0.id == id }
         summaries[id] = nil
@@ -189,6 +230,7 @@ public final class Workspace {
         }
         rebuildSessions()
         dropRestoredSelectionIfGone()
+        selectNotifiedOnceListed()
         resolveHistoryDirectories(of: ids)
     }
 
@@ -239,6 +281,7 @@ public final class Workspace {
         if let hosted = controllers[SessionKey(ref)] {
             let inFolder = Self.samePath(hosted.controller.request.folder, folder)
             if (hosted.hasFinished && isListed(ref)) || (hosted.isUnused && !inFolder) {
+                saveTasksNow(SessionKey(ref))
                 hosted.controller.beginClose()
                 controllers[SessionKey(ref)] = nil
             } else if !inFolder {
@@ -257,11 +300,27 @@ public final class Workspace {
         }
         observe(controller, ref: ref)
         let undoneMessages = undone[ref.sessionID] ?? []
-        let historyLoaded = Task { await controller.loadHistory(undone: undoneMessages) }
+        restoringTasks.insert(SessionKey(ref))
+        let store = activityStore
+        let historyLoaded = Task {
+            await controller.loadHistory(undone: undoneMessages)
+            controller.model.restoreTasks(await store.tasks(of: ref.sessionID))
+            self.tasksRestored(controller, ref: ref)
+        }
         controllers[SessionKey(ref)] = Hosted(controller: controller, ref: ref, createdAt: now(), fromHistory: true,
                                               historyLoaded: historyLoaded)
         await historyLoaded.value
         return controller
+    }
+
+    /// See docs/notes/implementation-notes.md#notifications
+    public func selectNotified(_ ref: SessionRef) {
+        guard projects.contains(where: { $0.id == ref.projectID }) else { return }
+        if isHostedOrListed(ref) {
+            selection = ref
+        } else if summaries[ref.projectID] == nil {
+            notifiedSelection = ref
+        }
     }
 
     public func isRunning(_ ref: SessionRef) -> Bool {
@@ -295,7 +354,10 @@ public final class Workspace {
         deletingSessionIDs.insert(ref.sessionID)
         defer { deletingSessionIDs.remove(ref.sessionID) }
         let matching = controllers.filter { $0.key.sessionID == ref.sessionID }
-        for key in matching.keys { controllers[key] = nil }
+        for key in matching.keys {
+            saveTasksNow(key)
+            controllers[key] = nil
+        }
         await beginClosing(matching.values.map(\.controller)).value
 
         let (agent, folder) = resolve(ref)
@@ -311,6 +373,7 @@ public final class Workspace {
         titles[ref.sessionID] = nil
         undone[ref.sessionID] = nil
         sessionSettings[ref.sessionID] = nil
+        activityStore.removeTasks(of: ref.sessionID)
         if selection?.sessionID == ref.sessionID { selection = nil }
         save()
         await refresh()
@@ -329,8 +392,55 @@ public final class Workspace {
 
     // See docs/notes/implementation-notes.md#quitting-the-app
     public func terminateAllNow() {
+        stopIdleShutdown()
+        for key in Array(taskSaves.keys) { saveTasksNow(key, dropping: false) }
         for hosted in controllers.values { hosted.controller.terminateNow() }
         for controller in closing.values { controller.terminateNow() }
+        activityStore.writtenNow()
+    }
+
+    public var runningWorkCount: Int {
+        controllers.values.reduce(0) { $0 + $1.controller.model.runningWorkCount }
+    }
+
+    /// A closed controller showing the transcript; nil when the engine can't read it.
+    public func transcriptController(for output: TaskOutput, of ref: SessionRef) async -> SessionController? {
+        let (agent, folder) = resolve(ref)
+        guard let entries = try? await agent.transcript(output) else { return nil }
+        return SessionController.readOnly(engine: agent, folder: folder, entries: entries)
+    }
+
+    // MARK: - Idle shutdown
+
+    // See docs/notes/implementation-notes.md#idle-shutdown
+    public func startIdleShutdown(after limit: Duration, checkEvery interval: Duration) {
+        idleShutdown?.cancel()
+        let sleep = sleep
+        idleShutdown = Task { [weak self] in
+            while !Task.isCancelled {
+                do { try await sleep(interval) } catch { return }
+                guard !Task.isCancelled, let self else { return }
+                await suspendIdleSessions(idleFor: limit)
+            }
+        }
+    }
+
+    public func stopIdleShutdown() {
+        idleShutdown?.cancel()
+        idleShutdown = nil
+    }
+
+    private func suspendIdleSessions(idleFor limit: Duration) async {
+        let now = now()
+        let seconds = Double(limit.components.seconds) + Double(limit.components.attoseconds) / 1e18
+        let idle = controllers.filter { _, hosted in
+            hosted.controller.canSuspend && now.timeIntervalSince(hosted.controller.lastActivityAt) >= seconds
+        }
+        let suspends = idle.map { key, hosted in
+            saveTasksNow(key, dropping: false)
+            return Task { await hosted.controller.suspend() }
+        }
+        for suspend in suspends { _ = await suspend.value }
     }
 
     // MARK: - History watching
@@ -500,9 +610,11 @@ public final class Workspace {
 
     /// A session that never saved a message leaves the sidebar with its metadata; its process is closed.
     private func forgetUnsaved(_ ref: SessionRef) {
+        taskSaves.removeValue(forKey: SessionKey(ref))?.cooldown?.cancel()
         if let hosted = controllers.removeValue(forKey: SessionKey(ref)) {
             _ = beginClosing([hosted.controller])
         }
+        activityStore.removeTasks(of: ref.sessionID)
         titles[ref.sessionID] = nil
         undone[ref.sessionID] = nil
         sessionSettings[ref.sessionID] = nil
@@ -535,6 +647,22 @@ public final class Workspace {
             guard let self, let controller else { return }
             noteCatalog(catalog, engine: ref.engine, folder: controller.request.folder)
         }
+        controller.onPlanUsage = { [weak self] usage in
+            self?.notePlanUsage(usage, engine: ref.engine)
+        }
+        controller.onTasksChanged = { [weak self, weak controller] in
+            guard let self, let controller, hosts(controller, as: ref) else { return }
+            tasksChanged(SessionKey(ref))
+        }
+        controller.onNotice = { [weak self, weak controller] notice in
+            guard let self, let controller, hosts(controller, as: ref) else { return }
+            onNotice?(SessionNoticeEvent(ref: ref, sessionTitle: title(of: ref), agentName: controller.agentName,
+                                         notice: notice))
+        }
+    }
+
+    private func title(of ref: SessionRef) -> String {
+        sessions[ref.projectID]?.first { $0.ref == ref }?.title ?? titles[ref.sessionID] ?? "New session"
     }
 
     /// False once the controller was dropped, so a late change never brings back a forgotten session's settings.
@@ -549,6 +677,98 @@ public final class Workspace {
         sessionSettings[sessionID] = stored
         save()
     }
+
+    // MARK: - Plan usage and saved task lists
+
+    private func notePlanUsage(_ usage: PlanUsage, engine: EngineID) {
+        let merged = usage.merged(onto: planUsage[engine])
+        guard merged != planUsage[engine] else { return }
+        planUsage[engine] = merged
+        var stored = otherEnginesUsage
+        for (id, usage) in planUsage { stored[id.rawValue] = usage }
+        activityStore.saveUsage(stored)
+    }
+
+    // See docs/notes/implementation-notes.md#saved-task-lists
+    private func tasksChanged(_ key: SessionKey) {
+        var save = taskSaves[key] ?? TaskSave()
+        if restoringTasks.contains(key) || save.cooldown != nil {
+            save.isDirty = true
+        } else {
+            writeTasks(key)
+            save.cooldown = coolDown(key)
+        }
+        taskSaves[key] = save
+    }
+
+    private func coolDown(_ key: SessionKey) -> Task<Void, Never> {
+        let sleep = taskSaveSleep
+        return Task { [weak self] in
+            try? await sleep(Self.taskSaveInterval)
+            guard !Task.isCancelled, let self else { return }
+            coolDownEnded(key)
+        }
+    }
+
+    private func coolDownEnded(_ key: SessionKey) {
+        guard var save = taskSaves[key] else { return }
+        guard save.isDirty, controllers[key] != nil else {
+            taskSaves[key] = nil
+            return
+        }
+        writeTasks(key)
+        save.isDirty = false
+        save.cooldown = coolDown(key)
+        taskSaves[key] = save
+    }
+
+    private func tasksRestored(_ controller: SessionController, ref: SessionRef) {
+        let key = SessionKey(ref)
+        guard hosts(controller, as: ref), restoringTasks.remove(key) != nil,
+              var save = taskSaves[key], save.isDirty, save.cooldown == nil else { return }
+        writeTasks(key)
+        save.isDirty = false
+        save.cooldown = coolDown(key)
+        taskSaves[key] = save
+    }
+
+    /// Before a controller is suspended or dropped, and at quit: writes what its timer still holds.
+    private func saveTasksNow(_ key: SessionKey, dropping: Bool = true) {
+        let restoring = dropping ? restoringTasks.remove(key) != nil : restoringTasks.contains(key)
+        guard let save = taskSaves.removeValue(forKey: key) else { return }
+        save.cooldown?.cancel()
+        guard save.isDirty else { return }
+        writeTasks(key, mergingSaved: restoring)
+    }
+
+    /// `mergingSaved`: the saved rows are not in the model yet; see docs/notes/implementation-notes.md#saved-task-lists
+    private func writeTasks(_ key: SessionKey, mergingSaved: Bool = false) {
+        guard let hosted = controllers[key] else { return }
+        var tasks = hosted.controller.model.tasks
+        if mergingSaved {
+            let present = Set(tasks.map(\.id))
+            tasks += activityStore.tasksNow(of: key.sessionID).filter { !present.contains($0.id) }
+        }
+        activityStore.saveTasks(ActivityStore.kept(tasks), of: key.sessionID)
+    }
+
+    /// For tests.
+    func hostedController(for ref: SessionRef) -> SessionController? {
+        controllers[SessionKey(ref)]?.controller
+    }
+
+    /// For tests: `flushingPending` first writes the lists still waiting for their timer.
+    func activityWritten(flushingPending: Bool = true) async {
+        if flushingPending {
+            for (key, save) in taskSaves where save.isDirty && !restoringTasks.contains(key) {
+                writeTasks(key)
+                taskSaves[key]?.isDirty = false
+            }
+        }
+        await activityStore.written()
+    }
+
+    private static let taskSaveInterval: Duration = .seconds(1)
 
     // MARK: - Catalog
 
@@ -621,9 +841,20 @@ public final class Workspace {
         selection = nil
     }
 
+    private func selectNotifiedOnceListed() {
+        guard let notified = notifiedSelection, summaries[notified.projectID] != nil else { return }
+        notifiedSelection = nil
+        if isHostedOrListed(notified) { selection = notified }
+    }
+
+    private func isHostedOrListed(_ ref: SessionRef) -> Bool {
+        controllers[SessionKey(ref)] != nil || isListed(ref)
+    }
+
     private func dropUnstartedControllers() {
         let selected = selection.map(SessionKey.init)
         for (key, hosted) in controllers where hosted.isUnused && key != selected {
+            saveTasksNow(key)
             hosted.controller.beginClose()
             controllers[key] = nil
         }
@@ -693,6 +924,7 @@ private struct UnavailableEngine: AgentEngine {
     func history(of sessionID: String, in folder: URL) async throws -> [HistoryEntry] { throw Unavailable() }
     func deleteSession(_ sessionID: String, in folder: URL) async throws { throw Unavailable() }
     func historyDirectories(for folder: URL) -> [URL] { [] }
+    func transcript(_ output: TaskOutput) async throws -> [HistoryEntry] { throw Unavailable() }
 }
 
 enum FolderPath {

@@ -11,9 +11,16 @@ struct ClaudeHistoryReader {
     private static let tailBytes = 64 * 1024
     private static let titles = StampedCache<FileStamp, String>()
 
+    /// A transcript is a subagent's file: its lines are all sidechain, and it has no compaction, chips or checklist.
+    private enum Mode { case session, transcript }
+
+    private let mode: Mode
     private var mapper = ClaudeEventMapper()
+    private var checklist: ClaudeChecklistReplay?
     private var entries: [HistoryEntry] = []
     private var openTurn: OpenTurn?
+    /// Ids of messages whose usage has been counted, in any turn.
+    private var countedMessages: Set<String> = []
     private var compactionHeld = false
     private var localOutputs = 0
     /// The model of the last assistant line, which the session ran when it was left.
@@ -22,15 +29,35 @@ struct ClaudeHistoryReader {
     private var chipTarget: Int?
     private let decoder = JSONDecoder()
 
-    static func entries(from data: Data) -> [HistoryEntry] {
-        var reader = ClaudeHistoryReader()
-        for line in data.split(separator: 0x0A) where !line.isEmpty {
-            reader.read(Data(line))
-        }
-        reader.releaseCompaction()
-        reader.closeTurn()
+    private init(mode: Mode, replaysChecklist: Bool) {
+        self.mode = mode
+        checklist = replaysChecklist ? ClaudeChecklistReplay() : nil
+    }
+
+    /// `storedChecklist`, the CLI's own copy, wins over the list the history's checklist calls rebuild.
+    static func entries(from data: Data, storedChecklist: Checklist? = nil) -> [HistoryEntry] {
+        var reader = ClaudeHistoryReader(mode: .session, replaysChecklist: storedChecklist == nil)
+        reader.readAll(data)
         if let model = reader.lastModel { reader.entries.append(.event(.modelChanged(model))) }
+        if let checklist = storedChecklist ?? reader.checklist?.checklist {
+            reader.entries.append(.event(.checklist(checklist)))
+        }
         return reader.entries
+    }
+
+    /// A subagent's transcript as a thread; its first user line is the subagent's prompt.
+    static func transcriptEntries(from data: Data) -> [HistoryEntry] {
+        var reader = ClaudeHistoryReader(mode: .transcript, replaysChecklist: false)
+        reader.readAll(data)
+        return reader.entries
+    }
+
+    private mutating func readAll(_ data: Data) {
+        for line in data.split(separator: 0x0A) where !line.isEmpty {
+            read(Data(line))
+        }
+        releaseCompaction()
+        closeTurn()
     }
 
     /// Newest first; a session found in several directories is listed once, from its newest file.
@@ -74,10 +101,11 @@ struct ClaudeHistoryReader {
 
     private mutating func read(_ line: Data) {
         guard let head = try? decoder.decode(HistoryLine.self, from: line) else { return }
-        guard !head.isSidechain, !head.isMeta else { return }
+        guard !head.isMeta || head.isPeerMessage, mode == .transcript || !head.isSidechain else { return }
+        guard mode == .session || head.type == "user" || head.type == "assistant" else { return }
         switch head.type {
         case "user":
-            switch Self.classify(head) {
+            switch Self.classify(head, acceptsSidechain: mode == .transcript) {
             case .message(let text, let isCommand):
                 let id = head.uuid.flatMap(UUID.init(uuidString:)) ?? UUID()
                 startUserTurn(UserMessage(id: id, text: text, attachments: Self.attachments(head.media, of: id),
@@ -87,6 +115,7 @@ struct ClaudeHistoryReader {
                 releaseCompaction()
             case .toolResults:
                 mapThroughMapper(line, at: head.timestamp)
+                checklist?.noteResult(in: line, at: head.timestamp)
                 note(head.timestamp)
             case .interruption:
                 openTurn?.interrupted = true
@@ -99,6 +128,8 @@ struct ClaudeHistoryReader {
         case "assistant":
             if let model = head.assistantModel { lastModel = model }
             mapThroughMapper(line, at: head.timestamp)
+            if !head.isSyntheticAssistant { count(head.assistantUsage, of: head.assistantMessageID) }
+            checklist?.noteCalls(in: line)
             note(head.timestamp)
         case "system" where head.subtype == "compact_boundary":
             compactionHeld = true
@@ -209,6 +240,11 @@ struct ClaudeHistoryReader {
         var first: Date?
         var last: Date?
         var interrupted = false
+        var input = 0, output = 0, cacheCreation = 0, cacheRead = 0
+        var unreadMessages: Set<String> = []
+        var hasUnreadLine = false
+
+        var tokensKnown: Bool { unreadMessages.isEmpty && !hasUnreadLine }
     }
 
     private mutating func startTurn(_ origin: TurnOrigin, at timestamp: Date?) {
@@ -239,6 +275,27 @@ struct ClaudeHistoryReader {
         openTurn = turn
     }
 
+    // See docs/notes/implementation-notes.md#stats-from-history
+    private mutating func count(_ usage: WireUsage?, of messageID: String?) {
+        guard var turn = openTurn else { return }
+        if let messageID, countedMessages.contains(messageID) { return }
+        if let usage, let input = usage.input_tokens, let output = usage.output_tokens {
+            turn.input += input
+            turn.output += output
+            turn.cacheCreation += usage.cache_creation_input_tokens ?? 0
+            turn.cacheRead += usage.cache_read_input_tokens ?? 0
+            if let messageID {
+                countedMessages.insert(messageID)
+                turn.unreadMessages.remove(messageID)
+            }
+        } else if let messageID {
+            turn.unreadMessages.insert(messageID)
+        } else {
+            turn.hasUnreadLine = true
+        }
+        openTurn = turn
+    }
+
     /// Lines are not always in time order, so a duration is never negative.
     private mutating func closeTurn() {
         guard let turn = openTurn else { return }
@@ -246,9 +303,11 @@ struct ClaudeHistoryReader {
         if let first = turn.first, let last = turn.last {
             durationMs = max(0, Int((last.timeIntervalSince(first) * 1000).rounded()))
         }
-        entries.append(.event(.turnFinished(TurnUsage(inputTokens: 0, outputTokens: 0, cacheCreationTokens: 0,
-                                                      cacheReadTokens: 0, durationMs: durationMs,
-                                                      outcome: turn.interrupted ? .interrupted : .completed))))
+        entries.append(.event(.turnFinished(TurnUsage(inputTokens: turn.input, outputTokens: turn.output,
+                                                      cacheCreationTokens: turn.cacheCreation,
+                                                      cacheReadTokens: turn.cacheRead, durationMs: durationMs,
+                                                      outcome: turn.interrupted ? .interrupted : .completed,
+                                                      tokensKnown: turn.tokensKnown))))
         openTurn = nil
     }
 
@@ -266,8 +325,11 @@ struct ClaudeHistoryReader {
 
     private static let skippedPrefixes = ["<local-command-", "<system-reminder>", "<artifact-"]
 
-    private static func classify(_ line: HistoryLine) -> UserLine {
-        guard line.type == "user", !line.isSidechain, !line.isMeta, !line.isCompactSummary else { return .skipped }
+    private static func classify(_ line: HistoryLine, acceptsSidechain: Bool = false) -> UserLine {
+        guard line.type == "user", acceptsSidechain || !line.isSidechain, !line.isCompactSummary
+        else { return .skipped }
+        if line.isPeerMessage { return .agentTurn }
+        guard !line.isMeta else { return .skipped }
         if line.hasToolResult { return .toolResults }
         guard let text = line.userText ?? (line.media.isEmpty ? nil : "") else { return .skipped }
         let start = text.drop { $0.isWhitespace }
@@ -335,6 +397,8 @@ private struct HistoryLine: Decodable {
     let isSidechain: Bool
     let isMeta: Bool
     let isCompactSummary: Bool
+    /// A main-thread message from another session (a subagent's handback), which the CLI answers in its own turn.
+    let isPeerMessage: Bool
     let userText: String?
     let media: [Media]
     let hasToolResult: Bool
@@ -343,6 +407,10 @@ private struct HistoryLine: Decodable {
     let attachedFile: String?
     /// The model an `assistant` line reports, without the CLI's `<synthetic>` stand-in.
     let assistantModel: String?
+    let assistantMessageID: String?
+    let assistantUsage: WireUsage?
+    /// The CLI's own stand-in reply (an API error, an empty answer), which no API call produced.
+    let isSyntheticAssistant: Bool
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -353,6 +421,8 @@ private struct HistoryLine: Decodable {
         isSidechain = container.lenient(Bool.self, forKey: .isSidechain) ?? false
         isMeta = container.lenient(Bool.self, forKey: .isMeta) ?? false
         isCompactSummary = container.lenient(Bool.self, forKey: .isCompactSummary) ?? false
+        isPeerMessage = type == "user" && !isSidechain
+            && container.lenient(String.self, forKey: .turnOrigin) == "peer"
         systemContent = type == "system" ? container.lenient(String.self, forKey: .content) : nil
         let message = type == "user" ? container.lenient(Message.self, forKey: .message) : nil
         userText = message?.text
@@ -360,11 +430,15 @@ private struct HistoryLine: Decodable {
         hasToolResult = message?.hasToolResult ?? false
         let attached = type == "attachment" ? container.lenient(Attached.self, forKey: .attachment) : nil
         attachedFile = attached?.type == "file" ? attached?.filename : nil
-        let model = type == "assistant" ? container.lenient(ModelOnly.self, forKey: .message)?.model : nil
-        assistantModel = model.flatMap { $0.isEmpty || $0 == "<synthetic>" ? nil : $0 }
+        let assistant = type == "assistant" ? container.lenient(AssistantMessage.self, forKey: .message) : nil
+        assistantModel = assistant?.model.flatMap { $0.isEmpty || $0 == "<synthetic>" ? nil : $0 }
+        assistantMessageID = assistant?.id.flatMap { $0.isEmpty ? nil : $0 }
+        assistantUsage = assistant?.usage
+        isSyntheticAssistant = assistant?.model == "<synthetic>"
     }
     enum CodingKeys: String, CodingKey {
-        case type, subtype, uuid, timestamp, isSidechain, isMeta, isCompactSummary, content, message, attachment
+        case type, subtype, uuid, timestamp, isSidechain, isMeta, isCompactSummary, turnOrigin, content, message
+        case attachment
     }
 
     /// An image or document block; its data is decoded only when the reader builds the attachment.
@@ -375,8 +449,17 @@ private struct HistoryLine: Decodable {
         let data: String
     }
 
-    struct ModelOnly: Decodable {
+    struct AssistantMessage: Decodable {
         let model: String?
+        let id: String?
+        let usage: WireUsage?
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            model = container.lenient(String.self, forKey: .model)
+            id = container.lenient(String.self, forKey: .id)
+            usage = container.lenient(WireUsage.self, forKey: .usage)
+        }
+        enum CodingKeys: String, CodingKey { case model, id, usage }
     }
 
     struct Message: Decodable {

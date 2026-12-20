@@ -1,0 +1,7 @@
+{"type":"user","message":{"role":"user","content":"Use the Bash tool with run_in_background set to true to run exactly: for i in $(seq 1 12); do echo line $i; sleep 1; done. Then reply \"started\" and stop."},"uuid":"61edbb6d-9224-452c-a596-792fa792bb70"}
+{"type":"control_response","response":{"subtype":"success","request_id":"1e0568d0-50e5-40bf-8f02-0408141d4103","response":{"behavior":"allow","updatedInput":{"command":"for i in $(seq 1 12); do echo line $i; sleep 1; done","description":"Run a 12-line countdown loop in the background","run_in_background":true}}}}
+{"type":"control_request","request_id":"gto0","request":{"subtype":"get_task_output","task_id":"biqpdrf29"}}
+{"type":"control_request","request_id":"gto1","request":{"subtype":"get_task_output","task_id":"biqpdrf29"}}
+{"type":"control_request","request_id":"gto2","request":{"subtype":"get_task_output","task_id":"biqpdrf29"}}
+{"type":"control_request","request_id":"gto-end","request":{"subtype":"get_task_output","task_id":"biqpdrf29"}}
+{"type":"control_request","request_id":"gto-bad","request":{"subtype":"get_task_output","task_id":"nope123"}}

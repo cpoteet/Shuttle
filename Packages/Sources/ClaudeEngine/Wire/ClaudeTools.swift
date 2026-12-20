@@ -3,6 +3,9 @@ import ShuttleCore
 
 enum ClaudeTools {
     static let resultTextLimit = 100_000
+    static let checklistTools: Set<String> = ["TaskCreate", "TaskUpdate", "TaskGet", "TaskList"]
+    /// The checklist tools that can change the list.
+    static let checklistChangingTools: Set<String> = ["TaskCreate", "TaskUpdate"]
 
     static func call(id: String, name: String, input: JSONValue?) -> ToolCall {
         func string(_ key: String) -> String? {
@@ -30,6 +33,8 @@ enum ClaudeTools {
             return ToolCall(id: id, name: name, kind: .question, summary: name)
         case "ExitPlanMode", "EnterPlanMode":
             return ToolCall(id: id, name: name, kind: .plan, summary: name)
+        case _ where checklistTools.contains(name):
+            return ToolCall(id: id, name: name, kind: .checklist, summary: string("subject") ?? name)
         default:
             return ToolCall(id: id, name: name, kind: .other, summary: name, input: prettyJSON(input))
         }

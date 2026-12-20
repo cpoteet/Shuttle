@@ -1,0 +1,1 @@
+{"agentType":"general-purpose","isBuiltIn":true,"description":"Run file reads, grep, and ls","toolUseId":"toolu_01GFd6cvLSjHXQCosPXJPogD","spawnDepth":1,"requestShape":"foreground","requestNonInteractive":true,"model":"claude-haiku-5-5","modelNotNamed":true,"pickedEffortModel":"claude-haiku-5-5","finished":true}

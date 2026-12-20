@@ -78,12 +78,16 @@ private struct ShuttleCommands: Commands {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     static let mainWindowID = "main"
+    private static let idleShutdownKey = "ShuttleIdleShutdownSeconds"
+    private static let defaultIdleShutdownSeconds = 1200.0
 
     let engine: EngineDescriptor
     let workspace: Workspace
     let intake: AttachmentIntake
     let pasteFallback = ComposerPasteFallback()
     var openMainWindow: (() -> Void)?
+    private let notifications = NotificationService()
+    private let launchDate = Date()
 
     override init() {
         let claude = ClaudeEngine()
@@ -94,6 +98,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         intake = AttachmentIntake(store: storage.appending(path: "Attachments", directoryHint: .isDirectory))
         super.init()
         workspace.startWatchingHistory()
+    }
+
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        notifications.install()
+        notifications.onOpen = { [weak self] ref in self?.open(ref) }
+        workspace.onNotice = { [weak self] event in self?.notifications.post(event) }
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        intake.removeStoredFiles(olderThan: launchDate)
+        let configured = UserDefaults.standard.double(forKey: Self.idleShutdownKey)
+        let seconds = configured > 0 ? configured : Self.defaultIdleShutdownSeconds
+        workspace.startIdleShutdown(after: .seconds(seconds), checkEvery: .seconds(60))
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -107,8 +124,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return false
     }
 
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        let running = workspace.runningWorkCount
+        guard running > 0 else { return .terminateNow }
+        let alert = NSAlert()
+        alert.messageText = running == 1
+            ? "1 task still running. Quit and stop it?"
+            : "\(running) tasks still running. Quit and stop them?"
+        alert.addButton(withTitle: "Quit")
+        alert.addButton(withTitle: "Cancel")
+        return alert.runModal() == .alertFirstButtonReturn ? .terminateNow : .terminateCancel
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
+        workspace.stopIdleShutdown()
         workspace.stopWatchingHistory()
         workspace.terminateAllNow()
+    }
+
+    private func open(_ ref: SessionRef) {
+        NSApp.activate()
+        openMainWindow?()
+        workspace.selectNotified(ref)
     }
 }

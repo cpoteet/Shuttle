@@ -231,6 +231,30 @@ struct ComposerDraftTests {
         board.releaseGlobally()
     }
 
+    /// A browser's Copy Image: the image, its URL, and the same URL as plain text.
+    @Test func copiedImageWinsOverItsLoneURL() {
+        let address = "https://example.com/images/cat.png"
+        let board = Self.pasteboard { board in
+            board.declareTypes([.png, .tiff, .URL, .string], owner: nil)
+            board.setData(Self.png, forType: .png)
+            board.setData(Self.png, forType: .tiff)
+            board.setString(address, forType: .URL)
+            board.setString(" \(address)\n", forType: .string)
+        }
+        #expect(ComposerPasteboard.content(of: board, for: .paste)
+            == .image(Self.png, typeIdentifier: UTType.png.identifier))
+        board.releaseGlobally()
+    }
+
+    @Test func imageWithProseThatHoldsAURLPastesText() {
+        let board = Self.pasteboard { board in
+            board.setData(Self.png, forType: .png)
+            board.setString("Revenue by month, see https://example.com/q4", forType: .string)
+        }
+        #expect(ComposerPasteboard.content(of: board, for: .paste) == nil)
+        board.releaseGlobally()
+    }
+
     @Test func plainTextIsLeftToTheTextView() {
         let board = Self.pasteboard { $0.setString("hello", forType: .string) }
         #expect(ComposerPasteboard.content(of: board, for: .paste) == nil)
@@ -241,10 +265,19 @@ struct ComposerDraftTests {
     @Test func pasteOrderIsFilesThenTextThenImage() {
         let png = NSPasteboard.PasteboardType.png
         let tiff = NSPasteboard.PasteboardType.tiff
-        #expect(ComposerPasteboard.imageTypes(among: [png, tiff], for: .paste) == [png, tiff])
-        #expect(ComposerPasteboard.imageTypes(among: [.html, .string, tiff], for: .paste).isEmpty)
-        #expect(ComposerPasteboard.imageTypes(among: [.html, .string, tiff], for: .drop) == [tiff])
-        #expect(ComposerPasteboard.imageTypes(among: [.string], for: .paste).isEmpty)
+        #expect(ComposerPasteboard.imageTypes(among: [png, tiff], text: nil, for: .paste) == [png, tiff])
+        #expect(ComposerPasteboard.imageTypes(among: [.html, .string, tiff], text: "A1", for: .paste).isEmpty)
+        #expect(ComposerPasteboard.imageTypes(among: [.html, .string, tiff], text: "A1", for: .drop) == [tiff])
+        #expect(ComposerPasteboard.imageTypes(among: [.string], text: "A1", for: .paste).isEmpty)
+        let url = "https://example.com/a.png"
+        #expect(ComposerPasteboard.imageTypes(among: [png, .URL, .string], text: url, for: .paste) == [png])
+        #expect(ComposerPasteboard.imageTypes(among: [.string], text: url, for: .paste).isEmpty)
+        for text in ["file:///Users/me/a.png", "\tHTTP://example.com\n"] {
+            #expect(ComposerPasteboard.imageTypes(among: [png, .string], text: text, for: .paste) == [png], "\(text)")
+        }
+        for text in ["https://example.com a cat", "ftp://example.com/a.png", "example.com/a.png", "https://", ""] {
+            #expect(ComposerPasteboard.imageTypes(among: [png, .string], text: text, for: .paste).isEmpty, "\(text)")
+        }
     }
 
     // MARK: - Text height

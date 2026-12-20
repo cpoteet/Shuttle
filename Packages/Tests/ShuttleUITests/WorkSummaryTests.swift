@@ -88,6 +88,19 @@ struct WorkSummaryTests {
         #expect(summary.headline == "Edited 1 file +1 \u{2212}1")
     }
 
+    @Test func checklistCallsAreNotCounted() {
+        let summary = WorkSummary(items: [
+            Self.tool("k1", .checklist),
+            Self.tool("k2", .checklist, isError: true),
+            Self.tool("k3", .checklist, denied: true),
+            Self.tool("c1", .command),
+        ], durationMs: nil)
+        #expect(summary.commands == 1)
+        #expect(summary.other == 0)
+        #expect(summary.failures == 0)
+        #expect(summary.headline == "1 command")
+    }
+
     @Test func durations() {
         #expect(DurationText.format(milliseconds: 38_000) == "38s")
         #expect(DurationText.format(milliseconds: 252_000) == "4m 12s")

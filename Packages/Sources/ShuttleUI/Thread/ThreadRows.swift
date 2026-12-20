@@ -10,6 +10,7 @@ public nonisolated enum ThreadRow: Identifiable, Equatable, Sendable {
     case changedFiles(turnID: String, files: [FileChange], ranCommands: Bool)
     case notice(id: String, kind: NoticeKind, text: String)
     case commandOutput(id: String, text: String)
+    case taskChips(turnID: String, chips: [TaskChip])
 
     public var id: String {
         switch self {
@@ -19,7 +20,26 @@ public nonisolated enum ThreadRow: Identifiable, Equatable, Sendable {
         case .changedFiles(let turnID, _, _): "files-" + turnID
         case .notice(let id, _, _): id
         case .commandOutput(let id, _): id
+        case .taskChips(let turnID, _): "tasks-" + turnID
         }
+    }
+}
+
+public nonisolated struct TaskChip: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let title: String
+    public let startedAt: Date?
+    public let isCommand: Bool
+
+    public init(id: String, title: String, startedAt: Date?, isCommand: Bool) {
+        self.id = id
+        self.title = title
+        self.startedAt = startedAt
+        self.isCommand = isCommand
+    }
+
+    init(_ task: TaskItem) {
+        self.init(id: task.id, title: TaskTitle.of(task), startedAt: task.startedAt, isCommand: task.kind == .command)
     }
 }
 
@@ -51,10 +71,15 @@ public enum ThreadRows {
         for item in model.items {
             if let index = turnIndexByItem[item.id] { itemsByTurn[index].append(item) }
         }
+        var chipsByToolCall: [String: [TaskChip]] = [:]
+        for task in model.tasks where task.status == .running && task.isBackground {
+            if let toolCallID = task.toolCallID { chipsByToolCall[toolCallID, default: []].append(TaskChip(task)) }
+        }
         let plans = model.turns.indices.map { index in
             TurnPlan(turn: model.turns[index], items: itemsByTurn[index], density: density,
                      isRunning: index == model.turns.count - 1 && model.isTurnRunning
-                         && model.turns[index].outcome == nil)
+                         && model.turns[index].outcome == nil,
+                     chipsByToolCall: chipsByToolCall)
         }
 
         var rows: [ThreadRow] = []
@@ -71,7 +96,9 @@ public enum ThreadRows {
             case .folded, .hidden: break
             }
             seen[index] += 1
-            if seen[index] == itemsByTurn[index].count, !plan.changedFiles.isEmpty {
+            guard seen[index] == itemsByTurn[index].count else { continue }
+            if !plan.chips.isEmpty { rows.append(.taskChips(turnID: plan.turn.id, chips: plan.chips)) }
+            if !plan.changedFiles.isEmpty {
                 rows.append(.changedFiles(turnID: plan.turn.id, files: plan.changedFiles,
                                           ranCommands: plan.ranCommands))
             }
@@ -85,16 +112,18 @@ public enum ThreadRows {
             .user(id: message.id, text: message.text, attachments: message.attachments.map(ThreadAttachment.init),
                   isCommand: message.isCommand, isQueued: queued.contains(message.id))
         case .notice(let id, let kind, let text): .notice(id: "notice-" + id, kind: kind, text: text)
-        case .commandOutput(_, let text): isBlank(item) ? nil : .commandOutput(id: item.id, text: text)
-        case .assistant, .thinking, .tool: isBlank(item) ? nil : .item(item)
+        case .commandOutput(_, let text): neverShows(item) ? nil : .commandOutput(id: item.id, text: text)
+        case .assistant, .thinking, .tool: neverShows(item) ? nil : .item(item)
         }
     }
 
-    fileprivate static func isBlank(_ item: ThreadItem) -> Bool {
+    /// Blank text, and checklist calls, which the Activity panel shows instead.
+    fileprivate static func neverShows(_ item: ThreadItem) -> Bool {
         switch item {
         case .assistant(_, let text), .thinking(_, let text, _), .commandOutput(_, let text):
             text.allSatisfy(\.isWhitespace)
-        case .user, .tool, .notice: false
+        case .tool(let call, _): call.kind == .checklist
+        case .user, .notice: false
         }
     }
 }
@@ -105,14 +134,19 @@ private struct TurnPlan {
     let turn: TurnRecord
     let changedFiles: [FileChange]
     let ranCommands: Bool
+    let chips: [TaskChip]
     let workRow: ThreadRow
     private let dispositions: [String: Disposition]
 
-    init(turn: TurnRecord, items: [ThreadItem], density: ThreadDensity, isRunning: Bool) {
+    init(turn: TurnRecord, items: [ThreadItem], density: ThreadDensity, isRunning: Bool,
+         chipsByToolCall: [String: [TaskChip]]) {
         self.turn = turn
         changedFiles = ChangedFiles.collect(items)
         ranCommands = items.contains { if case .tool(let call, _) = $0 { call.kind == .command } else { false } }
-        let shown = items.filter { !ThreadRows.isBlank($0) }
+        chips = chipsByToolCall.isEmpty ? [] : items.flatMap { item -> [TaskChip] in
+            if case .tool(let call, _) = item { chipsByToolCall[call.id] ?? [] } else { [] }
+        }
+        let shown = items.filter { !ThreadRows.neverShows($0) }
         let answerID = Self.answerID(in: shown, isRunning: isRunning)
         var dispositions: [String: Disposition] = [:]
         var folded: [ThreadItem] = []

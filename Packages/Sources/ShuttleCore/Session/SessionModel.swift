@@ -21,7 +21,7 @@ public enum ThreadItem: Sendable, Equatable, Identifiable {
     }
 }
 
-public struct TaskItem: Sendable, Equatable, Identifiable {
+public struct TaskItem: Sendable, Equatable, Identifiable, Codable {
     public let id: String
     public var kind: TaskKind
     public var toolCallID: String?
@@ -31,9 +31,13 @@ public struct TaskItem: Sendable, Equatable, Identifiable {
     public var endedAt: Date?
     public var outputFile: String?
     public var summary: String?
+    public var isBackground: Bool
+    public var activity: String?
+    public var output: TaskOutput?
 
     public init(id: String, kind: TaskKind, description: String, status: TaskStatus, toolCallID: String? = nil,
-                startedAt: Date? = nil, endedAt: Date? = nil, outputFile: String? = nil, summary: String? = nil) {
+                startedAt: Date? = nil, endedAt: Date? = nil, outputFile: String? = nil, summary: String? = nil,
+                isBackground: Bool = true, activity: String? = nil, output: TaskOutput? = nil) {
         self.id = id
         self.kind = kind
         self.toolCallID = toolCallID
@@ -43,6 +47,26 @@ public struct TaskItem: Sendable, Equatable, Identifiable {
         self.endedAt = endedAt
         self.outputFile = outputFile
         self.summary = summary
+        self.isBackground = isBackground
+        self.activity = activity
+        self.output = output
+    }
+
+    // See docs/notes/implementation-notes.md#task-rows
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        kind = (try? container.decodeIfPresent(TaskKind.self, forKey: .kind)) ?? .other
+        description = try container.decodeIfPresent(String.self, forKey: .description) ?? ""
+        status = (try? container.decodeIfPresent(TaskStatus.self, forKey: .status)) ?? .ended
+        toolCallID = try container.decodeIfPresent(String.self, forKey: .toolCallID)
+        startedAt = try container.decodeIfPresent(Date.self, forKey: .startedAt)
+        endedAt = try container.decodeIfPresent(Date.self, forKey: .endedAt)
+        outputFile = try container.decodeIfPresent(String.self, forKey: .outputFile)
+        summary = try container.decodeIfPresent(String.self, forKey: .summary)
+        isBackground = try container.decodeIfPresent(Bool.self, forKey: .isBackground) ?? true
+        activity = try container.decodeIfPresent(String.self, forKey: .activity)
+        output = (try? container.decodeIfPresent(TaskOutput.self, forKey: .output)) ?? nil
     }
 }
 
@@ -65,7 +89,8 @@ public final class SessionModel {
     public internal(set) var isLive = false
     public internal(set) var tasks: [TaskItem] = []
     public internal(set) var stats = SessionStats()
-    public internal(set) var usage: [UsageWindow] = []
+    // See docs/notes/implementation-notes.md#checklist
+    public internal(set) var checklist: Checklist?
     public internal(set) var lastError: String?
     public internal(set) var pendingApprovals: [ApprovalRequest] = []
     public internal(set) var queuedMessageIDs: Set<UUID> = []
@@ -77,6 +102,8 @@ public final class SessionModel {
     private let now: @Sendable () -> Date
     // See docs/notes/implementation-notes.md#user-close-is-not-an-error
     @ObservationIgnored private(set) var isUserCloseRequested = false
+    // See docs/notes/implementation-notes.md#idle-shutdown
+    @ObservationIgnored private var isSuspending = false
     // See docs/notes/implementation-notes.md#running-tasks-list-ends-only-listed-rows
     @ObservationIgnored private var listedTaskIDs: Set<String> = []
     // See docs/notes/implementation-notes.md#turns-in-the-model
@@ -93,6 +120,26 @@ public final class SessionModel {
     public func recordUserMessage(_ message: UserMessage, clearsError: Bool = true) {
         if clearsError { lastError = nil }
         append(.user(message))
+    }
+
+    public var runningTasks: [TaskItem] {
+        tasks.filter { $0.status == .running }
+    }
+
+    /// A running turn counts once unless a running foreground task already stands for it.
+    public var runningWorkCount: Int {
+        let running = runningTasks
+        let turnCount = isTurnRunning && !running.contains { !$0.isBackground } ? 1 : 0
+        return running.count + turnCount
+    }
+
+    // See docs/notes/implementation-notes.md#task-rows
+    public func restoreTasks(_ saved: [TaskItem]) {
+        let present = Set(tasks.map(\.id))
+        for var task in saved where !present.contains(task.id) {
+            if task.status == .running { task.status = .ended }
+            tasks.append(task)
+        }
     }
 
     public func turn(id: String) -> TurnRecord? {
@@ -124,7 +171,6 @@ public final class SessionModel {
         for index in tasks.indices where tasks[index].status == .running {
             tasks[index].status = .ended
         }
-        stats = SessionStats()
         pendingApprovals = []
         queuedMessageIDs = []
         stoppingTaskIDs = []
@@ -209,8 +255,12 @@ public final class SessionModel {
 
         case .toolResult(let result):
             if let index = itemIndexes["tool-" + result.toolCallID],
-               case .tool(let call, _) = items[index] {
+               case .tool(let call, let earlier) = items[index] {
                 items[index] = .tool(call: call, result: result)
+                if earlier == nil, let change = result.fileChange {
+                    stats.linesAdded += change.added
+                    stats.linesRemoved += change.removed
+                }
             }
 
         case .compacted:
@@ -219,16 +269,20 @@ public final class SessionModel {
 
         case .turnFinished(let usage):
             isTurnRunning = false
-            stats.inputTokens += usage.inputTokens
-            stats.outputTokens += usage.outputTokens
-            stats.cacheCreationTokens += usage.cacheCreationTokens
-            stats.cacheReadTokens += usage.cacheReadTokens
+            if usage.tokensKnown {
+                stats.inputTokens += usage.inputTokens
+                stats.outputTokens += usage.outputTokens
+                stats.cacheCreationTokens += usage.cacheCreationTokens
+                stats.cacheReadTokens += usage.cacheReadTokens
+            } else {
+                stats.tokensKnown = false
+            }
             stats.activeMs += usage.durationMs ?? 0
             switch usage.outcome {
             case .completed:
                 break
             case .failed(let message):
-                lastError = message
+                if !isSuspending { lastError = message }
             case .interrupted:
                 appendToOpenTurn(.notice(id: "interrupted-" + UUID().uuidString, kind: .interrupted, text: "Stopped"))
             }
@@ -252,6 +306,11 @@ public final class SessionModel {
             if let outputFile { tasks[index].outputFile = outputFile }
             if let summary { tasks[index].summary = summary }
 
+        case .taskProgress(let progress):
+            guard let index = tasks.firstIndex(where: { $0.id == progress.id }) else { break }
+            if let activity = progress.activity { tasks[index].activity = activity }
+            if let output = progress.output { tasks[index].output = output }
+
         case .runningTasks(let snapshots):
             let listed = Set(snapshots.map(\.id))
             listedTaskIDs.formUnion(listed)
@@ -265,8 +324,11 @@ public final class SessionModel {
                 if tasks[index].endedAt == nil { tasks[index].endedAt = now() }
             }
 
-        case .planUsage(let windows):
-            usage = windows
+        case .planUsage:
+            break
+
+        case .checklist(let checklist):
+            self.checklist = checklist
 
         case .approvalRequested(let request):
             if let index = pendingApprovals.firstIndex(where: { $0.id == request.id }) {
@@ -316,7 +378,7 @@ public final class SessionModel {
             upsert(.commandOutput(id: id, text: text))
 
         case .failure(let message):
-            lastError = message
+            if !isSuspending { lastError = message }
 
         case .ended(let exitCode):
             if exitCode != 0 && lastError == nil && !isUserCloseRequested {
@@ -329,6 +391,23 @@ public final class SessionModel {
 
     func noteUserCloseRequested() {
         isUserCloseRequested = true
+    }
+
+    // See docs/notes/implementation-notes.md#idle-shutdown
+    func noteSuspending() {
+        isSuspending = true
+        isUserCloseRequested = true
+    }
+
+    /// `reopened` false: a close took the suspend over, so the session ended as any close ends it.
+    func noteSuspendFinished(reopened: Bool) {
+        isSuspending = false
+        if reopened {
+            isUserCloseRequested = false
+            hasEnded = false
+        } else {
+            hasEnded = true
+        }
     }
 
     func applyStreamEndWithoutExit(closedByUser: Bool) {
@@ -347,7 +426,7 @@ public final class SessionModel {
         isTurnRunning = false
         openTurnIndex = nil
         isLive = false
-        hasEnded = true
+        if !isSuspending { hasEnded = true }
         pendingApprovals = []
         queuedMessageIDs = []
         stoppingTaskIDs = []
@@ -407,9 +486,11 @@ public final class SessionModel {
             if !snapshot.description.isEmpty { tasks[index].description = snapshot.description }
             if let toolCallID = snapshot.toolCallID { tasks[index].toolCallID = toolCallID }
             if let startedAt = snapshot.startedAt { tasks[index].startedAt = startedAt }
+            tasks[index].isBackground = snapshot.isBackground
         } else {
             tasks.append(TaskItem(id: snapshot.id, kind: snapshot.kind, description: snapshot.description,
-                                  status: .running, toolCallID: snapshot.toolCallID, startedAt: snapshot.startedAt))
+                                  status: .running, toolCallID: snapshot.toolCallID, startedAt: snapshot.startedAt,
+                                  isBackground: snapshot.isBackground))
         }
     }
 }

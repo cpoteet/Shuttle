@@ -27,13 +27,56 @@ struct ClaudeEventMapper {
     private var fastMode: EngineEvent?
     private var extraFolders: [URL]?
 
-    /// The `initialize` reply's catalog and fast mode state; nothing when it lists no model.
+    /// The session id from the latest `init` line.
+    private(set) var sessionID: String?
+
+    // See docs/notes/implementation-notes.md#task-events
+    private let projectDirectory: URL?
+    private var hiddenTaskIDs: Set<String> = []
+    private var startedTaskKinds: [String: TaskKind] = [:]
+    private var taskIDsByToolUse: [String: String] = [:]
+    private var outputPathsByToolUse: [String: String] = [:]
+    private var outputs: [String: TaskOutput] = [:]
+    private var heldProgress: [String: (activity: String?, output: TaskOutput?)] = [:]
+
+    // See docs/notes/implementation-notes.md#checklist-store
+    private var subagentCalls: [String: String] = [:]
+    private var checklistChanged = false
+
+    // See docs/notes/implementation-notes.md#plan-usage-from-the-cli
+    private var planName: String?
+
+    /// `projectDirectory` is the CLI's projects folder for the session's folder; without it no transcript is named.
+    init(projectDirectory: URL? = nil) {
+        self.projectDirectory = projectDirectory
+    }
+
+    /// True once after a line that may have changed the agent's checklist.
+    mutating func takeChecklistChange() -> Bool {
+        defer { checklistChanged = false }
+        return checklistChanged
+    }
+
+    /// A `get_usage` reply's payload as a complete reading; nothing when it has no readable limit.
+    func usageReplied(_ payload: JSONValue?, readAt: Date = Date()) -> [EngineEvent] {
+        guard let payload, let usage = ClaudeUsage.planUsage(fromGetUsage: payload, planName: planName,
+                                                             readAt: readAt) else { return [] }
+        return [.planUsage(usage)]
+    }
+
+    /// The `initialize` reply's catalog and fast mode state (nothing when it lists no model), and its plan name.
     mutating func initialized(_ payload: JSONValue?) -> [EngineEvent] {
-        guard let reported = ClaudeInitialize.catalog(from: payload) else { return [] }
-        catalog = reported
-        var events: [EngineEvent] = [.catalog(reported)]
-        if let state = payload?["fast_mode_state"]?.stringValue {
-            events += fastModeChanged(state: state, reason: payload?["fast_mode_disabled_reason"]?.stringValue)
+        var events: [EngineEvent] = []
+        if let reported = ClaudeInitialize.catalog(from: payload) {
+            catalog = reported
+            events.append(.catalog(reported))
+            if let state = payload?["fast_mode_state"]?.stringValue {
+                events += fastModeChanged(state: state, reason: payload?["fast_mode_disabled_reason"]?.stringValue)
+            }
+        }
+        if let name = ClaudeInitialize.planName(from: payload) {
+            planName = name
+            events.append(.planUsage(PlanUsage(planName: name, windows: [], readAt: Date(), isComplete: false)))
         }
         return events
     }
@@ -69,6 +112,7 @@ struct ClaudeEventMapper {
         switch wire {
         case let .systemInit(line):
             var events: [EngineEvent] = []
+            if let id = line.session_id { sessionID = id }
             if !sessionAnnounced, let sessionID = line.session_id {
                 sessionAnnounced = true
                 events.append(.sessionStarted(id: sessionID, model: line.model))
@@ -131,10 +175,20 @@ struct ClaudeEventMapper {
             return stream(event)
 
         case let .user(line):
-            return toolResults(line).map { .toolResult($0) }
+            return toolResults(line).map { .toolResult($0) } + backgroundOutput(line)
+
+        case let .subagentTools(calls, resultIDs):
+            subagentCalls.merge(calls) { _, new in new }
+            for id in resultIDs {
+                if let name = subagentCalls.removeValue(forKey: id), ClaudeTools.checklistChangingTools.contains(name) {
+                    checklistChanged = true
+                }
+            }
+            return []
 
         case let .result(result):
             let outcome = Self.outcome(result, interruptSent: interruptSent)
+            checklistChanged = true
             turnOpen = false
             interruptSent = false
             blocksSeen.removeAll()
@@ -152,30 +206,34 @@ struct ClaudeEventMapper {
                 outcome: outcome))]
 
         case let .taskStarted(task):
-            return [.taskStarted(TaskSnapshot(
-                id: task.task_id, kind: Self.kind(task.task_type), description: task.description ?? "",
-                toolCallID: task.tool_use_id, startedAt: task.start_time.map(Self.date) ?? task.written_at))]
+            return taskStarted(task)
 
         case let .backgroundTasksChanged(tasks):
-            return [.runningTasks(tasks.map {
+            for task in tasks where !(task.parent_task_id ?? "").isEmpty { hiddenTaskIDs.insert(task.task_id) }
+            return [.runningTasks(tasks.filter { !hiddenTaskIDs.contains($0.task_id) }.map {
                 TaskSnapshot(id: $0.task_id, kind: Self.kind($0.task_type), description: $0.description ?? "",
                              toolCallID: nil, startedAt: $0.start_time.map(Self.date))
             })]
 
         case let .taskUpdated(update):
-            guard let status = update.patch?.status else { return [] }
+            guard !hiddenTaskIDs.contains(update.task_id), let status = update.patch?.status else { return [] }
             return [.taskUpdated(id: update.task_id, status: Self.status(status),
                                  endedAt: update.patch?.end_time.map(Self.date))]
 
         case let .taskNotification(note):
-            return [.taskFinished(id: note.task_id, status: Self.status(note.status), outputFile: note.output_file,
-                                  summary: note.summary)]
+            if note.owned_by_subagent == true { hide(note.task_id) }
+            guard !hiddenTaskIDs.contains(note.task_id) else { return [] }
+            return notifiedOutput(note) + [.taskFinished(id: note.task_id, status: Self.status(note.status),
+                                                         outputFile: note.output_file, summary: note.summary)]
 
-        case let .rateLimit(windows):
-            guard !windows.isEmpty else { return [] }
-            return [.planUsage(windows.map {
-                UsageWindow(name: $0.name, fraction: $0.utilization, resetsAt: $0.resetsAt.map(Self.seconds))
-            })]
+        case let .taskProgress(progress):
+            guard !hiddenTaskIDs.contains(progress.task_id),
+                  let activity = progress.description, !activity.isEmpty else { return [] }
+            return self.progress(progress.task_id, activity: activity, output: nil)
+
+        case let .rateLimit(windows, writtenAt):
+            return ClaudeUsage.planUsage(fromRateLimit: windows, planName: planName, readAt: writtenAt ?? Date())
+                .map { [.planUsage($0)] } ?? []
 
         case .compactBoundary:
             return [.compacted]
@@ -183,6 +241,94 @@ struct ClaudeEventMapper {
         case .controlResponse:
             return []
         }
+    }
+
+    // MARK: - Tasks
+
+    private mutating func taskStarted(_ task: WireTaskStarted) -> [EngineEvent] {
+        let kind = Self.kind(task.task_type)
+        let isBackground = task.is_backgrounded ?? true
+        if task.owned_by_subagent == true || !(task.parent_task_id ?? "").isEmpty
+            || (task.task_type == "local_bash" && !isBackground) {
+            hide(task.task_id)
+            return []
+        }
+        guard !hiddenTaskIDs.contains(task.task_id) else { return [] }
+        startedTaskKinds[task.task_id] = kind
+        var output: TaskOutput?
+        if let toolUseID = task.tool_use_id {
+            taskIDsByToolUse[toolUseID] = task.task_id
+            if let path = outputPathsByToolUse.removeValue(forKey: toolUseID) {
+                output = .log(URL(fileURLWithPath: path))
+            }
+        }
+        if kind == .subagent, let sessionID = sessionID ?? task.session_id {
+            output = transcript(sessionID: sessionID, taskID: task.task_id) ?? output
+        }
+        let snapshot = TaskSnapshot(id: task.task_id, kind: kind, description: task.description ?? "",
+                                    toolCallID: task.tool_use_id,
+                                    startedAt: task.start_time.map(Self.date) ?? task.written_at,
+                                    isBackground: isBackground)
+        let held = heldProgress.removeValue(forKey: task.task_id)
+        let newOutput = outputs[task.task_id] != nil ? nil : output ?? held?.output
+        return [.taskStarted(snapshot)] + progress(task.task_id, activity: held?.activity, output: newOutput)
+    }
+
+    private mutating func hide(_ taskID: String) {
+        hiddenTaskIDs.insert(taskID)
+        heldProgress.removeValue(forKey: taskID)
+    }
+
+    /// Progress for a started task now; for one not yet started, held until its `taskStarted`.
+    private mutating func progress(_ taskID: String, activity: String?, output: TaskOutput?) -> [EngineEvent] {
+        guard activity != nil || output != nil else { return [] }
+        guard startedTaskKinds[taskID] != nil else {
+            let held = heldProgress[taskID]
+            heldProgress[taskID] = (activity ?? held?.activity, output ?? held?.output)
+            return []
+        }
+        if let output { outputs[taskID] = output }
+        return [.taskProgress(TaskProgress(id: taskID, activity: activity, output: output))]
+    }
+
+    /// A background command's log path, which its Bash tool result names.
+    private mutating func backgroundOutput(_ line: WireToolResults) -> [EngineEvent] {
+        guard line.results.count == 1, let toolUseID = line.results.first?.toolUseID,
+              let path = line.toolUseResult?["backgroundOutputPath"]?.stringValue, !path.isEmpty else { return [] }
+        guard let taskID = taskIDsByToolUse[toolUseID] else {
+            outputPathsByToolUse[toolUseID] = path
+            return []
+        }
+        guard !hiddenTaskIDs.contains(taskID), outputs[taskID] == nil else { return [] }
+        return progress(taskID, activity: nil, output: .log(URL(fileURLWithPath: path)))
+    }
+
+    /// A command's `output_file` when it has no log yet; a subagent's whenever it names another transcript.
+    private mutating func notifiedOutput(_ note: WireTaskNotification) -> [EngineEvent] {
+        guard let path = note.output_file, !path.isEmpty, let kind = startedTaskKinds[note.task_id] else { return [] }
+        let known = outputs[note.task_id]
+        let url = URL(fileURLWithPath: path)
+        let output: TaskOutput? = switch kind {
+        case .command: known == nil ? .log(url) : nil
+        case .subagent: .transcript(Self.linkTarget(of: url))
+        case .other: nil
+        }
+        guard let output, output != known else { return [] }
+        return progress(note.task_id, activity: nil, output: output)
+    }
+
+    /// The file a link names, so a saved row outlives the CLI's temporary link; `url` itself when it is no link.
+    private static func linkTarget(of url: URL) -> URL {
+        guard let target = try? FileManager.default.destinationOfSymbolicLink(atPath: url.path) else { return url }
+        return target.hasPrefix("/") ? URL(fileURLWithPath: target)
+            : url.deletingLastPathComponent().appendingPathComponent(target).standardizedFileURL
+    }
+
+    private func transcript(sessionID: String, taskID: String) -> TaskOutput? {
+        guard let projectDirectory, UUID(uuidString: sessionID) != nil, !taskID.contains("/") else { return nil }
+        return .transcript(projectDirectory.appendingPathComponent(sessionID, isDirectory: true)
+            .appendingPathComponent("subagents", isDirectory: true)
+            .appendingPathComponent("agent-\(taskID).jsonl"))
     }
 
     // MARK: - Session state
@@ -304,6 +450,7 @@ struct ClaudeEventMapper {
         let single = line.results.count == 1
         return line.results.map { wire in
             let call = openCalls.removeValue(forKey: wire.toolUseID)
+            if let call, ClaudeTools.checklistChangingTools.contains(call.name) { checklistChanged = true }
             let fileChange = single && !wire.isError
                 ? call.flatMap {
                     ClaudeTools.fileChange(toolName: $0.name, input: $0.input, result: line.toolUseResult)
@@ -318,7 +465,6 @@ struct ClaudeEventMapper {
     }
 
     private static func date(milliseconds: Double) -> Date { Date(timeIntervalSince1970: milliseconds / 1000) }
-    private static func seconds(_ value: Double) -> Date { Date(timeIntervalSince1970: value) }
 
     private static func failureMessage(_ result: WireResult) -> String {
         if let text = result.result?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty { return text }

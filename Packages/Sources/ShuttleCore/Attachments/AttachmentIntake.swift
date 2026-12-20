@@ -127,6 +127,17 @@ public struct AttachmentIntake: Sendable {
 
     // MARK: - Store
 
+    public func removeStoredFiles(olderThan date: Date) {
+        let keys: [URLResourceKey] = [.isRegularFileKey, .contentModificationDateKey]
+        guard let files = try? FileManager.default.contentsOfDirectory(at: store, includingPropertiesForKeys: keys)
+        else { return }
+        for file in files {
+            guard let values = try? file.resourceValues(forKeys: Set(keys)), values.isRegularFile == true,
+                  let modified = values.contentModificationDate, modified < date else { continue }
+            try? FileManager.default.removeItem(at: file)
+        }
+    }
+
     private func save(_ data: Data, pathExtension: String) -> URL? {
         do {
             try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)

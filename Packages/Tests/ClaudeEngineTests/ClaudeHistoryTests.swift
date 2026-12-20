@@ -51,7 +51,8 @@ import Testing
     private static func engine(_ root: URL,
                                trash: @escaping @Sendable (URL) throws -> Void = { _ in Issue.record("trash called") })
         -> ClaudeEngine {
-        ClaudeEngine(projectsRoot: root, trash: trash)
+        ClaudeEngine(projectsRoot: root, tasksRoot: root.appendingPathComponent("no-tasks", isDirectory: true),
+                     trash: trash)
     }
 
     private static var fixtureFolder: URL { URL(fileURLWithPath: fixtureCWD) }

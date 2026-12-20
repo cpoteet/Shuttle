@@ -143,6 +143,7 @@ private final class UndoEngine: AgentEngine {
     func history(of sessionID: String, in folder: URL) async throws -> [HistoryEntry] { entries }
     func deleteSession(_ sessionID: String, in folder: URL) async throws {}
     func historyDirectories(for folder: URL) -> [URL] { [] }
+    func transcript(_ output: TaskOutput) async throws -> [HistoryEntry] { throw CocoaError(.fileNoSuchFile) }
 }
 
 private let finished = TurnUsage(inputTokens: 0, outputTokens: 0, cacheCreationTokens: 0, cacheReadTokens: 0,

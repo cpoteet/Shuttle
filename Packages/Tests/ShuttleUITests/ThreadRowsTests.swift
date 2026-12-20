@@ -458,6 +458,167 @@ struct ThreadRowsTests {
         ])
     }
 
+    // MARK: - Checklist calls
+
+    private static let checklist = ThreadItem.tool(call: call("k1", .checklist), result: ok("k1"))
+    private static let failedChecklist = ThreadItem.tool(
+        call: call("k2", .checklist), result: ToolResult(toolCallID: "k2", isError: true, text: "no such step"))
+
+    private func shownItems(_ rows: [ThreadRow]) -> [ThreadItem] {
+        rows.flatMap { row -> [ThreadItem] in
+            switch row {
+            case .item(let item): [item]
+            case .work(_, _, let items, _, _): items
+            default: []
+            }
+        }
+    }
+
+    @Test func checklistCallsAreHidden() {
+        let model = model { model in
+            userTurn(model, firstMessage, "Fix it",
+                     [Self.checklist, Self.read, Self.failedChecklist, Self.edit, Self.answer])
+            model.apply(Self.finished(5_000))
+        }
+        for density in ThreadDensity.allCases {
+            let shown = shownItems(ThreadRows.build(model: model, density: density))
+            #expect(!shown.contains(Self.checklist), "\(density)")
+            #expect(!shown.contains(Self.failedChecklist), "\(density)")
+        }
+        #expect(ThreadRows.build(model: model, density: .full) == [
+            .user(id: firstMessage, text: "Fix it", isQueued: false),
+            .item(Self.read),
+            .item(Self.edit),
+            .item(Self.answer),
+            .changedFiles(turnID: "turn-1", files: [Self.change], ranCommands: false),
+        ])
+        #expect(ThreadRows.build(model: model, density: .summary) == [
+            .user(id: firstMessage, text: "Fix it", isQueued: false),
+            .work(turnID: "turn-1", summary: WorkSummary(items: [Self.read, Self.edit], durationMs: 5_000),
+                  items: [Self.read, Self.edit], isRunning: false, startedAt: Self.epoch),
+            .item(Self.answer),
+            .changedFiles(turnID: "turn-1", files: [Self.change], ranCommands: false),
+        ])
+    }
+
+    @Test func onlyChecklistToolsGiveNoWorkRow() {
+        let finished = model { model in
+            userTurn(model, firstMessage, "Plan it", [Self.checklist, Self.answer, Self.failedChecklist])
+            model.apply(Self.finished(1_000))
+        }
+        for density in ThreadDensity.allCases {
+            #expect(ThreadRows.build(model: finished, density: density) == [
+                .user(id: firstMessage, text: "Plan it", isQueued: false),
+                .item(Self.answer),
+            ], "\(density)")
+        }
+        let running = model { model in userTurn(model, firstMessage, "Plan it", [Self.checklist]) }
+        #expect(ThreadRows.build(model: running, density: .summary)
+            == [.user(id: firstMessage, text: "Plan it", isQueued: false)])
+    }
+
+    // MARK: - Task chips
+
+    private static func taskStarted(_ id: String, _ kind: TaskKind, _ title: String, toolCallID: String?,
+                                    isBackground: Bool = true) -> EngineEvent {
+        .taskStarted(TaskSnapshot(id: id, kind: kind, description: title, toolCallID: toolCallID, startedAt: epoch,
+                                  isBackground: isBackground))
+    }
+
+    @Test func runningBackgroundTaskGivesChipsRowInItsTurn() {
+        let explore = ThreadItem.tool(call: Self.call("a1", .subagent), result: Self.ok("a1"))
+        let reviewer = ThreadItem.tool(call: Self.call("a2", .subagent), result: Self.ok("a2"))
+        let lint = ThreadItem.tool(call: Self.call("b3", .command), result: Self.ok("b3"))
+        let thanks = ThreadItem.assistant(id: "m3#0", text: "Sure")
+        let model = model { model in
+            userTurn(model, firstMessage, "Test and review",
+                     [Self.edit, Self.bash, explore, reviewer, lint, Self.answer])
+            model.apply(Self.taskStarted("t-review", .subagent, "Code reviewer", toolCallID: "a2"))
+            model.apply(Self.taskStarted("t-test", .command, "swift test", toolCallID: "b1"))
+            model.apply(Self.taskStarted("t-explore", .subagent, "Explore", toolCallID: "a1", isBackground: false))
+            model.apply(Self.taskStarted("t-lint", .command, "swiftlint", toolCallID: "b3"))
+            model.apply(.taskFinished(id: "t-lint", status: .completed, outputFile: nil, summary: nil))
+            model.apply(Self.taskStarted("t-loose", .command, "make", toolCallID: nil))
+            model.apply(Self.finished(5_000))
+            userTurn(model, secondMessage, "Thanks", [thanks])
+            model.apply(Self.finished(1_000))
+        }
+        let chips = ThreadRow.taskChips(turnID: "turn-1", chips: [
+            TaskChip(id: "t-test", title: "swift test", startedAt: Self.epoch, isCommand: true),
+            TaskChip(id: "t-review", title: "Code reviewer", startedAt: Self.epoch, isCommand: false),
+        ])
+        #expect(ThreadRows.build(model: model, density: .full) == [
+            .user(id: firstMessage, text: "Test and review", isQueued: false),
+            .item(Self.edit),
+            .item(Self.bash),
+            .item(explore),
+            .item(reviewer),
+            .item(lint),
+            .item(Self.answer),
+            chips,
+            .changedFiles(turnID: "turn-1", files: [Self.change], ranCommands: true),
+            .user(id: secondMessage, text: "Thanks", isQueued: false),
+            .item(thanks),
+        ])
+        for density in ThreadDensity.allCases {
+            let rows = ThreadRows.build(model: model, density: density)
+            #expect(rows.filter { if case .taskChips = $0 { true } else { false } } == [chips], "\(density)")
+            let index = rows.firstIndex(of: chips) ?? rows.endIndex
+            #expect(rows.dropFirst(index + 1).first
+                == .changedFiles(turnID: "turn-1", files: [Self.change], ranCommands: true), "\(density)")
+        }
+        #expect(chips.id == "tasks-turn-1")
+    }
+
+    @Test func chipsFollowTurnWhenToolIsFolded() {
+        let model = model { model in
+            userTurn(model, firstMessage, "Run tests", [Self.read, Self.bash])
+            model.apply(Self.taskStarted("t-test", .command, "", toolCallID: "b1"))
+        }
+        let chips = ThreadRow.taskChips(turnID: "turn-1", chips: [
+            TaskChip(id: "t-test", title: "Command", startedAt: Self.epoch, isCommand: true),
+        ])
+        #expect(ThreadRows.build(model: model, density: .summary) == [
+            .user(id: firstMessage, text: "Run tests", isQueued: false),
+            .work(turnID: "turn-1", summary: WorkSummary(items: [Self.read, Self.bash], durationMs: nil),
+                  items: [Self.read, Self.bash], isRunning: true, startedAt: Self.epoch),
+            chips,
+        ])
+        #expect(ThreadRows.build(model: model, density: .answersOnly)
+            == [.user(id: firstMessage, text: "Run tests", isQueued: false), chips])
+        model.apply(.taskUpdated(id: "t-test", status: .completed, endedAt: nil))
+        for density in ThreadDensity.allCases {
+            #expect(!ThreadRows.build(model: model, density: density).contains { row in
+                if case .taskChips = row { true } else { false }
+            }, "\(density)")
+        }
+    }
+
+    // MARK: - Read-only
+
+    @Test func readOnlyChangedFilesHasNoUndo() {
+        let folder = URL(fileURLWithPath: "/p")
+        let entries: [HistoryEntry] = [
+            .userMessage(UserMessage(id: firstMessage, text: "Fix it")),
+            .event(.turnStarted(.user)),
+            .event(.userMessage(id: firstMessage, delivery: .started)),
+        ] + [Self.edit, Self.bash, Self.answer].flatMap(Self.events(for:)).map(HistoryEntry.event)
+            + [.event(Self.finished(1_000))]
+        let controller = SessionController.readOnly(
+            engine: ClaudeEngine(projectsRoot: URL(fileURLWithPath: "/nonexistent"),
+                                 tasksRoot: URL(fileURLWithPath: "/nonexistent")),
+            folder: folder, entries: entries)
+        #expect(ThreadRows.build(model: controller.model, density: .summary).last
+            == .changedFiles(turnID: "turn-1", files: [Self.change], ranCommands: true))
+        let availability = controller.undoAvailability(turnID: "turn-1")
+        #expect(availability == nil)
+        let card = ChangedFilesCard(files: [Self.change], folder: folder, agentName: controller.agentName,
+                                    availability: availability, ranCommands: true, isUndoing: false,
+                                    undoLocked: false, error: nil, onUndo: {}, onOpen: { _ in })
+        #expect(!card.offersUndo)
+        #expect(card.footnoteLines.isEmpty)
+    }
+
     @Test func densityStorage() {
         #expect(ThreadDensity.storageKey == "showToolActivity")
         #expect(ThreadDensity.defaultValue == .summary)
@@ -595,7 +756,8 @@ struct SentImageTests {
         #expect(sent.data == Self.png(.systemTeal))
         let controller = SessionController(
             engine: ClaudeEngine(executableOverride: URL(fileURLWithPath: "/usr/bin/false"),
-                                 projectsRoot: URL(fileURLWithPath: "/nonexistent")),
+                                 projectsRoot: URL(fileURLWithPath: "/nonexistent"),
+                                 tasksRoot: URL(fileURLWithPath: "/nonexistent")),
             request: SessionRequest(folder: folder))
         await controller.send("look", attachments: [sent])
         try Self.png(.systemRed).write(to: file)

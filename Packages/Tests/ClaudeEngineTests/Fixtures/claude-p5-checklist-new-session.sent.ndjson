@@ -1,0 +1,1 @@
+{"type":"user","message":{"role":"user","content":"Load TaskCreate and TaskList with ToolSearch. Call TaskList first and report it, then create one task with subject 'fresh' and report its id."},"uuid":"2e6b0231-8cb9-4248-b31c-64ee0974ec42"}

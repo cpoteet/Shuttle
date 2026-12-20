@@ -18,6 +18,8 @@ public final class SessionController {
         case idle
         case opening(Task<any LiveSession, any Error>)
         case open(any LiveSession, eventLoop: Task<Void, Never>)
+        /// Closing the session to return to idle; see docs/notes/implementation-notes.md#idle-shutdown
+        case suspending(Task<Bool, Never>)
         /// The close work, so a second `close()` waits for the same completion.
         case closed(Task<Void, Never>)
     }
@@ -29,9 +31,14 @@ public final class SessionController {
     /// See docs/notes/implementation-notes.md#controls-before-the-first-message
     private var settingsWhileOpening: [Setting] = []
     private var hasSent = false
+    /// The engine took a message, so the session may have saved history to resume.
+    private var hasDelivered = false
     /// Sent, but no delivery state or turn start has reached the model yet.
     private var unanswered: Set<UUID> = []
     private var rewindsInFlight = 0
+    /// Chained deliveries and setting changes, controls and approval replies still waiting for the session.
+    private var workInFlight = 0
+    private var seenApprovalIDs: Set<String> = []
     /// Each new delivery or setting change waits for this one; see docs/notes/implementation-notes.md#send-order
     private var lastDelivery: Task<Void, Never>?
     /// Kept for `terminateNow()` once a `close()` in progress no longer holds it in `phase`.
@@ -51,6 +58,15 @@ public final class SessionController {
     public var onRequestChanged: ((SessionRequest) -> Void)?
     var onFirstSend: (() -> Void)?
     var onCatalog: ((EngineCatalog) -> Void)?
+    // See docs/notes/implementation-notes.md#session-notices
+    var onNotice: ((SessionNotice) -> Void)?
+    var onPlanUsage: ((PlanUsage) -> Void)?
+    var onTasksChanged: (() -> Void)?
+    private let now: @Sendable () -> Date
+    /// Creation, then each send, control, approval reply and applied event.
+    public private(set) var lastActivityAt: Date
+    /// Shows entries only: closed from the start, nothing to undo.
+    public private(set) var isReadOnly = false
 
     /// `drainTimeout` bounds how long `close()` waits for the last events after the session's own close.
     public init(engine: any AgentEngine, request: SessionRequest, drainTimeout: Duration = .seconds(2),
@@ -60,6 +76,8 @@ public final class SessionController {
         agentName = engine.descriptor.displayName
         self.drainTimeout = drainTimeout
         self.flushInterval = flushInterval
+        self.now = now
+        lastActivityAt = now()
         self.model = SessionModel(now: now)
         model.canSend = true
         showRequestedSettings()
@@ -89,6 +107,14 @@ public final class SessionController {
         return model.model
     }
 
+    public static func readOnly(engine: any AgentEngine, folder: URL, entries: [HistoryEntry]) -> SessionController {
+        let controller = SessionController(engine: engine, request: SessionRequest(folder: folder))
+        controller.isReadOnly = true
+        controller.model.loadHistory(entries)
+        controller.beginClose()
+        return controller
+    }
+
     public func start() async {
         guard let completion = beginStart() else { return }
         await completion.value
@@ -114,6 +140,7 @@ public final class SessionController {
     }
 
     func startOrWaitForOpen() async {
+        if case .suspending(let suspending) = phase { _ = await suspending.value }
         beginStart()
         await openCompletion?.value
     }
@@ -167,6 +194,7 @@ public final class SessionController {
         let message = UserMessage(id: input.id, text: text, attachments: attachments, isCommand: isCommand(text))
         // See docs/notes/implementation-notes.md#stream-coalescing
         flushHeldEvents()
+        lastActivityAt = now()
         if !hasSent && !isClosed {
             hasSent = true
             onFirstSend?()
@@ -184,7 +212,7 @@ public final class SessionController {
             model.recordUserMessage(message)
             unanswered.insert(input.id)
             await deliverInOrder([input]).value
-        case .idle:
+        case .idle, .suspending:
             model.recordUserMessage(message, clearsError: openFailure == nil)
             unanswered.insert(input.id)
             queuedWhileOpening.append(input)
@@ -197,13 +225,23 @@ public final class SessionController {
     }
 
     private func deliverInOrder(_ inputs: [UserInput]) -> Task<Void, Never> {
-        let previous = lastDelivery
-        let delivery = Task { [weak self] in
-            await previous?.value
+        chain { [weak self] in
             for input in inputs { await self?.deliver(input) }
         }
-        lastDelivery = delivery
-        return delivery
+    }
+
+    /// Runs `work` after every earlier delivery and setting change; see docs/notes/implementation-notes.md#send-order
+    @discardableResult
+    private func chain(_ work: @escaping @MainActor () async -> Void) -> Task<Void, Never> {
+        let previous = lastDelivery
+        workInFlight += 1
+        let task = Task { [weak self] in
+            await previous?.value
+            await work()
+            self?.workInFlight -= 1
+        }
+        lastDelivery = task
+        return task
     }
 
     private func deliver(_ input: UserInput) async {
@@ -214,6 +252,7 @@ public final class SessionController {
         }
         do {
             try await session.send(input)
+            hasDelivered = true
             clearOpenFailure()
         } catch {
             unanswered.remove(input.id)
@@ -244,8 +283,11 @@ public final class SessionController {
 
     /// The row changes only when the engine reports the task's end.
     public func stopTask(id: String) async {
+        lastActivityAt = now()
         guard let session = liveSession else { return }
         model.noteStopRequested(taskID: id)
+        workInFlight += 1
+        defer { workInFlight -= 1 }
         do {
             try await session.perform(.stopTask(id: id))
         } catch {
@@ -255,8 +297,11 @@ public final class SessionController {
     }
 
     public func respond(to requestID: String, with decision: ApprovalDecision) async {
+        lastActivityAt = now()
         guard let session = liveSession else { return }
         model.removeApproval(id: requestID)
+        workInFlight += 1
+        defer { workInFlight -= 1 }
         do {
             try await session.respond(to: requestID, with: decision)
         } catch is ApprovalNotPending {
@@ -266,7 +311,10 @@ public final class SessionController {
     }
 
     private func perform(_ control: SessionControl) async {
+        lastActivityAt = now()
         guard let session = liveSession else { return }
+        workInFlight += 1
+        defer { workInFlight -= 1 }
         do {
             try await session.perform(control)
         } catch {
@@ -286,32 +334,24 @@ public final class SessionController {
 
     // See docs/notes/implementation-notes.md#controls-before-the-first-message
     private func change(_ setting: Setting) async {
+        lastActivityAt = now()
         switch phase {
-        case .idle:
+        case .idle, .suspending:
             keepInRequest([setting])
         case .opening:
             settingsWhileOpening.append(setting)
         case .open:
             guard liveSession != nil else { return }
-            let previous = lastDelivery
-            let sending = Task { [weak self] in
-                await previous?.value
-                await self?.sendSetting(setting)
-            }
-            lastDelivery = sending
-            await sending.value
+            await chain { [weak self] in await self?.sendSetting(setting) }.value
         case .closed:
             return
         }
     }
 
     private func sendAfterQueuedMessages(_ settings: [Setting]) {
-        let previous = lastDelivery
-        let sending = Task { [weak self] in
-            await previous?.value
+        chain { [weak self] in
             for setting in settings { await self?.sendSetting(setting) }
         }
-        lastDelivery = sending
     }
 
     private func sendSetting(_ setting: Setting) async {
@@ -419,7 +459,7 @@ public final class SessionController {
 
     /// nil when the turn changed no files.
     public func undoAvailability(turnID: String) -> UndoAvailability? {
-        guard let turn = model.turn(id: turnID), !model.changedFiles(of: turn).isEmpty else { return nil }
+        guard !isReadOnly, let turn = model.turn(id: turnID), !model.changedFiles(of: turn).isEmpty else { return nil }
         if !engine.descriptor.capabilities.canUndoFiles { return .unsupported }
         if turn.isUndone { return .undone }
         guard let anchor = model.undoAnchor(of: turn) else { return .noUndoPoint }
@@ -457,6 +497,8 @@ public final class SessionController {
         guard let session = liveSession else {
             return UndoPlan(turnID: turnID, refusal: noSessionText, turnCount: turnCount)
         }
+        workInFlight += 1
+        defer { workInFlight -= 1 }
         do {
             let preview = try await session.undoFiles(before: messageID, preview: true)
             guard preview.canUndo else {
@@ -489,12 +531,7 @@ public final class SessionController {
         rewindsInFlight += 1
         defer { rewindsInFlight -= 1 }
         let rewind = Task { try await session.undoFiles(before: messageID, preview: false) }
-        // See docs/notes/implementation-notes.md#send-order
-        let previous = lastDelivery
-        lastDelivery = Task {
-            await previous?.value
-            _ = await rewind.result
-        }
+        chain { _ = await rewind.result }
         do {
             let result = try await rewind.value
             guard result.canUndo else { return undoFailed(result.error ?? "These changes can't be undone.") }
@@ -600,7 +637,7 @@ public final class SessionController {
     var mayHaveProcess: Bool {
         switch phase {
         case .idle: false
-        case .opening: true
+        case .opening, .suspending: true
         case .open: !sessionEnded
         case .closed: !closeFinished
         }
@@ -637,6 +674,9 @@ public final class SessionController {
                 await live.close()
                 await Self.drain(eventLoop, within: drainTimeout)
             }
+        case .suspending(let suspending):
+            // The suspend's tail sees the close and leaves the controller closed.
+            work = Task { _ = await suspending.value }
         case .closed(let inProgress):
             return inProgress
         }
@@ -661,12 +701,72 @@ public final class SessionController {
 
     private func markSessionEnded() {
         sessionEnded = true
+        // A send while suspending waits for the next open.
+        guard !isSuspending else { return }
         unanswered = []
         model.canSend = false
     }
 
     private var isClosed: Bool {
         if case .closed = phase { true } else { false }
+    }
+
+    private var isSuspending: Bool {
+        if case .suspending = phase { true } else { false }
+    }
+
+    // MARK: - Idle shutdown
+
+    /// See docs/notes/implementation-notes.md#idle-shutdown
+    var canSuspend: Bool {
+        guard case .open = phase, !sessionEnded, !isBusy, workInFlight == 0 else { return false }
+        return idToResume != nil || !hasDelivered
+    }
+
+    /// The id the next open resumes; nil keeps the request, since a new session given no message saved nothing.
+    private var idToResume: String? {
+        guard request.resumeSessionID != nil || hasDelivered else { return nil }
+        return model.sessionID ?? request.resumeSessionID ?? request.newSessionID
+    }
+
+    /// Closes the process and leaves the controller idle with its thread.
+    @discardableResult
+    func suspend() async -> Bool {
+        flushHeldEvents()
+        guard canSuspend, case .open(let live, let eventLoop) = phase else { return false }
+        let resumeID = idToResume
+        model.noteSuspending()
+        let drainTimeout = drainTimeout
+        let work = Task {
+            await live.close()
+            await Self.drain(eventLoop, within: drainTimeout)
+            return self.finishSuspend(resumeID: resumeID)
+        }
+        phase = .suspending(work)
+        return await work.value
+    }
+
+    /// Whether the controller went idle.
+    private func finishSuspend(resumeID: String?) -> Bool {
+        guard isSuspending else {
+            model.noteSuspendFinished(reopened: false)
+            return false
+        }
+        phase = .idle
+        sessionEnded = false
+        openedSession = nil
+        seenApprovalIDs = []
+        model.noteSuspendFinished(reopened: true)
+        model.canSend = true
+        if let resumeID {
+            var resumed = request
+            resumed.resumeSessionID = resumeID
+            resumed.newSessionID = nil
+            changeRequest(to: resumed)
+        }
+        // Same main-actor step as the return to idle, so a send made while suspending reopens exactly once.
+        if !queuedWhileOpening.isEmpty { beginStart() }
+        return true
     }
 
     // See docs/notes/implementation-notes.md#session-controller-lifecycle
@@ -692,11 +792,14 @@ public final class SessionController {
             // Finished or cancelled without `.ended`: close out so nothing reads as still running.
             if !sawEnded {
                 let wasRunning = model.isTurnRunning
-                model.applyStreamEndWithoutExit(closedByUser: self?.isClosed ?? false)
-                if wasRunning && !model.isTurnRunning { self?.onTurnEnded?() }
+                let tasks = model.tasks
+                let suspending = self?.isSuspending ?? false
+                model.applyStreamEndWithoutExit(closedByUser: (self?.isClosed ?? false) || suspending)
+                if wasRunning && !model.isTurnRunning && !suspending { self?.onTurnEnded?() }
+                if model.tasks != tasks { self?.onTasksChanged?() }
             }
             self?.markSessionEnded()
-            model.canSend = false
+            if self?.isSuspending != true { model.canSend = false }
         }
     }
 
@@ -729,21 +832,65 @@ public final class SessionController {
     }
 
     private func apply(_ events: [EngineEvent]) {
+        guard !events.isEmpty else { return }
+        lastActivityAt = now()
+        let tasks = model.tasks
         for event in events {
             let wasRunning = model.isTurnRunning
+            let watched = backgroundRowThatMayFinish(on: event)
             model.apply(event)
-            if wasRunning && !model.isTurnRunning { onTurnEnded?() }
+            if wasRunning && !model.isTurnRunning && !isSuspending { onTurnEnded?() }
+            if !isSuspending {
+                for notice in notices(after: event, wasRunning: wasRunning, watched: watched) { onNotice?(notice) }
+            }
             switch event {
             case .userMessage(let id, _): unanswered.remove(id)
-            case .turnStarted: unanswered = []
+            case .turnStarted where !isSuspending: unanswered = []
             case .ended: markSessionEnded()
             case .catalog(let catalog): onCatalog?(catalog)
+            case .planUsage(let usage): onPlanUsage?(usage)
             default: break
             }
             if let reported = Self.reported(event, onto: request) { changeRequest(to: reported) }
             if case .toolResult(let result) = event, let change = result.fileChange, let turnID = model.openTurnID {
                 recordFileHash(change.path, turnID: turnID)
             }
+        }
+        if model.tasks != tasks { onTasksChanged?() }
+    }
+
+    // MARK: - Notices
+
+    /// The id of the running background row `event` may finish, unless the user asked to stop it.
+    private func backgroundRowThatMayFinish(on event: EngineEvent) -> String? {
+        let id: String
+        switch event {
+        case .taskUpdated(let taskID, _, _), .taskFinished(let taskID, _, _, _): id = taskID
+        default: return nil
+        }
+        let running = model.tasks.contains { $0.id == id && $0.status == .running && $0.isBackground }
+        return running && !model.stoppingTaskIDs.contains(id) ? id : nil
+    }
+
+    // See docs/notes/implementation-notes.md#session-notices
+    private func notices(after event: EngineEvent, wasRunning: Bool, watched: String?) -> [SessionNotice] {
+        switch event {
+        case .turnFinished(let usage) where wasRunning:
+            switch usage.outcome {
+            case .completed: return [.replyFinished(failed: false)]
+            case .failed: return [.replyFinished(failed: true)]
+            case .interrupted: return []
+            }
+        case .taskUpdated, .taskFinished:
+            guard let watched, let row = model.tasks.first(where: { $0.id == watched }),
+                  row.status == .completed || row.status == .failed else { return [] }
+            return [.taskFinished(title: row.description, failed: row.status == .failed)]
+        case .approvalRequested(let request):
+            guard seenApprovalIDs.insert(request.id).inserted else { return [] }
+            if case .questions = request.kind { return [.waiting(isQuestion: true)] }
+            return [.waiting(isQuestion: false)]
+        default:
+            return []
         }
     }
 

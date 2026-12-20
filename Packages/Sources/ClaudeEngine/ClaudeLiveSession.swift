@@ -42,7 +42,7 @@ actor ClaudeLiveSession: LiveSession {
     private let controlTimeout: Duration
 
     private var buffer = NDJSONLineBuffer()
-    private var mapper = ClaudeEventMapper()
+    private var mapper: ClaudeEventMapper
     private var stderrTail = Data()
     private var stdoutDone = false
     private var stderrDone = false
@@ -58,12 +58,21 @@ actor ClaudeLiveSession: LiveSession {
     private var controlsSent = 0
     private var controlWaiters: [String: ControlWaiter] = [:]
     private var awaitingInitialize: Bool
+    /// Off for sessions that skip `initialize`, which also skip `get_usage`.
+    private let requestsUsage: Bool
+    private var usageRequestsSent = 0
+    private var pendingUsageRequests: Set<String> = []
+    private let tasksRoot: URL?
+    private var checklistReadsStarted = 0
+    private var checklistReadsApplied = 0
+    private var lastChecklist: Checklist?
 
     /// Throws if the process cannot be launched. Graces: docs/notes/implementation-notes.md#closing-a-session
     init(executable: URL, arguments: [String], environment: [String: String], folder: URL,
          closeGrace: Duration = .seconds(5), killGrace: Duration = .seconds(2),
          drainAfterExit: Duration = .seconds(2), controlTimeout: Duration = .seconds(30),
-         initializes: Bool = false, fastModeAtOpen: Bool = false) throws {
+         initializes: Bool = false, fastModeAtOpen: Bool = false, projectDirectory: URL? = nil,
+         tasksRoot: URL? = nil) throws {
         _ = ignoreSIGPIPE
         let (events, continuation) = AsyncStream.makeStream(of: EngineEvent.self)
         let (rawItems, raw) = AsyncStream.makeStream(of: Raw.self)
@@ -100,6 +109,9 @@ actor ClaudeLiveSession: LiveSession {
         self.drainAfterExit = drainAfterExit
         self.controlTimeout = controlTimeout
         self.awaitingInitialize = initializes
+        self.requestsUsage = initializes
+        self.tasksRoot = tasksRoot
+        self.mapper = ClaudeEventMapper(projectDirectory: projectDirectory)
         let fastModeLine = initializes && fastModeAtOpen
             ? try? ClaudeControl.requestLine(id: "shuttle-1", .setFastMode(true)) : nil
         if fastModeLine != nil { controlsSent = 1 }
@@ -318,9 +330,42 @@ actor ClaudeLiveSession: LiveSession {
         guard let wire = ClaudeWireEvent.decode(line) else { return }
         if case let .controlResponse(id, reply) = wire {
             controlReplied(id, reply)
-        } else {
-            emit(mapper.map(wire))
+            return
         }
+        emit(mapper.map(wire))
+        if mapper.takeChecklistChange() { readChecklist() }
+        if case .result = wire { requestUsage() }
+    }
+
+    // MARK: - Plan usage and checklist
+
+    // See docs/notes/implementation-notes.md#plan-usage-from-the-cli
+    private func requestUsage() {
+        guard requestsUsage, closing == nil, !hasEnded, exitCode == nil else { return }
+        usageRequestsSent += 1
+        let id = ClaudeUsage.requestIDPrefix + String(usageRequestsSent)
+        guard let line = try? ClaudeUsage.requestLine(id: id) else { return }
+        pendingUsageRequests.insert(id)
+        stdin.write(line) { _ in }
+    }
+
+    // See docs/notes/implementation-notes.md#checklist-store
+    private func readChecklist() {
+        guard let tasksRoot, let sessionID = mapper.sessionID, closing == nil, !hasEnded else { return }
+        checklistReadsStarted += 1
+        let read = checklistReadsStarted
+        Task.detached { [weak self] in
+            let checklist = ClaudeChecklistStore.read(sessionID: sessionID, root: tasksRoot)
+            await self?.checklistRead(checklist, read: read)
+        }
+    }
+
+    private func checklistRead(_ checklist: Checklist?, read: Int) {
+        guard read > checklistReadsApplied, closing == nil, !hasEnded else { return }
+        checklistReadsApplied = read
+        guard let checklist, checklist != lastChecklist else { return }
+        lastChecklist = checklist
+        emit([.checklist(checklist)])
     }
 
     // MARK: - Control replies
@@ -328,7 +373,14 @@ actor ClaudeLiveSession: LiveSession {
     private func controlReplied(_ id: String, _ reply: ClaudeControlReply) {
         if id == ClaudeInitialize.requestID, awaitingInitialize {
             awaitingInitialize = false
-            if case .success(let payload) = reply { emit(mapper.initialized(payload)) }
+            if case .success(let payload) = reply {
+                emit(mapper.initialized(payload))
+                requestUsage()
+            }
+            return
+        }
+        if pendingUsageRequests.remove(id) != nil {
+            if case .success(let payload) = reply { emit(mapper.usageReplied(payload)) }
             return
         }
         guard let waiter = controlWaiters[id] else { return }

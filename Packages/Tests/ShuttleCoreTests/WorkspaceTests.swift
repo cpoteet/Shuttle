@@ -207,6 +207,8 @@ private final class WorkspaceEngine: AgentEngine {
     func historyDirectories(for folder: URL) -> [URL] {
         state.withLock { $0.directories[folder.path] ?? [] }
     }
+
+    func transcript(_ output: TaskOutput) async throws -> [HistoryEntry] { throw CocoaError(.fileNoSuchFile) }
 }
 
 /// Each `sleep` waits until `resumeAll()`.
@@ -689,6 +691,83 @@ final class WorkspaceTests {
         await reloaded.refresh()
         #expect(Set(titles(reloaded, project)) == ["Doomed", "Kept"])
         #expect(reloaded.selection == nil)
+    }
+
+    // MARK: - Notification clicks
+
+    @Test func notifiedSessionDeletedSinceIsNotSelected() async throws {
+        let id = newID()
+        engine.list(id, title: "Doomed", in: folderA)
+        let workspace = makeWorkspace()
+        let project = workspace.addProject(folderA)
+        await workspace.refresh()
+        let ref = SessionRef(engine: .claude, sessionID: id, projectID: project.id)
+        try await workspace.delete(ref)
+
+        workspace.selectNotified(ref)
+
+        #expect(workspace.selection == nil)
+        #expect(workspace.hostedController(for: ref) == nil)
+    }
+
+    @Test func notifiedSessionMissingAtLaunchIsNotSelected() async throws {
+        let project = makeWorkspace().addProject(folderA)
+        let ref = SessionRef(engine: .claude, sessionID: newID(), projectID: project.id)
+        let workspace = makeWorkspace()
+
+        workspace.selectNotified(ref)
+        await workspace.refresh()
+
+        #expect(workspace.selection == nil)
+        #expect(workspace.hostedController(for: ref) == nil)
+    }
+
+    @Test func notifiedSessionAtLaunchIsSelectedOnceListed() async throws {
+        let id = newID()
+        engine.list(id, title: "Kept", in: folderA)
+        let project = makeWorkspace().addProject(folderA)
+        let ref = SessionRef(engine: .claude, sessionID: id, projectID: project.id)
+        let workspace = makeWorkspace()
+        engine.holdNextListing()
+        let refreshing = Task { await workspace.refresh() }
+        await waitUntil { engine.isHoldingListing }
+
+        workspace.selectNotified(ref)
+        engine.releaseListing()
+        await refreshing.value
+
+        #expect(workspace.selection == ref)
+    }
+
+    @Test func notifiedSessionWinsOverARestoredSelectionThatIsGone() async throws {
+        let id = newID()
+        engine.list(id, title: "Kept", in: folderA)
+        let earlier = makeWorkspace()
+        let project = earlier.addProject(folderA)
+        earlier.selection = SessionRef(engine: .claude, sessionID: newID(), projectID: project.id)
+        let ref = SessionRef(engine: .claude, sessionID: id, projectID: project.id)
+        let workspace = makeWorkspace()
+        engine.holdNextListing()
+        let refreshing = Task { await workspace.refresh() }
+        await waitUntil { engine.isHoldingListing }
+
+        workspace.selectNotified(ref)
+        engine.releaseListing()
+        await refreshing.value
+
+        #expect(workspace.selection == ref)
+    }
+
+    @Test func notifiedLiveSessionNotYetListedIsSelected() async throws {
+        let workspace = makeWorkspace()
+        let project = workspace.addProject(folderA)
+        await workspace.refresh()
+        let ref = workspace.newSession(in: project.id, engine: .claude)
+        workspace.selection = nil
+
+        workspace.selectNotified(ref)
+
+        #expect(workspace.selection == ref)
     }
 
     @Test func deleteAllowsASessionWhoseProcessEnded() async throws {

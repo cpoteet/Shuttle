@@ -34,7 +34,7 @@ import Testing
 
     private static func historyController(root: URL) async -> SessionController {
         let controller = SessionController(
-            engine: ClaudeEngine(projectsRoot: root),
+            engine: ClaudeEngine(projectsRoot: root, tasksRoot: root.appendingPathComponent("no-tasks", isDirectory: true)),
             request: SessionRequest(folder: historyFolder, resumeSessionID: historySessionID))
         await controller.loadHistory()
         return controller
@@ -42,7 +42,8 @@ import Testing
 
     /// The thinking fixture replayed into a controller's model, up to the line count `keeping` returns.
     private static func streamedController(keeping count: (Int) -> Int) throws -> SessionController {
-        let controller = SessionController(engine: ClaudeEngine(projectsRoot: URL(fileURLWithPath: "/nonexistent")),
+        let controller = SessionController(engine: ClaudeEngine(projectsRoot: URL(fileURLWithPath: "/nonexistent"),
+                                                                tasksRoot: URL(fileURLWithPath: "/nonexistent")),
                                            request: SessionRequest(folder: URL(fileURLWithPath: "/tmp/p3")))
         let sent = try String(contentsOf: fixture("claude-partial-messages-thinking.sent.ndjson"), encoding: .utf8)
         let sentObject = try #require(try JSONSerialization.jsonObject(with: Data(sent.utf8)) as? [String: Any])
@@ -113,6 +114,8 @@ import Testing
                 #expect(render(NoticeRowView(kind: kind, text: text)).height > 0)
             case .commandOutput(_, let text):
                 #expect(render(CommandOutputView(text: text)).height > 0)
+            case .taskChips(_, let chips):
+                #expect(render(TaskChipsView(chips: chips, onShow: { _ in })).height > 0)
             }
         }
     }
@@ -242,6 +245,17 @@ import Testing
         }
         #expect(Self.render(Self.card([Self.change], .available, folder: folder, error: "No checkpoint",
                                       isUndoing: true)).height > 0)
+    }
+
+    @Test func taskChipsBuild() {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let chips = [
+            TaskChip(id: "t1", title: "swift test", startedAt: start, isCommand: true),
+            TaskChip(id: "t2", title: String(repeating: "Review the whole diff carefully ", count: 12), startedAt: nil,
+                     isCommand: false),
+        ]
+        #expect(Self.render(TaskChipsView(chips: chips, onShow: { _ in })).height > 0)
+        #expect(Self.render(TaskChipsView(chips: chips, onShow: { _ in }), width: 200).height > 0)
     }
 
     @Test func toolRowsBuildForEveryState() {

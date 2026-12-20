@@ -44,6 +44,11 @@ enum ClaudeInitialize {
         return EngineCatalog(current: current, more: more, commands: commands + unavailable)
     }
 
+    /// The plan from `account.subscriptionType`, the only account field Shuttle reads.
+    static func planName(from payload: JSONValue?) -> String? {
+        ClaudeUsage.planName(payload?["account"]?["subscriptionType"]?.stringValue)
+    }
+
     // See docs/notes/implementation-notes.md#fast-mode
     static func fastMode(state: String, reason: String?) -> (isOn: Bool, reason: String?) {
         switch reason {

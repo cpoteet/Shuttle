@@ -1,0 +1,8 @@
+{
+  "id": "5",
+  "subject": "Subagent task",
+  "description": "made by the subagent",
+  "status": "pending",
+  "blocks": [],
+  "blockedBy": []
+}

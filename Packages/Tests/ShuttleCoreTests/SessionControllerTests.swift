@@ -17,6 +17,7 @@ extension HistorylessEngine {
     func history(of sessionID: String, in folder: URL) async throws -> [HistoryEntry] { [] }
     func deleteSession(_ sessionID: String, in folder: URL) async throws {}
     func historyDirectories(for folder: URL) -> [URL] { [] }
+    func transcript(_ output: TaskOutput) async throws -> [HistoryEntry] { throw CocoaError(.fileNoSuchFile) }
 }
 
 private enum Written: Equatable {
@@ -460,6 +461,7 @@ private final class HistoryEngine: AgentEngine {
     }
     func deleteSession(_ sessionID: String, in folder: URL) async throws {}
     func historyDirectories(for folder: URL) -> [URL] { [] }
+    func transcript(_ output: TaskOutput) async throws -> [HistoryEntry] { throw CocoaError(.fileNoSuchFile) }
 }
 
 @MainActor

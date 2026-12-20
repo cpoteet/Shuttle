@@ -254,7 +254,8 @@ struct ComposerMenuTests {
                 Spacer()
                 MessageBox(controller: SessionController(
                                engine: ClaudeEngine(executableOverride: URL(fileURLWithPath: "/usr/bin/false"),
-                                                    projectsRoot: URL(fileURLWithPath: "/nonexistent")),
+                                                    projectsRoot: URL(fileURLWithPath: "/nonexistent"),
+                                                    tasksRoot: URL(fileURLWithPath: "/nonexistent")),
                                request: SessionRequest(folder: FileManager.default.temporaryDirectory)),
                            catalog: catalog, intake: AttachmentIntake(store: FileManager.default.temporaryDirectory),
                            drafts: drafts, draftKey: "a", onRoute: { _ in }, onExtraFolder: { _ in }) {

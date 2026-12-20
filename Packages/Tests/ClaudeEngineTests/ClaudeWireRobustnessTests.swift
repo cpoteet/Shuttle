@@ -163,7 +163,13 @@ enum FixtureLine {
         windows["weekly_opus"] = ["resetsAt": 1798210800]
         info["unifiedWindows"] = windows
         line["rate_limit_info"] = info
-        #expect(try map(line) == [.planUsage([UsageWindow(name: "seven_day", fraction: 0.05, resetsAt: nil)])])
+        let events = try map(line)
+        guard events.count == 1, case let .planUsage(usage) = events[0] else {
+            Issue.record("expected one planUsage, got \(events)")
+            return
+        }
+        #expect(usage.windows == [UsageWindow(key: "weekly_all", title: "Weekly · all models", fraction: 0.05,
+                                              resetsAt: nil, severity: .normal)])
     }
 
     @Test func assistantLineSkipsOnlyTheBadBlock() throws {

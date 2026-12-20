@@ -149,9 +149,10 @@ import Testing
         guard let text = try? String(contentsOf: folder.appendingPathComponent("stdin.log"), encoding: .utf8) else {
             return []
         }
+        // get_usage follows a successful initialize reply on its own clock; PlanUsageTests covers it.
         return text.split(separator: "\n").compactMap {
             try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? NSDictionary
-        }
+        }.filter { subtype($0) != "get_usage" }
     }
 
     private static func waitForStdin(_ folder: URL, until condition: ([NSDictionary]) -> Bool) async -> Bool {
@@ -169,9 +170,12 @@ import Testing
 
     private static func open(_ control: String, fastMode: Bool? = nil,
                              _ body: (any LiveSession, EventLog, URL) async throws -> Void) async throws {
-        let engine = ClaudeEngine(locator: CLILocator(shell: NoLoginShell()), executableOverride: try controlScript(),
-                                  extraEnvironment: ["FAKE_CONTROL": control, "FAKE_STDIN_LOG": "stdin.log"])
         try await withTempFolder { folder in
+            let engine = ClaudeEngine(locator: CLILocator(shell: NoLoginShell()),
+                                      executableOverride: try controlScript(),
+                                      extraEnvironment: ["FAKE_CONTROL": control, "FAKE_STDIN_LOG": "stdin.log"],
+                                      projectsRoot: folder.appendingPathComponent("projects", isDirectory: true),
+                                      tasksRoot: folder.appendingPathComponent("tasks", isDirectory: true))
             let session = try await engine.open(SessionRequest(folder: folder, fastMode: fastMode))
             let log = EventLog(session.events)
             do {

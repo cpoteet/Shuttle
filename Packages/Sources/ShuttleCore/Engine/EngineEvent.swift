@@ -2,10 +2,10 @@ import Foundation
 
 public enum TurnOrigin: Sendable, Equatable { case user, agent }
 
-public enum TaskKind: Sendable, Equatable { case command, subagent, other }
+public enum TaskKind: String, Sendable, Equatable, Codable { case command, subagent, other }
 
 /// `ended` means the task finished but its outcome was not reported.
-public enum TaskStatus: Sendable, Equatable { case running, completed, failed, stopped, ended }
+public enum TaskStatus: String, Sendable, Equatable, Codable { case running, completed, failed, stopped, ended }
 
 public struct TaskSnapshot: Sendable, Equatable {
     public let id: String
@@ -13,13 +13,35 @@ public struct TaskSnapshot: Sendable, Equatable {
     public let description: String
     public let toolCallID: String?
     public let startedAt: Date?
+    public let isBackground: Bool
 
-    public init(id: String, kind: TaskKind, description: String, toolCallID: String?, startedAt: Date?) {
+    public init(id: String, kind: TaskKind, description: String, toolCallID: String?, startedAt: Date?,
+                isBackground: Bool = true) {
         self.id = id
         self.kind = kind
         self.description = description
         self.toolCallID = toolCallID
         self.startedAt = startedAt
+        self.isBackground = isBackground
+    }
+}
+
+/// A plain-text log Shuttle tails itself, or a transcript only the engine can read.
+public enum TaskOutput: Sendable, Equatable, Codable {
+    case log(URL)
+    case transcript(URL)
+}
+
+/// A nil field leaves the row's value alone.
+public struct TaskProgress: Sendable, Equatable {
+    public let id: String
+    public let activity: String?
+    public let output: TaskOutput?
+
+    public init(id: String, activity: String?, output: TaskOutput?) {
+        self.id = id
+        self.activity = activity
+        self.output = output
     }
 }
 
@@ -40,28 +62,98 @@ public struct TurnUsage: Sendable, Equatable {
     public let cacheReadTokens: Int
     public let durationMs: Int?
     public let outcome: TurnOutcome
+    /// False when the engine could not read the turn's token counts.
+    public let tokensKnown: Bool
 
     public init(inputTokens: Int, outputTokens: Int, cacheCreationTokens: Int, cacheReadTokens: Int,
-                durationMs: Int?, outcome: TurnOutcome) {
+                durationMs: Int?, outcome: TurnOutcome, tokensKnown: Bool = true) {
         self.inputTokens = inputTokens
         self.outputTokens = outputTokens
         self.cacheCreationTokens = cacheCreationTokens
         self.cacheReadTokens = cacheReadTokens
         self.durationMs = durationMs
         self.outcome = outcome
+        self.tokensKnown = tokensKnown
     }
 }
 
-/// `name` is the wire key, for example `five_hour` or `seven_day`.
-public struct UsageWindow: Sendable, Equatable {
-    public let name: String
+public enum UsageSeverity: String, Sendable, Equatable, Codable { case normal, warning, critical }
+
+/// `key` identifies the window across readings; `title` is what the panel shows.
+public struct UsageWindow: Sendable, Equatable, Codable {
+    public let key: String
+    public let title: String
     public let fraction: Double
     public let resetsAt: Date?
+    public let severity: UsageSeverity
 
-    public init(name: String, fraction: Double, resetsAt: Date?) {
-        self.name = name
+    public init(key: String, title: String, fraction: Double, resetsAt: Date?, severity: UsageSeverity) {
+        self.key = key
+        self.title = title
         self.fraction = fraction
         self.resetsAt = resetsAt
+        self.severity = severity
+    }
+}
+
+/// `isComplete` is false for a reading that may lack some of the plan's windows.
+public struct PlanUsage: Sendable, Equatable, Codable {
+    public let planName: String?
+    public let windows: [UsageWindow]
+    public let readAt: Date
+    public let isComplete: Bool
+
+    public init(planName: String?, windows: [UsageWindow], readAt: Date, isComplete: Bool) {
+        self.planName = planName
+        self.windows = windows
+        self.readAt = readAt
+        self.isComplete = isComplete
+    }
+
+    // See docs/notes/implementation-notes.md#plan-usage
+    public func merged(onto older: PlanUsage?) -> PlanUsage {
+        guard let older, !isComplete else { return self }
+        let fresh = Dictionary(windows.map { ($0.key, $0) }, uniquingKeysWith: { _, last in last })
+        let olderKeys = Set(older.windows.map(\.key))
+        let kept = older.windows.map { fresh[$0.key] ?? $0 }
+        let added = windows.filter { !olderKeys.contains($0.key) }
+        return PlanUsage(planName: planName ?? older.planName, windows: kept + added,
+                         readAt: windows.isEmpty ? older.readAt : readAt, isComplete: older.isComplete)
+    }
+}
+
+public enum ChecklistStatus: Sendable, Equatable, Codable {
+    case pending, active, done
+    case other(String)
+}
+
+public struct ChecklistItem: Sendable, Equatable, Identifiable {
+    public let id: String
+    public let title: String
+    /// Shown instead of `title` while the step is active.
+    public let activeTitle: String?
+    public let status: ChecklistStatus
+    public let owner: String?
+    public let blockedBy: [String]
+
+    public init(id: String, title: String, activeTitle: String?, status: ChecklistStatus, owner: String?,
+                blockedBy: [String]) {
+        self.id = id
+        self.title = title
+        self.activeTitle = activeTitle
+        self.status = status
+        self.owner = owner
+        self.blockedBy = blockedBy
+    }
+}
+
+public struct Checklist: Sendable, Equatable {
+    public let items: [ChecklistItem]
+    public let updatedAt: Date?
+
+    public init(items: [ChecklistItem], updatedAt: Date?) {
+        self.items = items
+        self.updatedAt = updatedAt
     }
 }
 
@@ -76,9 +168,13 @@ public enum EngineEvent: Sendable, Equatable {
     case taskStarted(TaskSnapshot)
     case taskUpdated(id: String, status: TaskStatus, endedAt: Date?)
     case taskFinished(id: String, status: TaskStatus, outputFile: String?, summary: String?)
+    /// Changes only a row the model already has.
+    case taskProgress(TaskProgress)
     /// Never a partial list. See docs/notes/implementation-notes.md#running-tasks-list-ends-only-listed-rows
     case runningTasks([TaskSnapshot])
-    case planUsage([UsageWindow])
+    case planUsage(PlanUsage)
+    /// The whole checklist as it stands; an empty one is still a checklist.
+    case checklist(Checklist)
     case approvalRequested(ApprovalRequest)
     case approvalWithdrawn(id: String)
     case permissionDenied(toolCallID: String?, toolName: String, message: String)

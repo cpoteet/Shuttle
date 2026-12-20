@@ -121,6 +121,7 @@ struct ToolRowView: View {
         case .subagent: "cpu"
         case .question: "questionmark.bubble"
         case .plan: "list.bullet.clipboard"
+        case .checklist: "checklist"
         case .other: "wrench.and.screwdriver"
         }
     }

@@ -12,6 +12,7 @@ struct MainWindow: View {
     let pasteFallback: ComposerPasteFallback
 
     @AppStorage(ThreadDensity.storageKey) private var density = ThreadDensity.defaultValue
+    @AppStorage(activityPanelKey) private var activityPanelShown = true
     @State private var shown: ShownSession?
     @State private var reload = 0
     @State private var drafts = ComposerDrafts()
@@ -35,11 +36,12 @@ struct MainWindow: View {
             detail
                 .navigationTitle(title)
                 .navigationSubtitle(projectName)
+                .toolbar {
+                    TasksToolbarItem(isOn: $activityPanelShown, controller: shownController)
+                }
         }
         .frame(minWidth: 900, minHeight: 520)
         .background(WindowReader { window in
-            window.setFrameUsingName(Self.frameName)
-            window.setFrameAutosaveName(Self.frameName)
             pasteFallback.install(in: window)
             pasteFallback.target = pasteTarget
         })
@@ -49,7 +51,6 @@ struct MainWindow: View {
         }
     }
 
-    private static let frameName = "ShuttleMain"
     private static let newSessionPermissionMode = "auto"
 
     @ViewBuilder
@@ -57,7 +58,7 @@ struct MainWindow: View {
         if let shown, shown.ref == workspace.selection {
             SessionDetail(workspace: workspace, ref: shown.ref, controller: shown.controller, density: density,
                           permissionModes: shown.ref.engine == engine.id ? engine.capabilities.permissionModes : [],
-                          drafts: drafts, intake: intake)
+                          drafts: drafts, intake: intake, engines: [engine])
                 .id(shown.ref)
         } else if workspace.selection == nil {
             Text("Choose a session or press ⌘N.")
@@ -66,6 +67,11 @@ struct MainWindow: View {
         } else {
             Color.clear
         }
+    }
+
+    private var shownController: SessionController? {
+        guard let shown, shown.ref == workspace.selection else { return nil }
+        return shown.controller
     }
 
     private var title: String {
@@ -106,6 +112,8 @@ extension FocusedValues {
     @Entry var composerActions: ComposerActions?
 }
 
+private let activityPanelKey = "activityPanelShown"
+
 private struct SessionDetail: View {
     let workspace: Workspace
     let ref: SessionRef
@@ -114,7 +122,13 @@ private struct SessionDetail: View {
     let permissionModes: [PermissionModeOption]
     let drafts: ComposerDrafts
     let intake: AttachmentIntake
+    let engines: [EngineDescriptor]
 
+    private static let threadMinWidth: CGFloat = 420
+
+    @AppStorage(activityPanelKey) private var activityPanelShown = true
+    @State private var focusedTaskID: String?
+    @State private var openTask: TaskItem?
     @State private var openMenu: ComposerMenu?
     @State private var approvalKeys = ApprovalKeyRouter()
     private let folderActions = SystemFolderActions()
@@ -127,18 +141,66 @@ private struct SessionDetail: View {
     }
 
     var body: some View {
-        HStack(spacing: 0) {
-            VStack(spacing: 0) {
-                ThreadView(controller: controller, density: density)
-                    .frame(minHeight: 120)
-                composer
-                    .layoutPriority(1)
+        GeometryReader { proxy in
+            let docksPanel = proxy.size.width >= Self.threadMinWidth + ActivityPanel.width
+            HStack(spacing: 0) {
+                VStack(spacing: 0) {
+                    ThreadView(controller: controller, density: density, onShowTask: showTask)
+                        .frame(minHeight: 120)
+                    composer
+                        .layoutPriority(1)
+                }
+                .frame(minWidth: Self.threadMinWidth, maxWidth: .infinity, maxHeight: .infinity)
+                if activityPanelShown && docksPanel {
+                    activityPanel
+                }
             }
-            .frame(minWidth: 420, maxWidth: .infinity, maxHeight: .infinity)
-            Divider()
-            DevActivityView(controller: controller)
+            .overlay(alignment: .trailing) {
+                if activityPanelShown && !docksPanel {
+                    activityPanel
+                }
+            }
         }
         .focusedSceneValue(\.composerActions, controller.canSend ? ComposerActions(addFiles: addFiles) : nil)
+        .sheet(item: $openTask) { task in
+            TaskOutputSheet(task: task, currentTask: { currentTask(task.id) }, loadTranscript: loadTranscript,
+                            onClose: { openTask = nil })
+        }
+    }
+
+    // MARK: - Activity
+
+    private var activityPanel: some View {
+        ActivityPanel(model: model, usage: usage, canStop: canStopTasks, focusedTaskID: $focusedTaskID,
+                      onStop: stopTask, onOpen: { openTask = $0 }, onClose: { activityPanelShown = false })
+    }
+
+    private var canStopTasks: Bool {
+        engines.first { $0.id == ref.engine }?.capabilities.canStopTasks ?? false
+    }
+
+    private var usage: [AgentUsage] {
+        engines.map { engine in
+            AgentUsage(id: engine.id, agentName: engine.displayName, usage: workspace.planUsage[engine.id],
+                       pageURL: engine.usagePageURL)
+        }
+    }
+
+    private func showTask(_ id: String) {
+        activityPanelShown = true
+        focusedTaskID = id
+    }
+
+    private func stopTask(_ id: String) {
+        Task { await controller.stopTask(id: id) }
+    }
+
+    private func currentTask(_ id: String) -> TaskItem? {
+        model.tasks.first { $0.id == id }
+    }
+
+    private func loadTranscript(_ output: TaskOutput) async -> SessionController? {
+        await workspace.transcriptController(for: output, of: ref)
     }
 
     private var composer: some View {
@@ -278,6 +340,34 @@ private struct ModelChip: View {
                               more: [ModelGroup(title: engineName, models: catalog.more)],
                               current: model.model ?? controller.request.model,
                               lockedTo: hasMessages ? engineName : nil)
+    }
+}
+
+private struct TasksToolbarItem: ToolbarContent {
+    @Binding var isOn: Bool
+    let controller: SessionController?
+
+    var body: some ToolbarContent {
+        if #available(macOS 26.0, *) {
+            ToolbarItem(placement: .primaryAction) { chip }
+                .sharedBackgroundVisibility(.hidden)
+        } else {
+            ToolbarItem(placement: .primaryAction) { chip }
+        }
+    }
+
+    private var chip: some View {
+        TasksCount(isOn: $isOn, controller: controller)
+    }
+}
+
+/// Reads the running tasks in its own body, so task events don't rebuild the window.
+private struct TasksCount: View {
+    @Binding var isOn: Bool
+    let controller: SessionController?
+
+    var body: some View {
+        TasksToolbarChip(isOn: $isOn, running: controller?.model.runningTasks.count ?? 0)
     }
 }
 

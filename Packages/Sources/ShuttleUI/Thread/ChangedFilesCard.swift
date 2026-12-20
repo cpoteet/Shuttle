@@ -5,6 +5,7 @@ struct ChangedFilesCard: View {
     let files: [FileChange]
     let folder: URL
     let agentName: String
+    /// nil: no undo here at all, as in a read-only thread.
     let availability: UndoAvailability?
     let ranCommands: Bool
     /// This card's undo is being planned or sent.
@@ -46,8 +47,7 @@ struct ChangedFilesCard: View {
 
     @ViewBuilder
     private var undoControl: some View {
-        switch availability {
-        case .available, .availableFromEarlierReply, .running:
+        if offersUndo {
             HStack(spacing: 6) {
                 if isUndoing { ProgressView().controlSize(.mini) }
                 Button("Undo", action: onUndo)
@@ -55,12 +55,10 @@ struct ChangedFilesCard: View {
                     .disabled(availability == .running || undoLocked)
                     .help(availability == .running ? "Wait for the current reply to finish, then undo." : "")
             }
-        case .undone:
+        } else if availability == .undone {
             Text("Undone")
                 .font(.system(size: 12.5))
                 .foregroundStyle(ShuttleTheme.secondaryText)
-        case .noUndoPoint, .unsupported, nil:
-            EmptyView()
         }
     }
 
@@ -115,6 +113,13 @@ struct ChangedFilesCard: View {
         }
     }
 
+    var offersUndo: Bool {
+        switch availability {
+        case .available, .availableFromEarlierReply, .running: true
+        case .undone, .noUndoPoint, .unsupported, nil: false
+        }
+    }
+
     var footnoteLines: [(text: String, isError: Bool)] {
         var lines: [(text: String, isError: Bool)] = []
         switch availability {
@@ -126,7 +131,7 @@ struct ChangedFilesCard: View {
         default:
             break
         }
-        if ranCommands, availability != .unsupported {
+        if ranCommands, let availability, availability != .unsupported {
             lines.append(("Changes made by commands to other files aren't undone.", false))
         }
         if let error { lines.append((error, true)) }

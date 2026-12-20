@@ -16,8 +16,9 @@ struct SessionModelTests {
     }
 
     private func snapshot(_ id: String, kind: TaskKind = .command, description: String = "d",
-                          toolCallID: String? = nil) -> TaskSnapshot {
-        TaskSnapshot(id: id, kind: kind, description: description, toolCallID: toolCallID, startedAt: nil)
+                          toolCallID: String? = nil, isBackground: Bool = true) -> TaskSnapshot {
+        TaskSnapshot(id: id, kind: kind, description: description, toolCallID: toolCallID, startedAt: nil,
+                     isBackground: isBackground)
     }
 
     private func call(_ id: String, name: String = "Bash", kind: ToolKind = .command, summary: String = "ls",
@@ -165,13 +166,14 @@ struct SessionModelTests {
         #expect(SessionStats().cacheHitFraction == nil)
     }
 
-    @Test func planUsageReplaces() {
+    @Test func planUsageLeavesTheModelAlone() {
         let model = SessionModel()
-        model.apply(.planUsage([UsageWindow(name: "five_hour", fraction: 0.1, resetsAt: nil)]))
-        let second = [UsageWindow(name: "five_hour", fraction: 0.5, resetsAt: nil),
-                      UsageWindow(name: "seven_day", fraction: 0.2, resetsAt: nil)]
-        model.apply(.planUsage(second))
-        #expect(model.usage == second)
+        let window = UsageWindow(key: "five_hour", title: "five_hour", fraction: 0.1, resetsAt: nil, severity: .normal)
+        model.apply(.planUsage(PlanUsage(planName: nil, windows: [window], readAt: Self.fixedNow, isComplete: true)))
+        #expect(model.items.isEmpty)
+        #expect(model.tasks.isEmpty)
+        #expect(model.stats == SessionStats())
+        #expect(model.lastError == nil)
     }
 
     @Test func endedStopsRunningWork() {
@@ -736,7 +738,7 @@ struct SessionModelTests {
         #expect(model.tasks.map(\.status) == [.ended])
         #expect(model.hasEnded == false)
         #expect(model.isLive == false)
-        #expect(model.stats == SessionStats())
+        #expect(model.stats == SessionStats(inputTokens: 5, outputTokens: 7, activeMs: 900))
         #expect(model.sessionID == "seeded")
         #expect(model.turns.map(\.userMessageID) == [u, nil])
         #expect(model.turns.map(\.itemIDs) == [["assistant-m#0"], ["tool-t1"]])
@@ -863,5 +865,167 @@ struct SessionModelTests {
         #expect(model.permissionMode == "plan")
         #expect(model.fastMode == true)
         #expect(model.extraFolders == folders)
+    }
+
+    // MARK: Activity
+
+    @Test func taskProgressSetsActivityAndOutput() {
+        let model = SessionModel()
+        let url = URL(fileURLWithPath: "/tmp/agent.jsonl")
+        model.apply(.taskStarted(snapshot("a1", kind: .subagent)))
+        model.apply(.taskProgress(TaskProgress(id: "a1", activity: "Reading a.swift", output: .transcript(url))))
+        #expect(model.tasks[0].activity == "Reading a.swift")
+        #expect(model.tasks[0].output == .transcript(url))
+        model.apply(.taskProgress(TaskProgress(id: "a1", activity: nil, output: nil)))
+        #expect(model.tasks[0].activity == "Reading a.swift")
+        #expect(model.tasks[0].output == .transcript(url))
+        model.apply(.taskProgress(TaskProgress(id: "a1", activity: "Editing b.swift", output: nil)))
+        #expect(model.tasks[0].activity == "Editing b.swift")
+    }
+
+    @Test func taskProgressForUnseenTaskAddsNoRow() {
+        let model = SessionModel()
+        model.apply(.taskProgress(TaskProgress(id: "x", activity: "Working", output: nil)))
+        #expect(model.tasks.isEmpty)
+    }
+
+    @Test func stopEndsRowOnlyFromTaskEvents() {
+        let model = fixedClockModel()
+        model.apply(.taskStarted(snapshot("b1")))
+        model.noteStopRequested(taskID: "b1")
+        #expect(model.tasks[0].status == .running)
+        #expect(model.runningTasks.map(\.id) == ["b1"])
+        let end = Date(timeIntervalSince1970: 50)
+        model.apply(.taskUpdated(id: "b1", status: .stopped, endedAt: end))
+        #expect(model.tasks[0].status == .stopped)
+        #expect(model.tasks[0].endedAt == end)
+        #expect(model.runningTasks.isEmpty)
+    }
+
+    @Test func foregroundTaskIsNotEndedByList() {
+        let model = SessionModel()
+        model.apply(.taskStarted(snapshot("f1", kind: .subagent, isBackground: false)))
+        model.apply(.runningTasks([]))
+        model.apply(.runningTasks([snapshot("b1")]))
+        model.apply(.runningTasks([]))
+        #expect(model.tasks.first { $0.id == "f1" }?.status == .running)
+        #expect(model.tasks.first { $0.id == "f1" }?.isBackground == false)
+        #expect(model.tasks.first { $0.id == "b1" }?.status == .ended)
+    }
+
+    @Test func checklistEventReplacesChecklist() {
+        let model = SessionModel()
+        #expect(model.checklist == nil)
+        let first = Checklist(items: [
+            ChecklistItem(id: "1", title: "Read", activeTitle: "Reading", status: .active, owner: nil, blockedBy: []),
+            ChecklistItem(id: "2", title: "Write", activeTitle: nil, status: .pending, owner: "agent",
+                          blockedBy: ["1"]),
+        ], updatedAt: Self.fixedNow)
+        model.apply(.checklist(first))
+        #expect(model.checklist == first)
+        let second = Checklist(items: [
+            ChecklistItem(id: "2", title: "Write", activeTitle: nil, status: .other("blocked"), owner: nil,
+                          blockedBy: []),
+        ], updatedAt: nil)
+        model.apply(.checklist(second))
+        #expect(model.checklist == second)
+    }
+
+    @Test func emptyChecklistIsKept() {
+        let model = SessionModel()
+        model.apply(.checklist(Checklist(items: [], updatedAt: Self.fixedNow)))
+        #expect(model.checklist == Checklist(items: [], updatedAt: Self.fixedNow))
+    }
+
+    @Test func historyStatsSurviveLoad() {
+        let model = SessionModel()
+        model.loadHistory([
+            .event(.turnStarted(.user)),
+            .event(.turnFinished(usage(input: 10, output: 20, cacheCreation: 30, cacheRead: 40, ms: 1000))),
+            .event(.turnStarted(.user)),
+            .event(.turnFinished(usage(input: 1, output: 2, cacheCreation: 3, cacheRead: 4, ms: 500))),
+        ])
+        #expect(model.stats.totalTokens == 110)
+        #expect(model.stats.activeMs == 1500)
+        #expect(model.stats.tokensKnown)
+
+        let partial = SessionModel()
+        partial.loadHistory([
+            .event(.turnStarted(.user)),
+            .event(.turnFinished(usage(input: 10, output: 20, cacheCreation: 30, cacheRead: 40, ms: 1000))),
+            .event(.turnStarted(.user)),
+            .event(.turnFinished(TurnUsage(inputTokens: 0, outputTokens: 0, cacheCreationTokens: 0,
+                                           cacheReadTokens: 0, durationMs: 500, outcome: .completed,
+                                           tokensKnown: false))),
+        ])
+        #expect(partial.stats.tokensKnown == false)
+        #expect(partial.stats.totalTokens == 100)
+        #expect(partial.stats.activeMs == 1500)
+    }
+
+    @Test func linesCountEachToolResultOnce() {
+        let change = FileChange(path: "/p/a.swift", isNewFile: false, hunks: [
+            DiffHunk(oldStart: 1, oldLines: 2, newStart: 1, newLines: 4, lines: [
+                DiffLine(kind: .context, text: "a"),
+                DiffLine(kind: .removed, text: "b"),
+                DiffLine(kind: .added, text: "c"),
+                DiffLine(kind: .added, text: "d"),
+                DiffLine(kind: .added, text: "e"),
+            ]),
+        ])
+        let events: [EngineEvent] = [
+            .turnStarted(.user),
+            .toolCall(call("e1", name: "Edit", kind: .edit, summary: "/p/a.swift", filePath: "/p/a.swift")),
+            .toolResult(ToolResult(toolCallID: "e1", isError: false, fileChange: change)),
+            .toolResult(ToolResult(toolCallID: "e1", isError: false, fileChange: change)),
+            .toolResult(ToolResult(toolCallID: "unknown", isError: false, fileChange: change)),
+            .turnFinished(usage(ms: 10)),
+        ]
+        let live = SessionModel()
+        events.forEach(live.apply)
+        #expect(live.stats.linesAdded == 3)
+        #expect(live.stats.linesRemoved == 1)
+
+        let history = SessionModel()
+        history.loadHistory(events.map { .event($0) })
+        #expect(history.stats.linesAdded == 3)
+        #expect(history.stats.linesRemoved == 1)
+    }
+
+    @Test func runningWorkCountsForegroundSubagentOnce() {
+        let foreground = SessionModel()
+        foreground.apply(.turnStarted(.user))
+        foreground.apply(.taskStarted(snapshot("a1", kind: .subagent, isBackground: false)))
+        #expect(foreground.runningWorkCount == 1)
+
+        let background = SessionModel()
+        background.apply(.turnStarted(.user))
+        background.apply(.taskStarted(snapshot("b1")))
+        #expect(background.runningWorkCount == 2)
+
+        let idle = SessionModel()
+        idle.apply(.taskStarted(snapshot("b1")))
+        #expect(idle.runningWorkCount == 1)
+        #expect(SessionModel().runningWorkCount == 0)
+    }
+
+    @Test func restoreTasksAddsMissingAndEndsRunning() {
+        let model = fixedClockModel()
+        model.apply(.taskStarted(snapshot("b", description: "present")))
+        let present = model.tasks[0]
+        let end = Date(timeIntervalSince1970: 70)
+        model.restoreTasks([
+            TaskItem(id: "a", kind: .command, description: "saved a", status: .running, endedAt: nil,
+                     isBackground: true, activity: "x"),
+            TaskItem(id: "b", kind: .command, description: "saved b", status: .completed, endedAt: end),
+            TaskItem(id: "c", kind: .subagent, description: "saved c", status: .running, endedAt: end),
+        ])
+        #expect(model.tasks.map(\.id) == ["b", "a", "c"])
+        #expect(model.tasks[0] == present)
+        #expect(model.tasks[1].status == .ended)
+        #expect(model.tasks[1].endedAt == nil)
+        #expect(model.tasks[1].activity == "x")
+        #expect(model.tasks[2].status == .ended)
+        #expect(model.tasks[2].endedAt == end)
     }
 }

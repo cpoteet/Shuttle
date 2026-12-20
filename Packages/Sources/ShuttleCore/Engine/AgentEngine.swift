@@ -67,14 +67,17 @@ public struct EngineDescriptor: Sendable, Equatable {
     public let capabilities: EngineCapabilities
     /// Models and commands to offer before a live session reports its own.
     public let bundledCatalog: EngineCatalog
+    /// Where the user sees the plan's full usage; nil when the engine has no such page.
+    public let usagePageURL: URL?
 
     public init(id: EngineID, displayName: String, cliName: String, capabilities: EngineCapabilities,
-                bundledCatalog: EngineCatalog) {
+                bundledCatalog: EngineCatalog, usagePageURL: URL? = nil) {
         self.id = id
         self.displayName = displayName
         self.cliName = cliName
         self.capabilities = capabilities
         self.bundledCatalog = bundledCatalog
+        self.usagePageURL = usagePageURL
     }
 }
 
@@ -142,6 +145,8 @@ public protocol AgentEngine: Sendable {
     func deleteSession(_ sessionID: String, in folder: URL) async throws
     /// Folders whose changes mean the session list of `folder` may change.
     func historyDirectories(for folder: URL) -> [URL]
+    /// A task's transcript as thread entries; engines that keep none throw.
+    func transcript(_ output: TaskOutput) async throws -> [HistoryEntry]
 }
 
 /// `events` ends with `.ended(exitCode:)` and then finishes.

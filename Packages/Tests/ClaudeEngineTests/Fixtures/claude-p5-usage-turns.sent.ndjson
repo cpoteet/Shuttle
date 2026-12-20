@@ -1,0 +1,5 @@
+{"type":"control_request","request_id":"i1","request":{"subtype":"initialize"}}
+{"type":"control_request","request_id":"g1","request":{"subtype":"get_settings"}}
+{"type":"user","message":{"role":"user","content":"Run these three Bash commands one at a time, each as its own tool call: `echo one`, `echo two`, `echo three`. Then say done."},"uuid":"b8c64022-5837-45d1-aff7-0f8906a7182b"}
+{"type":"user","message":{"role":"user","content":"Reply with one short sentence about the color blue. No tools."},"uuid":"227caaa3-8c8a-4e15-be05-975bbcfdbbf0"}
+{"type":"user","message":{"role":"user","content":"Use the Agent tool with subagent_type general-purpose and run_in_background false. Tell the subagent: run the Bash command `echo sub-hello` and reply with its output. Then tell me what it said."},"uuid":"5d902290-2e5a-467a-b5a2-e9a05351953f"}

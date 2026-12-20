@@ -1,0 +1,2 @@
+{"type":"user","message":{"role":"user","content":"Use the Agent tool once, with subagent_type general-purpose and run_in_background set to false, and give it exactly this prompt: \"Use the Bash tool to run exactly: sleep 25; echo agentdone. Then reply with its output only.\" Then reply with the agent's answer."},"uuid":"adb1cbe2-e3b0-4139-9bd4-aa234b1ac3f1"}
+{"type":"control_request","request_id":"stop1","request":{"subtype":"stop_task","task_id":"af4fbcf86cbc3cb8f"}}

@@ -170,7 +170,7 @@ import Testing
         #expect(call("17", "ToolSearch", [:])
             == ToolCall(id: "17", name: "ToolSearch", kind: .other, summary: "ToolSearch"))
         #expect(call("18", "TaskCreate", nil)
-            == ToolCall(id: "18", name: "TaskCreate", kind: .other, summary: "TaskCreate"))
+            == ToolCall(id: "18", name: "TaskCreate", kind: .checklist, summary: "TaskCreate"))
     }
 
     @Test func missingKeysFallBackToTheName() {

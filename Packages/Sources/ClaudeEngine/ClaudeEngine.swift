@@ -8,6 +8,8 @@ public enum ClaudeEngineError: Error, Equatable, LocalizedError {
     case controlRejected(String)
     case controlTimedOut
     case sessionNotFound(String)
+    case noTranscript
+    case transcriptUnreadable(String)
 
     public var errorDescription: String? {
         switch self {
@@ -17,6 +19,8 @@ public enum ClaudeEngineError: Error, Equatable, LocalizedError {
         case .controlRejected(let detail): "Claude did not accept the request: \(detail)"
         case .controlTimedOut: "Claude did not answer the request in time."
         case .sessionNotFound: "This session's history was not found."
+        case .noTranscript: "This task's output is a log, not a transcript."
+        case .transcriptUnreadable(let name): "This task's transcript could not be read (\(name))."
         }
     }
 }
@@ -38,21 +42,25 @@ public struct ClaudeEngine: AgentEngine {
                                      summary: "Runs everything without asking"),
             ],
             supportsFastMode: true, attachmentKinds: [.image, .document, .file], addsFoldersInPlace: true),
-        bundledCatalog: ClaudeBundledCatalog.catalog)
+        bundledCatalog: ClaudeBundledCatalog.catalog, usagePageURL: URL(string: "https://claude.ai/settings/usage"))
 
     private let locator: CLILocator
     private let executableOverride: URL?
     private let extraArguments: [String]
     private let extraEnvironment: [String: String]
     private let projectsRoot: URL
+    private let tasksRoot: URL
     private let trash: @Sendable (URL) throws -> Void
 
     public static let defaultProjectsRoot = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent(".claude/projects", isDirectory: true)
+    public static let defaultTasksRoot = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent(".claude/tasks", isDirectory: true)
 
     /// The overrides are for tests; `extraEnvironment` wins over the spawn environment.
     public init(locator: CLILocator = .shared, executableOverride: URL? = nil, extraArguments: [String] = [],
                 extraEnvironment: [String: String] = [:], projectsRoot: URL = defaultProjectsRoot,
+                tasksRoot: URL = defaultTasksRoot,
                 trash: @escaping @Sendable (URL) throws -> Void = {
                     try FileManager.default.trashItem(at: $0, resultingItemURL: nil)
                 }) {
@@ -61,6 +69,7 @@ public struct ClaudeEngine: AgentEngine {
         self.extraArguments = extraArguments
         self.extraEnvironment = extraEnvironment
         self.projectsRoot = projectsRoot
+        self.tasksRoot = tasksRoot
         self.trash = trash
     }
 
@@ -84,7 +93,10 @@ public struct ClaudeEngine: AgentEngine {
         let arguments = ClaudeArguments.build(request, newSessionID: newSessionID, extra: extraArguments)
         return try ClaudeLiveSession(executable: executable, arguments: arguments, environment: environment,
                                      folder: request.folder, initializes: true,
-                                     fastModeAtOpen: request.fastMode == true)
+                                     fastModeAtOpen: request.fastMode == true,
+                                     projectDirectory: ClaudeProjectDirectory.projectDirectory(for: request.folder,
+                                                                                               root: projectsRoot),
+                                     tasksRoot: tasksRoot)
     }
 
     public func sessions(in folder: URL) async -> [SessionSummary] {
@@ -95,7 +107,9 @@ public struct ClaudeEngine: AgentEngine {
     public func history(of sessionID: String, in folder: URL) async throws -> [HistoryEntry] {
         let files = try sessionFiles(sessionID, in: folder)
         let newest = files.max { modified($0) < modified($1) } ?? files[0]
-        return ClaudeHistoryReader.entries(from: try Data(contentsOf: newest, options: .mappedIfSafe))
+        return ClaudeHistoryReader.entries(from: try Data(contentsOf: newest, options: .mappedIfSafe),
+                                           storedChecklist: ClaudeChecklistStore.read(sessionID: sessionID,
+                                                                                      root: tasksRoot))
     }
 
     // See docs/notes/implementation-notes.md#deleting-a-session
@@ -114,6 +128,14 @@ public struct ClaudeEngine: AgentEngine {
     public func historyDirectories(for folder: URL) -> [URL] {
         let directories = ClaudeProjectDirectory.directories(for: folder, root: projectsRoot)
         return directories.isEmpty ? [projectsRoot] : directories
+    }
+
+    public func transcript(_ output: TaskOutput) async throws -> [HistoryEntry] {
+        guard case .transcript(let url) = output else { throw ClaudeEngineError.noTranscript }
+        guard let data = try? Data(contentsOf: url) else {
+            throw ClaudeEngineError.transcriptUnreadable(url.lastPathComponent)
+        }
+        return ClaudeHistoryReader.transcriptEntries(from: data)
     }
 
     /// Every `<id>.jsonl` for the folder; throws when `sessionID` is not a UUID or has no file.

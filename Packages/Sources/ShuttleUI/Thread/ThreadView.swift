@@ -6,6 +6,7 @@ import SwiftUI
 public struct ThreadView: View {
     private let controller: SessionController
     private let density: ThreadDensity
+    private let onShowTask: (String) -> Void
 
     @State private var scrollPosition = ScrollPosition()
     @State private var follow = ScrollFollow()
@@ -16,9 +17,11 @@ public struct ThreadView: View {
     @State private var shownImage: ShownImage?
     @State private var viewport = CGSize(width: 680, height: 520)
 
-    public init(controller: SessionController, density: ThreadDensity) {
+    public init(controller: SessionController, density: ThreadDensity,
+                onShowTask: @escaping (String) -> Void = { _ in }) {
         self.controller = controller
         self.density = density
+        self.onShowTask = onShowTask
     }
 
     private var model: SessionModel { controller.model }
@@ -116,6 +119,8 @@ public struct ThreadView: View {
             NoticeRowView(kind: kind, text: text)
         case .commandOutput(_, let text):
             CommandOutputView(text: text)
+        case .taskChips(_, let chips):
+            TaskChipsView(chips: chips, onShow: onShowTask)
         }
     }
 

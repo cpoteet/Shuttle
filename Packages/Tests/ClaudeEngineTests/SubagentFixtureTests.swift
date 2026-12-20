@@ -101,7 +101,7 @@ import Testing
         let final = try #require(steps.last).tasks
         #expect(status(agent, in: final) == .completed)
         #expect(status(background, in: final) == .completed)
-        #expect(status(nested, in: final) == .completed)
+        #expect(status(nested, in: final) == nil, "a subagent's own command became a row")
         #expect(agentTurnCount(steps) == 0)
         let lineFacts = try facts(fixture)
         #expect(lineFacts.subagentLineCount > 0)

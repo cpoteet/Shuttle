@@ -1,0 +1,7 @@
+{"type":"control_request","request_id":"u1","request":{"subtype":"get_usage"}}
+{"type":"control_request","request_id":"u2","request":{"subtype":"get_usage","detached":true}}
+{"type":"control_request","request_id":"u3","request":{"subtype":"get_usage","skip_behaviors":true}}
+{"type":"control_request","request_id":"c1","request":{"subtype":"get_context_usage"}}
+{"type":"user","message":{"role":"user","content":"Reply with exactly: ok"},"uuid":"675f2c72-dd3e-4330-abba-44a1189e0d40"}
+{"type":"control_request","request_id":"u4","request":{"subtype":"get_usage"}}
+{"type":"user","message":{"role":"user","content":"Reply with exactly: ok2"},"uuid":"703ff3a3-f775-4e0a-b83d-b4c5f9e59a11"}

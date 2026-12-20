@@ -41,7 +41,8 @@ import Testing
 
         init(turns: Int, withWork: Bool = false, lastTurn: [EngineEvent] = [], windowHeight: CGFloat = 700) {
             bottom = BottomArea()
-            controller = SessionController(engine: ClaudeEngine(projectsRoot: URL(fileURLWithPath: "/nonexistent")),
+            controller = SessionController(engine: ClaudeEngine(projectsRoot: URL(fileURLWithPath: "/nonexistent"),
+                                                                tasksRoot: URL(fileURLWithPath: "/nonexistent")),
                                            request: SessionRequest(folder: URL(fileURLWithPath: "/tmp/p4")))
             let model = controller.model
             model.apply(.sessionStarted(id: "s", model: nil))

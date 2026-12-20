@@ -68,11 +68,13 @@ import Testing
 
     @Test func planUsageFromRateLimitEvent() throws {
         let all = try events(fixture: "claude-background-bash-stdin-open")
-        let usage = try #require(all.compactMap { if case let .planUsage(w) = $0 { w } else { nil } }.first)
-        #expect(usage.map(\.name) == ["five_hour", "seven_day"])
+        let reading = try #require(all.compactMap { if case let .planUsage(u) = $0 { u } else { nil } }.first)
+        let usage = reading.windows
+        #expect(usage.map(\.key) == ["session", "weekly_all"])
         #expect(usage[0].fraction == 0.0)
         #expect(usage[1].fraction == 0.05)
         #expect(usage[1].resetsAt == Date(timeIntervalSince1970: 1798210800))
+        #expect(reading.isComplete == false)
     }
 
     @Test func stdinClosedFixtureAlsoFinishesTask() throws {

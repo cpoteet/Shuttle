@@ -1,0 +1,15 @@
+{
+  "id": "4",
+  "subject": "List all files with ls -la",
+  "description": "Run ls -la in the working folder",
+  "activeForm": "Listing files",
+  "owner": "main",
+  "status": "pending",
+  "blocks": [],
+  "blockedBy": [
+    "1"
+  ],
+  "metadata": {
+    "note": "x"
+  }
+}

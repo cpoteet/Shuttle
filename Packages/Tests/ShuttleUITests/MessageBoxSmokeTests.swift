@@ -13,7 +13,8 @@ import UniformTypeIdentifiers
 struct MessageBoxSmokeTests {
     private static func controller() -> SessionController {
         let engine = ClaudeEngine(executableOverride: URL(fileURLWithPath: "/usr/bin/false"),
-                                  projectsRoot: URL(fileURLWithPath: "/nonexistent"))
+                                  projectsRoot: URL(fileURLWithPath: "/nonexistent"),
+                                  tasksRoot: URL(fileURLWithPath: "/nonexistent"))
         return SessionController(engine: engine,
                                  request: SessionRequest(folder: FileManager.default.temporaryDirectory))
     }
@@ -386,7 +387,8 @@ struct MessageBoxSmokeTests {
 
     @Test func modelCommandChangesTheChipOfAnOpenSession() async throws {
         let engine = ClaudeEngine(executableOverride: try Self.controlCLI(),
-                                  projectsRoot: URL(fileURLWithPath: "/nonexistent"))
+                                  projectsRoot: URL(fileURLWithPath: "/nonexistent"),
+                                  tasksRoot: URL(fileURLWithPath: "/nonexistent"))
         let controller = SessionController(engine: engine,
                                            request: SessionRequest(folder: FileManager.default.temporaryDirectory,
                                                                    model: "haiku"))
@@ -482,7 +484,8 @@ extension MessageBoxSmokeTests {
         let image = folder.appendingPathComponent("shot.png")
         try Self.png.write(to: image)
 
-        let engine = ClaudeEngine(executableOverride: URL(fileURLWithPath: "/usr/bin/false"), projectsRoot: root)
+        let engine = ClaudeEngine(executableOverride: URL(fileURLWithPath: "/usr/bin/false"), projectsRoot: root,
+                                  tasksRoot: root.appendingPathComponent("no-tasks", isDirectory: true))
         let workspace = Workspace(engines: [engine], storage: storage)
         let project = workspace.addProject(folder)
         let ref = SessionRef(engine: .claude, sessionID: id, projectID: project.id)

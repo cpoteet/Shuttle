@@ -8,14 +8,17 @@ enum ClaudeWireEvent {
     case taskStarted(WireTaskStarted)
     case taskUpdated(WireTaskUpdated)
     case taskNotification(WireTaskNotification)
+    case taskProgress(WireTaskProgress)
     case backgroundTasksChanged([WireTask])
     case assistant(WireAssistantMessage, thinkingDurationMs: Int?)
     /// A local command's output, which the CLI sends as an assistant line of its own.
     case commandOutput(id: String, text: String)
     case streamEvent(WireStreamEvent)
     case user(WireToolResults)
+    /// A subagent's own tool calls (id to tool name) and tool results; nothing else of its lines is kept.
+    case subagentTools(calls: [String: String], resultIDs: [String])
     case result(WireResult)
-    case rateLimit([WireRateLimitWindow])
+    case rateLimit([WireRateLimitWindow], writtenAt: Date?)
     case controlResponse(requestID: String, reply: ClaudeControlReply)
     case permissionPrompt(WirePermissionPrompt)
     case promptWithdrawn(requestID: String)
@@ -44,6 +47,8 @@ enum ClaudeWireEvent {
             case "task_updated": return (try? decoder.decode(WireTaskUpdated.self, from: line)).map { .taskUpdated($0) }
             case "task_notification":
                 return (try? decoder.decode(WireTaskNotification.self, from: line)).map { .taskNotification($0) }
+            case "task_progress":
+                return (try? decoder.decode(WireTaskProgress.self, from: line)).map { .taskProgress($0) }
             case "background_tasks_changed":
                 // See docs/notes/implementation-notes.md#a-list-with-no-readable-task-is-skipped
                 guard let tasks = (try? decoder.decode(WireBackgroundTasks.self, from: line))?.tasks else { return nil }
@@ -51,15 +56,16 @@ enum ClaudeWireEvent {
             default: return nil
             }
         case "assistant":
-            guard !SubagentMarker.marks(line, decoder),
-                  let wire = try? decoder.decode(WireAssistantLine.self, from: line) else { return nil }
+            if SubagentMarker.marks(line, decoder) { return subagentCalls(line, decoder) }
+            guard let wire = try? decoder.decode(WireAssistantLine.self, from: line) else { return nil }
             if let output = wire.commandOutput { return .commandOutput(id: output.id, text: output.text) }
             return .assistant(wire.message, thinkingDurationMs: wire.thinking_duration_ms)
         case "stream_event":
             guard !SubagentMarker.marks(line, decoder) else { return nil }
             return WireStreamEvent.decode(line, decoder).map { .streamEvent($0) }
         case "user":
-            guard !SubagentMarker.marks(line, decoder), !ReplayMarker.marks(line, decoder) else { return nil }
+            if SubagentMarker.marks(line, decoder) { return subagentResults(line, decoder) }
+            guard !ReplayMarker.marks(line, decoder) else { return nil }
             guard let wire = try? decoder.decode(WireUserLine.self, from: line) else { return nil }
             return .user(WireToolResults(
                 results: wire.message.content.compactMap { $0.type == "tool_result" ? $0.toolResult : nil },
@@ -73,10 +79,11 @@ enum ClaudeWireEvent {
                 .compactMap { name, window in
                     // A window without a readable utilization is skipped; the others still show.
                     window.value?.utilization.map {
-                        WireRateLimitWindow(name: name, utilization: $0, resetsAt: window.value?.resetsAt)
+                        WireRateLimitWindow(name: name, utilization: $0, resetsAt: window.value?.resetsAt,
+                                            status: window.value?.status)
                     }
                 }
-                .sorted { $0.name < $1.name })
+                .sorted { $0.name < $1.name }, writtenAt: wire.written_at)
         case "control_response":
             return (try? decoder.decode(WireControlResponse.self, from: line))
                 .map { .controlResponse(requestID: $0.requestID, reply: $0.reply) }
@@ -94,6 +101,21 @@ enum ClaudeWireEvent {
         default:
             return nil
         }
+    }
+
+    private static func subagentCalls(_ line: Data, _ decoder: JSONDecoder) -> ClaudeWireEvent? {
+        guard let wire = try? decoder.decode(WireAssistantLine.self, from: line) else { return nil }
+        var calls: [String: String] = [:]
+        for block in wire.message.content where block.type == "tool_use" {
+            if let id = block.id, let name = block.name { calls[id] = name }
+        }
+        return calls.isEmpty ? nil : .subagentTools(calls: calls, resultIDs: [])
+    }
+
+    private static func subagentResults(_ line: Data, _ decoder: JSONDecoder) -> ClaudeWireEvent? {
+        guard let wire = try? decoder.decode(WireUserLine.self, from: line) else { return nil }
+        let ids = wire.message.content.compactMap { $0.type == "tool_result" ? $0.tool_use_id : nil }
+        return ids.isEmpty ? nil : .subagentTools(calls: [:], resultIDs: ids)
     }
 }
 
@@ -223,14 +245,17 @@ struct WireTask: Decodable {
     let task_type: String?
     let description: String?
     let start_time: Double?
+    /// Set when a subagent started the task.
+    let parent_task_id: String?
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         task_id = try container.decode(String.self, forKey: .task_id)
         task_type = container.lenient(String.self, forKey: .task_type)
         description = container.lenient(String.self, forKey: .description)
         start_time = container.lenient(Double.self, forKey: .start_time)
+        parent_task_id = container.lenient(String.self, forKey: .parent_task_id)
     }
-    enum CodingKeys: String, CodingKey { case task_id, task_type, description, start_time }
+    enum CodingKeys: String, CodingKey { case task_id, task_type, description, start_time, parent_task_id }
 }
 
 struct WireTaskStarted: Decodable {
@@ -241,6 +266,10 @@ struct WireTaskStarted: Decodable {
     let start_time: Double?
     /// nil when missing or unreadable. See docs/notes/implementation-notes.md#foreground-agent-start-time
     let written_at: Date?
+    let is_backgrounded: Bool?
+    let owned_by_subagent: Bool?
+    let parent_task_id: String?
+    let session_id: String?
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         task_id = try container.decode(String.self, forKey: .task_id)
@@ -249,8 +278,15 @@ struct WireTaskStarted: Decodable {
         tool_use_id = container.lenient(String.self, forKey: .tool_use_id)
         start_time = container.lenient(Double.self, forKey: .start_time)
         written_at = container.lenient(String.self, forKey: .written_at).flatMap(WireTimestamp.parse)
+        is_backgrounded = container.lenient(Bool.self, forKey: .is_backgrounded)
+        owned_by_subagent = container.lenient(Bool.self, forKey: .owned_by_subagent)
+        parent_task_id = container.lenient(String.self, forKey: .parent_task_id)
+        session_id = container.lenient(String.self, forKey: .session_id)
     }
-    enum CodingKeys: String, CodingKey { case task_id, task_type, description, tool_use_id, start_time, written_at }
+    enum CodingKeys: String, CodingKey {
+        case task_id, task_type, description, tool_use_id, start_time, written_at, is_backgrounded, owned_by_subagent,
+             parent_task_id, session_id
+    }
 }
 
 /// ISO-8601 ("2026-12-19T13:06:19.938Z"), with or without fractional seconds.
@@ -287,14 +323,27 @@ struct WireTaskNotification: Decodable {
     let status: String?
     let output_file: String?
     let summary: String?
+    let owned_by_subagent: Bool?
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         task_id = try container.decode(String.self, forKey: .task_id)
         status = container.lenient(String.self, forKey: .status)
         output_file = container.lenient(String.self, forKey: .output_file)
         summary = container.lenient(String.self, forKey: .summary)
+        owned_by_subagent = container.lenient(Bool.self, forKey: .owned_by_subagent)
     }
-    enum CodingKeys: String, CodingKey { case task_id, status, output_file, summary }
+    enum CodingKeys: String, CodingKey { case task_id, status, output_file, summary, owned_by_subagent }
+}
+
+struct WireTaskProgress: Decodable {
+    let task_id: String
+    let description: String?
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        task_id = try container.decode(String.self, forKey: .task_id)
+        description = container.lenient(String.self, forKey: .description)
+    }
+    enum CodingKeys: String, CodingKey { case task_id, description }
 }
 
 private struct WireBackgroundTasks: Decodable {
@@ -482,6 +531,7 @@ struct WireRateLimitWindow {
     let name: String
     let utilization: Double
     let resetsAt: Double?
+    let status: String?
 }
 
 private struct WireRateLimitLine: Decodable {
@@ -490,14 +540,23 @@ private struct WireRateLimitLine: Decodable {
         struct Window: Decodable {
             let utilization: Double?
             let resetsAt: Double?
+            let status: String?
             init(from decoder: Decoder) throws {
                 let container = try decoder.container(keyedBy: CodingKeys.self)
                 utilization = container.lenient(Double.self, forKey: .utilization)
                 resetsAt = container.lenient(Double.self, forKey: .resetsAt)
+                status = container.lenient(String.self, forKey: .status)
             }
-            enum CodingKeys: String, CodingKey { case utilization, resetsAt }
+            enum CodingKeys: String, CodingKey { case utilization, resetsAt, status }
         }
         let unifiedWindows: [String: Lenient<Window>]
     }
     let rate_limit_info: Info
+    let written_at: Date?
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        rate_limit_info = try container.decode(Info.self, forKey: .rate_limit_info)
+        written_at = container.lenient(String.self, forKey: .written_at).flatMap(WireTimestamp.parse)
+    }
+    enum CodingKeys: String, CodingKey { case rate_limit_info, written_at }
 }

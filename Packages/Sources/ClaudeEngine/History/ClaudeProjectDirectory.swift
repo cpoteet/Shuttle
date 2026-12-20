@@ -19,6 +19,10 @@ enum ClaudeProjectDirectory {
         })
     }
 
+    static func projectDirectory(for folder: URL, root: URL) -> URL {
+        root.appendingPathComponent(candidateName(for: folder), isDirectory: true)
+    }
+
     /// The directories under `root` where at least one session ran in `folder`.
     static func directories(for folder: URL, root: URL) -> [URL] {
         let path = folder.standardizedFileURL.path

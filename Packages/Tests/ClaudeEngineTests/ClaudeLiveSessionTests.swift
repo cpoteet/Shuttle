@@ -50,7 +50,9 @@ final class EventLog: Sendable {
         case let .taskUpdated(id, status, endedAt): "taskUpdated \(id) \(status) endedAt=\(endedAt != nil)"
         case let .taskFinished(id, status, _, summary): "taskFinished \(id) \(status): \(summary ?? "-")"
         case let .runningTasks(tasks): "runningTasks \(tasks.map(\.id))"
-        case let .planUsage(windows): "planUsage \(windows.map { "\($0.name)=\($0.fraction)" })"
+        case let .taskProgress(progress): "taskProgress \(progress.id): \(progress.activity ?? "-")"
+        case let .planUsage(usage): "planUsage \(usage.windows.map { "\($0.key)=\($0.fraction)" })"
+        case let .checklist(checklist): "checklist \(checklist.items.map(\.id))"
         case let .approvalRequested(request): "approvalRequested \(request.id)"
         case let .approvalWithdrawn(id): "approvalWithdrawn \(id)"
         case let .permissionDenied(id, name, message): "permissionDenied \(name) [\(id ?? "-")]: \(message)"
@@ -113,9 +115,11 @@ func withTempFolder<T>(_ body: (URL) async throws -> T) async throws -> T {
     private func withFakeSession(_ environment: [String: String], resumeSessionID: String? = nil,
                                  newSessionID: String? = nil,
                                  _ body: (any LiveSession, EventLog, URL) async throws -> Void) async throws {
-        let engine = ClaudeEngine(locator: CLILocator(shell: NoLoginShell()), executableOverride: try Self.fakeScript(),
-                                  extraEnvironment: environment)
         try await withTempFolder { folder in
+            let engine = ClaudeEngine(locator: CLILocator(shell: NoLoginShell()),
+                                      executableOverride: try Self.fakeScript(), extraEnvironment: environment,
+                                      projectsRoot: folder.appendingPathComponent("projects", isDirectory: true),
+                                      tasksRoot: folder.appendingPathComponent("tasks", isDirectory: true))
             let session = try await engine.open(SessionRequest(folder: folder, resumeSessionID: resumeSessionID,
                                                                newSessionID: newSessionID))
             let log = EventLog(session.events)
@@ -555,7 +559,8 @@ func withTempFolder<T>(_ body: (URL) async throws -> T) async throws -> T {
                                               attachmentKinds: [.image, .document, .file], addsFoldersInPlace: true)
         #expect(ClaudeEngine().descriptor == EngineDescriptor(id: .claude, displayName: "Claude", cliName: "claude",
                                                               capabilities: capabilities,
-                                                              bundledCatalog: ClaudeBundledCatalog.catalog))
+                                                              bundledCatalog: ClaudeBundledCatalog.catalog,
+                                                              usagePageURL: URL(string: "https://claude.ai/settings/usage")))
     }
 
     @Test func overrideIsInstalled() async {
