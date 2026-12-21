@@ -4,61 +4,59 @@ import ShuttleCore
 // See docs/notes/implementation-notes.md#composer-menus
 public nonisolated struct ModelMenuItems: Sendable, Equatable {
     public struct Row: Sendable, Equatable, Identifiable {
+        public let engine: EngineID
         public let model: ModelOption
-        /// The engine's display name.
-        public let group: String
         public let key: Int?
         public let isCurrent: Bool
 
-        public var id: String { group + "/" + model.id }
+        public var id: String { engine.rawValue + "/" + model.id }
     }
 
     public struct Section: Sendable, Equatable, Identifiable {
+        public let engine: EngineID
+        /// The engine's display name.
         public let title: String
         public let rows: [Row]
 
-        public var id: String { title }
+        public var id: EngineID { engine }
     }
 
-    public let rows: [Row]
-    public let more: [ModelOption]
-    /// The model the chip names: what the engine reports, matched through the catalog, else the recommended one.
+    public let sections: [Section]
+    /// The rows under "More models", without keys.
+    public let more: [Row]
+    /// The model the chip names: what the session's engine reports, matched through its catalog.
     public let currentModel: ModelOption?
     private let reported: String?
 
-    /// `lockedTo` is the engine display name of a session that already has messages; `more` fills "More models".
-    public init(groups: [ModelGroup], more: [ModelGroup] = [], current: String?, lockedTo engine: String?) {
-        let shown = groups.filter { engine == nil || $0.title == engine }
-        let shownMore = more.filter { engine == nil || $0.title == engine }
-        let models = shown.flatMap(\.models)
-        let moreModels = shownMore.flatMap(\.models)
-        let matched = EngineCatalog(current: models, more: moreModels, commands: []).model(matching: current)
-        let resolved = matched ?? (current?.isEmpty ?? true ? models.first(where: \.isRecommended) : nil)
-
-        var rows: [Row] = []
-        for group in shown {
-            for model in group.models {
-                let key = rows.count < 9 ? rows.count + 1 : nil
-                rows.append(Row(model: model, group: group.title, key: key, isCurrent: model == resolved))
-            }
+    /// `engine` is the session's own; `isLocked` leaves out every other engine's models.
+    public init(groups: [ModelGroup], current: String?, engine: EngineID, isLocked: Bool) {
+        let own = groups.first { $0.engine == engine }
+        let resolved = EngineCatalog(current: own?.current ?? [], more: own?.more ?? [], commands: [])
+            .model(matching: current)
+        func row(_ model: ModelOption, of group: ModelGroup, key: Int?) -> Row {
+            Row(engine: group.engine, model: model, key: key, isCurrent: group.engine == engine && model == resolved)
         }
-        self.rows = rows
-        self.more = moreModels
+
+        var sections: [Section] = []
+        var more: [Row] = []
+        var count = 0
+        for group in groups where group.engine == engine || !isLocked {
+            let rows = group.current.map { model in
+                count += 1
+                return row(model, of: group, key: count <= 9 ? count : nil)
+            }
+            if !rows.isEmpty || group.engine == engine {
+                sections.append(Section(engine: group.engine, title: group.title, rows: rows))
+            }
+            more += group.more.map { row($0, of: group, key: nil) }
+        }
+        self.sections = sections
+        self.more = more
         currentModel = resolved
         reported = current?.isEmpty ?? true ? nil : current
     }
 
-    public var sections: [Section] {
-        var sections: [Section] = []
-        for row in rows {
-            if let last = sections.last, last.title == row.group {
-                sections[sections.count - 1] = Section(title: last.title, rows: last.rows + [row])
-            } else {
-                sections.append(Section(title: row.group, rows: [row]))
-            }
-        }
-        return sections
-    }
+    public var rows: [Row] { sections.flatMap(\.rows) }
 
     public func row(forKey key: Int) -> Row? {
         rows.first { $0.key == key }
@@ -73,7 +71,7 @@ public nonisolated struct ModelMenuItems: Sendable, Equatable {
     }
 
     public static func levelName(_ level: String) -> String {
-        level.prefix(1).uppercased() + level.dropFirst()
+        level == "xhigh" ? "Extra high" : level.prefix(1).uppercased() + level.dropFirst()
     }
 }
 

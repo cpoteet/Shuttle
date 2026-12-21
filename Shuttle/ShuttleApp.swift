@@ -1,5 +1,6 @@
 import AppKit
 import ClaudeEngine
+import CodexEngine
 import ShuttleCore
 import ShuttleUI
 import SwiftUI
@@ -29,7 +30,7 @@ private struct MainWindowRoot: View {
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        MainWindow(workspace: appDelegate.workspace, engine: appDelegate.engine, intake: appDelegate.intake,
+        MainWindow(workspace: appDelegate.workspace, intake: appDelegate.intake,
                    pasteFallback: appDelegate.pasteFallback)
             .onAppear {
                 appDelegate.openMainWindow = { openWindow(id: AppDelegate.mainWindowID) }
@@ -81,7 +82,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private static let idleShutdownKey = "ShuttleIdleShutdownSeconds"
     private static let defaultIdleShutdownSeconds = 1200.0
 
-    let engine: EngineDescriptor
     let workspace: Workspace
     let intake: AttachmentIntake
     let pasteFallback = ComposerPasteFallback()
@@ -90,14 +90,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let launchDate = Date()
 
     override init() {
-        let claude = ClaudeEngine()
-        engine = claude.descriptor
         let storage = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appending(path: "Shuttle", directoryHint: .isDirectory)
-        workspace = Workspace(engines: [claude], storage: storage)
+        workspace = Workspace(engines: [ClaudeEngine(), CodexEngine()], storage: storage)
         intake = AttachmentIntake(store: storage.appending(path: "Attachments", directoryHint: .isDirectory))
         super.init()
         workspace.startWatchingHistory()
+        Task { await workspace.refreshCatalogs() }
     }
 
     func applicationWillFinishLaunching(_ notification: Notification) {

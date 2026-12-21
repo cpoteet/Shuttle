@@ -1,0 +1,294 @@
+import Foundation
+import ShuttleCore
+import Synchronization
+import Testing
+@testable import CodexEngine
+
+@Suite struct CodexEngineTests {
+    static let folder = URL(fileURLWithPath: "/Users/user/Documents/Claude/Shuttle/.superpowers/spikes/runs/p6b-hist-a")
+    static let home = URL(fileURLWithPath: "/tmp/shuttle-codex-home", isDirectory: true)
+
+    /// `initialize` and its answer, then the capture's lines in `range` (from 1).
+    static func capture(_ name: String, _ range: ClosedRange<Int>) throws -> ReplayTransport {
+        let opening = Array(try FixtureReplay.load("codex-archive-delete")[0..<3])
+        return ReplayTransport(opening + (try FixtureReplay.load(name))[(range.lowerBound - 1)...(range.upperBound - 1)])
+    }
+
+    static func engine(_ transport: any CodexTransport) -> CodexEngine {
+        CodexEngine(codexHome: home, transport: { _ in transport })
+    }
+
+    static func methods(_ written: [JSONValue]) -> [String] { written.compactMap { $0["method"]?.stringValue } }
+
+    // MARK: - Listing, history and deleting
+
+    @Test func sessionsListByFolderNewestFirst() async throws {
+        let transport = try Self.capture("codex-thread-list-by-cwd", 22...23)
+        let sessions = await Self.engine(transport).sessions(in: Self.folder)
+
+        #expect(sessions.map(\.id) == ["01a29538-9728-7da2-8a01-98eafdef96c1", "01a29538-783f-7731-a002-7979d7477435"])
+        #expect(sessions.map(\.updatedAt) == [1_797_799_845, 1_797_799_843].map(Date.init(timeIntervalSince1970:)))
+        #expect(sessions.first?.title == "Reply with the single word pong. Do not run any tools.")
+        #expect(sessions.allSatisfy { $0.engine == .codex && $0.folder == Self.folder })
+        let written = await transport.written
+        #expect(Self.methods(written) == ["initialize", "initialized", "thread/list"])
+        #expect(written.last?["params"] == ["cwd": .string(Self.folder.path), "sortKey": "updated_at"])
+    }
+
+    @Test func aNamedThreadShowsItsName() async throws {
+        let transport = ScriptedTransport { method, _ in
+            guard method == "thread/list" else { return ["result": [:]] }
+            return ["result": ["data": [
+                ["id": "a", "name": "My name", "preview": "the message", "updatedAt": 2],
+                ["id": "b", "name": nil, "preview": "first line\nsecond line", "updatedAt": 1],
+                ["id": "c", "name": nil, "preview": "", "updatedAt": 0],
+            ]]]
+        }
+        let titles = await Self.engine(transport).sessions(in: Self.folder).map(\.title)
+        #expect(titles == ["My name", "first line", "New session"])
+    }
+
+    @Test func historyUsesFullTurns() async throws {
+        let transport = try Self.capture("codex-thread-read", 11...12)
+        let id = "01a29538-783f-7731-a002-7979d7477435"
+        let entries = try await Self.engine(transport).history(of: id, in: Self.folder)
+
+        #expect(await transport.written.last == [
+            "id": 2, "method": "thread/turns/list",
+            "params": ["threadId": .string(id), "itemsView": "full", "sortDirection": "asc"],
+        ])
+        let turns = try MapperHarness.result("codex-thread-read", line: 12)["data"]?.arrayValue ?? []
+        #expect(entries == CodexEventMapper.historyEntries(turns: turns))
+        #expect(entries.filter { if case .userMessage = $0 { true } else { false } }.count == 2)
+        #expect(entries.contains { if case .event(let event) = $0 { event.toolCall != nil } else { false } })
+    }
+
+    @Test func aSubagentsConversationIsATranscript() async throws {
+        let transport = try Self.capture("codex-thread-read", 11...12)
+        let entries = try await Self.engine(transport).transcript(.conversation("child"))
+        #expect(!entries.isEmpty)
+        #expect(await transport.written.last?["params"]?["threadId"] == "child")
+        await #expect(throws: CodexError.noTranscript) {
+            _ = try await Self.engine(transport).transcript(.log(URL(fileURLWithPath: "/tmp/a.log")))
+        }
+    }
+
+    @Test func deleteArchives() async throws {
+        let transport = ReplayTransport(try FixtureReplay.load("codex-archive-delete"))
+        let id = "01a2953a-16a4-75b0-96ef-375d984b3473"
+        try await Self.engine(transport).deleteSession(id, in: Self.folder)
+        let written = await transport.written
+        #expect(Self.methods(written) == ["initialize", "initialized", "thread/archive"])
+        #expect(written.last?["params"] == ["threadId": .string(id)])
+    }
+
+    // MARK: - Catalog
+
+    private static func catalogAnswers(without missing: String? = nil) throws -> ScriptedTransport.Answer {
+        let results: [String: JSONValue] = [
+            "initialize": [:],
+            "model/list": try MapperHarness.result("codex-model-list", line: 5),
+            "skills/list": try MapperHarness.result("codex-skills", line: 5),
+            "permissionProfile/list": try MapperHarness.result("codex-permission-profiles-and-modes", line: 6),
+            "collaborationMode/list": try MapperHarness.result("codex-permission-profiles-and-modes", line: 8),
+            "config/read": ["config": ["model": "secret", "sandbox_workspace_write": ["network_access": true]]],
+        ]
+        return { method, _ in
+            guard method != missing, let result = results[method] else {
+                return ["error": ["code": -32600, "message": "not available"]]
+            }
+            return ["result": result]
+        }
+    }
+
+    @Test func catalogIsTheLiveSessionsCatalog() async throws {
+        let transport = ScriptedTransport(answer: try Self.catalogAnswers())
+        let catalog = try await Self.engine(transport).catalog(in: Self.folder)
+        let harness = try await CodexSessionHarness.open()
+        _ = await harness.log.wait { $0.contains { if case .catalog = $0 { true } else { false } } }
+        let live = await harness.log.events.compactMap { if case .catalog(let catalog) = $0 { catalog } else { nil } }.first
+        #expect(catalog == live)
+        #expect(catalog.commands.count > CodexCatalog.commandTable.count)
+        #expect(catalog.permissionModes.first { $0.id == CodexModes.workspace }?.summary
+            == "Edits files in the workspace and uses the internet; asks before edits outside it")
+        let written = await transport.written
+        #expect(written.first { $0["method"] == "config/read" }?["params"] == ["cwd": .string(Self.folder.path)])
+        #expect(written.first { $0["method"] == "skills/list" }?["params"] == ["cwds": [.string(Self.folder.path)]])
+        await harness.session.close()
+    }
+
+    @Test(arguments: ["model/list", "skills/list"])
+    func catalogThrowsWhenModelsOrCommandsAreMissing(_ method: String) async throws {
+        let transport = ScriptedTransport(answer: try Self.catalogAnswers(without: method))
+        await #expect(throws: CodexError.catalogUnavailable) {
+            _ = try await Self.engine(transport).catalog(in: Self.folder)
+        }
+    }
+
+    @Test func anUnreadConfigKeepsTheDefaultWording() async throws {
+        let transport = ScriptedTransport(answer: try Self.catalogAnswers(without: "config/read"))
+        let catalog = try await Self.engine(transport).catalog(in: Self.folder)
+        #expect(catalog.permissionModes == CodexModes.options(profiles: nil, collaborationModes: nil))
+    }
+
+    // MARK: - The utility connection
+
+    @Test func utilityNeverResumes() async throws {
+        let catalog = try Self.catalogAnswers()
+        let transport = ScriptedTransport { method, params in
+            method.hasPrefix("thread/") ? ["result": ["data": []]] : catalog(method, params)
+        }
+        let engine = Self.engine(transport)
+        _ = await engine.sessions(in: Self.folder)
+        _ = try await engine.history(of: "a", in: Self.folder)
+        _ = try await engine.transcript(.conversation("b"))
+        _ = try await engine.catalog(in: Self.folder)
+        try await engine.deleteSession("a", in: Self.folder)
+        let used = Self.methods(await transport.written)
+        #expect(Set(used) == ["initialize", "initialized", "thread/list", "thread/turns/list", "thread/archive",
+                              "model/list", "skills/list", "permissionProfile/list", "collaborationMode/list",
+                              "config/read"])
+        #expect(used.filter { $0 == "initialize" }.count == 1)
+    }
+
+    /// Hands out a new server per connection and keeps them.
+    private final class Servers: Sendable {
+        private let made = Mutex<[ScriptedTransport]>([])
+        var all: [ScriptedTransport] { made.withLock { $0 } }
+
+        func next() -> ScriptedTransport {
+            let server = ScriptedTransport { _, _ in ["result": ["data": []]] }
+            made.withLock { $0.append(server) }
+            return server
+        }
+    }
+
+    private static func closes(_ server: ScriptedTransport) async -> Bool {
+        for _ in 0..<500 {
+            if (try? await server.write(Data("{}".utf8))) == nil { return true }
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        return false
+    }
+
+    @Test func concurrentCallsShareOneConnection() async throws {
+        let servers = Servers()
+        let engine = CodexEngine(codexHome: Self.home, transport: { _ in servers.next() })
+        async let first = engine.sessions(in: Self.folder)
+        async let second = engine.sessions(in: Self.folder)
+        async let third = engine.history(of: "a", in: Self.folder)
+        _ = try await (first, second, third)
+        #expect(servers.all.count == 1)
+    }
+
+    @Test func anUnusedConnectionClosesAndTheNextCallStartsAnother() async throws {
+        let servers = Servers()
+        let engine = CodexEngine(codexHome: Self.home, idleLimit: .milliseconds(50), transport: { _ in servers.next() })
+        _ = try await engine.history(of: "a", in: Self.folder)
+        #expect(await Self.closes(servers.all[0]))
+        _ = try await engine.history(of: "a", in: Self.folder)
+        #expect(servers.all.count == 2)
+    }
+
+    @Test func anEndedConnectionIsReplaced() async throws {
+        let servers = Servers()
+        let engine = CodexEngine(codexHome: Self.home, transport: { _ in servers.next() })
+        _ = try await engine.history(of: "a", in: Self.folder)
+        await servers.all[0].end()
+        try await Task.sleep(for: .milliseconds(100))
+        _ = try await engine.history(of: "a", in: Self.folder)
+        #expect(servers.all.count == 2)
+    }
+
+    @Test func theConnectionEndsWithTheEngine() async throws {
+        let ended = Mutex(false)
+        do {
+            let server = ScriptedTransport { _, _ in ["result": ["data": []]] }
+            let engine = CodexEngine(codexHome: Self.home, transport: { _ in
+                TerminationProbe(server) { ended.withLock { $0 = true } }
+            })
+            _ = try await engine.history(of: "a", in: Self.folder)
+        }
+        for _ in 0..<500 where !ended.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(ended.withLock { $0 })
+    }
+
+    private struct TerminationProbe: CodexTransport {
+        let base: ScriptedTransport
+        let onTerminate: @Sendable () -> Void
+
+        init(_ base: ScriptedTransport, onTerminate: @escaping @Sendable () -> Void) {
+            self.base = base
+            self.onTerminate = onTerminate
+        }
+
+        var lines: AsyncStream<Data> { base.lines }
+        func write(_ line: Data) async throws { try await base.write(line) }
+        func close() async { await base.close() }
+        func terminateNow() {
+            onTerminate()
+            base.terminateNow()
+        }
+        func exitStatus() async -> (exitCode: Int32, stderrTail: String) { await base.exitStatus() }
+    }
+
+    // MARK: - Descriptor and opening
+
+    @Test func descriptorFlags() {
+        let engine = CodexEngine(codexHome: Self.home)
+        let descriptor = engine.descriptor
+        let capabilities = descriptor.capabilities
+        #expect(descriptor.id == EngineID(rawValue: "codex"))
+        #expect(descriptor.displayName == "OpenAI")
+        #expect(descriptor.cliName == "codex")
+        #expect(descriptor.usagePageURL == nil)
+        #expect(descriptor.deletedHistoryNote == "It is archived in Codex, where it can be restored.")
+        #expect(descriptor.bundledCatalog.current.isEmpty && descriptor.bundledCatalog.more.isEmpty)
+        #expect(descriptor.bundledCatalog.commands == CodexCatalog.commandTable)
+        #expect([capabilities.acceptsInputMidTurn, capabilities.canInterrupt, capabilities.canStopTasks,
+                 capabilities.changesModelInPlace, capabilities.changesEffortInPlace, capabilities.canUndoFiles,
+                 capabilities.supportsFastMode, capabilities.addsFoldersInPlace, capabilities.reportsBackgroundTasks,
+                 capabilities.reportsPlanUsage, capabilities.assignsSessionIDs].allSatisfy { $0 })
+        #expect(capabilities.attachmentKinds == [.image])
+        #expect(capabilities.permissionModes.map(\.name)
+            == ["Read only", "Workspace", "Auto-review", "Full access", "Plan"])
+        #expect(engine.historyDirectories(for: Self.folder).map(\.path)
+            == [Self.home.path + "/sessions", Self.home.path + "/archived_sessions"])
+    }
+
+    private struct NoShell: ShellRunner {
+        func run(_ command: String) async throws -> String { throw CocoaError(.fileNoSuchFile) }
+    }
+
+    @Test func aMissingCodexFailsOnlyItsOwnCalls() async {
+        let engine = CodexEngine(locator: CLILocator(shell: NoShell(), candidateFolders: []), codexHome: Self.home)
+        #expect(await engine.availability() == .missing(cliName: "codex"))
+        #expect(await engine.sessions(in: Self.folder).isEmpty)
+        await #expect(throws: CodexError.cliMissing) { _ = try await engine.catalog(in: Self.folder) }
+        await #expect(throws: CodexError.cliMissing) { _ = try await engine.open(SessionRequest(folder: Self.folder)) }
+    }
+
+    @Test func openStartsAThreadOfItsOwn() async throws {
+        let transport = ScriptedTransport { method, _ in
+            method == "thread/start" ? ["result": CodexSessionHarness.threadAnswer()] : ["result": [:]]
+        }
+        let folder = Mutex<URL?>(nil)
+        let engine = CodexEngine(codexHome: Self.home, transport: { url in
+            folder.withLock { $0 = url }
+            return transport
+        })
+        let session = try await engine.open(SessionRequest(folder: Self.folder))
+        #expect(session is CodexLiveSession)
+        #expect(folder.withLock { $0 } == Self.folder)
+        #expect(Self.methods(await transport.written).filter { $0 == "initialize" }.count == 1)
+        await session.close()
+    }
+
+    @Test func theServersEnvironmentIsTheUsersOwn() {
+        let host = ["PATH": "/bin", "CLAUDECODE": "1", "CLAUDE_CODE_X": "1", "ANTHROPIC_BASE_URL": "x", "MCP_A": "1",
+                    "CODEX_SANDBOX": "1", "CODEX_HOME": "/elsewhere", "OPENAI_API_KEY": "x", "LANG": "en"]
+        #expect(CodexEngine.serverEnvironment(host, codexHome: CodexEngine.userCodexHome) == ["PATH": "/bin", "LANG": "en"])
+        #expect(CodexEngine.serverEnvironment(host, codexHome: Self.home)
+            == ["PATH": "/bin", "LANG": "en", "CODEX_HOME": Self.home.path])
+    }
+}

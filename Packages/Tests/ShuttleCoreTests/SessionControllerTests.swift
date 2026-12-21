@@ -18,6 +18,7 @@ extension HistorylessEngine {
     func deleteSession(_ sessionID: String, in folder: URL) async throws {}
     func historyDirectories(for folder: URL) -> [URL] { [] }
     func transcript(_ output: TaskOutput) async throws -> [HistoryEntry] { throw CocoaError(.fileNoSuchFile) }
+    func catalog(in folder: URL) async throws -> EngineCatalog { .empty }
 }
 
 private enum Written: Equatable {
@@ -155,7 +156,7 @@ private final class GatedEngine: HistorylessEngine {
         var requests: [SessionRequest] = []
     }
 
-    let descriptor = EngineDescriptor(id: .claude, displayName: "Fake", cliName: "fake", capabilities: .fake,
+    let descriptor = EngineDescriptor(id: .fake, displayName: "Fake", cliName: "fake", capabilities: .fake,
                                       bundledCatalog: .empty)
     private let script: [EngineEvent]
     private let failsToOpen: Bool
@@ -206,7 +207,7 @@ private final class RetryEngine: HistorylessEngine {
         var waiter: CheckedContinuation<Void, Never>?
     }
 
-    let descriptor = EngineDescriptor(id: .claude, displayName: "Fake", cliName: "fake", capabilities: .fake,
+    let descriptor = EngineDescriptor(id: .fake, displayName: "Fake", cliName: "fake", capabilities: .fake,
                                       bundledCatalog: .empty)
     let session = FakeLiveSession(emitting: [], finishing: false)
     private let state = Mutex(State())
@@ -393,7 +394,7 @@ private final class StubbornSession: LiveSession {
 }
 
 private struct OneSessionEngine: HistorylessEngine {
-    let descriptor = EngineDescriptor(id: .claude, displayName: "Fake", cliName: "fake", capabilities: .fake,
+    let descriptor = EngineDescriptor(id: .fake, displayName: "Fake", cliName: "fake", capabilities: .fake,
                                       bundledCatalog: .empty)
     let session: any LiveSession
 
@@ -420,7 +421,7 @@ private struct FakeEngine: HistorylessEngine {
     let session: FakeLiveSession?
 
     init(session: FakeLiveSession?, catalog: EngineCatalog = .empty) {
-        descriptor = EngineDescriptor(id: .claude, displayName: "Fake", cliName: "fake", capabilities: .fake,
+        descriptor = EngineDescriptor(id: .fake, displayName: "Fake", cliName: "fake", capabilities: .fake,
                                       bundledCatalog: catalog)
         self.session = session
     }
@@ -433,7 +434,7 @@ private struct FakeEngine: HistorylessEngine {
 }
 
 private final class HistoryEngine: AgentEngine {
-    let descriptor = EngineDescriptor(id: .claude, displayName: "Fake", cliName: "fake", capabilities: .fake,
+    let descriptor = EngineDescriptor(id: .fake, displayName: "Fake", cliName: "fake", capabilities: .fake,
                                       bundledCatalog: .empty)
     let session: FakeLiveSession?
     private let entries: [HistoryEntry]
@@ -462,6 +463,7 @@ private final class HistoryEngine: AgentEngine {
     func deleteSession(_ sessionID: String, in folder: URL) async throws {}
     func historyDirectories(for folder: URL) -> [URL] { [] }
     func transcript(_ output: TaskOutput) async throws -> [HistoryEntry] { throw CocoaError(.fileNoSuchFile) }
+    func catalog(in folder: URL) async throws -> EngineCatalog { .empty }
 }
 
 @MainActor
@@ -1623,6 +1625,10 @@ struct SessionControllerTests {
         let extra = URL(fileURLWithPath: "/y")
         let fake = FakeLiveSession(emitting: [
             .sessionStarted(id: "s1", model: "claude-opus-5-5"),
+            .permissionModeChanged("plan"),
+            .modelChanged("opus"),
+            .effortChanged("high"),
+            .extraFoldersChanged([]),
             .permissionModeChanged("acceptEdits"),
             .modelChanged("sonnet"),
             .effortChanged("low"),
@@ -1645,9 +1651,32 @@ struct SessionControllerTests {
         await controller.close()
     }
 
+    @Test func addingAFolderKeepsTheOnesTheAgentReported() async {
+        let reported = URL(fileURLWithPath: "/a")
+        let added = URL(fileURLWithPath: "/b")
+        let fake = FakeLiveSession(emitting: [
+            .sessionStarted(id: "s1", model: nil),
+            .extraFoldersChanged([URL(fileURLWithPath: "/tmp"), reported]),
+        ], finishing: false)
+        let resumed = SessionRequest(folder: URL(fileURLWithPath: "/tmp"), resumeSessionID: "s1")
+        let controller = SessionController(engine: FakeEngine(session: fake), request: resumed)
+        await controller.start()
+        await waitUntil { !controller.model.extraFolders.isEmpty }
+        #expect(controller.request.extraFolders.isEmpty)
+        await controller.addExtraFolder(reported)
+        #expect(controller.request.extraFolders.isEmpty)
+        #expect(fake.performed.isEmpty)
+
+        await controller.addExtraFolder(added)
+        #expect(fake.performed == [.setExtraFolders([reported, added])])
+        #expect(controller.request.extraFolders == [reported, added])
+        await controller.close()
+    }
+
     @Test func reportedFastModeNeverChangesTheRequest() async {
         let fake = FakeLiveSession(emitting: [
             .sessionStarted(id: "s1", model: nil),
+            .effortChanged("high"),
             .fastModeChanged(isOn: false, unavailableReason: nil),
             .effortChanged("low"),
         ], finishing: false)

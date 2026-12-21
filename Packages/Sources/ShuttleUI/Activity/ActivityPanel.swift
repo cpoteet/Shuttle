@@ -14,12 +14,21 @@ public nonisolated struct AgentUsage: Identifiable, Sendable, Equatable {
         self.usage = usage
         self.pageURL = pageURL
     }
+
+    /// One per engine that reports plan usage, in the order given.
+    public static func groups(for engines: [EngineDescriptor], planUsage: [EngineID: PlanUsage]) -> [AgentUsage] {
+        engines.filter(\.capabilities.reportsPlanUsage).map { engine in
+            AgentUsage(id: engine.id, agentName: engine.displayName, usage: planUsage[engine.id],
+                       pageURL: engine.usagePageURL)
+        }
+    }
 }
 
 // See docs/notes/implementation-notes.md#activity-panel
 public struct ActivityPanel: View {
     private let model: SessionModel
     private let usage: [AgentUsage]
+    private let reportsBackgroundTasks: Bool
     private let canStop: Bool
     @Binding private var focusedTaskID: String?
     private let onStop: (String) -> Void
@@ -33,11 +42,12 @@ public struct ActivityPanel: View {
 
     public static let width: CGFloat = 312
 
-    public init(model: SessionModel, usage: [AgentUsage], canStop: Bool, focusedTaskID: Binding<String?>,
-                onStop: @escaping (String) -> Void, onOpen: @escaping (TaskItem) -> Void,
-                onClose: @escaping () -> Void) {
+    public init(model: SessionModel, usage: [AgentUsage], reportsBackgroundTasks: Bool, canStop: Bool,
+                focusedTaskID: Binding<String?>, onStop: @escaping (String) -> Void,
+                onOpen: @escaping (TaskItem) -> Void, onClose: @escaping () -> Void) {
         self.model = model
         self.usage = usage
+        self.reportsBackgroundTasks = reportsBackgroundTasks
         self.canStop = canStop
         _focusedTaskID = focusedTaskID
         self.onStop = onStop
@@ -55,7 +65,8 @@ public struct ActivityPanel: View {
                             ChecklistSection(checklist: checklist, isCollapsed: $checklistCollapsed)
                             ActivitySectionDivider()
                         }
-                        TaskSections(groups: ActivityTaskGroups(tasks: model.tasks), canStop: canStop,
+                        TaskSections(groups: ActivityTaskGroups(tasks: model.tasks),
+                                     reportsTasks: reportsBackgroundTasks, canStop: canStop,
                                      stoppingIDs: model.stoppingTaskIDs, highlightedID: highlightedTaskID,
                                      isCollapsed: $tasksCollapsed, onStop: onStop, onOpen: onOpen)
                         ActivitySectionDivider()

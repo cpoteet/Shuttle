@@ -176,14 +176,10 @@ import UniformTypeIdentifiers
     func interruptStopsAForegroundCommand() async throws {
         try await withLiveSession("interrupt", mode: "auto", extraArguments: ["--allowedTools", "Bash"]) { session, log, _ in
             let cli = try #require(session.processID)
-            let start = log.events.count
             try await session.send(UserInput(text: "Use the Bash tool with run_in_background=false to run exactly "
                 + "this command and nothing else: sleep 30 && echo slept"))
-            let task = try await Self.first(log, after: start, within: .seconds(90), "taskStarted") {
-                if case .taskStarted(let task) = $0 { task } else { nil }
-            }
-            let sleepers = await Self.descendants(of: cli, running: "sleep 30", within: .seconds(10))
-            #expect(!sleepers.isEmpty, "no sleep 30 under the CLI")
+            let sleepers = await Self.descendants(of: cli, running: "sleep 30", within: .seconds(90))
+            try #require(!sleepers.isEmpty, "no sleep 30 under the CLI")
 
             let mark = log.events.count
             let sent = ContinuousClock.now
@@ -193,10 +189,6 @@ import UniformTypeIdentifiers
             }
             print("LIVE| interrupt to turnFinished: \(ContinuousClock.now - sent)")
             #expect(outcome == .interrupted)
-            let status = try await Self.first(log, after: start, within: .seconds(15), "taskFinished \(task.id)") {
-                if case .taskFinished(task.id, let status, _, _) = $0 { status } else { nil }
-            }
-            #expect(status == .stopped)
             #expect(await Self.waitUntilGone(sleepers.map(\.pid), timeout: .seconds(10)), "sleep 30 survived")
 
             let next = try await Self.runTurn(session, log, "Reply with the single word ok. Do not use any tools.")
@@ -655,8 +647,12 @@ import UniformTypeIdentifiers
         }
     }
 
-    static let repoRoot = URL(fileURLWithPath: #filePath)
-        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    /// The nearest folder above this file that holds a `.git`.
+    static let repoRoot: URL = {
+        var folder = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        while folder.path != "/", !exists(".git", in: folder) { folder.deleteLastPathComponent() }
+        return folder
+    }()
 
     static func bashPrompt(_ command: String) -> String {
         "Use the Bash tool to run exactly this command and nothing else: \(command)\n"

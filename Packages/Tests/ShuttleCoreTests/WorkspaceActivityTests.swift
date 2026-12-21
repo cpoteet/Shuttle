@@ -17,7 +17,7 @@ private final class ActivityFakeEngine: AgentEngine {
     }
 
     let descriptor = EngineDescriptor(
-        id: .claude, displayName: "Fake", cliName: "fake",
+        id: .fake, displayName: "Fake", cliName: "fake",
         capabilities: EngineCapabilities(acceptsInputMidTurn: false, canInterrupt: true, canStopTasks: true,
                                          changesModelInPlace: false, changesEffortInPlace: false,
                                          canUndoFiles: false, permissionModes: [], supportsFastMode: false,
@@ -28,7 +28,7 @@ private final class ActivityFakeEngine: AgentEngine {
     var sessions: [SuspendFakeSession] { state.withLock { $0.sessions } }
 
     func list(_ id: String, in folder: URL) {
-        let summary = SessionSummary(id: id, engine: .claude, folder: folder, title: "Listed",
+        let summary = SessionSummary(id: id, engine: .fake, folder: folder, title: "Listed",
                                      updatedAt: Date(timeIntervalSince1970: 1000))
         state.withLock { $0.listed[folder.path, default: []].append(summary) }
     }
@@ -89,6 +89,8 @@ private final class ActivityFakeEngine: AgentEngine {
         }
         return entries
     }
+
+    func catalog(in folder: URL) async throws -> EngineCatalog { .empty }
 }
 
 /// Each `sleep` waits until `resumeAll()`.
@@ -171,7 +173,7 @@ final class WorkspaceActivityTests {
     private func liveSession(_ workspace: Workspace, in project: Project) async throws
         -> (SessionRef, SessionController, SuspendFakeSession) {
         let count = engine.sessions.count
-        let ref = workspace.newSession(in: project.id, engine: .claude)
+        let ref = workspace.newSession(in: project.id, engine: .fake)
         await waitFor { engine.sessions.count == count + 1 }
         let session = try #require(engine.sessions.last)
         let controller = await workspace.controller(for: ref)
@@ -191,17 +193,17 @@ final class WorkspaceActivityTests {
         let partial = PlanUsage(planName: nil, windows: [window("session", 0.6)],
                                 readAt: Date(timeIntervalSince1970: 20_100.75), isComplete: false)
         session.emit(.planUsage(complete))
-        await waitFor { workspace.planUsage[.claude] == complete }
+        await waitFor { workspace.planUsage[.fake] == complete }
         session.emit(.planUsage(partial))
         let merged = partial.merged(onto: complete)
-        await waitFor { workspace.planUsage[.claude] == merged }
-        #expect(workspace.planUsage[.claude]?.windows.map(\.fraction) == [0.6, 0.2])
-        #expect(workspace.planUsage[.claude]?.planName == "Max")
+        await waitFor { workspace.planUsage[.fake] == merged }
+        #expect(workspace.planUsage[.fake]?.windows.map(\.fraction) == [0.6, 0.2])
+        #expect(workspace.planUsage[.fake]?.planName == "Max")
 
         await workspace.activityWritten()
         let reloaded = makeWorkspace()
-        #expect(reloaded.planUsage[.claude] == merged)
-        #expect(reloaded.planUsage[.claude]?.readAt == Date(timeIntervalSince1970: 20_100.75))
+        #expect(reloaded.planUsage[.fake] == merged)
+        #expect(reloaded.planUsage[.fake]?.readAt == Date(timeIntervalSince1970: 20_100.75))
         workspace.terminateAllNow()
     }
 
@@ -246,7 +248,7 @@ final class WorkspaceActivityTests {
         let workspace = makeWorkspace()
         let project = workspace.addProject(folder)
         await workspace.refresh()
-        let controller = await workspace.controller(for: SessionRef(engine: .claude, sessionID: id,
+        let controller = await workspace.controller(for: SessionRef(engine: .fake, sessionID: id,
                                                                     projectID: project.id))
         #expect(controller.model.tasks.isEmpty)
         #expect(!FileManager.default.fileExists(atPath: tasksFile(id).path))
@@ -321,7 +323,7 @@ final class WorkspaceActivityTests {
     @Test func forgettingAnUnsavedSessionRemovesItsFile() async throws {
         let workspace = makeWorkspace()
         let project = workspace.addProject(folder)
-        let ref = workspace.newSession(in: project.id, engine: .claude)
+        let ref = workspace.newSession(in: project.id, engine: .fake)
         workspace.selection = ref
         try FileManager.default.createDirectory(at: tasksFile(ref.sessionID).deletingLastPathComponent(),
                                                 withIntermediateDirectories: true)
@@ -384,7 +386,7 @@ final class WorkspaceActivityTests {
         let workspace = makeWorkspace()
         let project = workspace.addProject(folder)
         await workspace.refresh()
-        let ref = SessionRef(engine: .claude, sessionID: id, projectID: project.id)
+        let ref = SessionRef(engine: .fake, sessionID: id, projectID: project.id)
         workspace.selection = ref
         let controller = await workspace.controller(for: ref)
         await controller.send("go")
@@ -452,7 +454,7 @@ final class WorkspaceActivityTests {
                                                 withIntermediateDirectories: true)
         try JSONEncoder().encode(saved).write(to: tasksFile(id))
         await workspace.refresh()
-        let ref = SessionRef(engine: .claude, sessionID: id, projectID: project.id)
+        let ref = SessionRef(engine: .fake, sessionID: id, projectID: project.id)
         engine.holdHistory()
         let opening = Task { await workspace.controller(for: ref) }
         await waitFor { engine.isHoldingHistory }
@@ -510,7 +512,7 @@ final class WorkspaceActivityTests {
         let workspace = makeWorkspace()
         let project = workspace.addProject(folder)
         await workspace.refresh()
-        let controller = await workspace.controller(for: SessionRef(engine: .claude, sessionID: id,
+        let controller = await workspace.controller(for: SessionRef(engine: .fake, sessionID: id,
                                                                     projectID: project.id))
         #expect(controller.model.tasks.map(\.id) == ["g1", "g2"])
 
@@ -528,16 +530,16 @@ final class WorkspaceActivityTests {
         try FileManager.default.createDirectory(at: storage, withIntermediateDirectories: true)
         let file = storage.appending(path: "usage.json")
         try Data(#"""
-        {"claude": {"planName": "Max", "readAt": 1000.5, "isComplete": true, "source": "future",
+        {"fake": {"planName": "Max", "readAt": 1000.5, "isComplete": true, "source": "future",
                     "windows": [{"key": "session", "title": "5-hour limit", "fraction": 0.5, "severity": "exhausted"},
                                 {"key": "broken"},
                                 {"key": "weekly_all", "title": "Weekly", "fraction": 0.2, "severity": "warning",
                                  "resetsAt": 2000}]},
-         "codex": {"readAt": 3000, "windows": []},
+         "other-fake": {"readAt": 3000, "windows": []},
          "unreadable": 7}
         """#.utf8).write(to: file)
         let workspace = makeWorkspace()
-        let usage = try #require(workspace.planUsage[.claude])
+        let usage = try #require(workspace.planUsage[.fake])
         #expect(usage.planName == "Max")
         #expect(usage.readAt == Date(timeIntervalSinceReferenceDate: 1000.5))
         #expect(usage.isComplete)
@@ -546,16 +548,16 @@ final class WorkspaceActivityTests {
             UsageWindow(key: "weekly_all", title: "Weekly", fraction: 0.2,
                         resetsAt: Date(timeIntervalSinceReferenceDate: 2000), severity: .warning),
         ])
-        #expect(workspace.planUsage[.codex] == nil)
+        #expect(workspace.planUsage[.otherFake] == nil)
 
         let project = workspace.addProject(folder)
         let (_, _, session) = try await liveSession(workspace, in: project)
         session.emit(.planUsage(PlanUsage(planName: "Pro", windows: [], readAt: start, isComplete: true)))
-        await waitFor { workspace.planUsage[.claude]?.planName == "Pro" }
+        await waitFor { workspace.planUsage[.fake]?.planName == "Pro" }
         await workspace.activityWritten()
         let saved = try JSONDecoder().decode([String: PlanUsage].self, from: Data(contentsOf: file))
-        #expect(Set(saved.keys) == ["claude", "codex"])
-        #expect(saved["codex"]?.readAt == Date(timeIntervalSinceReferenceDate: 3000))
+        #expect(Set(saved.keys) == ["fake", "other-fake"])
+        #expect(saved["other-fake"]?.readAt == Date(timeIntervalSinceReferenceDate: 3000))
         workspace.terminateAllNow()
     }
 
@@ -621,7 +623,7 @@ final class WorkspaceActivityTests {
         let workspace = makeWorkspace()
         let project = workspace.addProject(folder)
         await workspace.refresh()
-        let ref = SessionRef(engine: .claude, sessionID: id, projectID: project.id)
+        let ref = SessionRef(engine: .fake, sessionID: id, projectID: project.id)
         workspace.selection = ref
         let controller = await workspace.controller(for: ref)
         await controller.send("go")
@@ -698,7 +700,7 @@ final class WorkspaceActivityTests {
     @Test func transcriptControllerLoadsEntries() async {
         let workspace = makeWorkspace()
         let project = workspace.addProject(folder)
-        let ref = SessionRef(engine: .claude, sessionID: UUID().uuidString.lowercased(), projectID: project.id)
+        let ref = SessionRef(engine: .fake, sessionID: UUID().uuidString.lowercased(), projectID: project.id)
         let url = URL(fileURLWithPath: "/tmp/shuttle-activity/agent.jsonl")
         engine.setTranscript([.userMessage(UserMessage(text: "Review it")),
                               .event(.assistantText(messageID: "m1", text: "Looks fine"))], at: url)

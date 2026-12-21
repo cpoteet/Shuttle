@@ -1,0 +1,883 @@
+import Foundation
+import ShuttleCore
+import Synchronization
+
+// See docs/notes/implementation-notes.md#codex-sessions
+actor CodexLiveSession: LiveSession {
+    nonisolated let events: AsyncStream<EngineEvent>
+
+    private let connection: CodexConnection
+    private let continuation: AsyncStream<EngineEvent>.Continuation
+    private let threadID: String
+    private let folder: URL
+    private let isResumed: Bool
+    /// Set by `terminateNow()`: the exit it causes is not a failure.
+    private nonisolated let wasTerminated = Mutex(false)
+
+    private var mapper: CodexEventMapper
+    private var lists: CodexLists
+    private var lastCatalog: EngineCatalog?
+    private var customModes: [String] = []
+    /// Picks the server has not been sent.
+    private var pending = CodexPendingSettings()
+    /// Picks the server took but has not reported yet.
+    private var unreported = CodexPendingSettings()
+    private var undo: CodexUndo
+    private var hasReadHistory = false
+    /// Plans and questions waiting for the user.
+    private var openCards: [String: ApprovalRequest] = [:]
+    /// Named by the answer that started it, until `turn/started` or `turn/completed` is read.
+    private var answeredTurnID: String?
+    private var finishedTurnIDs: Set<String> = []
+    private var turnEndWaiters: [CheckedContinuation<Void, Never>] = []
+    /// What the user wrote with a "no" that ends the turn.
+    private var noteForNextTurn: String?
+    /// Messages waiting for a turn to end, in order.
+    private var held: [UserInput] = []
+    private var isSendingHeld = false
+    /// From sending `/compact` or `/review` until its turn ends.
+    private var isCommandRunning = false
+    /// Sends and card answers that may still start a turn.
+    private var startsInFlight = 0
+    // See docs/notes/implementation-notes.md#codex-sessions
+    private var stopsInFlight: Set<String> = []
+    private var completionsDuringStop: [String: CodexIncoming] = [:]
+    private var isReadingSkills = false
+    private var skillsChangedAgain = false
+    private var pump: Task<Void, Never>?
+    private var isClosing = false
+    private var hasEnded = false
+
+    // MARK: - Opening
+
+    /// Closes the connection when it throws.
+    static func open(_ request: SessionRequest, connection: CodexConnection) async throws -> CodexLiveSession {
+        do {
+            try await connection.initialize(clientName: "shuttle", version: clientVersion)
+            let lists = await CodexLists.read(for: request.folder, through: connection)
+            let method = request.resumeSessionID == nil ? "thread/start" : "thread/resume"
+            let answer = try await connection.request(method, openParams(request, profiles: lists.profiles))
+            guard let threadID = answer["thread"]?["id"]?.stringValue else {
+                throw CodexError.rejected(code: 0, message: "the answer names no thread")
+            }
+            let session = CodexLiveSession(threadID: threadID, request: request, lists: lists,
+                                           connection: connection)
+            await session.begin(answer, request)
+            return session
+        } catch {
+            throw await failure(error, closing: connection)
+        }
+    }
+
+    private init(threadID: String, request: SessionRequest, lists: CodexLists, connection: CodexConnection) {
+        (events, continuation) = AsyncStream.makeStream(of: EngineEvent.self)
+        self.connection = connection
+        self.threadID = threadID
+        self.folder = request.folder
+        self.isResumed = request.resumeSessionID != nil
+        self.lists = lists
+        mapper = CodexEventMapper(threadID: threadID)
+        undo = CodexUndo(undoneMessageIDs: request.undoneMessageIDs)
+    }
+
+    deinit {
+        continuation.finish()
+    }
+
+    static var clientVersion: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
+    }
+
+    private static func openParams(_ request: SessionRequest, profiles: JSONValue?) -> JSONValue {
+        var params: [String: JSONValue] = request.resumeSessionID.map {
+            ["threadId": .string($0), "excludeTurns": true]
+        } ?? ["cwd": .string(request.folder.path)]
+        params["model"] = request.model.map(JSONValue.string)
+        if request.fastMode == true { params["serviceTier"] = "priority" }
+        if !request.extraFolders.isEmpty {
+            params["runtimeWorkspaceRoots"] = .array(([request.folder] + request.extraFolders).map { .string($0.path) })
+        }
+        if let mode = request.permissionMode {
+            params.merge(CodexModes.openFields(for: mode, profiles: profiles)) { $1 }
+        }
+        return .object(params)
+    }
+
+    private static func failure(_ error: any Error, closing connection: CodexConnection) async -> any Error {
+        await connection.close()
+        guard error as? CodexError == .closed else { return error }
+        let reading = Task {
+            for await item in connection.incoming {
+                if case .ended(_, let stderrTail) = item { return stderrTail }
+            }
+            return ""
+        }
+        let timer = Task {
+            try? await Task.sleep(for: .seconds(5))
+            reading.cancel()
+        }
+        let message = await reading.value
+        timer.cancel()
+        return message.isEmpty ? error : CodexError.exited(message: message)
+    }
+
+    private func begin(_ answer: JSONValue, _ request: SessionRequest) {
+        let opened = mapper.threadOpened(answer)
+        pending = CodexPendingSettings(request, opened: mapper.settings ?? .null, profiles: lists.profiles)
+        noteCustomMode()
+        emitCatalog()
+        emit(pending.replacing(in: opened))
+        // Started only now, so the answer is mapped before anything read around it.
+        let incoming = connection.incoming
+        pump = Task { [weak self] in
+            for await item in incoming {
+                guard let self else { return }
+                await self.receive(item)
+            }
+        }
+        Task { [weak self] in await self?.readPlanUsage() }
+    }
+
+    // MARK: - Sending
+
+    // See docs/notes/implementation-notes.md#codex-sessions
+    func send(_ input: UserInput) async throws {
+        try checkIsRunning()
+        guard held.isEmpty, !isSendingHeld, canSendNow(input) else {
+            held.append(input)
+            return emit([.userMessage(id: input.id, delivery: .queued)])
+        }
+        startsInFlight += 1
+        defer { startEnded() }
+        try await sendNow(input)
+    }
+
+    private func sendNow(_ input: UserInput) async throws {
+        if let command = Self.methodCommand(in: input) { return try await run(command) }
+        let items = try wireInput(for: input)
+        withdrawCards()
+        try await deliver(items, messageID: input.id)
+    }
+
+    /// A command's method ends the running turn, and a message during the command's own turn could end that one.
+    private func canSendNow(_ input: UserInput) -> Bool {
+        guard !isCommandRunning else { return false }
+        return Self.methodCommand(in: input) == nil || (runningTurnID == nil && startsInFlight == 0)
+    }
+
+    private func startEnded() {
+        startsInFlight -= 1
+        sendHeld()
+    }
+
+    private func sendHeld() {
+        guard !isSendingHeld, startsInFlight == 0, let next = held.first, canSendNow(next) else { return }
+        isSendingHeld = true
+        Task { [weak self] in await self?.sendNextHeld() }
+    }
+
+    private func sendNextHeld() async {
+        while !isClosing, !hasEnded, let next = held.first, canSendNow(next) {
+            held.removeFirst()
+            // See docs/notes/implementation-notes.md#codex-sessions
+            emit([.userMessage(id: next.id, delivery: Self.methodCommand(in: next) == nil ? .completed : .started)])
+            do {
+                try await sendNow(next)
+            } catch {
+                report(error)
+            }
+        }
+        isSendingHeld = false
+        sendHeld()
+    }
+
+    private enum MethodCommand {
+        case compact
+        case review(instructions: String)
+    }
+
+    private static func methodCommand(in input: UserInput) -> MethodCommand? {
+        guard input.attachments.isEmpty, let (name, rest) = command(in: input.text) else { return nil }
+        switch name {
+        case "compact": return .compact
+        case "review": return .review(instructions: rest)
+        default: return nil
+        }
+    }
+
+    private func run(_ command: MethodCommand) async throws {
+        isCommandRunning = true
+        do {
+            try await sendPendingSettings()
+            switch command {
+            case .compact:
+                _ = try await connection.request("thread/compact/start", ["threadId": .string(threadID)])
+            case .review(let instructions):
+                let target: JSONValue = instructions.isEmpty
+                    ? ["type": "uncommittedChanges"] : ["type": "custom", "instructions": .string(instructions)]
+                note(turnAnswer: try await connection.request("review/start",
+                                                              ["threadId": .string(threadID), "target": target]))
+            }
+        } catch {
+            isCommandRunning = false
+            releaseTurnEndWaiters()
+            throw error
+        }
+    }
+
+    /// Joins the running turn, else starts one.
+    private func deliver(_ input: [JSONValue], messageID: UUID? = nil) async throws {
+        try await commandEnd()
+        var fields: [String: JSONValue] = ["input": .array(input)]
+        fields["clientUserMessageId"] = messageID.map { .string($0.uuidString) }
+        guard let turnID = runningTurnID else { return try await startTurn(fields) }
+        do {
+            _ = try await connection.request("turn/steer", .object(fields.merging([
+                "threadId": .string(threadID), "expectedTurnId": .string(turnID),
+            ]) { $1 }))
+        } catch CodexError.rejected {
+            // The turn ended meanwhile, or takes no more input.
+            try await startTurn(fields, withSettings: true)
+        }
+    }
+
+    private func startTurn(_ fields: [String: JSONValue], withSettings: Bool? = nil) async throws {
+        var params = fields
+        params["threadId"] = .string(threadID)
+        var sent = CodexPendingSettings()
+        if withSettings ?? (runningTurnID == nil) {
+            params.merge(try wireSettings(pending, forTurn: true)) { $1 }
+            sent = pending
+            pending = CodexPendingSettings()
+        }
+        do {
+            let answer = try await connection.request("turn/start", .object(params))
+            unreported.merge(sent)
+            note(turnAnswer: answer)
+        } catch {
+            pending = sent.merged(with: pending)
+            throw error
+        }
+    }
+
+    private func note(turnAnswer: JSONValue) {
+        guard let id = turnAnswer["turn"]?["id"]?.stringValue, !finishedTurnIDs.contains(id) else { return }
+        answeredTurnID = id
+    }
+
+    private var runningTurnID: String? { mapper.openTurnID ?? answeredTurnID }
+
+    private static func command(in text: String) -> (name: String, rest: String)? {
+        guard text.hasPrefix("/") else { return nil }
+        let name = text.dropFirst().prefix { !$0.isWhitespace }
+        guard !name.isEmpty else { return nil }
+        let rest = text.dropFirst(1 + name.count).trimmingCharacters(in: .whitespacesAndNewlines)
+        return (String(name), rest)
+    }
+
+    private func wireInput(for input: UserInput) throws -> [JSONValue] {
+        var text = input.text
+        var items: [JSONValue] = []
+        if let (name, rest) = Self.command(in: input.text),
+           let skill = CodexCatalog.skills(from: lists.skills).first(where: { $0.name == name }) {
+            text = rest.isEmpty ? "$" + name : "$\(name) \(rest)"
+            items.append(["type": "skill", "name": .string(name), "path": .string(skill.path)])
+        }
+        for attachment in input.attachments {
+            guard let path = attachment.fileURL?.path else {
+                throw CodexError.rejected(code: 0, message: "\(attachment.name) has no file")
+            }
+            if attachment.kind == .image {
+                items.append(["type": "localImage", "path": .string(path)])
+            } else {
+                text += (text.isEmpty ? "" : "\n") + path
+            }
+        }
+        return (text.isEmpty ? [] : [["type": "text", "text": .string(text)]]) + items
+    }
+
+    // MARK: - Controls
+
+    func perform(_ control: SessionControl) async throws {
+        try checkIsRunning()
+        switch control {
+        case .interrupt: try await interrupt()
+        case .stopTask(let id): try await stopTask(id)
+        case .setModel(let model): try await change { $0.model = model }
+        case .setEffort(let effort): try await change { $0.effort = effort }
+        case .setPermissionMode(let mode): try await change { $0.mode = mode }
+        case .setFastMode(let on): try await change { $0.isFast = on }
+        case .setExtraFolders(let folders): try await change { $0.extraFolders = folders }
+        }
+    }
+
+    private func interrupt() async throws {
+        guard let turnID = runningTurnID else { return }
+        do {
+            _ = try await connection.request("turn/interrupt",
+                                             ["threadId": .string(threadID), "turnId": .string(turnID)])
+        } catch CodexError.rejected(let code, let message) {
+            let isOver = finishedTurnIDs.contains(turnID) || message.contains("no active turn")
+            guard isOver else { throw CodexError.rejected(code: code, message: message) }
+        }
+    }
+
+    private func stopTask(_ id: String) async throws {
+        guard let processID = mapper.processID(ofItem: id) else {
+            throw CodexError.rejected(code: 0, message: "this task can't be stopped on its own")
+        }
+        guard stopsInFlight.insert(id).inserted else { return }
+        defer {
+            stopsInFlight.remove(id)
+            if let completion = completionsDuringStop.removeValue(forKey: id) { receive(completion) }
+        }
+        let answer = try await connection.request("thread/backgroundTerminals/terminate",
+                                                  ["threadId": .string(threadID), "processId": .string(processID)])
+        if answer["terminated"]?.boolValue == true { mapper.noteStopped(itemID: id) }
+    }
+
+    private func change(_ edit: (inout CodexPendingSettings) -> Void) async throws {
+        var changed = pending
+        edit(&changed)
+        _ = try wireSettings(changed, forTurn: false)
+        let before = pending
+        pending = changed
+        if runningTurnID == nil {
+            do {
+                try await sendPendingSettings()
+            } catch {
+                pending = before
+                throw error
+            }
+        }
+        emit(pending.events)
+    }
+
+    /// Sends what `thread/settings/update` can carry; extra folders stay for the next turn.
+    private func sendPendingSettings() async throws {
+        guard runningTurnID == nil else { return }
+        var params = try wireSettings(pending, forTurn: false)
+        guard !params.isEmpty else { return }
+        params["threadId"] = .string(threadID)
+        let sent = pending
+        pending = CodexPendingSettings(extraFolders: sent.extraFolders)
+        do {
+            _ = try await connection.request("thread/settings/update", .object(params))
+            unreported.merge(sent)
+        } catch {
+            pending = sent.merged(with: pending)
+            throw error
+        }
+    }
+
+    private func wireSettings(_ settings: CodexPendingSettings, forTurn: Bool) throws -> [String: JSONValue] {
+        guard let fields = settings.wireFields(current: unreported.applied(to: mapper.settings ?? .null),
+                                               profiles: lists.profiles, workspaceDefaults: lists.workspaceDefaults,
+                                               forTurn: forTurn) else {
+            throw CodexError.rejected(code: 0, message: "this session has no such permission mode")
+        }
+        return fields
+    }
+
+    // MARK: - Approvals
+
+    // See docs/notes/implementation-notes.md#codex-approvals-and-questions
+    func respond(to requestID: String, with decision: ApprovalDecision) async throws {
+        try checkIsRunning()
+        guard let request = mapper.pendingRequest(requestID) else { throw ApprovalNotPending() }
+        // Before the reply is written, or a fast `serverRequest/resolved` would withdraw an answered card.
+        mapper.noteAnswered(requestID: requestID)
+        let card = openCards.removeValue(forKey: requestID)
+        switch request {
+        case .command(let rpcID), .fileChange(let rpcID):
+            try await answer(rpcID, ["decision": .string(Self.wireDecision(decision))], decision)
+        case .permissions(let rpcID, let requested):
+            try await answer(rpcID, Self.grant(requested, decision), decision)
+            if case .deny(_, interrupt: true) = decision { try await interrupt() }
+        case .plan, .questions:
+            startsInFlight += 1
+            defer { startEnded() }
+            do {
+                if case .plan(let text) = request { try await answerPlan(text, decision) }
+                if case .questions(let questions) = request {
+                    try await answerQuestions(questions, requestID: requestID, decision)
+                }
+            } catch let error as CodexError {
+                if case .rejected = error, let card {
+                    mapper.restore(request, requestID: requestID)
+                    emit([.approvalRequested(card)])
+                }
+                throw error
+            }
+        }
+    }
+
+    private func answerQuestions(_ questions: [AgentQuestion], requestID: String, _ decision: ApprovalDecision)
+        async throws {
+        guard case .answer(let answers) = decision else { return emit([.approvalWithdrawn(id: requestID)]) }
+        let lines = questions.compactMap { question in
+            answers[question.question].map { "\(question.question): \($0.joined(separator: ", "))" }
+        }
+        try await commandEnd()
+        try await startTurn(["input": [], "toolOutput": [
+            "name": "request_user_input_async", "output": .string(lines.joined(separator: "\n")),
+        ]])
+    }
+
+    private func answer(_ rpcID: JSONValue, _ result: JSONValue, _ decision: ApprovalDecision) async throws {
+        guard case .deny(let message?, let interrupt) = decision, !message.isEmpty else {
+            return try await connection.respond(to: rpcID, result: result)
+        }
+        guard interrupt else {
+            try await connection.respond(to: rpcID, result: result)
+            startsInFlight += 1
+            defer { startEnded() }
+            return try await deliver([["type": "text", "text": .string(message)]])
+        }
+        noteForNextTurn = message
+        do {
+            try await connection.respond(to: rpcID, result: result)
+        } catch {
+            noteForNextTurn = nil
+            throw error
+        }
+        sendNoteWhenIdle()
+    }
+
+    private static func wireDecision(_ decision: ApprovalDecision) -> String {
+        switch decision {
+        case .allow, .allowAndSetMode: "accept"
+        case .allowForSession: "acceptForSession"
+        case .deny(_, interrupt: true): "cancel"
+        case .deny, .answer: "decline"
+        }
+    }
+
+    private static func grant(_ requested: JSONValue, _ decision: ApprovalDecision) -> JSONValue {
+        switch decision {
+        case .allow, .allowAndSetMode: ["permissions": requested, "scope": "turn"]
+        case .allowForSession: ["permissions": requested, "scope": "session"]
+        case .deny, .answer: ["permissions": [:], "scope": "turn"]
+        }
+    }
+
+    private func answerPlan(_ text: String, _ decision: ApprovalDecision) async throws {
+        let cardMode: String
+        switch decision {
+        case .allowAndSetMode(let id):
+            cardMode = id
+        case .allow, .allowForSession:
+            cardMode = CodexModes.id(for: mapper.settings ?? .null, ignoringPlan: true)
+        case .deny(let message?, _) where !message.isEmpty:
+            return try await deliver([["type": "text", "text": .string(message)]])
+        case .deny, .answer:
+            return
+        }
+        // The plan's own turn is still in Plan mode.
+        await turnEnd()
+        try checkIsRunning()
+        var approved = pending
+        approved.mode = implementationMode(cardMode: cardMode)
+        _ = try wireSettings(approved, forTurn: true)
+        let prepared = try await connection.request("thread/prepareApprovedPlan",
+                                                    ["threadId": .string(threadID), "markdown": .string(text)])
+        let modeBefore = pending.mode
+        // Read again: the user may have picked a mode while the prompt was prepared.
+        pending.mode = implementationMode(cardMode: cardMode)
+        do {
+            try await startTurn(["input": [["type": "text", "text": prepared["prompt"] ?? "Implement the plan."]]],
+                                withSettings: true)
+        } catch {
+            pending.mode = modeBefore
+            throw error
+        }
+    }
+
+    // See docs/notes/implementation-notes.md#codex-approvals-and-questions
+    private func implementationMode(cardMode: String) -> String {
+        if let picked = pending.mode ?? unreported.mode { return picked == CodexModes.plan ? cardMode : picked }
+        guard let settings = mapper.settings, let collaboration = CodexSettings(settings).collaborationMode,
+              collaboration != CodexModes.plan else { return cardMode }
+        return CodexModes.id(for: settings)
+    }
+
+    /// A normal message answers whatever plan or questions are still open.
+    private func withdrawCards() {
+        for id in openCards.keys.sorted() {
+            mapper.noteAnswered(requestID: id)
+            emit([.approvalWithdrawn(id: id)])
+        }
+        openCards = [:]
+    }
+
+    private func turnEnd() async {
+        guard runningTurnID != nil || isCommandRunning, !hasEnded else { return }
+        await withCheckedContinuation { turnEndWaiters.append($0) }
+    }
+
+    private func commandEnd() async throws {
+        guard isCommandRunning else { return }
+        await turnEnd()
+        try checkIsRunning()
+    }
+
+    // MARK: - Undo
+
+    // See docs/notes/implementation-notes.md#codex-undo
+    func undoFiles(before messageID: UUID, preview: Bool) async throws -> FileUndo {
+        try checkIsRunning()
+        if isResumed, !hasReadHistory, !undo.knows(messageID) {
+            let pages = try await connection.pages("thread/turns/list", [
+                "threadId": .string(threadID), "itemsView": "full", "sortDirection": "asc",
+            ])
+            if !hasReadHistory { undo.addHistory(pages.flatMap { $0["data"]?.arrayValue ?? [] }) }
+            hasReadHistory = true
+        }
+        return undo.undo(before: messageID, preview: preview, folder: folder.path)
+    }
+
+    // MARK: - The end
+
+    func close() async {
+        isClosing = true
+        await connection.close()
+        let pump = pump
+        let timer = Task {
+            try? await Task.sleep(for: .seconds(5))
+            if !Task.isCancelled { pump?.cancel() }
+        }
+        await pump?.value
+        timer.cancel()
+        // -1: no exit was seen.
+        finish([.failure(message: "Codex did not exit after being stopped."), .ended(exitCode: -1)])
+    }
+
+    nonisolated func terminateNow() {
+        wasTerminated.withLock { $0 = true }
+        connection.terminateNow()
+    }
+
+    private func finish(_ last: [EngineEvent]) {
+        guard !hasEnded else { return }
+        hasEnded = true
+        held = []
+        emit(last)
+        continuation.finish()
+        releaseTurnEndWaiters()
+    }
+
+    private func checkIsRunning() throws {
+        guard !isClosing, !hasEnded else { throw CodexError.closed }
+    }
+
+    // MARK: - The pump
+
+    private func receive(_ item: CodexIncoming) {
+        switch item {
+        case .notification("item/completed", let params) where stopsInFlight.contains(Self.itemID(params)):
+            completionsDuringStop[Self.itemID(params)] = item
+        case .notification(let method, let params):
+            let isMine = params["threadId"]?.stringValue == threadID
+            if isMine { recordForUndo(method, params) }
+            if isMine, method == "thread/settings/updated" { unreported = CodexPendingSettings() }
+            emit(pending.replacing(in: mapper.map(item)))
+            if isMine, method == "thread/settings/updated", noteCustomMode() { emitCatalog() }
+            if isMine, method == "turn/completed" { turnCompleted(params["turn"]?["id"]?.stringValue) }
+            if method == "skills/changed" { refreshSkills() }
+        case .serverRequest(let id, let method, _):
+            emit(mapper.map(item))
+            guard mapper.pendingRequest(CodexEventMapper.requestKey(id)) == nil else { return }
+            let connection = connection
+            Task {
+                try? await connection.respondError(to: id, code: -32601, message: "Shuttle does not handle \(method).")
+            }
+        case .ended:
+            let expected = isClosing || wasTerminated.withLock { $0 }
+            finish(mapper.map(item).filter { event in
+                if case .failure = event { !expected } else { true }
+            })
+            // The stream's end does not stop a process that only closed its output.
+            let connection = connection
+            Task { await connection.close() }
+        }
+    }
+
+    private static func itemID(_ params: JSONValue) -> String {
+        params["item"]?["id"]?.stringValue ?? ""
+    }
+
+    private func recordForUndo(_ method: String, _ params: JSONValue) {
+        guard method == "item/started" || method == "item/completed", let item = params["item"],
+              let turnID = params["turnId"]?.stringValue else { return }
+        undo.note(item: item, turnID: turnID, completed: method == "item/completed")
+    }
+
+    private func turnCompleted(_ id: String?) {
+        guard let id else { return }
+        finishedTurnIDs.insert(id)
+        if answeredTurnID == id { answeredTurnID = nil }
+        guard runningTurnID == nil else { return }
+        isCommandRunning = false
+        releaseTurnEndWaiters()
+        sendNoteWhenIdle()
+        sendHeld()
+    }
+
+    private func releaseTurnEndWaiters() {
+        let waiters = turnEndWaiters
+        turnEndWaiters = []
+        for waiter in waiters { waiter.resume() }
+    }
+
+    private func sendNoteWhenIdle() {
+        guard runningTurnID == nil, let note = noteForNextTurn else { return }
+        noteForNextTurn = nil
+        startsInFlight += 1
+        Task { [weak self] in await self?.sendNote(note) }
+    }
+
+    private func sendNote(_ text: String) async {
+        defer { startEnded() }
+        do {
+            try await deliver([["type": "text", "text": .string(text)]])
+        } catch {
+            report(error)
+        }
+    }
+
+    /// For a send no caller waits on.
+    private func report(_ error: any Error) {
+        guard !isClosing, !hasEnded else { return }
+        emit([.failure(message: error.localizedDescription)])
+    }
+
+    private func emit(_ events: [EngineEvent]) {
+        for event in events {
+            if case .approvalRequested(let request) = event {
+                switch request.kind {
+                case .plan, .questions: openCards[request.id] = request
+                case .tool: break
+                }
+            }
+            continuation.yield(event)
+        }
+    }
+
+    // MARK: - Catalog and plan usage
+
+    /// True when the thread's mode is a custom one the menu does not have yet.
+    @discardableResult
+    private func noteCustomMode() -> Bool {
+        guard let settings = mapper.settings, settings["sandboxPolicy"] != nil else { return false }
+        let mode = CodexModes.id(for: settings, ignoringPlan: true)
+        guard CodexModes.isCustom(mode), !customModes.contains(mode) else { return false }
+        customModes.append(mode)
+        return true
+    }
+
+    private func emitCatalog() {
+        guard let catalog = lists.catalog(customModes: customModes), catalog != lastCatalog else { return }
+        lastCatalog = catalog
+        emit([.catalog(catalog)])
+    }
+
+    private func refreshSkills() {
+        guard !isReadingSkills else {
+            skillsChangedAgain = true
+            return
+        }
+        isReadingSkills = true
+        Task { [weak self] in await self?.readSkills() }
+    }
+
+    private func readSkills() async {
+        repeat {
+            skillsChangedAgain = false
+            if let skills = await CodexLists.skills(for: folder, through: connection), !hasEnded {
+                lists.skills = skills
+                emitCatalog()
+            }
+        } while skillsChangedAgain && !hasEnded
+        isReadingSkills = false
+    }
+
+    private func readPlanUsage() async {
+        guard let reply = try? await connection.request("account/rateLimits/read", [:]), !hasEnded,
+              let usage = CodexUsage.planUsage(from: reply) else { return }
+        emit([.planUsage(usage)])
+    }
+}
+
+// MARK: - Lists
+
+/// What a connection offers in a folder; nil for a list the server did not give.
+struct CodexLists: Sendable {
+    var models: [JSONValue]?
+    var skills: JSONValue?
+    var profiles: JSONValue?
+    var collaborationModes: JSONValue?
+    /// The config's `sandbox_workspace_write` values that Workspace starts from.
+    var workspaceDefaults: JSONValue?
+
+    static func read(for folder: URL, through connection: CodexConnection) async -> CodexLists {
+        async let models = try? connection.pages("model/list", [:])
+        async let skills = skills(for: folder, through: connection)
+        async let profiles = try? connection.request("permissionProfile/list", ["cwd": .string(folder.path)])
+        async let modes = try? connection.request("collaborationMode/list", [:])
+        async let defaults = workspaceDefaults(for: folder, through: connection)
+        return await CodexLists(models: models, skills: skills, profiles: profiles, collaborationModes: modes,
+                                workspaceDefaults: defaults)
+    }
+
+    static func skills(for folder: URL, through connection: CodexConnection) async -> JSONValue? {
+        try? await connection.request("skills/list", ["cwds": [.string(folder.path)]])
+    }
+
+    /// Only the two keys a mode change needs; the reply holds the user's whole config.
+    private static func workspaceDefaults(for folder: URL, through connection: CodexConnection) async -> JSONValue? {
+        let reply = try? await connection.request("config/read", ["cwd": .string(folder.path)])
+        guard let table = reply?["config"]?["sandbox_workspace_write"]?.objectValue else { return nil }
+        return .object(table.filter { ["network_access", "writable_roots"].contains($0.key) })
+    }
+
+    /// nil without models: an empty catalog would replace the saved one.
+    func catalog(customModes: [String] = []) -> EngineCatalog? {
+        guard let models else { return nil }
+        let catalog = CodexCatalog.catalog(models: .array(models), skills: skills, profiles: profiles,
+                                           collaborationModes: collaborationModes,
+                                           workspaceDefaults: workspaceDefaults)
+        return EngineCatalog(current: catalog.current, more: catalog.more, commands: catalog.commands,
+                             permissionModes: catalog.permissionModes + customModes.map(CodexModes.option(forCustom:)))
+    }
+}
+
+extension CodexConnection {
+    /// Every page of a list, following `nextCursor`.
+    func pages(_ method: String, _ params: [String: JSONValue]) async throws -> [JSONValue] {
+        var pages: [JSONValue] = []
+        var params = params
+        var seen: Set<String> = []
+        while true {
+            let page = try await request(method, .object(params))
+            pages.append(page)
+            guard let cursor = page["nextCursor"]?.stringValue, seen.insert(cursor).inserted else { return pages }
+            params["cursor"] = .string(cursor)
+        }
+    }
+}
+
+// MARK: - Pending settings
+
+/// The user's picks on their way to the server; nil fields were not picked.
+struct CodexPendingSettings: Equatable {
+    var model: String?
+    var effort: String?
+    var mode: String?
+    var isFast: Bool?
+    var extraFolders: [URL]?
+
+    init(extraFolders: [URL]? = nil) {
+        self.extraFolders = extraFolders
+    }
+
+    /// What the opened thread does not have yet of the request.
+    init(_ request: SessionRequest, opened: JSONValue, profiles: JSONValue?) {
+        let settings = CodexSettings(opened)
+        if let effort = request.effort, effort != settings.effort { self.effort = effort }
+        if request.fastMode == false, ["priority", "fast"].contains(settings.serviceTier?.stringValue) { isFast = false }
+        if let mode = request.permissionMode, !CodexModes.isCustom(mode), mode != CodexModes.id(for: settings),
+           CodexModes.overrides(for: mode, current: opened, profiles: profiles) != nil {
+            self.mode = mode
+        }
+        let roots = Set((settings.runtimeWorkspaceRoots ?? []).map(Self.resolved))
+        if !request.extraFolders.allSatisfy({ roots.contains(Self.resolved($0.path)) }) {
+            extraFolders = request.extraFolders
+        }
+    }
+
+    private static func resolved(_ path: String) -> String {
+        URL(fileURLWithPath: path).resolvingSymlinksInPath().path
+    }
+
+    /// `newer` wins.
+    func merged(with newer: CodexPendingSettings) -> CodexPendingSettings {
+        var result = self
+        result.merge(newer)
+        return result
+    }
+
+    mutating func merge(_ newer: CodexPendingSettings) {
+        model = newer.model ?? model
+        effort = newer.effort ?? effort
+        mode = newer.mode ?? mode
+        isFast = newer.isFast ?? isFast
+        extraFolders = newer.extraFolders ?? extraFolders
+    }
+
+    /// nil for a mode Codex does not have. `forTurn`: only `turn/start` takes extra folders.
+    func wireFields(current: JSONValue, profiles: JSONValue?, workspaceDefaults: JSONValue?, forTurn: Bool)
+        -> [String: JSONValue]? {
+        let current = applied(to: current)
+        var fields: [String: JSONValue] = [:]
+        if let mode {
+            guard let overrides = CodexModes.overrides(for: mode, current: current, profiles: profiles,
+                                                       configDefaults: workspaceDefaults)?.objectValue else {
+                return nil
+            }
+            fields = overrides
+            fields["sandboxPolicy"] = overrides["sandboxPolicy"].map(withExtraFolders)
+        }
+        fields["model"] = model.map(JSONValue.string)
+        fields["effort"] = effort.map(JSONValue.string)
+        if let isFast { fields["serviceTier"] = isFast ? "priority" : .null }
+        if forTurn, extraFolders != nil { fields["runtimeWorkspaceRoots"] = current["runtimeWorkspaceRoots"] }
+        return fields
+    }
+
+    /// `settings` as they will be, for building a mode on top of them.
+    func applied(to settings: JSONValue) -> JSONValue {
+        var fields = settings.objectValue ?? [:]
+        if let model { fields["model"] = .string(model) }
+        if let effort { fields["effort"] = .string(effort) }
+        if let extraFolders {
+            fields["runtimeWorkspaceRoots"] = .array([fields["cwd"]].compactMap { $0 }
+                + extraFolders.map { .string($0.path) })
+        }
+        return .object(fields)
+    }
+
+    private func withExtraFolders(_ policy: JSONValue) -> JSONValue {
+        guard let extraFolders, case .object(var fields) = policy, fields["type"] == "workspaceWrite" else {
+            return policy
+        }
+        var roots = fields["writableRoots"]?.arrayValue ?? []
+        for folder in extraFolders where !roots.contains(.string(folder.path)) { roots.append(.string(folder.path)) }
+        fields["writableRoots"] = .array(roots)
+        return .object(fields)
+    }
+
+    var events: [EngineEvent] {
+        var events: [EngineEvent] = []
+        if let model { events.append(.modelChanged(model)) }
+        if let effort { events.append(.effortChanged(effort)) }
+        if let isFast { events.append(.fastModeChanged(isOn: isFast, unavailableReason: nil)) }
+        if let mode { events.append(.permissionModeChanged(mode)) }
+        if let extraFolders { events.append(.extraFoldersChanged(extraFolders)) }
+        return events
+    }
+
+    /// The server's report with the picks the next turn brings, so a picked value never flips back.
+    func replacing(in reported: [EngineEvent]) -> [EngineEvent] {
+        reported.map { event in
+            switch event {
+            case .modelChanged: model.map(EngineEvent.modelChanged) ?? event
+            case .effortChanged: effort.map(EngineEvent.effortChanged) ?? event
+            case .permissionModeChanged: mode.map(EngineEvent.permissionModeChanged) ?? event
+            case .extraFoldersChanged: extraFolders.map(EngineEvent.extraFoldersChanged) ?? event
+            case .fastModeChanged:
+                isFast.map { .fastModeChanged(isOn: $0, unavailableReason: nil) } ?? event
+            default: event
+            }
+        }
+    }
+}

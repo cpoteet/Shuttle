@@ -31,6 +31,17 @@ public final class SessionController {
     /// See docs/notes/implementation-notes.md#controls-before-the-first-message
     private var settingsWhileOpening: [Setting] = []
     private var hasSent = false
+    /// Per setting, this open's last report; see docs/notes/implementation-notes.md#controls-before-the-first-message
+    private var lastReported = ReportedSettings()
+    /// The model the loaded history showed; a live report never sets it.
+    private var historyModel: String?
+
+    private struct ReportedSettings {
+        var model: String?
+        var effort: String?
+        var permissionMode: String?
+        var extraFolders: [URL]?
+    }
     /// The engine took a message, so the session may have saved history to resume.
     private var hasDelivered = false
     /// Sent, but no delivery state or turn start has reached the model yet.
@@ -57,6 +68,10 @@ public final class SessionController {
     var onTurnEnded: (() -> Void)?
     public var onRequestChanged: ((SessionRequest) -> Void)?
     var onFirstSend: (() -> Void)?
+    /// Every send while the controller is not closed, the first included, even one the session then rejects.
+    var onSend: (() -> Void)?
+    /// The id a live session reports; history replay does not call it.
+    var onSessionStarted: ((String) -> Void)?
     var onCatalog: ((EngineCatalog) -> Void)?
     // See docs/notes/implementation-notes.md#session-notices
     var onNotice: ((SessionNotice) -> Void)?
@@ -104,7 +119,7 @@ public final class SessionController {
     /// A resume without a requested model launches with the one history showed.
     private var modelToLaunch: String? {
         guard request.model == nil, request.resumeSessionID != nil else { return request.model }
-        return model.model
+        return historyModel
     }
 
     public static func readOnly(engine: any AgentEngine, folder: URL, entries: [HistoryEntry]) -> SessionController {
@@ -129,9 +144,11 @@ public final class SessionController {
             onRequestChanged?(request)
         }
         model.seed(request)
+        lastReported = ReportedSettings()
         let engine = engine
-        let request = request
-        let opening = Task { try await engine.open(request) }
+        var opened = request
+        opened.undoneMessageIDs = undoneMessageIDs
+        let opening = Task { [opened] in try await engine.open(opened) }
         phase = .opening(opening)
         model.canSend = true
         let completion = Task { await self.finishOpening(opening) }
@@ -181,6 +198,7 @@ public final class SessionController {
             let entries = try await engine.history(of: sessionID, in: request.folder)
             guard isIdle, model.items.isEmpty else { return }
             model.loadHistory(entries)
+            historyModel = model.model
             model.markUndone(messageIDs: undone)
             showRequestedSettings()
         } catch {
@@ -199,6 +217,7 @@ public final class SessionController {
             hasSent = true
             onFirstSend?()
         }
+        if !isClosed { onSend?() }
         switch phase {
         case .opening:
             model.recordUserMessage(message, clearsError: openFailure == nil)
@@ -386,9 +405,13 @@ public final class SessionController {
         case .fastMode(let on): return .setFastMode(on)
         case .extraFolder(let folder):
             let folder = folder.standardizedFileURL
-            let known = [request.folder] + request.extraFolders
+            var known = [request.folder]
+            for listed in model.extraFolders + request.extraFolders
+            where !known.contains(where: { Self.samePath($0, listed) }) {
+                known.append(listed)
+            }
             guard !known.contains(where: { Self.samePath($0, folder) }) else { return nil }
-            return .setExtraFolders(request.extraFolders + [folder])
+            return .setExtraFolders(known.dropFirst() + [folder])
         }
     }
 
@@ -409,17 +432,32 @@ public final class SessionController {
         onRequestChanged?(request)
     }
 
-    /// nil when the event reports no setting. Fast mode is never taken from a report: it stays the user's choice.
-    private static func reported(_ event: EngineEvent, onto request: SessionRequest) -> SessionRequest? {
+    /// nil unless the event changes a setting from what this open reported before; fast mode is never taken.
+    private func reportedChange(_ event: EngineEvent) -> SessionRequest? {
         var updated = request
         switch event {
-        case .modelChanged(let model): updated.model = model
-        case .effortChanged(let effort): updated.effort = effort
-        case .permissionModeChanged(let mode): updated.permissionMode = mode
-        case .extraFoldersChanged(let folders): updated.extraFolders = folders
-        default: return nil
+        case .modelChanged(let model):
+            guard Self.changes(model, from: &lastReported.model) else { return nil }
+            updated.model = model
+        case .effortChanged(let effort):
+            guard Self.changes(effort, from: &lastReported.effort) else { return nil }
+            updated.effort = effort
+        case .permissionModeChanged(let mode):
+            guard Self.changes(mode, from: &lastReported.permissionMode) else { return nil }
+            updated.permissionMode = mode
+        case .extraFoldersChanged(let folders):
+            guard Self.changes(folders, from: &lastReported.extraFolders) else { return nil }
+            updated.extraFolders = folders
+        default:
+            return nil
         }
         return updated
+    }
+
+    /// False for the first report, which is the baseline.
+    private static func changes<Value: Equatable>(_ value: Value, from last: inout Value?) -> Bool {
+        defer { last = value }
+        return last.map { $0 != value } ?? false
     }
 
     private static func event(for control: SessionControl) -> EngineEvent? {
@@ -542,6 +580,10 @@ public final class SessionController {
             report(error)
             return .failed
         }
+    }
+
+    private var undoneMessageIDs: Set<UUID> {
+        Set(model.turns.filter(\.isUndone).compactMap(\.userMessageID))
     }
 
     /// Keeps an error that explains the session's end.
@@ -847,11 +889,12 @@ public final class SessionController {
             case .userMessage(let id, _): unanswered.remove(id)
             case .turnStarted where !isSuspending: unanswered = []
             case .ended: markSessionEnded()
+            case .sessionStarted(let id, _): onSessionStarted?(id)
             case .catalog(let catalog): onCatalog?(catalog)
             case .planUsage(let usage): onPlanUsage?(usage)
             default: break
             }
-            if let reported = Self.reported(event, onto: request) { changeRequest(to: reported) }
+            if let reported = reportedChange(event) { changeRequest(to: reported) }
             if case .toolResult(let result) = event, let change = result.fileChange, let turnID = model.openTurnID {
                 recordFileHash(change.path, turnID: turnID)
             }

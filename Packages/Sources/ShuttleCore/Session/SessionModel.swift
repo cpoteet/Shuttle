@@ -34,10 +34,12 @@ public struct TaskItem: Sendable, Equatable, Identifiable, Codable {
     public var isBackground: Bool
     public var activity: String?
     public var output: TaskOutput?
+    public var canStop: Bool
 
     public init(id: String, kind: TaskKind, description: String, status: TaskStatus, toolCallID: String? = nil,
                 startedAt: Date? = nil, endedAt: Date? = nil, outputFile: String? = nil, summary: String? = nil,
-                isBackground: Bool = true, activity: String? = nil, output: TaskOutput? = nil) {
+                isBackground: Bool = true, activity: String? = nil, output: TaskOutput? = nil,
+                canStop: Bool = true) {
         self.id = id
         self.kind = kind
         self.toolCallID = toolCallID
@@ -50,6 +52,7 @@ public struct TaskItem: Sendable, Equatable, Identifiable, Codable {
         self.isBackground = isBackground
         self.activity = activity
         self.output = output
+        self.canStop = canStop
     }
 
     // See docs/notes/implementation-notes.md#task-rows
@@ -67,6 +70,7 @@ public struct TaskItem: Sendable, Equatable, Identifiable, Codable {
         isBackground = try container.decodeIfPresent(Bool.self, forKey: .isBackground) ?? true
         activity = try container.decodeIfPresent(String.self, forKey: .activity)
         output = (try? container.decodeIfPresent(TaskOutput.self, forKey: .output)) ?? nil
+        canStop = try container.decodeIfPresent(Bool.self, forKey: .canStop) ?? true
     }
 }
 
@@ -91,6 +95,7 @@ public final class SessionModel {
     public internal(set) var stats = SessionStats()
     // See docs/notes/implementation-notes.md#checklist
     public internal(set) var checklist: Checklist?
+    public internal(set) var contextUsage: ContextUsage?
     public internal(set) var lastError: String?
     public internal(set) var pendingApprovals: [ApprovalRequest] = []
     public internal(set) var queuedMessageIDs: Set<UUID> = []
@@ -327,6 +332,9 @@ public final class SessionModel {
         case .planUsage:
             break
 
+        case .contextUsage(let usage):
+            contextUsage = usage
+
         case .checklist(let checklist):
             self.checklist = checklist
 
@@ -365,7 +373,7 @@ public final class SessionModel {
             }
 
         case .catalog(let catalog):
-            self.catalog = catalog
+            self.catalog = catalog.filled(from: self.catalog ?? .empty)
 
         case .fastModeChanged(let isOn, let unavailableReason):
             fastMode = isOn
@@ -487,10 +495,11 @@ public final class SessionModel {
             if let toolCallID = snapshot.toolCallID { tasks[index].toolCallID = toolCallID }
             if let startedAt = snapshot.startedAt { tasks[index].startedAt = startedAt }
             tasks[index].isBackground = snapshot.isBackground
+            tasks[index].canStop = snapshot.canStop
         } else {
             tasks.append(TaskItem(id: snapshot.id, kind: snapshot.kind, description: snapshot.description,
                                   status: .running, toolCallID: snapshot.toolCallID, startedAt: snapshot.startedAt,
-                                  isBackground: snapshot.isBackground))
+                                  isBackground: snapshot.isBackground, canStop: snapshot.canStop))
         }
     }
 }

@@ -1,4 +1,5 @@
 import Foundation
+import ShuttleCore
 import Testing
 @testable import ClaudeEngine
 

@@ -35,10 +35,14 @@ import Testing
         var mapper = ClaudeEventMapper()
         var buffer = NDJSONLineBuffer()
 
-        // In stream-json input mode the CLI does nothing until the host sends a message.
-        mapper.userMessageSent(id: UUID().uuidString.lowercased()).forEach(model.apply)
-        // Odd-sized chunks, so lines also arrive split across reads.
         let data = try Data(contentsOf: url)
+        // A capture with no init line had no message sent: the CLI starts no session until one is.
+        let hadMessage = FixtureLine.lines(data).contains {
+            if case .systemInit = ClaudeWireEvent.decode($0) { true } else { false }
+        }
+        // In stream-json input mode the CLI does nothing until the host sends a message.
+        if hadMessage { mapper.userMessageSent(id: UUID().uuidString.lowercased()).forEach(model.apply) }
+        // Odd-sized chunks, so lines also arrive split across reads.
         var offset = 0
         while offset < data.count {
             let end = min(offset + 997, data.count)
@@ -49,7 +53,7 @@ import Testing
 
         let leftover = Leftover(turnRunning: model.isTurnRunning,
                                 runningTaskIDs: model.tasks.filter { $0.status == .running }.map(\.id))
-        #expect(model.sessionID != nil, "no session id in \(name)")
+        #expect(!hadMessage || model.sessionID != nil, "no session id in \(name)")
         #expect(leftover == Self.exceptions[name] ?? Leftover(turnRunning: false, runningTaskIDs: []),
                 "\(name) ends with work still open")
     }

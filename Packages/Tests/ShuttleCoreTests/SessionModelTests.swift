@@ -787,6 +787,20 @@ struct SessionModelTests {
         #expect(model.lastError == "kept")
     }
 
+    @Test func contextUsageEventIsKept() {
+        let usage = ContextUsage(usedTokens: 21545, windowTokens: 258400)
+        let live = SessionModel()
+        #expect(live.contextUsage == nil)
+        live.apply(.contextUsage(usage))
+        #expect(live.contextUsage == usage)
+        live.loadHistory([.userMessage(UserMessage(id: UUID(), text: "hi"))])
+        #expect(live.contextUsage == usage)
+
+        let loaded = SessionModel()
+        loaded.loadHistory([.userMessage(UserMessage(id: UUID(), text: "hi")), .event(.contextUsage(usage))])
+        #expect(loaded.contextUsage == usage)
+    }
+
     // MARK: Catalog, fast mode, folders and command output
 
     @Test func catalogEventIsKept() {
@@ -798,6 +812,31 @@ struct SessionModelTests {
                                                             argumentHint: nil, aliases: [], isAvailable: true)])
         model.apply(.catalog(catalog))
         #expect(model.catalog == catalog)
+    }
+
+    @Test func catalogWithoutModelsKeepsTheKnownOnes() {
+        func command(_ name: String) -> SlashCommand {
+            SlashCommand(name: name, summary: "", argumentHint: nil, aliases: [], isAvailable: true)
+        }
+        func option(_ id: String) -> ModelOption {
+            ModelOption(id: id, displayName: id, summary: nil, resolvedID: nil, effortLevels: [], supportsFast: false,
+                        isRecommended: false)
+        }
+        let mode = PermissionModeOption(id: "plan", name: "Plan", summary: "")
+        let model = SessionModel()
+        let commandsOnly = EngineCatalog(current: [], more: [], commands: [command("new")])
+        model.apply(.catalog(commandsOnly))
+        #expect(model.catalog == commandsOnly)
+
+        model.apply(.catalog(EngineCatalog(current: [option("a")], more: [option("b")], commands: [command("old")],
+                                           permissionModes: [mode])))
+        model.apply(.catalog(commandsOnly))
+        #expect(model.catalog == EngineCatalog(current: [option("a")], more: [option("b")], commands: [command("new")],
+                                               permissionModes: [mode]))
+
+        model.apply(.catalog(EngineCatalog(current: [option("c")], more: [], commands: [])))
+        #expect(model.catalog?.current.map(\.id) == ["c"])
+        #expect(model.catalog?.more.isEmpty == true)
     }
 
     @Test func fastModeChangeIsKept() {

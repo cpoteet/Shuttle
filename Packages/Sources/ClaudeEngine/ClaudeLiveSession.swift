@@ -62,6 +62,21 @@ actor ClaudeLiveSession: LiveSession {
     private let requestsUsage: Bool
     private var usageRequestsSent = 0
     private var pendingUsageRequests: Set<String> = []
+    private enum SettingsRead { case atOpen, afterModelChange }
+    private let readsSettings: Bool
+    private var settingsRequestsSent = 0
+    private var pendingSettingsRequests: [String: SettingsRead] = [:]
+    private var fastModeDecided: Bool
+    // See docs/notes/implementation-notes.md#fast-mode
+    private var holdsUserLines: Bool
+    private typealias HeldLine = (line: Data, done: @Sendable (Result<Void, any Error>) -> Void)
+    private var heldLines: [HeldLine] = []
+    private let holdLimit: Duration
+    private var holdCap: Task<Void, Never>?
+    private enum CatalogAnswer { case pending, answered(EngineCatalog?) }
+    private var catalogAnswer = CatalogAnswer.pending
+    private var catalogWaiters: [UUID: (continuation: CheckedContinuation<EngineCatalog?, Never>,
+                                        timer: Task<Void, Never>)] = [:]
     private let tasksRoot: URL?
     private var checklistReadsStarted = 0
     private var checklistReadsApplied = 0
@@ -71,8 +86,8 @@ actor ClaudeLiveSession: LiveSession {
     init(executable: URL, arguments: [String], environment: [String: String], folder: URL,
          closeGrace: Duration = .seconds(5), killGrace: Duration = .seconds(2),
          drainAfterExit: Duration = .seconds(2), controlTimeout: Duration = .seconds(30),
-         initializes: Bool = false, fastModeAtOpen: Bool = false, projectDirectory: URL? = nil,
-         tasksRoot: URL? = nil) throws {
+         holdLimit: Duration = .seconds(2), initializes: Bool = false, fastMode: Bool? = nil,
+         catalogOnly: Bool = false, projectDirectory: URL? = nil, tasksRoot: URL? = nil) throws {
         _ = ignoreSIGPIPE
         let (events, continuation) = AsyncStream.makeStream(of: EngineEvent.self)
         let (rawItems, raw) = AsyncStream.makeStream(of: Raw.self)
@@ -109,10 +124,14 @@ actor ClaudeLiveSession: LiveSession {
         self.drainAfterExit = drainAfterExit
         self.controlTimeout = controlTimeout
         self.awaitingInitialize = initializes
-        self.requestsUsage = initializes
+        self.requestsUsage = initializes && !catalogOnly
+        self.readsSettings = initializes && !catalogOnly
+        self.fastModeDecided = fastMode != nil
+        self.holdsUserLines = initializes && !catalogOnly && fastMode == nil
+        self.holdLimit = holdLimit
         self.tasksRoot = tasksRoot
         self.mapper = ClaudeEventMapper(projectDirectory: projectDirectory)
-        let fastModeLine = initializes && fastModeAtOpen
+        let fastModeLine = initializes && !catalogOnly && fastMode == true
             ? try? ClaudeControl.requestLine(id: "shuttle-1", .setFastMode(true)) : nil
         if fastModeLine != nil { controlsSent = 1 }
 
@@ -150,6 +169,7 @@ actor ClaudeLiveSession: LiveSession {
         let line = try ClaudeUserLine.line(for: input)
         // Before the write, so output caused by this message can't be mapped first.
         emit(mapper.userMessageSent(id: input.id.uuidString.lowercased()))
+        if hold(line, isUserLine: true, done: { _ in }) { return }
         let writer = stdin
         // The body runs on the actor, so the write is queued before any later close of stdin.
         let result: Result<Void, any Error> = await withCheckedContinuation { continuation in
@@ -159,6 +179,7 @@ actor ClaudeLiveSession: LiveSession {
     }
 
     func perform(_ control: SessionControl) async throws {
+        if case .setFastMode = control { fastModeDecided = true }
         _ = try await sendControl(control) { try ClaudeControl.requestLine(id: $0, control) }
     }
 
@@ -194,10 +215,11 @@ actor ClaudeLiveSession: LiveSession {
             await self?.settleControl(id, .failure(.controlTimedOut))
         }
         controlWaiters[id] = ControlWaiter(control: control, resume: resume, timer: timer)
-        stdin.write(line) { [weak self] written in
+        let done: @Sendable (Result<Void, any Error>) -> Void = { [weak self] written in
             guard case .failure(let error) = written else { return }
             Task { await self?.settleControl(id, .failure(Self.sendError(error))) }
         }
+        if !hold(line, isUserLine: false, done: done) { stdin.write(line, done: done) }
     }
 
     /// For a control no caller waits on; a failure leaves the state the CLI reports.
@@ -212,6 +234,10 @@ actor ClaudeLiveSession: LiveSession {
     func respond(to requestID: String, with decision: ApprovalDecision) async throws {
         guard closing == nil, !hasEnded, exitCode == nil else { throw ClaudeEngineError.sessionNotRunning }
         guard let line = mapper.reply(to: requestID, with: decision) else { throw ApprovalNotPending() }
+        if hold(line, isUserLine: false, done: { _ in }) {
+            if case .deny(_, interrupt: true) = decision { queueUnwaitedControl(.interrupt) }
+            return
+        }
         let writer = stdin
         let result: Result<Void, any Error> = await withCheckedContinuation { continuation in
             writer.write(line) { continuation.resume(returning: $0) }
@@ -235,6 +261,7 @@ actor ClaudeLiveSession: LiveSession {
             await closing.value
             return
         }
+        releaseHeldLines()
         let shutdown = Task { await self.shutDown() }
         closing = shutdown
         failPendingControls()
@@ -337,6 +364,94 @@ actor ClaudeLiveSession: LiveSession {
         if case .result = wire { requestUsage() }
     }
 
+    // MARK: - Settings
+
+    // See docs/notes/implementation-notes.md#starting-from-the-users-settings
+    private func requestSettings(_ read: SettingsRead) {
+        guard readsSettings, closing == nil, !hasEnded, exitCode == nil else { return }
+        settingsRequestsSent += 1
+        let id = ClaudeSettings.requestIDPrefix + String(settingsRequestsSent)
+        guard let line = try? ClaudeSettings.requestLine(id: id) else { return }
+        pendingSettingsRequests[id] = read
+        stdin.write(line) { _ in }
+    }
+
+    private func settingsReplied(_ payload: JSONValue?, read: SettingsRead) {
+        let held = read == .atOpen ? endHold() : []
+        let applied = ClaudeSettings.applied(from: payload)
+        emit(mapper.settingsReplied(applied, includingModel: read == .atOpen))
+        if read == .atOpen, !fastModeDecided, applied.fastMode == true {
+            fastModeDecided = true
+            queueUnwaitedControl(.setFastMode(true))
+        }
+        write(held)
+    }
+
+    // MARK: - Lines held for the settings
+
+    /// True when `line` waits for the hold to end, after every line held before it.
+    private func hold(_ line: Data, isUserLine: Bool,
+                      done: @escaping @Sendable (Result<Void, any Error>) -> Void) -> Bool {
+        guard holdsUserLines, isUserLine || !heldLines.isEmpty else { return false }
+        heldLines.append((line, done))
+        if holdCap == nil {
+            let limit = holdLimit
+            holdCap = Task { [weak self] in
+                try? await Task.sleep(for: limit)
+                guard !Task.isCancelled else { return }
+                await self?.releaseHeldLines()
+            }
+        }
+        return true
+    }
+
+    private func endHold() -> [HeldLine] {
+        holdsUserLines = false
+        holdCap?.cancel()
+        holdCap = nil
+        defer { heldLines = [] }
+        return heldLines
+    }
+
+    private func releaseHeldLines() {
+        write(endHold())
+    }
+
+    private func write(_ lines: [HeldLine]) {
+        for held in lines { stdin.write(held.line, done: held.done) }
+    }
+
+    // MARK: - Catalog without a session
+
+    /// The `initialize` reply's catalog; nil when it failed, listed no model, the session ended or `timeout` passed.
+    func reportedCatalog(within timeout: Duration) async -> EngineCatalog? {
+        if case .answered(let catalog) = catalogAnswer { return catalog }
+        if hasEnded { return nil }
+        let id = UUID()
+        return await withCheckedContinuation { continuation in
+            let timer = Task { [weak self] in
+                try? await Task.sleep(for: timeout)
+                await self?.catalogWaitTimedOut(id)
+            }
+            catalogWaiters[id] = (continuation, timer)
+        }
+    }
+
+    private func catalogWaitTimedOut(_ id: UUID) {
+        catalogWaiters.removeValue(forKey: id)?.continuation.resume(returning: nil)
+    }
+
+    private func answerCatalog(_ catalog: EngineCatalog?) {
+        guard case .pending = catalogAnswer else { return }
+        catalogAnswer = .answered(catalog)
+        let waiters = catalogWaiters.values
+        catalogWaiters = [:]
+        for waiter in waiters {
+            waiter.timer.cancel()
+            waiter.continuation.resume(returning: catalog)
+        }
+    }
+
     // MARK: - Plan usage and checklist
 
     // See docs/notes/implementation-notes.md#plan-usage-from-the-cli
@@ -375,7 +490,13 @@ actor ClaudeLiveSession: LiveSession {
             awaitingInitialize = false
             if case .success(let payload) = reply {
                 emit(mapper.initialized(payload))
+                answerCatalog(ClaudeInitialize.catalog(from: payload))
+                requestSettings(.atOpen)
+                if pendingSettingsRequests.isEmpty { releaseHeldLines() }
                 requestUsage()
+            } else {
+                answerCatalog(nil)
+                releaseHeldLines()
             }
             return
         }
@@ -383,11 +504,18 @@ actor ClaudeLiveSession: LiveSession {
             if case .success(let payload) = reply { emit(mapper.usageReplied(payload)) }
             return
         }
+        if let read = pendingSettingsRequests.removeValue(forKey: id) {
+            if case .success(let payload) = reply { settingsReplied(payload, read: read) }
+            if read == .atOpen { releaseHeldLines() }
+            return
+        }
         guard let waiter = controlWaiters[id] else { return }
         switch reply {
         case .success(let payload):
             if let control = waiter.control {
                 emit(mapper.applied(ClaudeControl.events(after: control, payload: payload)))
+                // The CLI moves effort with the model and says nothing (spike Q14 §3).
+                if case .setModel = control { requestSettings(.afterModelChange) }
             }
             settleControl(id, .success(payload))
         case .error(let text):
@@ -411,6 +539,8 @@ actor ClaudeLiveSession: LiveSession {
         hasEnded = true
         flushPartialLine()
         failPendingControls()
+        answerCatalog(nil)
+        releaseHeldLines()
         // -1: no exit status was ever seen (never the code of a real exit or signal death).
         let code = exitCode ?? -1
         let stderrText = String(decoding: stderrTail, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)

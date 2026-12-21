@@ -66,6 +66,22 @@ struct ActivityContractTests {
         #expect(try JSONDecoder().decode([TaskItem].self, from: data) == tasks)
     }
 
+    @MainActor @Test func aRowKeepsWhetherItsTaskCanBeStopped() throws {
+        let model = SessionModel()
+        model.apply(.taskStarted(TaskSnapshot(id: "t1", kind: .subagent, description: "", toolCallID: nil,
+                                              startedAt: nil, canStop: false)))
+        model.apply(.taskStarted(TaskSnapshot(id: "t2", kind: .command, description: "", toolCallID: nil,
+                                              startedAt: nil)))
+        #expect(model.tasks.map(\.canStop) == [false, true])
+        let saved = try JSONDecoder().decode([TaskItem].self, from: JSONEncoder().encode(model.tasks))
+        #expect(saved == model.tasks)
+        let older = try JSONDecoder().decode(TaskItem.self, from: Data(#"{"id": "t3"}"#.utf8))
+        #expect(older.canStop)
+        model.apply(.taskStarted(TaskSnapshot(id: "t1", kind: .subagent, description: "", toolCallID: nil,
+                                              startedAt: nil)))
+        #expect(model.tasks[0].canStop)
+    }
+
     @Test func taskItemDecodesTheSavedFormat() throws {
         let json = #"""
         [

@@ -5,7 +5,10 @@
 #   FAKE_FIXTURE     if set: NDJSON file printed to stdout after the first stdin line that is not initialize
 #   FAKE_STDIN_LOG   if set: file that receives every stdin line
 #   FAKE_USAGE       silent: get_usage is never answered (other controls still follow FAKE_CONTROL)
-initialize_reply='{"models":[{"value":"default","resolvedModel":"claude-opus-5-5","displayName":"Default (recommended)","description":"Opus 5.5","supportedEffortLevels":["low","high"],"supportsFastMode":true},{"value":"opus","resolvedModel":"claude-opus-5-5","displayName":"Opus 5.5","description":"For complex work","supportedEffortLevels":["low","high"],"supportsFastMode":true},{"value":"claude-opus-4-8","resolvedModel":"claude-opus-4-8","displayName":"Opus 4.8","description":"Older","supportedEffortLevels":["low"],"supportsFastMode":null}],"commands":[{"name":"compact","description":"Free up context","argumentHint":"<instructions>"}],"fast_mode_state":"off","fast_mode_disabled_reason":"sdk_opt_in_required"}'
+#   FAKE_SILENT      if set: a control subtype that is never answered
+#   FAKE_REPLIES     if set: folder with a file per control subtype; the nth such request (in ok mode) is answered
+#                    with the file's nth line as its response, or as above once the file has no line n
+initialize_reply='{"models":[{"value":"default","resolvedModel":"claude-opus-5-5","displayName":"Default (recommended)","description":"Opus 5.5","supportedEffortLevels":["low","high"],"supportsFastMode":true},{"value":"opus","resolvedModel":"claude-opus-5-5","displayName":"Opus 5.5","description":"For complex work","supportedEffortLevels":["low","high"],"supportsFastMode":true},{"value":"claude-opus-4-8","resolvedModel":"claude-opus-4-8","displayName":"Opus 4.8","description":"Older","supportedEffortLevels":["low"],"supportsFastMode":null,"overflow":true}],"commands":[{"name":"compact","description":"Free up context","argumentHint":"<instructions>"}],"fast_mode_state":"off","fast_mode_disabled_reason":"sdk_opt_in_required"}'
 first=1
 while IFS= read -r line; do
     if [ -n "$FAKE_STDIN_LOG" ]; then
@@ -31,8 +34,17 @@ while IFS= read -r line; do
     if [ "$subtype" = get_usage ] && [ "$FAKE_USAGE" = silent ]; then
         continue
     fi
+    if [ -n "$FAKE_SILENT" ] && [ "$subtype" = "$FAKE_SILENT" ]; then
+        continue
+    fi
     if [ "$is_initialize" = 1 ] && [ "$mode" = exit ]; then
         mode=ok
+    fi
+    replayed=
+    if [ "$mode" = ok ] && [ -n "$FAKE_REPLIES" ] && [ -f "$FAKE_REPLIES/$subtype" ]; then
+        count=$(( $(cat "$FAKE_REPLIES/$subtype.count" 2>/dev/null || echo 0) + 1 ))
+        printf '%s\n' "$count" > "$FAKE_REPLIES/$subtype.count"
+        replayed=$(sed -n "${count}p" "$FAKE_REPLIES/$subtype")
     fi
     case "$mode" in
         ok)
@@ -51,6 +63,9 @@ while IFS= read -r line; do
                     ;;
                 *) payload='{}' ;;
             esac
+            if [ -n "$replayed" ]; then
+                payload="$replayed"
+            fi
             if [ -n "$payload" ]; then
                 printf '%s\n' "{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"request_id\":\"$id\",\"response\":$payload}}"
             else

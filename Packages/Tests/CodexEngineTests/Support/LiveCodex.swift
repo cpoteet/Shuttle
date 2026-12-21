@@ -1,0 +1,302 @@
+import Foundation
+import ShuttleCore
+import Synchronization
+import Testing
+@testable import CodexEngine
+
+/// Passes everything through and keeps the thread, turn, item and review traffic; never config or account data.
+final class RecordingTransport: CodexTransport {
+    let lines: AsyncStream<Data>
+    private let base: ProcessTransport
+    private let wire: WireLog
+
+    init(_ base: ProcessTransport, _ wire: WireLog) {
+        self.base = base
+        self.wire = wire
+        let (lines, continuation) = AsyncStream.makeStream(of: Data.self)
+        self.lines = lines
+        let source = base.lines
+        Task {
+            for await line in source {
+                wire.note(line, "server")
+                continuation.yield(line)
+            }
+            continuation.finish()
+        }
+    }
+
+    func write(_ line: Data) async throws {
+        wire.note(line, "client")
+        try await base.write(line)
+    }
+
+    func close() async { await base.close() }
+    func terminateNow() { base.terminateNow() }
+    func exitStatus() async -> (exitCode: Int32, stderrTail: String) { await base.exitStatus() }
+}
+
+final class WireLog: Sendable {
+    struct Line: Sendable {
+        let direction: String
+        let message: JSONValue
+    }
+
+    private struct State {
+        var lines: [Line] = []
+        var kept: [JSONValue: String] = [:]
+    }
+
+    private static let kept = ["thread/", "turn/", "item/", "review/", "serverRequest/", "error"]
+    private let state = Mutex(State())
+
+    var lines: [Line] { state.withLock { $0.lines } }
+
+    func note(_ line: Data, _ direction: String) {
+        guard let message = try? JSONDecoder().decode(JSONValue.self, from: line) else { return }
+        state.withLock { state in
+            if let method = message["method"]?.stringValue {
+                guard Self.kept.contains(where: method.hasPrefix), !method.lowercased().hasSuffix("delta") else { return }
+                if direction == "client", let id = message["id"] { state.kept[id] = method }
+            } else if direction == "server" {
+                guard let id = message["id"], state.kept[id] != nil else { return }
+            }
+            state.lines.append(Line(direction: direction, message: message))
+        }
+    }
+
+    func completedItems(_ type: String) -> [JSONValue] {
+        lines.filter { $0.message["method"] == "item/completed" }.compactMap { $0.message["params"]?["item"] }
+            .filter { $0["type"]?.stringValue == type }
+    }
+
+    func save(to file: URL) throws {
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let rows = lines.map {
+            String(decoding: FixtureReplay.encode(["dir": .string($0.direction), "msg": $0.message]), as: UTF8.self)
+        }
+        try Data(rows.joined(separator: "\n").utf8).write(to: file)
+    }
+}
+
+struct LiveTestFailure: Error, CustomStringConvertible {
+    let description: String
+}
+
+/// Sessions on the real `codex`, in scratch folders of their own. See docs/notes/implementation-notes.md#live-cli-tests
+enum LiveCodex {
+    static let enabled = ProcessInfo.processInfo.environment["SHUTTLE_LIVE_CODEX"] == "1"
+    static let model = "gpt-6-luna"
+
+    static let runs: URL = {
+        var folder = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        while folder.path != "/",
+              !FileManager.default.fileExists(atPath: folder.appendingPathComponent(".git").path) {
+            folder.deleteLastPathComponent()
+        }
+        return folder.appendingPathComponent(".superpowers/spikes/runs", isDirectory: true)
+    }()
+
+    struct Live {
+        let engine: CodexEngine
+        let session: CodexLiveSession
+        let threadID: String
+        let log: EventLog
+        let wire: WireLog
+        let folder: URL
+    }
+
+    static func requireCleanEnvironment() throws {
+        let leaked = ProcessInfo.processInfo.environment.keys.filter { key in
+            ["CLAUDE", "ANTHROPIC", "MCP_", "CODEX_", "OPENAI_"].contains { key.hasPrefix($0) }
+        }.sorted()
+        try #require(leaked.isEmpty, "unset these before a live run: \(leaked)")
+        try #require(runs.path.count > "/.superpowers/spikes/runs".count, "no repository above the tests")
+    }
+
+    static func freshFolder(_ name: String) throws -> URL {
+        let folder = runs.appendingPathComponent("p6-t7-\(name)", isDirectory: true)
+        try? FileManager.default.removeItem(at: folder)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder
+    }
+
+    /// The session is closed and its thread archived in every path; nothing it started may outlive it.
+    static func withSession(_ name: String, mode: String, files: [String: String] = [:],
+                            _ body: (Live) async throws -> Void) async throws {
+        try requireCleanEnvironment()
+        try #require([CodexModes.readOnly, CodexModes.workspace].contains(mode))
+        let folder = try freshFolder(name)
+        for (path, text) in files { try Data(text.utf8).write(to: folder.appendingPathComponent(path)) }
+
+        let executable = try #require(await CLILocator.shared.locate("codex"))
+        let environment = CodexEngine.serverEnvironment(await CLILocator.shared.environment(),
+                                                        codexHome: CodexEngine.userCodexHome)
+        let wire = WireLog()
+        let engine = CodexEngine(transport: { folder in
+            RecordingTransport(try ProcessTransport(executable: executable, environment: environment, folder: folder), wire)
+        })
+        let opened = try await engine.open(SessionRequest(folder: folder, model: model, effort: "low",
+                                                          permissionMode: mode))
+        let session = try #require(opened as? CodexLiveSession)
+        let servers = descendants(of: getpid()).filter { $0.command.contains("codex app-server") }
+        let log = EventLog(session)
+        var failure: (any Error)?
+        var threadID: String?
+        do {
+            let id = try await first(log, within: .seconds(5), "sessionStarted") {
+                if case .sessionStarted(let id, _) = $0 { id } else { nil }
+            }
+            threadID = id
+            print("LIVE[\(name)]| thread \(id)")
+            let shown = try await first(log, within: .seconds(5), "permissionModeChanged") {
+                if case .permissionModeChanged(let mode) = $0 { mode } else { nil }
+            }
+            let sandbox = wire.lines.compactMap { $0.message["result"]?["sandbox"]?["type"]?.stringValue }.first
+            // The user's config may allow everything, so nothing is sent before both say the mode was taken.
+            try #require(shown == mode && sandbox == (mode == CodexModes.readOnly ? "readOnly" : "workspaceWrite"))
+            try await body(Live(engine: engine, session: session, threadID: id, log: log, wire: wire, folder: folder))
+        } catch {
+            failure = error
+        }
+        let started = servers + servers.flatMap { descendants(of: $0.pid) }
+        for row in started { print("LIVE[\(name)]| process \(row.pid) \(row.command.prefix(80))") }
+        await session.close()
+        #expect(await log.waitUntilFinished())
+        for line in summary(await log.events) { print("LIVE[\(name)]| \(line)") }
+        if let threadID { await archive(threadID, engine, folder, name) }
+        try? wire.save(to: runs.appendingPathComponent("p6-t7-wire/\(name).jsonl"))
+        let gone = await waitUntilGone(started.map(\.pid), timeout: .seconds(15))
+        print("LIVE[\(name)]| processes gone after close: \(gone)")
+        #expect(!servers.isEmpty && gone)
+        if let failure { throw failure }
+    }
+
+    private static func archive(_ threadID: String, _ engine: CodexEngine, _ folder: URL, _ name: String) async {
+        let isListed = await engine.sessions(in: folder).contains { $0.id == threadID }
+        do {
+            try await engine.deleteSession(threadID, in: folder)
+            print("LIVE[\(name)]| archived \(threadID)")
+        } catch {
+            print("LIVE[\(name)]| not archived \(threadID) listed=\(isListed): \(error)")
+            #expect(!isListed, "a listed thread was not archived")
+        }
+        #expect(await engine.sessions(in: folder).allSatisfy { $0.id != threadID })
+    }
+
+    /// One line per event; catalogs, usage and the earlier states of a growing message are left out.
+    private static func summary(_ events: [EngineEvent]) -> [String] {
+        events.enumerated().compactMap { index, event in
+            switch event {
+            case .catalog, .planUsage: return nil
+            case .assistantText(let id, _):
+                if let next = events[(index + 1)...].first?.assistantText, next.id == id { return nil }
+            default: break
+            }
+            return String(String(describing: event).replacingOccurrences(of: "ShuttleCore.", with: "").prefix(240))
+        }
+    }
+
+    // MARK: - Turns
+
+    /// The first event from `start` on that `match` picks.
+    static func first<T>(_ log: EventLog, after start: Int = 0, within timeout: Duration, _ what: String,
+                         _ match: (EngineEvent) -> T?) async throws -> T {
+        let deadline = ContinuousClock.now + timeout
+        while true {
+            let events = await log.events.dropFirst(start)
+            for event in events { if let hit = match(event) { return hit } }
+            if events.contains(where: { if case .ended = $0 { true } else { false } }) {
+                throw LiveTestFailure(description: "the session ended before \(what)")
+            }
+            guard ContinuousClock.now < deadline else {
+                throw LiveTestFailure(description: "no \(what) within \(timeout)")
+            }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+    }
+
+    /// Sends `input` and returns the turn's events; a prompt for approval is refused.
+    static func runTurn(_ live: Live, _ input: UserInput) async throws -> [EngineEvent] {
+        let start = await live.log.events.count
+        try await live.session.send(input)
+        let deadline = ContinuousClock.now + .seconds(120)
+        var refused: Set<String> = []
+        while ContinuousClock.now < deadline {
+            let events = Array(await live.log.events.dropFirst(start))
+            for request in events.compactMap(\.approval) where refused.insert(request.id).inserted {
+                Issue.record("unexpected request: \(request.kind)")
+                try await live.session.respond(to: request.id, with: .deny(message: nil, interrupt: true))
+            }
+            if events.contains(where: { $0.turnFinished != nil }) { return events }
+            if events.contains(where: { if case .ended = $0 { true } else { false } }) { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        throw LiveTestFailure(description: "the turn did not finish: \(input.text)")
+    }
+
+    // MARK: - Processes
+
+    struct ProcessRow {
+        let pid: pid_t
+        let ppid: pid_t
+        let command: String
+    }
+
+    /// Only processes below `root`, so never the user's own `codex`.
+    static func descendants(of root: pid_t) -> [ProcessRow] {
+        let ps = Process()
+        ps.executableURL = URL(fileURLWithPath: "/bin/ps")
+        ps.arguments = ["-A", "-o", "pid=,ppid=,command="]
+        let pipe = Pipe()
+        ps.standardOutput = pipe
+        guard (try? ps.run()) != nil else { return [] }
+        let output = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        ps.waitUntilExit()
+        let rows: [ProcessRow] = output.split(separator: "\n").compactMap { line in
+            let fields = line.split(separator: " ", maxSplits: 2, omittingEmptySubsequences: true)
+            guard fields.count == 3, let pid = pid_t(fields[0]), let ppid = pid_t(fields[1]),
+                  pid != ps.processIdentifier else { return nil }
+            return ProcessRow(pid: pid, ppid: ppid, command: String(fields[2]))
+        }
+        var found: [ProcessRow] = []
+        var frontier: Set<pid_t> = [root]
+        while !frontier.isEmpty {
+            let children = rows.filter { frontier.contains($0.ppid) }
+            found += children
+            frontier = Set(children.map(\.pid))
+        }
+        return found
+    }
+
+    static func waitForProcess(running command: String, within timeout: Duration) async throws -> [ProcessRow] {
+        let deadline = ContinuousClock.now + timeout
+        while ContinuousClock.now < deadline {
+            let rows = descendants(of: getpid()).filter { $0.command.contains(command) }
+            if !rows.isEmpty { return rows }
+            try await Task.sleep(for: .milliseconds(200))
+        }
+        throw LiveTestFailure(description: "no process running \(command) within \(timeout)")
+    }
+
+    /// Its row too: a turn that ends before the command is reported takes the command with it.
+    static func waitForCommand(_ command: String, _ live: Live, after start: Int) async throws -> [ProcessRow] {
+        _ = try await first(live.log, after: start, within: .seconds(60), "a row for \(command)") { $0.toolCall }
+        return try await waitForProcess(running: command, within: .seconds(10))
+    }
+
+    /// True while `pid` exists and is not a zombie.
+    static func isRunning(_ pid: pid_t) -> Bool {
+        var info = proc_bsdinfo()
+        let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+        return proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size && info.pbi_status != SZOMB
+    }
+
+    static func waitUntilGone(_ pids: [pid_t], timeout: Duration) async -> Bool {
+        let deadline = ContinuousClock.now + timeout
+        while ContinuousClock.now < deadline {
+            if !pids.contains(where: isRunning) { return true }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        return !pids.contains(where: isRunning)
+    }
+}

@@ -173,7 +173,7 @@ final class TaskOutputLoader {
     func run() async {
         while !Task.isCancelled {
             let wasRunning = isRunning()
-            let isTranscript = if case .transcript = currentOutput() { true } else { false }
+            let isTranscript = Self.isTranscript(currentOutput())
             await refresh()
             guard wasRunning, !isTranscript else { return }
             try? await Task.sleep(for: logInterval)
@@ -182,20 +182,27 @@ final class TaskOutputLoader {
 
     func refresh() async {
         let output = currentOutput()
-        if case .transcript = output { offersRefresh = isRunning() }
+        if Self.isTranscript(output) { offersRefresh = isRunning() }
         switch output {
         case nil:
             content = .unavailable
         case .log(let url):
             let next = await Self.readLog(url).map(Content.log) ?? .unavailable
             if next != content { content = next }
-        case .transcript(let url):
-            guard let controller = await loadTranscript(.transcript(url)) else {
+        case .transcript?, .conversation?:
+            guard let output, let controller = await loadTranscript(output) else {
                 if content == .loading { content = .unavailable }
                 return
             }
             if case .transcript(let shown) = content, shown.model.items == controller.model.items { return }
             content = .transcript(controller)
+        }
+    }
+
+    private static func isTranscript(_ output: TaskOutput?) -> Bool {
+        switch output {
+        case .transcript?, .conversation?: true
+        case .log?, nil: false
         }
     }
 

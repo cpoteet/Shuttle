@@ -14,22 +14,26 @@ public struct TaskSnapshot: Sendable, Equatable {
     public let toolCallID: String?
     public let startedAt: Date?
     public let isBackground: Bool
+    /// False when the engine has no way to stop this task on its own.
+    public let canStop: Bool
 
     public init(id: String, kind: TaskKind, description: String, toolCallID: String?, startedAt: Date?,
-                isBackground: Bool = true) {
+                isBackground: Bool = true, canStop: Bool = true) {
         self.id = id
         self.kind = kind
         self.description = description
         self.toolCallID = toolCallID
         self.startedAt = startedAt
         self.isBackground = isBackground
+        self.canStop = canStop
     }
 }
 
-/// A plain-text log Shuttle tails itself, or a transcript only the engine can read.
+/// A plain-text log Shuttle tails itself, or a transcript only the engine can read: a file, or the agent's own id.
 public enum TaskOutput: Sendable, Equatable, Codable {
     case log(URL)
     case transcript(URL)
+    case conversation(String)
 }
 
 /// A nil field leaves the row's value alone.
@@ -74,6 +78,17 @@ public struct TurnUsage: Sendable, Equatable {
         self.durationMs = durationMs
         self.outcome = outcome
         self.tokensKnown = tokensKnown
+    }
+}
+
+// See docs/notes/implementation-notes.md#context-usage
+public struct ContextUsage: Sendable, Equatable, Codable {
+    public let usedTokens: Int
+    public let windowTokens: Int
+
+    public init(usedTokens: Int, windowTokens: Int) {
+        self.usedTokens = usedTokens
+        self.windowTokens = windowTokens
     }
 }
 
@@ -173,6 +188,7 @@ public enum EngineEvent: Sendable, Equatable {
     /// Never a partial list. See docs/notes/implementation-notes.md#running-tasks-list-ends-only-listed-rows
     case runningTasks([TaskSnapshot])
     case planUsage(PlanUsage)
+    case contextUsage(ContextUsage)
     /// The whole checklist as it stands; an empty one is still a checklist.
     case checklist(Checklist)
     case approvalRequested(ApprovalRequest)

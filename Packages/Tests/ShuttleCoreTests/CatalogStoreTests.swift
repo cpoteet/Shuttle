@@ -40,6 +40,34 @@ final class CatalogStoreTests {
         let commands = CatalogStore(storage: storage).load()["claude"]?.commands["/tmp/a"]?.map(\.command)
         #expect(commands?.map(\.name) == ["x", "y"])
         #expect(commands?.map(\.action) == [nil, nil])
+        #expect(CatalogStore(storage: storage).load()["claude"]?.permissionModes == [])
+    }
+
+    @Test func permissionModesRoundTrip() {
+        let modes = [PermissionModeOption(id: "ro", name: "Read only", summary: "Reads files")]
+        let store = CatalogStore(storage: storage)
+        store.save(["codex": StoredCatalog(models: EngineCatalog(current: [], more: [], commands: [],
+                                                                  permissionModes: modes))])
+        #expect(CatalogStore(storage: storage).load()["codex"]?.models.permissionModes == modes)
+    }
+
+    @MainActor
+    @Test func unregisteredEngineCatalogSurvivesSave() async throws {
+        let modes = [PermissionModeOption(id: "ro", name: "Read only", summary: "Reads files")]
+        var kept = StoredCatalog(models: EngineCatalog(current: Self.catalog.current, more: [], commands: [],
+                                                       permissionModes: modes))
+        kept.commands["/tmp/a"] = Self.catalog.commands.map(StoredCommand.init)
+        CatalogStore(storage: storage).save(["gone": kept])
+
+        let engine = AgentsFakeEngine(id: .fake)
+        engine.setCatalog(.success(EngineCatalog(current: Self.catalog.more, more: [], commands: [])))
+        let workspace = Workspace(engines: [engine], storage: storage)
+        _ = workspace.addProject(URL(fileURLWithPath: "/tmp/shuttle-catalog-store", isDirectory: true))
+        await workspace.refreshCatalogs()
+
+        let saved = CatalogStore(storage: storage).load()
+        #expect(saved["gone"] == kept)
+        #expect(saved["fake"]?.models.current == Self.catalog.more)
     }
 
     @Test func unreadableCatalogIsSetAside() throws {

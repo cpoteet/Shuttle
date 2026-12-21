@@ -1,8 +1,11 @@
 import Foundation
+import ShuttleCore
 
 // See docs/notes/implementation-notes.md#lenient-decoding
 enum ClaudeWireEvent {
     case systemInit(WireInit)
+    /// The session's full command list, sent when the CLI's commands or skills change.
+    case commandsChanged(JSONValue)
     case status(permissionMode: String)
     case permissionDenied(toolUseID: String?, toolName: String, message: String)
     case taskStarted(WireTaskStarted)
@@ -43,6 +46,8 @@ enum ClaudeWireEvent {
                     .permissionDenied(toolUseID: $0.tool_use_id, toolName: $0.tool_name, message: $0.message ?? "")
                 }
             case "compact_boundary": return .compactBoundary
+            case "commands_changed":
+                return (try? decoder.decode(WireCommandsChanged.self, from: line))?.commands.map { .commandsChanged($0) }
             case "task_started": return (try? decoder.decode(WireTaskStarted.self, from: line)).map { .taskStarted($0) }
             case "task_updated": return (try? decoder.decode(WireTaskUpdated.self, from: line)).map { .taskUpdated($0) }
             case "task_notification":
@@ -207,6 +212,15 @@ struct WireInit: Decodable {
         case session_id, model, permissionMode, fast_mode_state, fast_mode_disabled_reason, additional_directories,
              slash_commands
     }
+}
+
+private struct WireCommandsChanged: Decodable {
+    let commands: JSONValue?
+    init(from decoder: Decoder) throws {
+        let value = try decoder.container(keyedBy: CodingKeys.self).lenient(JSONValue.self, forKey: .commands)
+        commands = value?.arrayValue == nil ? nil : value
+    }
+    enum CodingKeys: String, CodingKey { case commands }
 }
 
 private struct WireStatus: Decodable {

@@ -10,9 +10,11 @@ public struct ModelOption: Sendable, Equatable, Identifiable {
     public let effortLevels: [String]
     public let supportsFast: Bool
     public let isRecommended: Bool
+    /// The effort the agent uses for this model when none is chosen; nil when it does not say.
+    public let defaultEffort: String?
 
     public init(id: String, displayName: String, summary: String?, resolvedID: String?, effortLevels: [String],
-                supportsFast: Bool, isRecommended: Bool) {
+                supportsFast: Bool, isRecommended: Bool, defaultEffort: String? = nil) {
         self.id = id
         self.displayName = displayName
         self.summary = summary
@@ -20,17 +22,22 @@ public struct ModelOption: Sendable, Equatable, Identifiable {
         self.effortLevels = effortLevels
         self.supportsFast = supportsFast
         self.isRecommended = isRecommended
+        self.defaultEffort = defaultEffort
     }
 }
 
-/// `title` is the engine's display name.
+/// One engine's models; `title` is its display name.
 public struct ModelGroup: Sendable, Equatable {
+    public let engine: EngineID
     public let title: String
-    public let models: [ModelOption]
+    public let current: [ModelOption]
+    public let more: [ModelOption]
 
-    public init(title: String, models: [ModelOption]) {
+    public init(engine: EngineID, title: String, current: [ModelOption], more: [ModelOption] = []) {
+        self.engine = engine
         self.title = title
-        self.models = models
+        self.current = current
+        self.more = more
     }
 }
 
@@ -46,6 +53,10 @@ public enum CommandAction: String, Sendable, Equatable, Codable {
     case newSession
 }
 
+public enum CommandGroup: String, Sendable, Equatable, Codable {
+    case command, skill, plugin
+}
+
 public struct SlashCommand: Sendable, Equatable, Identifiable {
     public var id: String { name }
     /// Without the leading "/".
@@ -57,15 +68,18 @@ public struct SlashCommand: Sendable, Equatable, Identifiable {
     public let isAvailable: Bool
     /// nil: the command is sent to the agent.
     public let action: CommandAction?
+    /// nil when the engine does not say.
+    public let group: CommandGroup?
 
     public init(name: String, summary: String, argumentHint: String?, aliases: [String], isAvailable: Bool,
-                action: CommandAction? = nil) {
+                action: CommandAction? = nil, group: CommandGroup? = nil) {
         self.name = name
         self.summary = summary
         self.argumentHint = argumentHint
         self.aliases = aliases
         self.isAvailable = isAvailable
         self.action = action
+        self.group = group
     }
 }
 
@@ -73,14 +87,31 @@ public struct EngineCatalog: Sendable, Equatable {
     public let current: [ModelOption]
     public let more: [ModelOption]
     public let commands: [SlashCommand]
+    /// Empty when the agent reports none; see `modes(fallback:)`.
+    public let permissionModes: [PermissionModeOption]
 
-    public init(current: [ModelOption], more: [ModelOption], commands: [SlashCommand]) {
+    public init(current: [ModelOption], more: [ModelOption], commands: [SlashCommand],
+                permissionModes: [PermissionModeOption] = []) {
         self.current = current
         self.more = more
         self.commands = commands
+        self.permissionModes = permissionModes
     }
 
     public static let empty = EngineCatalog(current: [], more: [], commands: [])
+
+    var hasModels: Bool { !current.isEmpty || !more.isEmpty }
+
+    /// With `known`'s models and permission modes where this catalog has none.
+    func filled(from known: EngineCatalog) -> EngineCatalog {
+        let models = hasModels ? self : known
+        return EngineCatalog(current: models.current, more: models.more, commands: commands,
+                             permissionModes: modes(fallback: known.permissionModes))
+    }
+
+    public func modes(fallback: [PermissionModeOption]) -> [PermissionModeOption] {
+        permissionModes.isEmpty ? fallback : permissionModes
+    }
 
     // See docs/notes/implementation-notes.md#matching-a-reported-model
     public func model(matching id: String?) -> ModelOption? {

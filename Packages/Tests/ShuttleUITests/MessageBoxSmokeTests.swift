@@ -22,7 +22,7 @@ struct MessageBoxSmokeTests {
     private static func box(_ drafts: ComposerDrafts, key: String = "a", keys: ApprovalKeyRouter? = nil,
                             controller: SessionController = controller(),
                             routes: @escaping (CommandRoute) -> Void = { _ in }) -> some View {
-        MessageBox(controller: controller, catalog: ClaudeBundledCatalog.catalog,
+        MessageBox(controller: controller, catalog: ReportedClaudeCatalog.catalog,
                    intake: AttachmentIntake(store: FileManager.default.temporaryDirectory),
                    drafts: drafts, draftKey: key, approvalKeys: keys, onRoute: routes, onExtraFolder: { _ in }) {
             ComposerBar(folderName: "Shuttle", modeName: "Manual", modelName: "Opus 5.5 · High")
@@ -76,7 +76,7 @@ struct MessageBoxSmokeTests {
     }
 
     @Test func commandListLaysOut() {
-        let host = NSHostingView(rootView: SlashCommandList(commands: ClaudeBundledCatalog.catalog.commands) { _ in })
+        let host = NSHostingView(rootView: SlashCommandList(commands: ReportedClaudeCatalog.catalog.commands) { _ in })
         host.layoutSubtreeIfNeeded()
         #expect(host.fittingSize.width == 320)
         #expect(host.fittingSize.height > 100)
@@ -293,7 +293,7 @@ struct MessageBoxSmokeTests {
                 .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { frames.base = $0 }
                 .opensAbove(gap: 6) {
                     if frames.base.height >= 0 {
-                        SlashCompletionList(commands: Array(ClaudeBundledCatalog.catalog.commands.prefix(8)),
+                        SlashCompletionList(commands: Array(ReportedClaudeCatalog.catalog.commands.prefix(8)),
                                             selection: 0) { _ in }
                             .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { frames.popup = $0 }
                     }
@@ -338,9 +338,10 @@ struct MessageBoxSmokeTests {
 
     /// The chip's model, as MainWindow's `ModelChip` reads it.
     private static func chipModel(_ controller: SessionController) -> String? {
-        let catalog = ClaudeBundledCatalog.catalog
-        return ModelMenuItems(groups: [ModelGroup(title: "Claude", models: catalog.current)],
-                              current: controller.model.model ?? controller.request.model, lockedTo: nil)
+        let catalog = ReportedClaudeCatalog.catalog
+        return ModelMenuItems(groups: [ModelGroup(engine: .claude, title: "Claude", current: catalog.current)],
+                              current: controller.model.model ?? controller.request.model, engine: .claude,
+                              isLocked: false)
             .currentModel?.id
     }
 
@@ -377,7 +378,7 @@ struct MessageBoxSmokeTests {
 
     @Test func modelCommandChangesTheChipBeforeTheSessionOpens() async throws {
         let controller = Self.controller()
-        #expect(Self.chipModel(controller) == "opus")
+        #expect(Self.chipModel(controller) == nil)
         try await Self.typeModelCommand(controller)
         await Self.waitUntil { Self.chipModel(controller) == "sonnet" }
         #expect(Self.chipModel(controller) == "sonnet")
@@ -499,7 +500,7 @@ extension MessageBoxSmokeTests {
         draft.text = "look"
         await draft.add(fileURLs: [image], intake: intake, onExtraFolder: { _ in })
         #expect(draft.attachments.count == 1)
-        let box = MessageBox(controller: controller, catalog: ClaudeBundledCatalog.catalog, intake: intake,
+        let box = MessageBox(controller: controller, catalog: ReportedClaudeCatalog.catalog, intake: intake,
                              drafts: drafts, draftKey: id, onRoute: { _ in }, onExtraFolder: { _ in }) {
             ComposerBar(folderName: "Shuttle", modeName: "Manual", modelName: "Opus 5.5")
         }
@@ -556,7 +557,7 @@ extension MessageBoxSmokeTests {
         let drafts = ComposerDrafts()
         let log = Log()
         let controller = Self.controller()
-        let box = MessageBox(controller: controller, catalog: ClaudeBundledCatalog.catalog,
+        let box = MessageBox(controller: controller, catalog: ReportedClaudeCatalog.catalog,
                              intake: AttachmentIntake(store: try Self.temporaryFolder("drop")), drafts: drafts,
                              draftKey: "a", onRoute: { log.routes.append($0) }, onExtraFolder: { _ in }) {
             ComposerBar(folderName: "Shuttle", modeName: "Manual", modelName: "Opus 5.5")

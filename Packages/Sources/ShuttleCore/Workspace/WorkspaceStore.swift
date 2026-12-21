@@ -48,6 +48,9 @@ struct WorkspaceState: Codable, Equatable {
     var sessionSettings: [String: SessionSettings] = [:]
     /// Newest first.
     var recentFolders: [URL] = []
+    /// Shuttle's session id to the id the agent assigned, where they differ.
+    var aliases: [String: String] = [:]
+    var lastUsedEngine: EngineID?
 
     init() {}
 
@@ -59,6 +62,8 @@ struct WorkspaceState: Codable, Equatable {
         undone = try container.decodeIfPresent([String: [UUID]].self, forKey: .undone) ?? [:]
         sessionSettings = try container.decodeIfPresent([String: SessionSettings].self, forKey: .sessionSettings) ?? [:]
         recentFolders = try container.decodeIfPresent([URL].self, forKey: .recentFolders) ?? []
+        aliases = (try? container.decodeIfPresent([String: String].self, forKey: .aliases)) ?? [:]
+        lastUsedEngine = try? container.decodeIfPresent(EngineID.self, forKey: .lastUsedEngine)
     }
 }
 

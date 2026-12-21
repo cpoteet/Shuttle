@@ -35,6 +35,7 @@ nonisolated enum TaskTitle {
 
 struct TaskSections: View {
     let groups: ActivityTaskGroups
+    let reportsTasks: Bool
     let canStop: Bool
     let stoppingIDs: Set<String>
     let highlightedID: String?
@@ -42,8 +43,13 @@ struct TaskSections: View {
     let onStop: (String) -> Void
     let onOpen: (TaskItem) -> Void
 
-    nonisolated static func emptyMessage(_ groups: ActivityTaskGroups) -> String? {
-        groups.running.isEmpty && groups.finished.isEmpty ? "No background tasks" : nil
+    nonisolated static func emptyMessage(_ groups: ActivityTaskGroups, reportsTasks: Bool) -> String? {
+        guard groups.running.isEmpty, groups.finished.isEmpty else { return nil }
+        return reportsTasks ? "No background tasks" : "This agent doesn't report background tasks."
+    }
+
+    nonisolated static func offersStop(_ task: TaskItem, canStop: Bool) -> Bool {
+        canStop && task.canStop
     }
 
     nonisolated static func scrollID(_ taskID: String) -> String {
@@ -54,16 +60,18 @@ struct TaskSections: View {
         VStack(alignment: .leading, spacing: 8) {
             ActivitySectionHeader(title: "Background tasks", isCollapsed: $isCollapsed)
             if !isCollapsed {
-                if let message = Self.emptyMessage(groups) {
+                if let message = Self.emptyMessage(groups, reportsTasks: reportsTasks) {
                     Text(verbatim: message)
                         .font(.system(size: 12.5))
                         .foregroundStyle(ActivityPalette.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 4)
                 }
                 if !groups.running.isEmpty {
                     ActivityGroupLabel(text: "Running · \(groups.running.count)")
                     ForEach(groups.running) { task in
-                        RunningTaskCard(task: task, canStop: canStop, isStopping: stoppingIDs.contains(task.id),
+                        RunningTaskCard(task: task, canStop: Self.offersStop(task, canStop: canStop),
+                                        isStopping: stoppingIDs.contains(task.id),
                                         isHighlighted: highlightedID == task.id, onStop: onStop, onOpen: onOpen)
                             .id(Self.scrollID(task.id))
                     }
@@ -204,7 +212,7 @@ private extension TaskOutput {
     var linkTitle: String {
         switch self {
         case .log: "View output →"
-        case .transcript: "View transcript →"
+        case .transcript, .conversation: "View transcript →"
         }
     }
 }

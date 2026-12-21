@@ -7,14 +7,14 @@ public struct ModelPicker: View {
     private let effort: String?
     private let fastMode: Bool?
     private let fastUnavailableReason: String?
-    private let onPickModel: (ModelOption) -> Void
+    private let onPickModel: (ModelMenuItems.Row) -> Void
     private let onPickEffort: (String) -> Void
     private let onSetFast: (Bool) -> Void
     @State private var side: ModelPickerSide?
 
     /// A model or effort pick closes the picker before its closure runs; the Fast switch leaves it open.
     public init(menu: Binding<ComposerMenu?>, items: ModelMenuItems, effort: String?, fastMode: Bool?,
-                fastUnavailableReason: String?, onPickModel: @escaping (ModelOption) -> Void,
+                fastUnavailableReason: String?, onPickModel: @escaping (ModelMenuItems.Row) -> Void,
                 onPickEffort: @escaping (String) -> Void, onSetFast: @escaping (Bool) -> Void) {
         _menu = menu
         self.items = items
@@ -56,13 +56,13 @@ public struct ModelPicker: View {
 
     private func key(_ press: MenuKeyPress) -> Bool {
         guard let digit = press.digit, let row = items.row(forKey: digit) else { return false }
-        pick(row.model)
+        pick(row)
         return true
     }
 
-    private func pick(_ model: ModelOption) {
+    private func pick(_ row: ModelMenuItems.Row) {
         close()
-        onPickModel(model)
+        onPickModel(row)
     }
 
     private func close() {
@@ -77,7 +77,7 @@ enum ModelPickerSide: Hashable {
 
 struct ModelPickerContent: View {
     struct Actions {
-        var pickModel: (ModelOption) -> Void = { _ in }
+        var pickModel: (ModelMenuItems.Row) -> Void = { _ in }
         var pickEffort: (String) -> Void = { _ in }
         var toggle: (ModelPickerSide) -> Void = { _ in }
         var setFast: (Bool) -> Void = { _ in }
@@ -96,7 +96,7 @@ struct ModelPickerContent: View {
         HStack(alignment: .bottom, spacing: 6) {
             switch side {
             case .effort where !levels.isEmpty:
-                ComposerMenuCard(width: 180) { effortList }
+                ComposerMenuCard(width: 200) { effortList }
             case .more:
                 ComposerMenuCard(width: 268) { moreList }
             default:
@@ -112,7 +112,7 @@ struct ModelPickerContent: View {
         ForEach(Array(items.sections.enumerated()), id: \.element.id) { index, section in
             MenuSectionHeader(title: section.title, top: index == 0 ? 6 : 8)
             ForEach(section.rows) { row in
-                Button { actions.pickModel(row.model) } label: { ModelRowLabel(row: row) }
+                Button { actions.pickModel(row) } label: { ModelRowLabel(row: row) }
                     .buttonStyle(MenuRowStyle())
                     .accessibilityAddTraits(row.isCurrent ? .isSelected : [])
             }
@@ -152,7 +152,10 @@ struct ModelPickerContent: View {
             let isCurrent = level == effort
             Button { actions.pickEffort(level) } label: {
                 HStack(spacing: 10) {
-                    Text(ModelMenuItems.levelName(level))
+                    HStack(spacing: 8) {
+                        Text(ModelMenuItems.levelName(level))
+                        if level == items.currentModel?.defaultEffort { DefaultTag() }
+                    }
                     Spacer(minLength: 8)
                     if isCurrent { MenuCheck() }
                 }
@@ -164,19 +167,31 @@ struct ModelPickerContent: View {
 
     @ViewBuilder private var moreList: some View {
         MenuSectionHeader(title: "More models")
-        ForEach(items.more) { model in
-            let isCurrent = model == items.currentModel
-            Button { actions.pickModel(model) } label: {
+        ForEach(items.more) { row in
+            Button { actions.pickModel(row) } label: {
                 HStack(spacing: 10) {
-                    Text(model.displayName)
+                    Text(row.model.displayName)
                     Spacer(minLength: 8)
-                    if isCurrent { MenuCheck() }
+                    if row.isCurrent { MenuCheck() }
                 }
             }
             .buttonStyle(MenuRowStyle())
-            .help(model.summary ?? model.displayName)
-            .accessibilityAddTraits(isCurrent ? .isSelected : [])
+            .help(row.model.summary ?? row.model.displayName)
+            .accessibilityAddTraits(row.isCurrent ? .isSelected : [])
         }
+    }
+}
+
+private struct DefaultTag: View {
+    var body: some View {
+        Text("Default")
+            .font(.system(size: 11))
+            .foregroundStyle(ShuttleTheme.secondaryText)
+            .lineLimit(1)
+            .fixedSize()
+            .padding(.horizontal, 7)
+            .padding(.vertical, 1)
+            .background(Color.primary.opacity(0.06), in: Capsule())
     }
 }
 
@@ -187,14 +202,7 @@ private struct ModelRowLabel: View {
         HStack(spacing: 10) {
             HStack(spacing: 8) {
                 Text(row.model.displayName)
-                if row.model.isRecommended {
-                    Text("Default")
-                        .font(.system(size: 11))
-                        .foregroundStyle(ShuttleTheme.secondaryText)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 1)
-                        .background(Color.primary.opacity(0.06), in: Capsule())
-                }
+                if row.model.isRecommended { DefaultTag() }
             }
             Spacer(minLength: 8)
             if row.isCurrent { MenuCheck() }

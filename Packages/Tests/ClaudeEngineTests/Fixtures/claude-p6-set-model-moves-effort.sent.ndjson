@@ -1,0 +1,9 @@
+{"type":"control_request","request_id":"i1","request":{"subtype":"initialize"}}
+{"type":"control_request","request_id":"g0","request":{"subtype":"get_settings"}}
+{"type":"control_request","request_id":"m1","request":{"subtype":"set_model","model":"haiku"}}
+{"type":"control_request","request_id":"g1","request":{"subtype":"get_settings"}}
+{"type":"control_request","request_id":"m2","request":{"subtype":"set_model","model":"opus"}}
+{"type":"control_request","request_id":"g2","request":{"subtype":"get_settings"}}
+{"type":"control_request","request_id":"m3","request":{"subtype":"set_model","model":"sonnet"}}
+{"type":"control_request","request_id":"g3","request":{"subtype":"get_settings"}}
+{"type":"control_request","request_id":"st","request":{"subtype":"get_status"}}

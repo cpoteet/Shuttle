@@ -1,7 +1,7 @@
 import ShuttleCore
 import SwiftUI
 
-/// The engine's permission modes with the current one; with no mode reported, the first (the engine's default).
+/// The engine's permission modes with the current one; none is current until a mode is reported.
 public nonisolated struct PermissionModeItems: Sendable, Equatable {
     public let modes: [PermissionModeOption]
     public let currentID: String?
@@ -11,11 +11,7 @@ public nonisolated struct PermissionModeItems: Sendable, Equatable {
         self.modes = modes
         let reported = current?.isEmpty ?? true ? nil : current
         self.reported = reported
-        if let reported {
-            currentID = modes.first { $0.id == reported }?.id
-        } else {
-            currentID = modes.first?.id
-        }
+        currentID = modes.first { $0.id == reported }?.id
     }
 
     public var currentName: String {

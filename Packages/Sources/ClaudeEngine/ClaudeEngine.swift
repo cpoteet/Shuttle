@@ -10,6 +10,7 @@ public enum ClaudeEngineError: Error, Equatable, LocalizedError {
     case sessionNotFound(String)
     case noTranscript
     case transcriptUnreadable(String)
+    case catalogUnavailable
 
     public var errorDescription: String? {
         switch self {
@@ -21,8 +22,13 @@ public enum ClaudeEngineError: Error, Equatable, LocalizedError {
         case .sessionNotFound: "This session's history was not found."
         case .noTranscript: "This task's output is a log, not a transcript."
         case .transcriptUnreadable(let name): "This task's transcript could not be read (\(name))."
+        case .catalogUnavailable: "Claude did not list its models and commands."
         }
     }
+}
+
+extension EngineID {
+    public static let claude = EngineID(rawValue: "claude")
 }
 
 // See docs/notes/implementation-notes.md#one-process-per-session
@@ -80,6 +86,10 @@ public struct ClaudeEngine: AgentEngine {
     }
 
     public func open(_ request: SessionRequest) async throws -> any LiveSession {
+        try await launch(request, catalogOnly: false)
+    }
+
+    private func launch(_ request: SessionRequest, catalogOnly: Bool) async throws -> ClaudeLiveSession {
         guard case .installed(let executable) = await availability() else { throw ClaudeEngineError.cliMissing }
         var environment = await locator.environment()
         // See docs/notes/implementation-notes.md#cli-feature-variables
@@ -92,8 +102,8 @@ public struct ClaudeEngine: AgentEngine {
         let newSessionID = resuming ? nil : requested ?? UUID().uuidString.lowercased()
         let arguments = ClaudeArguments.build(request, newSessionID: newSessionID, extra: extraArguments)
         return try ClaudeLiveSession(executable: executable, arguments: arguments, environment: environment,
-                                     folder: request.folder, initializes: true,
-                                     fastModeAtOpen: request.fastMode == true,
+                                     folder: request.folder, initializes: true, fastMode: request.fastMode,
+                                     catalogOnly: catalogOnly,
                                      projectDirectory: ClaudeProjectDirectory.projectDirectory(for: request.folder,
                                                                                                root: projectsRoot),
                                      tasksRoot: tasksRoot)
@@ -136,6 +146,15 @@ public struct ClaudeEngine: AgentEngine {
             throw ClaudeEngineError.transcriptUnreadable(url.lastPathComponent)
         }
         return ClaudeHistoryReader.transcriptEntries(from: data)
+    }
+
+    // See docs/notes/implementation-notes.md#catalog-from-initialize
+    public func catalog(in folder: URL) async throws -> EngineCatalog {
+        let session = try await launch(SessionRequest(folder: folder), catalogOnly: true)
+        let catalog = await session.reportedCatalog(within: .seconds(30))
+        await session.close()
+        guard let catalog else { throw ClaudeEngineError.catalogUnavailable }
+        return catalog
     }
 
     /// Every `<id>.jsonl` for the folder; throws when `sessionID` is not a UUID or has no file.

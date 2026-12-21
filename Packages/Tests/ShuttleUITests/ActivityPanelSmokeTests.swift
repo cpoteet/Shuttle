@@ -9,6 +9,7 @@ import Testing
 @MainActor
 @Suite struct ActivityPanelSmokeTests {
     nonisolated private static let start = Date(timeIntervalSince1970: 1_800_000_000)
+    private static let codexID = EngineID(rawValue: "codex")
 
     private static func started(_ id: String, _ kind: TaskKind, _ description: String, minutes: Double,
                                 isBackground: Bool = true) -> EngineEvent {
@@ -59,8 +60,9 @@ import Testing
         pageURL: URL(string: "https://example.com/usage"))
 
     private static func host(_ model: SessionModel, usage: [AgentUsage], focused: String? = nil,
-                             canStop: Bool = true) -> NSHostingView<some View> {
-        let panel = ActivityPanel(model: model, usage: usage, canStop: canStop, focusedTaskID: .constant(focused),
+                             canStop: Bool = true, reportsTasks: Bool = true) -> NSHostingView<some View> {
+        let panel = ActivityPanel(model: model, usage: usage, reportsBackgroundTasks: reportsTasks,
+                                  canStop: canStop, focusedTaskID: .constant(focused),
                                   onStop: { _ in }, onOpen: { _ in }, onClose: {})
         let host = NSHostingView(rootView: panel.frame(height: 900))
         host.frame = CGRect(x: 0, y: 0, width: 312, height: 900)
@@ -90,7 +92,7 @@ import Testing
     @Test func fullModelHosts() {
         let model = Self.fullModel()
         _ = Self.host(model, usage: [Self.usage])
-        _ = Self.host(model, usage: [Self.usage, AgentUsage(id: .codex, agentName: "Codex", usage: nil,
+        _ = Self.host(model, usage: [Self.usage, AgentUsage(id: Self.codexID, agentName: "Codex", usage: nil,
                                                             pageURL: nil)], focused: "f2")
     }
 
@@ -109,7 +111,7 @@ import Testing
         #expect(groups.running.isEmpty && groups.finished.isEmpty)
         #expect(!ChecklistSection.isShown(model.checklist))
         #expect(!ChecklistSection.isShown(Checklist(items: [], updatedAt: nil)))
-        #expect(TaskSections.emptyMessage(groups) == "No background tasks")
+        #expect(TaskSections.emptyMessage(groups, reportsTasks: true) == "No background tasks")
         _ = Self.host(model, usage: [])
     }
 
@@ -118,7 +120,49 @@ import Testing
         #expect(ChecklistSection.isShown(model.checklist))
         let groups = ActivityTaskGroups(tasks: model.tasks)
         #expect(groups.running.count == 2 && groups.finished.count == 3)
-        #expect(TaskSections.emptyMessage(groups) == nil)
+        #expect(TaskSections.emptyMessage(groups, reportsTasks: true) == nil)
+    }
+
+    @Test func noBackgroundTasksLineWhenEngineDoesNotReport() {
+        let empty = ActivityTaskGroups(tasks: [])
+        #expect(TaskSections.emptyMessage(empty, reportsTasks: false)
+            == "This agent doesn't report background tasks.")
+        #expect(TaskSections.emptyMessage(ActivityTaskGroups(tasks: Self.fullModel().tasks), reportsTasks: false)
+            == nil)
+        _ = Self.host(SessionModel(), usage: [], reportsTasks: false)
+    }
+
+    private static func descriptor(_ id: String, reportsPlanUsage: Bool) -> EngineDescriptor {
+        EngineDescriptor(
+            id: EngineID(rawValue: id), displayName: id.capitalized, cliName: id,
+            capabilities: EngineCapabilities(acceptsInputMidTurn: false, canInterrupt: false, canStopTasks: false,
+                                             changesModelInPlace: false, changesEffortInPlace: false,
+                                             canUndoFiles: false, permissionModes: [], supportsFastMode: false,
+                                             attachmentKinds: [], addsFoldersInPlace: false,
+                                             reportsPlanUsage: reportsPlanUsage),
+            bundledCatalog: .empty, usagePageURL: URL(string: "https://example.com/\(id)"))
+    }
+
+    @Test func usageGroupHiddenWhenEngineDoesNotReport() throws {
+        let reading = try #require(Self.usage.usage)
+        let groups = AgentUsage.groups(
+            for: [Self.descriptor("one", reportsPlanUsage: true), Self.descriptor("two", reportsPlanUsage: false),
+                  Self.descriptor("three", reportsPlanUsage: true)],
+            planUsage: [EngineID(rawValue: "one"): reading, EngineID(rawValue: "two"): reading])
+        #expect(groups == [
+            AgentUsage(id: EngineID(rawValue: "one"), agentName: "One", usage: reading,
+                       pageURL: URL(string: "https://example.com/one")),
+            AgentUsage(id: EngineID(rawValue: "three"), agentName: "Three", usage: nil,
+                       pageURL: URL(string: "https://example.com/three")),
+        ])
+    }
+
+    @Test func stopIsOfferedOnlyForTasksThatCanBeStopped() {
+        let stoppable = TaskItem(id: "a", kind: .command, description: "", status: .running)
+        let other = TaskItem(id: "b", kind: .subagent, description: "", status: .running, canStop: false)
+        #expect(TaskSections.offersStop(stoppable, canStop: true))
+        #expect(!TaskSections.offersStop(other, canStop: true))
+        #expect(!TaskSections.offersStop(stoppable, canStop: false))
     }
 
     @Test func groupsAreNewestFirst() {

@@ -18,30 +18,40 @@ enum ClaudeInitialize {
         for entry in entries {
             guard let id = entry["value"]?.stringValue, !id.isEmpty, id != "default" else { continue }
             let resolvedID = entry["resolvedModel"]?.stringValue
-            let isAlias = !id.contains("-")
-            let isRecommended = isAlias && resolvedID != nil && resolvedID == recommendedID
+            let isCurrent = entry["overflow"]?.boolValue != true
+            let isRecommended = isCurrent && resolvedID != nil && resolvedID == recommendedID
                 && !current.contains(where: \.isRecommended)
             let option = ModelOption(
                 id: id, displayName: entry["displayName"]?.stringValue ?? id,
                 summary: entry["description"]?.stringValue, resolvedID: resolvedID,
                 effortLevels: (entry["supportedEffortLevels"]?.arrayValue ?? []).compactMap(\.stringValue),
                 supportsFast: entry["supportsFastMode"]?.boolValue == true, isRecommended: isRecommended)
-            if isAlias { current.append(option) } else { more.append(option) }
+            if isCurrent { current.append(option) } else { more.append(option) }
         }
         guard !current.isEmpty || !more.isEmpty else { return nil }
-        let commands = (payload?["commands"]?.arrayValue ?? []).compactMap { entry -> SlashCommand? in
+        return EngineCatalog(current: current, more: more, commands: commands(from: payload?["commands"]))
+    }
+
+    /// The reported command entries, then the bundled unavailable ones the CLI did not report.
+    static func commands(from entries: JSONValue?) -> [SlashCommand] {
+        let commands = (entries?.arrayValue ?? []).compactMap { entry -> SlashCommand? in
             guard let name = entry["name"]?.stringValue, !name.isEmpty else { return nil }
             let hint = entry["argumentHint"]?.stringValue
             return SlashCommand(name: name, summary: entry["description"]?.stringValue ?? "",
                                 argumentHint: hint?.isEmpty == false ? hint : nil,
                                 aliases: (entry["aliases"]?.arrayValue ?? []).compactMap(\.stringValue),
-                                isAvailable: true, action: ClaudeBundledCatalog.action(for: name))
+                                isAvailable: true, action: ClaudeBundledCatalog.action(for: name),
+                                group: entry["builtin"]?.boolValue == true ? .command : group(of: name) ?? .skill)
         }
         let reportedNames = Set(commands.map(\.name))
-        let unavailable = ClaudeBundledCatalog.catalog.commands.filter {
+        return commands + ClaudeBundledCatalog.catalog.commands.filter {
             !$0.isAvailable && !reportedNames.contains($0.name)
         }
-        return EngineCatalog(current: current, more: more, commands: commands + unavailable)
+    }
+
+    /// `.plugin` for a qualified `<plugin>:<name>`; nil when the name alone does not say.
+    private static func group(of name: String) -> CommandGroup? {
+        name.contains(":") ? .plugin : nil
     }
 
     /// The plan from `account.subscriptionType`, the only account field Shuttle reads.
@@ -69,14 +79,14 @@ enum ClaudeInitialize {
             } else if let index = unclaimed.firstIndex(where: { $0.hasSuffix(":" + command.name) }) {
                 merged.append(SlashCommand(name: unclaimed.remove(at: index), summary: command.summary,
                                            argumentHint: command.argumentHint, aliases: command.aliases,
-                                           isAvailable: command.isAvailable))
+                                           isAvailable: command.isAvailable, group: .plugin))
             } else if !command.isAvailable {
                 merged.append(command)
             }
         }
         return merged + unclaimed.map {
             SlashCommand(name: $0, summary: "", argumentHint: nil, aliases: [], isAvailable: true,
-                         action: ClaudeBundledCatalog.action(for: $0))
+                         action: ClaudeBundledCatalog.action(for: $0), group: group(of: $0))
         }
     }
 }

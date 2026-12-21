@@ -93,6 +93,9 @@ struct WireControlResponse: Decodable {
         if requestID.hasPrefix(ClaudeUsage.requestIDPrefix) {
             return body.lenient(NarrowUsageReply.self, forKey: .response)?.value
         }
+        if requestID.hasPrefix(ClaudeSettings.requestIDPrefix) {
+            return body.lenient(NarrowSettingsReply.self, forKey: .response)?.value
+        }
         return body.lenient(JSONValue.self, forKey: .response)
     }
 
@@ -109,7 +112,8 @@ private struct NarrowInitializeReply: Decodable {
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         var object: [String: JSONValue] = [:]
-        for key in [CodingKeys.models, .commands, .fast_mode_state, .fast_mode_disabled_reason] {
+        for key in [CodingKeys.models, .commands, .fast_mode_state, .fast_mode_disabled_reason,
+                    .current_permission_mode] {
             if let value = container.lenient(JSONValue.self, forKey: key) { object[key.rawValue] = value }
         }
         if let plan = (try? container.nestedContainer(keyedBy: AccountKeys.self, forKey: .account))?
@@ -119,7 +123,9 @@ private struct NarrowInitializeReply: Decodable {
         value = .object(object)
     }
 
-    enum CodingKeys: String, CodingKey { case models, commands, fast_mode_state, fast_mode_disabled_reason, account }
+    enum CodingKeys: String, CodingKey {
+        case models, commands, fast_mode_state, fast_mode_disabled_reason, current_permission_mode, account
+    }
     enum AccountKeys: String, CodingKey { case subscriptionType }
 }
 

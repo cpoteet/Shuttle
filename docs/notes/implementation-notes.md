@@ -35,7 +35,8 @@ first. The write is queued from the actor, so it is always ahead of any later cl
 behind every pending write and never waited on, so a write blocked on a full pipe can't stall a close.
 
 A write that fails with EPIPE means the CLI is gone, so `send` reports that the session is not running. Any other
-write error keeps its own text.
+write error keeps its own text. A message held for the settings reply (see [Fast mode](#fast-mode)) is the exception:
+`send` returns before its write is even queued, so it reports no write error; the CLI's exit ends the session.
 
 ## Control requests
 
@@ -305,6 +306,10 @@ already settled (`ApprovalNotPending`) shows no error either; its card is remove
 
 ## Controls before the first message
 
+A new session sends no model, effort, permission mode or fast mode unless the user picked one: `newSession(in:engine:)`
+starts with an empty request, so the agent's own config decides, and the chip and mode menu show nothing until the
+session reports its values. Shuttle never makes up a default the agent can report.
+
 The setting controls (model, effort, permission mode, fast mode, add an extra folder) always work, and no process is
 started just to change one. `SessionController.request` holds what a launch or resume uses, and changes only when a
 setting takes effect:
@@ -321,13 +326,17 @@ setting takes effect:
   built from the one before. The request changes only
   when the control succeeds; a rejected control leaves it as it was and shows the error.
 
-Adding an extra folder sends the whole list (see [Extra folders](#extra-folders)), built from the request at the
-moment it is sent. The main folder, or a folder already listed (compared by standardized path without a trailing
+Adding an extra folder sends the whole list (see [Extra folders](#extra-folders)), built at the moment it is sent
+from the folders the model shows, the request's and the new one. The model's count because the agent's own config can
+bring folders the request never holds, and the list replaces them. They enter the request only with such an add. The
+main folder, or a folder already listed (compared by standardized path without a trailing
 slash), changes nothing. An idle controller shows the values its request sets (at creation and after loading history),
 leaving a value history showed when the request has none, so a resumed session's chip shows what it will launch
-with. Once the session is live, what it reports also updates the request and fires `onRequestChanged` when it
-differs: `.modelChanged`, `.effortChanged`, `.permissionModeChanged` and `.extraFoldersChanged`. So a resume
-relaunches with what the session last ran: a plan approved into `acceptEdits` does not come back in plan mode. A
+with. Within each open, the first report of each setting (`.modelChanged`, `.effortChanged`,
+`.permissionModeChanged`, `.extraFoldersChanged`) is the agent's config and only drives the model; a later report that
+differs from the last one this open reported updates the request and fires `onRequestChanged`. So config defaults
+are never saved or passed back as launch flags over a project's own config, while a plan approved into `acceptEdits`
+is kept and a resume does not come back in plan mode; the user's picks always update the request. A
 resumed controller whose request has no model takes the model history showed into the request when it starts (not
 before) and fires `onRequestChanged`, so the resume passes it as a launch flag instead of falling back to the engine's
 default; a requested model always wins. `/clear` and Change folder copy the same model into the new session's
@@ -349,13 +358,50 @@ models with that folder's commands when a session there has reported them, else 
 controller the workspace makes starts with `model.catalog` set to that, so autocomplete and `isCommand` work before
 the first `initialize` reply. A `.catalog` event from any controller replaces the models (a catalog with no models
 keeps the earlier ones) and that folder's commands, refreshes the catalog of idle controllers of that engine, and is
-saved, only when something changed.
+saved, only when something changed. The session's own `model.catalog` follows the same rule (`EngineCatalog.filled`):
+Claude's `commands_changed` can come before the `initialize` reply, or after a failed one, and names no model.
 
 `CatalogStore` writes `<storage>/catalog.json` (Application Support/Shuttle): by engine id, the models and the
 commands by folder, each command with its `action`. Every field is read if present, and an action Shuttle doesn't
 know reads as none. A command saved without an action takes the action of the bundled command with the same name, so
 a file written before commands carried actions still routes `/clear`. A file that can't be read or decoded is renamed
 `catalog.json.unreadable` and the bundled catalog is used, as for `workspace.json`.
+
+A command also carries its `group` (`command`, `skill` or `plugin`; nil when the engine does not say), saved the same
+way: a file written before groups, or a group Shuttle doesn't know, reads as none. A model carries `defaultEffort`, the
+effort the agent uses for it when none is chosen (nil when the agent reports none), saved as an optional key.
+`EngineCatalog.permissionModes` is the agent's own mode list; empty means it reported none, and
+`modes(fallback:)` then gives the descriptor's `capabilities.permissionModes`.
+
+The workspace keeps the reported modes with the models: a catalog with no modes keeps the earlier ones (as one with no
+models keeps the models), so a commands-only report never drops them, and they are saved under `permissionModes`
+(each `id`, `name`, `summary`; a missing key reads as none, a missing name as the id). Entries for engines not
+registered this launch are loaded aside and written back unchanged, as `otherEnginesUsage` does for usage.
+
+`refreshCatalogs()` asks every engine's `catalog(in:)` at once, for the selected session's project folder (else the
+first project's, else the home folder), and passes each non-empty answer through the same path as a `.catalog` event;
+an engine that throws keeps its saved catalog. The app starts it once at launch, next to `startWatchingHistory()`.
+
+## Engine capabilities
+
+The contract states what an engine does, so the interface and core never branch on which agent it is.
+`EngineCapabilities` has three flags whose defaults are Claude's behavior: `reportsBackgroundTasks` (false: the
+Activity panel says the agent doesn't report them instead of listing none), `reportsPlanUsage` (false: no usage
+reading is expected) and `assignsSessionIDs` (true: the agent picks the session id when the session starts, so
+`SessionRequest.newSessionID` is not honored and the workspace maps its own id to the agent's). `permissionModes` is
+the engine's built-in list, used until the agent reports its own through the catalog.
+`canStopTasks` is about the engine; a single task it can't stop on its own is reported with `TaskSnapshot.canStop`
+false (see [Task rows](#task-rows)).
+`EngineDescriptor.deletedHistoryNote` is the delete confirmation's note for a session with saved history, because
+engines remove a session differently (to the Trash, or archived in the agent).
+
+`AgentEngine.catalog(in:)` returns the engine's models and a folder's commands without an open session, so the
+workspace can refresh catalogs at launch. An engine that cannot answer throws, and the saved catalog stays.
+
+Engine ids are declared by the engine modules (`EngineID.claude` in ClaudeEngine, `EngineID.codex` in CodexEngine),
+never in ShuttleCore; core tests use their own ids. `JSONValue` and `NDJSONLineBuffer` live in `ShuttleCore/Wire` with
+`package` access: generic JSON and line framing that more than one engine reads, not part of the public API and not any
+agent's wire format.
 
 ## Session settings
 
@@ -415,7 +461,8 @@ A `TaskItem` is one row of the Activity panel. `isBackground` comes from the lat
 `taskStarted` or a list entry); rows created from a later event for an unseen id are background. `activity` (a
 subagent's current step) and `output` (where its output can be read) come from `taskProgress`, whose nil fields leave
 the row's values alone. `outputFile` and `summary` still come from `taskFinished`. A finished or restored row keeps
-its last `activity`; views show activity only on running rows.
+its last `activity`; views show activity only on running rows. `canStop` also comes from the latest snapshot and is
+true unless the engine says it can't stop that task on its own.
 
 An engine lists only background work in `runningTasks`. `isBackground` is display and counting data, not list
 protection: a foreground row survives a list only because its id was never listed (see
@@ -431,14 +478,14 @@ saved `.running` row into `.ended` (its outcome is unknown) without inventing an
 are left exactly as they are.
 
 **Saved format.** One JSON object per row, keyed by the property names: `id`, `kind`, `description`, `status`,
-`toolCallID`, `startedAt`, `endedAt`, `outputFile`, `summary`, `isBackground`, `activity`, `output`. `kind` and
+`toolCallID`, `startedAt`, `endedAt`, `outputFile`, `summary`, `isBackground`, `activity`, `output`, `canStop`. `kind` and
 `status` are their case names as strings (`"command"`, `"running"`). `output` is `{"log":{"_0":"file:///…"}}` or
 `{"transcript":{"_0":"file:///…"}}`. Dates follow the coder's date strategy (the store's choice). Nil optionals are
 left out. `ActivityContractTests.taskItemDecodesTheSavedFormat` pins this shape.
 
 Decoding is lenient so a list saved by an older or newer build still loads: only `id` is required. A missing or
 unknown `kind` reads as `.other`, a missing or unknown `status` as `.ended`, a missing `description` as empty,
-a missing `isBackground` as true, and an unreadable `output` as nil; other missing fields are nil.
+a missing `isBackground` or `canStop` as true, and an unreadable `output` as nil; other missing fields are nil.
 
 ## Saved task lists
 
@@ -518,6 +565,12 @@ nil) and `severity`), `readAt` and `isComplete`. `severity` is the `UsageSeverit
 unknown or missing `severity` reads as normal, a missing `title` as the key, a missing `isComplete` as false and a
 missing `windows` as none; a window without `key` or `fraction` is skipped, and an entry without `readAt` (or not an
 object) is skipped.
+
+## Context usage
+
+`ContextUsage` is how full the session's context is: `usedTokens` of `windowTokens`, as the agent last reported it.
+Unlike plan usage it belongs to the session, so the model keeps it: `.contextUsage` sets `SessionModel.contextUsage`,
+nothing clears it, and `loadHistory` keeps it (a history that carries a reading sets it like a live event).
 
 ## Session stats
 
@@ -700,8 +753,10 @@ queued in `ClaudeLiveSession.init` before the session is returned, so nothing ca
 waits for its reply: messages and controls written after it go out at once, and the CLI answers them in order (spike
 Q12 §2). Its id is outside the `shuttle-<n>` counter. The pump routes its reply by that id:
 
-- success: the reply's models and commands become `.catalog` (see [Catalog from initialize](#catalog-from-initialize))
-  and its `fast_mode_state` a `.fastModeChanged`; its plan name goes out and `get_usage` follows (see
+- success: its `current_permission_mode` becomes `.permissionModeChanged` (the wire's `default` stays `default`), the
+  models and commands `.catalog` (see [Catalog from initialize](#catalog-from-initialize)) and its `fast_mode_state` a
+  `.fastModeChanged`; then `get_settings` goes out (see
+  [Starting from the user's settings](#starting-from-the-users-settings)), then `get_usage` and its plan name (see
   [Plan usage from the CLI](#plan-usage-from-the-cli));
 - an error: nothing is emitted, and the catalog stays the bundled one;
 - no reply at all, or a failed write: nothing is emitted, and the session goes on as before.
@@ -709,24 +764,35 @@ Q12 §2). Its id is outside the `shuttle-<n>` counter. The pump routes its reply
 When the request asks for fast mode, `apply_flag_settings {"fastMode":true}` (`shuttle-1`) is written right after
 `initialize`, in the same `init`, so it reaches the CLI before the first message and before any later fast mode
 control (the CLI answers in order). It has no waiter, so its reply is ignored. The order was checked against the fake
-CLI only, not live.
+CLI only, not live. When the request leaves fast mode unset, the user's settings decide (see
+[Fast mode](#fast-mode)).
 
 The reply also holds `account` and `stored_login_organization_uuid`. Shuttle decodes only `models`, `commands`, the
-fast mode keys and `account.subscriptionType`, and logs nothing from it.
+fast mode keys, `current_permission_mode` and `account.subscriptionType`, and logs nothing from it.
 
 Tests that build `ClaudeLiveSession` directly don't send `initialize`; `ClaudeEngine.open` always does.
 
 ## Catalog from initialize
 
-`initialize.models` (spike Q12 §9) becomes `EngineCatalog`: entries whose `value` has no `-` (the aliases) are
-`current`, the rest `more`, in the CLI's order. The `default` entry is dropped: it is the same model as one of the
-aliases, and keeping it would make "Default (recommended)" the name the picker shows for `claude-opus-5-5`. The alias
-whose `resolvedModel` equals `default`'s is marked recommended. A `null` flag counts as false. A reply with no model
-gives no catalog.
+`initialize.models` (spike Q12 §9) becomes `EngineCatalog`: entries without `overflow: true` (the CLI's own split,
+Q14 §9) are `current`, the rest `more`, in the CLI's order. The `default` entry is dropped: it is the same model as one
+of the aliases, and keeping it would make "Default (recommended)" the name the picker shows for `claude-opus-5-5`
+(`model(matching:)` finds the first entry with that resolved id). The first current entry whose `resolvedModel` equals
+`default`'s is marked recommended. A `null` flag counts as false. No model gets a `defaultEffort`: the CLI reports
+none per model, only the session's effort (`get_settings`). A reply with no model gives no catalog.
 
 `initialize.commands` become `SlashCommand`s with their description, argument hint (empty counts as none) and aliases,
-all available. The reply does not list `help`, `status`, `permissions`, `memory` or `add-dir`, so the bundled entries
+all available. Each gets a `group`: `builtin: true` is `.command`, a qualified `<plugin>:<name>` is `.plugin`, anything
+else `.skill`. The reply does not list `help`, `status`, `permissions`, `memory` or `add-dir`, so the bundled entries
 for them (marked unavailable) are added after the reported ones, unless the reply lists that name itself.
+
+A `system` line with subtype `commands_changed` carries the session's whole command list in the same shape (plus
+`source`, `plugin` and description hints Shuttle ignores). The CLI sends it unprompted when a skill file appears in
+the project, even with no message sent; neither `/reload-skills` nor `/reload-plugins` was seen to produce it on its
+own (`/reload-plugins` gives only an `init` line with names; capture, CLI 2.1.353,
+`.superpowers/spikes/runs/p6t3-reload/capture/`). The mapper builds the commands as from
+`initialize`, keeps the models, and emits `.catalog` when the list changed. So a session's commands follow its own
+folder while it runs.
 
 The commands Shuttle acts on itself carry an `action`, set by name wherever the engine builds a command (bundled,
 `initialize`, a new name from `init`; never a qualified `<plugin>:<name>`): `model` `.chooseModel`, `fast`
@@ -734,15 +800,23 @@ The commands Shuttle acts on itself carry an `action`, set by name wherever the 
 `.newSession`. `add-dir` is bundled as unavailable so that it routes; it is not in the reply and never
 autocompletes. Each `init` line lists command names only (`slash_commands`), and some synced skills appear there
 qualified (`<plugin>:<name>`) where `initialize` gives them bare. So the names of every `init` are laid over the
-catalog's commands: a known name keeps its entry, a qualified name takes the bare entry's summary and hint, a name not
-in the list is dropped unless Shuttle marks it unavailable, and a new name gets an entry with an empty summary. An
-updated `.catalog` is emitted only when the list changed. Before `initialize` answers, the bundled catalog is the
-base.
+catalog's commands: a known name keeps its entry, a qualified name takes the bare entry's summary and hint (and group
+`.plugin`), a name not in the list is dropped unless Shuttle marks it unavailable, and a new name gets an entry with an
+empty summary (group `.plugin` when qualified, else none: a bare name alone does not say). An updated `.catalog` is
+emitted only when the list changed. Before `initialize` answers, the bundled catalog is the base.
 
-`ClaudeBundledCatalog` is what the picker offers before any session reports: the four aliases from Q12 §9 and the
-built-in commands Shuttle routes, with `help`, `status`, `permissions` and `memory` marked unavailable (they answer
-"isn't available in this environment" under `-p`, Q12 §3). Its `clear` carries the aliases `initialize` reports for
-it (`reset`, `new`), so they route to a new session in a folder no session has reported for yet.
+`ClaudeBundledCatalog` has no models: until a session reports, the picker offers the last catalog the CLI reported
+(saved by the workspace), or nothing. Its commands are the ones Shuttle must know before any report: `help`, `status`,
+`permissions`, `memory` and `add-dir`, marked unavailable (they answer "isn't available in this environment" under
+`-p`, Q12 §3), and the three that map to Shuttle's own actions, `model`, `fast` and `clear`. Those three back up a
+session's catalog that an `init` line thinned out, so `/clear` never reaches the CLI (see [Composer](#composer)); its
+`clear` carries the aliases `initialize` reports for it (`reset`, `new`), so they route to a new session in a folder
+no session has reported for yet.
+
+`ClaudeEngine.catalog(in:)` launches the CLI in the folder as `open` does (no resume, a fresh session id) with
+`catalogOnly`: only `initialize` is written, no `get_settings`, `get_usage` or fast opt-in. It waits at most 30 s for
+the reply, closes the session on every path, and throws `catalogUnavailable` when the reply failed, listed no model,
+or the CLI ended first. No message is sent, so the CLI saves no session.
 
 ## Fast mode
 
@@ -757,6 +831,45 @@ this session only (spike Q12 §4). The state comes from `fast_mode_state` and `f
 The mapper emits `.fastModeChanged` only when that pair changes. A successful `.setFastMode` control yields nothing:
 the CLI accepts the flag even when the account can't use fast mode (Q12 §4), so the state shown is only ever the one
 the CLI reports next.
+
+Under `-p` the CLI never turns fast mode on by itself, even when the user's settings say `fastMode: true`
+(`initialize` says off, `sdk_opt_in_required`; Q14 §8). So when the request leaves fast mode unset (nil) and the first
+`get_settings` reply says `effective.fastMode: true`, the session sends the same opt-in as at open, once, as an
+unwaited control (Chris: a new Claude session follows the user's `fastMode`). A request that says `false` sends
+nothing; one that says `true` already sent it at open; a `.setFastMode` control performed before the reply arrives
+wins, and the settings' preference is then ignored. The re-read after a model change never sends it.
+
+A session opened by a send writes its message right after `initialize`, before `get_settings` even goes out, so the
+first turn would start without the opt-in. So while the request leaves fast mode unset and the open-time
+`get_settings` reply is outstanding, `ClaudeLiveSession` holds user lines in order (`send` returns at once, without
+waiting for the write). A control or approval reply made after a held line is held behind it, so the send order
+stays as made; one made with nothing held goes out at once, as before. The held lines go out on the settings reply
+(after the opt-in when it is sent), on an `initialize` failure, at close or the session's end, or 2 s after the first
+was held. The CLI answers `get_settings` within milliseconds of `initialize` (Q14 §2), so a held message normally
+waits about the 0.14 to 0.38 s the two replies take.
+
+## Starting from the user's settings
+
+A session launched without the user's choices passes no `--model`, `--effort` or `--permission-mode` (Chris: defaults
+come from the user's own config) and learns its starting values from the CLI, which has already merged every settings
+source for the folder (spike Q14):
+
+- **Mode:** `initialize.current_permission_mode`. `get_settings`'s `effective.permissions.defaultMode` is not the live
+  mode (it ignores a refused project bypass), so it is not read.
+- **Model and effort:** `initialize` has neither. Right after a successful `initialize` reply the session writes
+  `{"type":"control_request","request_id":"shuttle-settings-<n>","request":{"subtype":"get_settings"}}`, unwaited and
+  off the `shuttle-<n>` counter and the control waiters, as `get_usage` is. Its reply's `applied.model` (a resolved id)
+  becomes `.modelChanged` and `applied.effort` `.effortChanged`. A failed or missing reply emits nothing.
+- **After a model change:** the CLI moves effort with the model and says nothing (`set_model` answers `{model}` only,
+  Q14 §3), so every successful `set_model` reply is followed by another `get_settings`, whose `applied.effort` becomes
+  `.effortChanged` (its model is not re-emitted: the `set_model` reply already named it, and in plan mode the setting
+  can differ from the model a turn really uses, Q14 §5).
+
+The reply holds the user's whole merged settings (hooks, env, rules, file paths). `WireControlResponse` decodes a
+`shuttle-settings-` reply with `NarrowSettingsReply`, which keeps only `applied.model`, `applied.effort` and
+`effective.fastMode`; nothing else is stored, emitted or logged. Until the replies arrive (0.14 to 0.38 s after spawn)
+the session has reported no model, effort or mode. A value the user picked still goes out as a launch flag, and the CLI's
+answer confirms it.
 
 ## Extra folders
 
@@ -867,17 +980,24 @@ Command, Option or Control. Number keys use a monitor rather than `.onKeyPress`,
 
 Where the data comes from, all passed in as values and closures (the window wires them; see [Main window](#main-window)):
 
-- **+ menu:** the engine descriptor's `permissionModes` (name, one-line summary) and the session's `permissionMode`;
-  with no mode reported, the first listed mode (the engine's default) is shown as current. "Slash commands" lists the
+- **+ menu and mode label:** the session catalog's `modes(fallback:)` with the engine descriptor's `permissionModes` as
+  the fallback (name, one-line summary; an entry the agent made up itself is shown like any other), and the session's
+  `permissionMode`. With no mode reported yet, no row is checked and the label is its shield icon alone; a mode that
+  isn't listed shows its id. "Slash commands" lists the
   catalog's available commands. "Add files or photos" and "Add folder" only close the menu and call their closures,
   which open the panels (`FolderActions.chooseFiles`, `chooseFolder`).
-- **Model picker:** `ModelMenuItems` from one `ModelGroup` per engine, titled with the engine's display name, holding
-  the catalog's `current` models, plus a matching group of its `more` models. Keys 1–9 run across the groups in row
-  order. A session that has messages is locked to its engine's group (`lockedTo` is that display name). The current
-  model is the reported id matched with `EngineCatalog.model(matching:)`; with nothing reported, the recommended model.
-  An id the catalog doesn't know checks no row and the chip shows the id. Effort lists the current model's
-  `effortLevels`; the Fast row shows only when the current model `supportsFast`, disabled with
-  `fastUnavailableReason` as its subtitle when the engine gives one.
+- **Model picker:** `ModelMenuItems` from one `ModelGroup` per registered engine, in registration order: its id, its
+  display name (the section title) and its catalog's `current` and `more` models. An engine with no `current` models
+  gets no section (its CLI is missing, or it has reported nothing yet), except the session's own, which always shows.
+  Keys 1–9 run across the sections in row order; "More models" lists every group's `more`. A row carries its engine, so
+  a click, a number key or a "More models" pick of another engine's model switches the session's agent (see [Main
+  window](#main-window)). A locked session lists only its own engine. The current model is the reported id matched with
+  `EngineCatalog.model(matching:)` in the session's own engine only (two engines may use the same id); with nothing
+  reported no row is checked and the chip says "Model", never a recommended model the agent might not be using. An id
+  the catalog doesn't know checks no row and the chip shows the id. Effort lists the current model's `effortLevels`,
+  named by `levelName` (`xhigh` reads "Extra high"), with a "Default" tag on its `defaultEffort` when the engine reports
+  one (the check stays on the session's effort); the Fast row shows only when the current model `supportsFast`, disabled
+  with `fastUnavailableReason` as its subtitle when the engine gives one.
 - **Folder menu:** the session's folder (home shown as `~`) and `extraFolders`, the workspace's `recentFolders` without
   the current one (at most 5). "Copy path" puts the standardized absolute path, with no trailing slash, on the general
   pasteboard as plain text; ⌥⌘C does the same from the chip while the window is key. "Open in Terminal" opens the
@@ -1183,8 +1303,11 @@ must parse as a UUID before any path is built, so it can't name another file; an
 `Workspace` owns the projects, the sidebar's session list, title overrides, the selection, and every controller the
 app has made. `<storage>/workspace.json` holds the projects, title overrides by session id, the selection, by
 session id the user message ids whose replies were undone and the session's settings (see
-[Session settings](#session-settings)), and the recent folders, written atomically after each change. A file that cannot be read or decoded is renamed `workspace.json.unreadable`
-(replacing an older one) and the workspace starts empty; a missing file just starts empty. A saved selection whose
+[Session settings](#session-settings)), the recent folders, the agent-assigned ids (`aliases`, see
+[Agent-assigned session ids](#agent-assigned-session-ids)) and the last-used engine (`lastUsedEngine`, see
+[One agent per session](#one-agent-per-session)), written atomically after each change. A file that cannot be read or decoded is renamed `workspace.json.unreadable`
+(replacing an older one) and the workspace starts empty; a missing file just starts empty. An `aliases` or
+`lastUsedEngine` of another type reads as empty and costs nothing else. A saved selection whose
 project or engine is gone is dropped on load, and removing a project clears a selection in it. A restored
 selection is checked once more against the first listing of its project: if the engine does not list it and no live
 controller holds it (a new session that never sent a message before the app quit), the selection is cleared.
@@ -1210,8 +1333,8 @@ runs only in the folder of the project it was made for. When the ref asks for an
 history controller (idle, nothing unsent) is closed and replaced by one for that folder; a controller that started,
 or holds unsent messages, stays, and the other project gets a closed, read-only controller with the history and
 "This session is open in <project>. Continue it there." Delete and busy checks stay by session id. `newSession` passes a fresh
-lowercase UUID as `newSessionID` (history matches ids by exact string), and the permission mode the app chose, and
-starts the controller synchronously.
+lowercase UUID as `newSessionID` (history matches ids by exact string) and no settings (see
+[Controls before the first message](#controls-before-the-first-message)), and starts the controller synchronously.
 `controller(for:)` returns the existing controller, after its history load if one is in flight, or makes one with
 `resumeSessionID` and loads its history; nothing starts until a send (or an undo). A history controller that never
 started is closed and dropped when the selection moves away from it or its project is removed, so a view still
@@ -1249,7 +1372,7 @@ dropped and closed first, and the delete waits for those closes, so a session st
 can be deleted. While a delete runs, its session id is marked across the workspace: `controller(for:)` returns a
 closed controller that is not kept, so a send to it opens nothing (it shows "No live session to send to."), and the
 delete checks again for a process (see [Session controller lifecycle](#session-controller-lifecycle)) just before
-the engine call. The engine moves its files to the Trash if it lists the session now (asked afresh, not from the
+the engine call, which names the session by its agent id. The engine removes it if it lists the session now (asked afresh, not from the
 cache; a session that never saved a message has no files, and the engine would report it missing). Only then are its
 override and a selection naming it cleared and the list refreshed. If the engine's delete throws, the list is
 rebuilt, the override and selection stay, and the error is rethrown; the session can be loaded again from history.
@@ -1279,6 +1402,32 @@ is dropped, so an older listing never brings back a session a newer one (or a de
 
 **Search.** Every whitespace-separated term must appear in the title (`localizedStandardContains`, so case and
 diacritics are ignored); projects with no match are left out, and an empty query returns everything.
+
+## Agent-assigned session ids
+
+`SessionRef.sessionID` is Shuttle's id for the session's whole life: titles, settings, undo marks, saved task lists
+and the selection stay keyed by it. An engine with `assignsSessionIDs` ignores `newSessionID` and reports its own id
+in `.sessionStarted`. When a hosted controller's live session reports an id different from its ref's, the workspace
+records it in `aliases` (Shuttle id to agent id) and saves; history replay never records one. A later report replaces
+it: a new session that never delivered a message reopens as a new session and gets another id. The workspace uses the
+alias wherever the agent is asked by id (`resumeSessionID` for `controller(for:)` and the read-only copy, the delete's
+listing and `deleteSession`); `transcript(_:)` takes the task's own output and needs none. A listing maps each agent id
+that is an alias target back to its Shuttle id, so the sidebar shows one row and `isListed` compares the agent id.
+Deleting a session, or forgetting an unsaved one, drops its alias. An alias recorded for a new session that is never
+used stays in the file until the session is deleted or forgotten; it is never listed, so it shows nowhere.
+
+## One agent per session
+
+A session's engine is fixed once it has a message. `changeEngine(of:to:model:)` is the one way to switch: it refuses
+(returns the same ref) unless the workspace started the session in this launch, it has no saved history, it is not
+busy and the target engine is registered. Otherwise it starts a new session in the same project with the new engine,
+the chosen model and the old extra folders (model, effort, permission mode and fast mode are agent-specific and
+dropped), forgets the old one as `changeFolder` does, and selects the new one.
+
+`newSessionEngine` is the engine of the session a message was last sent in (every send, through the controller's
+`onSend`, and `changeEngine`), saved as `lastUsedEngine`; when that engine is not registered this launch it is the
+first registered engine, and the saved value is kept. `engineDescriptors` lists the registered engines in
+registration order.
 
 ## Refreshing the sidebar
 
@@ -1398,6 +1547,11 @@ started has no message id, so after a relaunch it is not marked and offers Undo 
 undone because its anchor is undone would be wrong for a reply the agent made after that undo, which the same ids
 cannot tell apart. The repeated Undo always asks and names the files, and a rewind to the same message restores only
 what differs from the checkpoint. Deleting the session forgets its ids.
+
+**Engines that keep their own undo.** At each open the controller puts the ids of the undone turns' messages (the ones
+`onUndone` reports) into the opening's `SessionRequest.undoneMessageIDs`. They are not part of the controller's own
+request, so they are never saved as a setting, reported by `onRequestChanged` or carried into a new session. An engine
+whose agent keeps checkpoints ignores them.
 
 **Claude wire.** `{"subtype":"rewind_files","user_message_id":<lowercase uuid>}` plus `"dry_run":true` for a
 preview; the real request carries no `dry_run` key. A preview reply `{canRewind, filesChanged, error}` maps to
@@ -1590,13 +1744,14 @@ that stale frame over the resized one. A stale `NSWindow Frame ShuttleMain` key 
 
 ## Main window
 
-One `Window` scene. The app delegate builds the engine, the `Workspace` (storage
+One `Window` scene. The app delegate builds the `Workspace` with the engines (the only place they are named; storage
 `~/Library/Application Support/Shuttle/`) and the `AttachmentIntake` (store `<storage>/Attachments/`) and owns them for
 the app's life, so closing the window closes no session; the app keeps running with no window, and a Dock click opens
 it again through the `openWindow` action the window captured when it first appeared. The sidebar's New session and
 search are reached from the menus through a focused scene value, so ⌘N and ⌘F work wherever focus is in the window.
-New sessions open in the "auto" permission mode until the default-mode setting (Plan 7); the app names the mode, the
-workspace passes it through.
+A new session uses `Workspace.newSessionEngine` (the agent last used) and sends no model, effort, permission mode or fast
+mode: the agent's own config decides, and the chips show what it reports. The delete confirmation shows the session
+engine's `deletedHistoryNote`, or "It has no saved history."
 
 The detail shows the controller `Workspace.controller(for:)` returns for the current selection, fetched again when the
 selection changes and dropped at once, so a send can never reach the previous session. A fetch that returns after the
@@ -1625,7 +1780,8 @@ views, so the detail itself never reads the streaming items. The composer is dis
 **State.** `ComposerDrafts` lives in the window, keyed by session id, so a draft survives switching sessions. The open
 menu (`ComposerMenu?`) and the `ApprovalKeyRouter` live in the detail, which is rebuilt per session, so a switch closes
 any menu (the panel closes when its anchor goes away). The catalog is the model's (seeded by the workspace, replaced by
-what the live session reports), else `Workspace.catalog(for:folder:)`.
+what the live session reports, except that a report without models keeps the known ones), else
+`Workspace.catalog(for:folder:)`.
 
 **Wiring.** The approval card gets the agent's display name and the thread's tool call with the request's id (searched
 from the end), and its decision goes to `respond(to:with:)`. Command routes call the controller (`setModel`, fast
@@ -1634,8 +1790,14 @@ toggled from the model's value, `setPermissionMode`), open the matching menu, ru
 `Workspace.changeFolder`, which selects the new session itself; the draft moves to the new session with it. A folder
 dropped, pasted or added from a panel becomes an extra folder through `addExtraFolder`. Recent folders are noted by
 the workspace on a session's first send (`onFirstSend`), not by the window. The model chip shows the model the engine
-reported, matched through the catalog; before any report, the request's model; with neither, the catalog's
-recommended model.
+reported, matched through the catalog; before any report, the request's model; with neither, "Model".
+
+**Agents.** The window reads the engines from `Workspace.engineDescriptors` and never names one. The model chip's
+groups use the session's own catalog for its engine and `Workspace.catalog(for:folder:)` for the others. Picking a
+model of the session's engine calls `setModel`; picking another engine's calls `Workspace.changeEngine`, which starts
+and selects a session with that engine and model, and the draft moves to it. The picker is locked to the session's
+engine while `hasSavedHistory` is true, the same test `changeEngine` refuses on, so it locks with the first message and
+never offers a switch the workspace would turn down for that reason.
 
 **Menu commands.** File > "Add Files or Photos…" (⌘U) opens the same panel as the + menu for the shown session,
 through a focused scene value, and is disabled with no session. ⌥⌘C stays on the folder chip (see
@@ -1654,15 +1816,17 @@ otherwise wraps it in a capsule; a button-style toggle drew the open state as a 
 exposed as the selected trait. The count is read in its own view, so task progress never rebuilds the window.
 Below 732 pt of detail the panel overlays the thread instead of docking (see Minimum width above). The panel's
 close button turns it off; a task chip in the thread turns it on and sets `focusedTaskID`. The panel gets
-one `AgentUsage` per engine the app has, from `Workspace.planUsage` with the engine's display name and
-`usagePageURL`, and `canStop` from the session's engine descriptor (`capabilities.canStopTasks`). Stop calls
+one `AgentUsage` per engine that reports plan usage, from `Workspace.planUsage` with the engine's display name and
+`usagePageURL`, and `reportsBackgroundTasks` and `canStop` from the session's engine descriptor
+(`capabilities.canStopTasks`); a row offers Stop only when its task's own `canStop` is true too. Stop calls
 `stopTask(id:)`; opening a row presents `TaskOutputSheet` with `.sheet(item:)` keyed by the task, `currentTask`
 reading the live row by id, and transcripts loaded through `Workspace.transcriptController(for:of:)`.
 
-**At launch.** The delegate removes attachment files older than the launch (`removeStoredFiles(olderThan:)`, see
-[Attachment intake](#attachment-intake)) and starts the idle check (see [Idle
-shutdown](#idle-shutdown)) with a 60 s check and a 1200 s limit, or `ShuttleIdleShutdownSeconds` from user defaults
-when that is above zero.
+**At launch.** The delegate starts watching the engines' history folders, asks every engine for its catalog
+(`refreshCatalogs()`, see [Engine capabilities](#engine-capabilities)), removes attachment files older than the launch
+(`removeStoredFiles(olderThan:)`, see [Attachment intake](#attachment-intake)) and starts the idle check (see [Idle
+shutdown](#idle-shutdown)) with a 60 s check and a 1200 s limit, or `ShuttleIdleShutdownSeconds` from user defaults when
+that is above zero.
 
 ## Notifications
 
@@ -1718,6 +1882,17 @@ The message box tests work in `.superpowers/spikes/runs/p4-live-<name>`. `extraF
 read in the second folder prompts, so its no-prompt check after `setExtraFolders` shows the grant at work.
 `controlsBeforeStart` runs through `SessionController`, so it tracks the processes under the test process itself.
 
+`interruptStopsAForegroundCommand` waits for the `sleep` process, not for a task: the CLI marks a foreground command
+`is_backgrounded: false` and it never becomes a row.
+
+`LiveCodexTests` runs the real `codex` on `gpt-6-luna` at low effort, skipped unless `SHUTTLE_LIVE_CODEX=1`, with the
+`CODEX_*` and `OPENAI_*` variables unset as well. Each test works in `.superpowers/spikes/runs/p6-t7-<name>` and
+picks Read only or Workspace itself: the user's config may allow everything, so nothing is sent until the session and
+the `thread/start` answer both say the mode was taken. Every session is closed, its processes must be gone within 15 s,
+and its thread is archived in every path. The thread, turn, item and review traffic of each run is saved in
+`p6-t7-wire/<name>.jsonl`; config and account messages are never recorded. An interrupt that arrives before a command's
+`item/started` ends the command with the turn, so the tests that need it to go on wait for its row first.
+
 ## Fixture replay exceptions
 
 `FixtureReplayTests` replays every captured stdout fixture through the whole decode path (line buffer, event mapper,
@@ -1734,7 +1909,12 @@ Background tasks, Usage. Its rows are every `TaskItem` the model holds; the engi
 Running rows sort by start and finished rows by end (falling back to start), newest first; a row with no date sorts
 last, and append order breaks ties, so rows without dates read newest first too. A task with an empty description is
 titled by its kind ("Command", "Subagent", "Task"), which also names its stop button. A running card shows Stop
-only when the panel's `canStop` is true, so an engine that reports tasks but can't stop them needs no change here.
+only when the panel's `canStop` (the engine's `canStopTasks`) and the row's own `canStop` are both true, so an engine
+that can't stop its tasks, or only some of them, needs no change here.
+
+With no rows the tasks section says "No background tasks", or "This agent doesn't report background tasks." when the
+engine's `reportsBackgroundTasks` is false; rows the model does hold always show. `AgentUsage.groups(for:planUsage:)`
+makes the usage groups from the engine descriptors, leaving out an engine whose `reportsPlanUsage` is false.
 
 A command card with a `.log` output polls `TaskLogTail` every second, off the main actor, for the last two lines of
 the last 4 KB. The tail reader splits at the byte level (Swift treats `\r\n` as one character), keeps only the text
@@ -1783,8 +1963,9 @@ The sheet derives `isRunning()` from `currentTask()`.
 - **Log** (`.log`): the last 256 KB through `TaskLogTail`, every line, joined, read off the main actor every second.
   The content changes only when the text did. A missing or unreadable file shows "The output is no longer
   available."
-- **Transcript** (`.transcript`): `loadTranscript` returns a read-only `SessionController` (closed from the start,
-  nothing to undo: no composer, no Undo, no undo footnotes) and the sheet shows it in a `ThreadView` in Full density.
+- **Transcript** (`.transcript`, a file, or `.conversation`, the agent's own id): `loadTranscript` returns a
+  read-only `SessionController` (closed from the start, nothing to undo: no composer, no Undo, no undo footnotes) and
+  the sheet shows it in a `ThreadView` in Full density.
   It is read once, never on a timer: a reload with new items swaps the controller, and `ThreadView` then starts again
   at the end, which would throw the reader back every few seconds. Instead, while the last read happened with the task
   running, the footer offers "Refresh"; it stays until a read made after the task ended, so the final lines can always
@@ -1798,3 +1979,291 @@ reads the row's output again at every load (`currentTask()?.output`, else the op
 notification may replace a computed transcript URL while the sheet is open (see [Task events](#task-events)); a run
 that starts on a transcript reads it once, as above. Present the sheet with `.sheet(item:)` keyed by task id so
 another task gets a new loader.
+
+## Codex connection
+
+`CodexConnection` speaks JSON-RPC to one `codex app-server` over a `CodexTransport` (C1, C6, C7, C9 in
+`docs/spikes/2026-12-codex-app-server.md`). Requests get integer ids from 1; the server's own requests carry ids from
+0, so a message is classified by whether it has a `method`, never by its id. Server request ids are kept as
+`JSONValue` and written back unchanged. Lines are sent without a `jsonrpc` key and `initialized` without `params`, as
+the captures show. A line that is not a JSON object is skipped; it never ends the connection.
+
+- **Order.** A request's waiter is stored and its write queued in one actor step, and each write waits for the one
+  before it, so lines reach the server in the order the connection queued them.
+- **One settle path.** A reply, a JSON-RPC error (`.rejected`), the 60 s timeout (`.timedOut`), a failed write and
+  the end of the connection all settle a request through one place; whatever comes second is dropped.
+- **The end.** When the server can send no more, or after `close()`, every pending request throws `.closed`, later
+  calls throw `.closed` at once, and `incoming` ends with `.ended(exitCode:stderrTail:)`.
+- **Not ordered for the consumer.** A request's result and the notifications read around it reach their consumers
+  separately: whoever awaits `request` and whoever reads `incoming` may see them in either order (for example the
+  `thread/start` result and `thread/started`). A session that needs an order must impose it.
+- **Cancellation.** Cancelling the task that awaits `request` does not cancel the request: it still waits for the
+  reply, the timeout or the end of the connection.
+- **Dropped.** `mcpServer/startupStatus/updated`, `turn/moderationMetadata` and `remoteControl/status/changed` never
+  reach `incoming`; Shuttle shows none of them. Unknown methods pass through for the mapper to ignore.
+
+`ProcessTransport` runs `codex app-server` with no other arguments, in its own process group (see "Process group on
+quit"), with SIGPIPE ignored and the last 4 KB of stderr kept. `close()` closes stdin, which ends the server and its
+commands in 20-40 ms (C9); if it is still running after 1 s, SIGTERM goes to the group, then SIGKILL after 2 s more.
+Nothing is signalled once the exit has been seen. `lines` finishes at stdout's end, or 2 s after the exit when a
+command the server left running still holds stdout open. The process helpers are private copies of
+`ClaudeLiveSession`'s, so neither engine depends on the other.
+
+## Codex fixture replay
+
+`ReplayTransport` (tests) plays a `codex-*.jsonl` capture back as the server. Each server line belongs to the client
+line before it and is delivered when the code writes the matching client line: a request matches the fixture's next
+unused request of the same method, a notification the next one of the same method, a response to a server request the
+fixture response with the same id. A response is delivered with the id the code sent, and only once its request was
+sent; if it sits after a later client line, it is delivered right after its request. Server request ids are delivered
+as captured. Server lines before the first client line arrive at once. A request with no fixture request left is
+answered at once with a JSON-RPC error naming the method, so a test fails instead of waiting out the timeout. Timing
+(`t`) is ignored. Server lines that follow a client line the code never writes are never delivered, so a test
+that skips a capture's request sees the stream cut short there. `FixtureReplay.drive` sends a capture's own client
+lines through a connection, one at a time; `everyCaptureReplays` drives every capture and checks each request gets the
+capture's own answer.
+
+## Codex events
+
+`CodexEventMapper` is one value per session thread. The live session feeds it every `incoming` item and the
+`thread/start`/`thread/resume` answer (`threadOpened`, which gives `.sessionStarted` and the settings events);
+`historyEntries(turns:)` runs the same item mapping over `thread/turns/list` turns (spike C12: their full items equal
+the live ones).
+
+- **Routing.** A notification or server request whose `threadId` is not the session's produces nothing: no row, turn,
+  usage, settings change or approval. The one exception is a child thread named by a `subAgentActivity` item of this
+  thread: its `item/started`/`item/completed` set that subagent's task activity (a command, an edit or the first line
+  of a finished message), at most one per second by the notification's `emittedAtMs`. Messages without a `threadId`
+  (rate limits) pass. A server request the mapper did not turn into a card is not pending, so the live session
+  rejects it.
+- **Turns.** `turn/started` opens a user turn (Shuttle starts every turn). An item counts only while its `turnId` is
+  the open turn. `turn/completed` for the open turn closes it: open message rows are forgotten (an interrupted message
+  never completes), each command still open becomes a background task, then `.turnFinished` with the `tokenUsage.total`
+  delta since `turn/started` (`input − cached` as input, cached as cache reads, cache writes as cache creation). The
+  baseline is the last total seen before the turn, so a resumed thread's replayed total is not counted again. That
+  replay arrives right after the `thread/resume` answer, so the mapper must see it (the session builds the mapper
+  before reading on, and feeds it the answer first).
+  `failed` carries `turn.error.message`, else the message of an `error` notification that arrived during the turn;
+  an `error` outside a turn is `.failure`. `willRetry` errors are ignored.
+- **Reviews.** `review/start` runs an inner turn: `turn/started` carries the inner id with the review's own id as
+  `rootTurnId`, while every item and `turn/completed` carry the review's id (`codex-review.jsonl`). So the open turn is
+  `rootTurnId` when there is one, equal to `id` in every other turn of the captures. The `enteredReviewMode` item
+  arrives before `turn/started` and opens the turn itself. The findings come as `exitedReviewMode` and again as the
+  turn's last message, so they are held until the turn ends and become a row of their own only if no message of the
+  turn had the same text, live and in history. If the process ends or another turn starts first, they show then.
+- **Late completions.** A command left running at `turn/completed` is remembered by item id. Its later
+  `item/completed`, whichever turn is open then, gives the row's `.toolResult` and `.taskFinished` (completed for exit
+  0, else failed) and nothing else: it never opens, joins or closes a turn. Any other item of a closed turn is dropped.
+  A command Shuttle stopped (`noteStopped`) finishes as stopped and its row's result is not an error, as for Claude.
+  History can't tell: there the command reads as failed.
+- **Rows.** Text deltas accumulate under the item id; the completed item's text replaces them. A command's call comes
+  from `item/started` (kind from `commandActions[0].type`, summary without the `sh -lc` wrapper) and its result from
+  `item/completed` (`aggregatedOutput`, non-zero exit or `failed` is an error, `declined` is denied). A file change has
+  one row per changed file, the first under the item id (approvals name the item), later ones as `<item>#<n>`.
+  Empty reasoning items give nothing. A `plan` item and an async question message are a plan or question row, so
+  history shows them too; live they also raise the card (`plan:<item>`, offering "Yes, implement this plan" into the
+  mode the session was in before Plan; the item id for questions).
+- **User messages.** The id is `clientId` when it is a UUID (Shuttle sends its message id there), else the item id (a
+  UUIDv7). History gives text, `localImage` parts as image attachments and `skill` parts as `$name` when there is no
+  text. History gives no task events: a subagent keeps its thread row, and the saved task list restores task rows
+  after history loads, as for Claude. History turns carry no tokens, so their usage is unknown. A failed turn in history counts as completed: a
+  failure would become the reopened session's error and stay there.
+- **Approvals.** The card id is the JSON-RPC id as a string (`0`). The mapper keeps what the reply needs
+  (`pendingRequest`, `noteAnswered`); `serverRequest/resolved` withdraws only a card still pending.
+
+## Codex modes
+
+Codex reports profiles (`permissionProfile/list`) and collaboration modes, never their meaning, so `CodexModes` holds
+the five built-in modes with the TUI's wording (C18). An option is offered when its profile is listed and allowed
+(`:read-only`, `:workspace` for Workspace and Auto-review, `:danger-full-access`) and Plan when
+`collaborationMode/list` has it; a list that was not read offers every built-in. User profiles follow as
+`profile:<id>`.
+
+Read-back: collaboration mode `plan` is Plan; a non-built-in active profile is that profile; otherwise the triple
+sandbox type, approval policy and reviewer: `readOnly`/`on-request`/`user` Read only, `workspaceWrite`/`on-request`/
+`user` Workspace, the same with `auto_review` Auto-review, `dangerFullAccess`/`never` Full access. Anything else is
+`custom:<sandbox>:<policy>`, shown as "Custom (from config)" with its values. The mode before Plan is the same
+read-back ignoring the collaboration mode, since Plan changes only that; with no snapshot yet it is Workspace.
+
+Workspace's summary says it asks before internet access, unless the config's `sandbox_workspace_write.network_access`
+is true: commands then use the internet without asking, and the summary says so. `CodexLists` reads the value with the
+other lists, for a live session and for `CodexEngine.catalog(in:)`; an unread config keeps the default wording.
+
+Overrides (`overrides(for:current:profiles:configDefaults:)`) keep what the user's config decided:
+
+- **Same sandbox type** (Workspace and Auto-review, or a custom mode on the current type): the current policy is sent
+  back with only the approval half changed, so network access, writable roots and the tmp flags stay.
+- **Into Read only or Full access:** only the type. Read only never carries network access, which its summary rules
+  out.
+- **Into Workspace from another type:** network access and writable roots come from the config's
+  `sandbox_workspace_write` table (`network_access`, `writable_roots`), which `CodexLists` reads with
+  `config/read {cwd}`; without it neither is sent and the server's defaults apply. The session's extra folders are
+  added to the writable roots either way, so a mode change never drops them.
+- **Plan** sends only the collaboration mode; every other mode sends `collaborationMode` `default` to leave Plan. Both
+  carry the current model and effort (`settings.model` is required, and the collaboration mode takes precedence over
+  the turn's model and effort), so a model or effort change sent with them must be written into it too. Plan before
+  the model is known has no overrides.
+- **Leaving a user profile.** A built-in mode's `sandboxPolicy` clears the thread's `activePermissionProfile`, so the
+  read-back never still names the profile (checked with a profile given on the command line, no turn).
+- **Unknown ids** give nil: anything that is not a built-in, a user profile the profile list allows, or a
+  `custom:<sandbox>:<policy>` with a known sandbox type and policy. A read-back missing its sandbox or policy is
+  `custom:unknown:…` and can't be re-applied.
+
+## Codex catalog
+
+Models come from `model/list` (all pages, hidden ones left out). Codex has no current/older flag, so the one rule in
+code splits them: the family is the id without its numeric part (`gpt-6.3-astra` is `gpt-astra` version 6.3) and the
+newest version of each family is current, in server order; an id without a version is its own family. Commands are
+Shuttle's own actions and the two method-backed commands (`compact`, `review`), then each enabled skill of
+`skills/list` for the session's folder: a plugin skill (with a `pluginId`, or `plugin:skill` named) is grouped as a
+plugin. A skill named like a command in the table is left out. One function builds the catalog from the four replies,
+for the live session and the engine alike.
+
+## Codex plan usage
+
+`account/rateLimits/read` and `account/rateLimits/updated` carry the same `rateLimits` snapshot (the read also has
+`rateLimitsByLimitId`, whose other limits add windows). Each present `primary`/`secondary` window is one
+`UsageWindow` keyed `<limitId>.<windowDurationMins>`, titled from its minutes (10080 "Weekly limit", whole days
+"N-day limit", whole hours "N-hour limit", else minutes), critical while `rateLimitReachedType` is set, a warning from
+80 %. The plan name is `planType` with its first letter capitalized, none for `unknown`. Only windows, percentages,
+durations, reset times, the plan type and the reached type are read; credits and spend controls are not.
+
+## Codex sessions
+
+`CodexLiveSession.open(_:connection:)` takes a fresh connection and owns it from then on; when it throws, it has closed
+it, and a server that ended by itself is named with what it printed (`CodexError.exited`).
+
+- **Opening.** `initialize`, then at once `model/list` (every page), `skills/list`, `permissionProfile/list`,
+  `collaborationMode/list` and `config/read`, then `thread/start {cwd}` or `thread/resume {threadId, excludeTurns}`.
+  Only `initialize` and the thread request can fail the open: a list that fails is left out, and without models no
+  `.catalog` is emitted, since an empty one would replace the saved one. From `config/read` only
+  `sandbox_workspace_write`'s `network_access` and `writable_roots` are kept.
+- **Order.** The mapper gets the thread's answer before the session starts reading `incoming`, which buffers. So a
+  resumed thread's replayed token total is always seen after the answer and before the first turn.
+- **Settings at open.** Only what the request holds is sent: `model`, `serviceTier` `priority` for fast on, extra
+  folders as `runtimeWorkspaceRoots`, a built-in mode as `sandbox` with `approvalPolicy` and `approvalsReviewer` (not
+  as `permissions`, which drops the config's network access, spike C3), a user profile as `permissions`. A custom mode
+  means "what the config decides" and is never sent. The answer is then compared with the request, and what the thread
+  does not have yet (effort, Plan, leaving a resumed thread's Plan, fast off against the config) goes with the first
+  `turn/start`.
+- **Changing a setting.** Idle: `thread/settings/update` at once. While a turn runs: kept for the next `turn/start`.
+  Extra folders always wait for the next turn, because `thread/settings/update` has no `runtimeWorkspaceRoots`. A kept
+  pick is reported right away as its `...Changed` event and replaces the server's older value in later reports, so the
+  menus do not flip back. A rejected request keeps the picks for the next one; a turn never starts without them.
+- **Not reported yet.** The answer to an update arrives before its `thread/settings/updated`. A mode change carries the
+  current model and effort, so values the server took but has not reported are applied on top of the last report first.
+- **Running turn.** The mapper's open turn, else the turn the last `turn/start` or `review/start` answer named, unless
+  it has already finished: `turn/started` can come well after the answer.
+- **Sending.** `/compact` and `/review [instructions]` call their methods, after sending any kept settings. `/<skill>`
+  becomes `$<skill>` text plus a `skill` item. Images are `localImage` paths; any other attachment is its path on a
+  line of its own. With a turn running a message is `turn/steer`; if that is rejected (the turn ended meanwhile) it
+  starts a turn.
+- **Held messages.** With a turn running, Codex accepts `thread/compact/start` and `review/start` and ends that turn as
+  interrupted, which would lose the reply. So `/compact` and `/review` wait until no turn runs, reported as `.queued`,
+  then `.started` when they go out (`liveCompactAndReviewWaitForTheRunningTurn`). Everything sent after a held message
+  waits behind it, in order. A held message that is not a command is reported `.completed` when it goes out, which only
+  clears the queued state: `.started` would tie an open turn whose first message has no echo yet to a later one, and
+  Codex's own echo gives each message its `.started`. A message sent during a command's own turn waits too: the turn may
+  not take a steer, and starting another could end it. A plan approval, an answer or a note already on its way goes
+  before what is held. A stop ends the turn and what is held goes out; a rejected one shows its error and the next goes.
+  Closing or the end of the process drops them.
+- **Catalog.** `skills/changed` reads `skills/list` again, and `.catalog` is emitted only when something changed. A
+  custom mode the thread reports, Plan aside, is added to the catalog's modes and stays there.
+- **Plan usage.** `account/rateLimits/read` is sent once after opening and nothing waits for it.
+- **Stopping.** `turn/interrupt` leaves commands running; they become background tasks at `turn/completed`. Stop on a
+  task terminates its `processId`; `terminated: false` means it had already ended. The command's `item/completed` comes
+  about 2 ms after the answer and can be read first, so while a stop waits for its answer that completion waits too:
+  only `terminated: true` makes it a stop, anything else leaves the exit code to decide. A subagent has no process id,
+  so its task is reported with `canStop` false and the panel offers no Stop.
+- **Closing.** `close()` closes the connection and waits until `.ended` was read, at most 5 s more. After `close()` or
+  `terminateNow()` a non-zero exit is not a failure. When the server ends on its own the connection is closed too,
+  because the end of its output does not stop the process.
+
+## Codex undo
+
+Codex can't restore files (`thread/revert` rewrites history only, spike C14), so `CodexUndo` reverses the patches. It
+keeps each completed `fileChange` item by turn, with the ids of the turn's user messages. Undo before a message
+reverses every change from that message's turn on, newest first, in memory; files are written only when every change
+could be reversed.
+
+- **Update:** each hunk's new lines must stand exactly where the diff put them; they are replaced by the old lines. A
+  hunk without context after its last change was made at the end of the file, so it must end there again: otherwise
+  `two` would match the start of `two three` and a deleted last line would come back twice.
+  Codex gave one context line on each side of a change in a longer file, and only the one before at the file's end
+  (`liveUndoRestoresPatch`).
+  Edits elsewhere in the file that keep the line numbers stay. A hunk is never looked for at another line: a repeated
+  block could be the wrong one. A moved file also goes back, if its old path is free (built from the schema; no
+  capture has a move).
+- **Add:** the file is removed only if its content is what Codex wrote. **Delete:** the file is written again only if
+  the path is free. It gets default permissions, since the item does not carry them.
+- **Already undone:** never guessed from a file's content, which can fit both a change and its absence. A live
+  session drops a turn's patches once it has undone them. A reopened one gets the undone messages' ids in its request
+  and leaves those turns' patches out of the history. It refuses, saying it can't tell, when an id is not in the
+  history at all, or when a turn with patches but no message of its own (an answered question) follows an undone one:
+  no id says whether it was undone too. Turns without patches in between change nothing, since Shuttle marks only
+  turns that changed files.
+- **Refusal:** when any change can't be reversed, nothing is written, in a preview or not: `canUndo` false, every file listed, and "These files
+  changed since: ...". A file the user put back by hand is refused as well. A preview that can undo lists only the files that would change, by the path the thread's rows
+  use.
+- **Writing** is in place, so permissions and symlinks stay. If one write fails, the files already written go back;
+  any that could not are named in the error.
+- **History:** a resumed session reads `thread/turns/list` (full items, oldest first, every page) once, at the first
+  undo to a message it has not seen live. A turn seen live keeps its live record.
+- **Not covered:** files that commands changed, and a subagent's own patches, which arrive on its thread. When either
+  touched the same lines, the undo refuses. An `add` over an existing file does not say what was there.
+
+## Codex approvals and questions
+
+- **Tool requests** are answered on the JSON-RPC request: allow is `accept`, allow for session `acceptForSession`, no
+  `decline`, no with a stop `cancel`. `acceptWithExecpolicyAmendment` is never sent: it writes a permanent rule for
+  every session. A permissions request is granted as asked, for the turn or the session; a no grants nothing.
+- **A note with a no.** The wire has no field for it. After `decline` the turn goes on, so the note joins it with
+  `turn/steer`, as Claude reads a deny message at once. After `cancel` it becomes the next turn's text once the turn
+  has ended.
+- **Plans.** Approving waits for the plan's own turn to end, asks `thread/prepareApprovedPlan` for the prompt and starts
+  a turn with it in the card's mode, with collaboration mode `default`. A plain allow uses the mode from before Plan.
+  The card's mode was fixed when the plan came, so a mode the user picked since wins: if the session's mode (a pick
+  still on its way, else the last report) is no longer Plan, the turn starts in that one.
+  Keep planning sends the note as a message, still in Plan.
+- **Questions** are asynchronous messages, answerable after their turn ended: the answer is a `turn/start` with empty
+  `input` and a `toolOutput` for `request_user_input_async`, one "title: answers" line per question. Declining sends
+  nothing. Sent while the turn still runs, the answer joins it: `turn/start` names the running turn, and the output
+  reaches the model after its current command (`liveAnswerReachesTheRunningTurn`).
+- **A rejected answer.** When the server rejects any request an answer to a plan or question needs, the card is put
+  back and shown again, and a rejected plan approval leaves the thread's mode alone.
+- **A normal message** answers whatever plan or question cards are open: they are withdrawn and the message is sent.
+- **Anything else** the server asks (another thread's approval, a method Shuttle has no card for) gets a `-32601`
+  error, so the server never waits.
+
+## Codex engine
+
+`CodexEngine` opens each session on a `codex app-server` of its own, in the session's folder, and answers everything
+that needs no session through `CodexUtility`, one connection shared by all folders.
+
+- **The utility connection** is started by the first call that needs it (`initialize` only, no thread), in the home
+  folder. Calls that come while it starts wait for the same start. It closes 60 s after the last call ended;
+  a call that finds it ended starts another. At quit nothing stops it, nor a launch catalog probe
+  (`ClaudeEngine.catalog(in:)`) still running: `terminateAllNow()` reaches only sessions. They end because the app's
+  exit closes their stdin. What the server sends unasked is read and dropped, since
+  `incoming` has no bound. It never calls `thread/resume`, which would load the thread and start every MCP server.
+- **Environment.** The server gets the locator's environment without `CLAUDE*`, `ANTHROPIC*`, `MCP_*`, `CODEX_*` and
+  `OPENAI_*`, so a Shuttle started from an agent's shell behaves like one started from Finder. `CODEX_HOME` is set
+  only when the engine's `codexHome` is not `~/.codex`, so the server and `historyDirectories` name the same folder.
+- **`catalog(in:)`** builds its catalog as a live session does. It throws when the models or the skills can't be read:
+  the workspace replaces a folder's saved commands with whatever it returns.
+- **A missing `codex`** makes `sessions(in:)` empty; `catalog(in:)` and `open(_:)` throw `cliMissing`. Any other
+  failure to list is an empty list too, until the next refresh.
+
+## Codex history
+
+`sessions(in:)` is `thread/list {cwd, sortKey: "updated_at"}`, every page, newest first. It holds the folder's threads
+from every Codex client, without archived ones, subagents and threads that never had a turn. The title is the first
+line of the thread's name, else of its first message, at most 80 characters, as for Claude. `updatedAt` is in seconds.
+
+`history(of:in:)` is `thread/turns/list` with full items, oldest first, every page, through the live item mapping
+("Codex events"). A user message's `clientId` comes back with the id Shuttle sent it with
+(`liveClientIDSurvivesHistory`), so undo marks of Codex sessions survive a relaunch; a message from another client
+takes its item id. `transcript(.conversation(id))` reads a subagent's thread the same way; it can be read from a
+connection that never saw the parent.
+
+Deleting is `thread/archive`, never `thread/delete`: the rollout moves to `archived_sessions`, and Codex can restore it.

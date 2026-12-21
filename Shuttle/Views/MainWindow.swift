@@ -6,7 +6,6 @@ import SwiftUI
 // See docs/notes/implementation-notes.md#main-window
 struct MainWindow: View {
     let workspace: Workspace
-    let engine: EngineDescriptor
     let intake: AttachmentIntake
     /// Owned by the app delegate: a window's `nextResponder` doesn't retain it.
     let pasteFallback: ComposerPasteFallback
@@ -29,8 +28,7 @@ struct MainWindow: View {
 
     var body: some View {
         NavigationSplitView {
-            SidebarView(workspace: workspace, newSessionEngine: engine.id,
-                        newSessionPermissionMode: Self.newSessionPermissionMode, onDeleteFinished: { reload &+= 1 })
+            SidebarView(workspace: workspace, onDeleteFinished: { reload &+= 1 })
                 .navigationSplitViewColumnWidth(min: 200, ideal: 256, max: 400)
         } detail: {
             detail
@@ -51,14 +49,11 @@ struct MainWindow: View {
         }
     }
 
-    private static let newSessionPermissionMode = "auto"
-
     @ViewBuilder
     private var detail: some View {
         if let shown, shown.ref == workspace.selection {
             SessionDetail(workspace: workspace, ref: shown.ref, controller: shown.controller, density: density,
-                          permissionModes: shown.ref.engine == engine.id ? engine.capabilities.permissionModes : [],
-                          drafts: drafts, intake: intake, engines: [engine])
+                          drafts: drafts, intake: intake, engines: workspace.engineDescriptors)
                 .id(shown.ref)
         } else if workspace.selection == nil {
             Text("Choose a session or press ⌘N.")
@@ -119,7 +114,6 @@ private struct SessionDetail: View {
     let ref: SessionRef
     let controller: SessionController
     let density: ThreadDensity
-    let permissionModes: [PermissionModeOption]
     let drafts: ComposerDrafts
     let intake: AttachmentIntake
     let engines: [EngineDescriptor]
@@ -135,6 +129,7 @@ private struct SessionDetail: View {
 
     private var model: SessionModel { controller.model }
     private var draftKey: String { ref.sessionID }
+    private var capabilities: EngineCapabilities? { engines.first { $0.id == ref.engine }?.capabilities }
 
     private var catalog: EngineCatalog {
         model.catalog ?? workspace.catalog(for: ref.engine, folder: controller.request.folder)
@@ -171,19 +166,10 @@ private struct SessionDetail: View {
     // MARK: - Activity
 
     private var activityPanel: some View {
-        ActivityPanel(model: model, usage: usage, canStop: canStopTasks, focusedTaskID: $focusedTaskID,
+        ActivityPanel(model: model, usage: AgentUsage.groups(for: engines, planUsage: workspace.planUsage),
+                      reportsBackgroundTasks: capabilities?.reportsBackgroundTasks ?? true,
+                      canStop: capabilities?.canStopTasks ?? false, focusedTaskID: $focusedTaskID,
                       onStop: stopTask, onOpen: { openTask = $0 }, onClose: { activityPanelShown = false })
-    }
-
-    private var canStopTasks: Bool {
-        engines.first { $0.id == ref.engine }?.capabilities.canStopTasks ?? false
-    }
-
-    private var usage: [AgentUsage] {
-        engines.map { engine in
-            AgentUsage(id: engine.id, agentName: engine.displayName, usage: workspace.planUsage[engine.id],
-                       pageURL: engine.usagePageURL)
-        }
     }
 
     private func showTask(_ id: String) {
@@ -221,7 +207,8 @@ private struct SessionDetail: View {
                 } context: {
                     ContextMeterPlaceholder()
                 } model: {
-                    ModelChip(menu: $openMenu, controller: controller, catalog: catalog)
+                    ModelChip(menu: $openMenu, workspace: workspace, ref: ref, controller: controller, engines: engines,
+                              catalog: catalog, onChangeEngine: changeEngine)
                 }
             }
             .disabled(!controller.canSend)
@@ -231,6 +218,10 @@ private struct SessionDetail: View {
     }
 
     // MARK: - Menus
+
+    private var permissionModes: [PermissionModeOption] {
+        catalog.modes(fallback: capabilities?.permissionModes ?? [])
+    }
 
     private var permissionMode: String? {
         model.permissionMode ?? controller.request.permissionMode
@@ -292,6 +283,11 @@ private struct SessionDetail: View {
         let new = workspace.changeFolder(of: ref, to: folder)
         drafts.move(from: draftKey, to: new.sessionID)
     }
+
+    private func changeEngine(to engine: EngineID, model: String) {
+        let new = workspace.changeEngine(of: ref, to: engine, model: model)
+        drafts.move(from: draftKey, to: new.sessionID)
+    }
 }
 
 /// Reads the thread's items only while a card shows, so streaming doesn't rebuild the whole composer.
@@ -320,26 +316,41 @@ private struct ApprovalSlot: View {
 
 private struct ModelChip: View {
     @Binding var menu: ComposerMenu?
+    let workspace: Workspace
+    let ref: SessionRef
     let controller: SessionController
+    let engines: [EngineDescriptor]
+    /// The session's own.
     let catalog: EngineCatalog
+    let onChangeEngine: (EngineID, String) -> Void
 
     private var model: SessionModel { controller.model }
 
     var body: some View {
         ModelPicker(menu: $menu, items: items, effort: model.effort, fastMode: model.fastMode,
                     fastUnavailableReason: model.fastUnavailableReason,
-                    onPickModel: { option in Task { await controller.setModel(option.id) } },
+                    onPickModel: pick,
                     onPickEffort: { level in Task { await controller.setEffort(level) } },
                     onSetFast: { on in Task { await controller.setFastMode(on) } })
     }
 
     private var items: ModelMenuItems {
-        let engineName = controller.agentName
-        let hasMessages = model.items.contains { if case .user = $0 { true } else { false } }
-        return ModelMenuItems(groups: [ModelGroup(title: engineName, models: catalog.current)],
-                              more: [ModelGroup(title: engineName, models: catalog.more)],
-                              current: model.model ?? controller.request.model,
-                              lockedTo: hasMessages ? engineName : nil)
+        ModelMenuItems(groups: engines.map(group), current: model.model ?? controller.request.model,
+                       engine: ref.engine, isLocked: workspace.hasSavedHistory(ref))
+    }
+
+    private func group(for engine: EngineDescriptor) -> ModelGroup {
+        let catalog = engine.id == ref.engine
+            ? catalog : workspace.catalog(for: engine.id, folder: controller.request.folder)
+        return ModelGroup(engine: engine.id, title: engine.displayName, current: catalog.current, more: catalog.more)
+    }
+
+    private func pick(_ row: ModelMenuItems.Row) {
+        if row.engine == ref.engine {
+            Task { await controller.setModel(row.model.id) }
+        } else {
+            onChangeEngine(row.engine, row.model.id)
+        }
     }
 }
 

@@ -41,7 +41,7 @@ import Testing
         let compact = try #require(catalog.commands.first { $0.name == "compact" })
         #expect(compact == SlashCommand(name: "compact", summary: "Free up context by summarizing the conversation so far",
                                         argumentHint: "<optional custom summarization instructions>", aliases: [],
-                                        isAvailable: true))
+                                        isAvailable: true, group: .command))
         let usage = try #require(catalog.commands.first { $0.name == "usage" })
         #expect(usage.argumentHint == nil)
         #expect(usage.aliases == ["cost", "stats"])
@@ -59,7 +59,7 @@ import Testing
         ]
         let status = ClaudeInitialize.catalog(from: reported)?.commands.filter { $0.name == "status" }
         #expect(status == [SlashCommand(name: "status", summary: "Now available", argumentHint: nil, aliases: [],
-                                        isAvailable: true)])
+                                        isAvailable: true, group: .skill)])
     }
 
     @Test func commandsShuttleHandlesCarryTheirAction() throws {
@@ -76,7 +76,7 @@ import Testing
         let bundledActions = Dictionary(uniqueKeysWithValues: bundled.compactMap { command in
             command.action.map { (command.name, $0) }
         })
-        #expect(bundledActions == actions)
+        #expect(bundledActions == actions.filter { action in bundled.contains { $0.name == action.key } })
         #expect(bundled.first { $0.name == "add-dir" }?.isAvailable == false)
 
         let merged = ClaudeInitialize.commands(named: ["clear", "plugin:model", "fast", "compact"],
@@ -89,12 +89,69 @@ import Testing
         #expect(merged.map(\.action) == [nil, nil, .newSession, .toggleFast])
     }
 
-    @Test func initializeReplyGivesFastModeState() throws {
+    @Test func initializeReplyGivesFastModeStateAndMode() throws {
         var mapper = ClaudeEventMapper()
         let events = mapper.initialized(try Self.initializePayload("claude-initialize-before-first-message"))
-        #expect(events.count == 2)
+        #expect(events.count == 3)
         #expect(events.contains { if case .catalog = $0 { true } else { false } })
         #expect(events.contains(.fastModeChanged(isOn: false, unavailableReason: nil)))
+        #expect(events.contains(.permissionModeChanged("default")))
+    }
+
+    @Test func overflowSplitsCurrentAndMore() throws {
+        let catalog = try #require(ClaudeInitialize.catalog(
+            from: try Self.initializePayload("claude-initialize-before-first-message")))
+        #expect(catalog.current.map(\.id) == ["opus", "fable", "sonnet", "haiku"])
+        #expect(catalog.more.count == 8)
+        #expect((catalog.current + catalog.more).allSatisfy { $0.defaultEffort == nil })
+
+        let reported: JSONValue = ["models": [
+            ["value": "default", "resolvedModel": "claude-new-6"],
+            ["value": "sonnet", "resolvedModel": "claude-sonnet-5-5", "overflow": true],
+            ["value": "claude-new-6", "resolvedModel": "claude-new-6"],
+            ["value": "claude-old-1", "resolvedModel": "claude-old-1", "overflow": false],
+        ]]
+        let split = try #require(ClaudeInitialize.catalog(from: reported))
+        #expect(split.current.map(\.id) == ["claude-new-6", "claude-old-1"])
+        #expect(split.more.map(\.id) == ["sonnet"])
+        #expect(split.current.filter(\.isRecommended).map(\.id) == ["claude-new-6"])
+    }
+
+    @Test func commandGroupsFromBuiltinAndPluginNames() throws {
+        let reported: JSONValue = [
+            "models": [["value": "opus", "resolvedModel": "claude-opus-5-5"]],
+            "commands": [["name": "compact", "builtin": true], ["name": "frontend-design:frontend-design"],
+                         ["name": "impeccable"], ["name": "odd", "builtin": false]],
+        ]
+        let catalog = try #require(ClaudeInitialize.catalog(from: reported))
+        #expect(catalog.commands.map(\.name)
+            == ["compact", "frontend-design:frontend-design", "impeccable", "odd", "help", "status", "permissions",
+                "memory", "add-dir"])
+        #expect(catalog.commands.map(\.group)
+            == [.command, .plugin, .skill, .skill, .command, .command, .command, .command, .command])
+
+        let merged = ClaudeInitialize.commands(named: ["compact", "plugin:impeccable", "fresh", "other:thing"],
+                                               over: Array(catalog.commands.prefix(3)))
+        #expect(merged.map(\.name) == ["compact", "plugin:impeccable", "fresh", "other:thing"])
+        #expect(merged.map(\.group) == [.command, .plugin, nil, .plugin])
+    }
+
+    @Test func commandsChangedLineReplacesTheCommands() throws {
+        var mapper = ClaudeEventMapper()
+        _ = mapper.initialized(try Self.initializePayload("claude-initialize-before-first-message"))
+        let line = try #require(FixtureLine.lines("claude-p6-commands-changed").first)
+        let catalog = try #require(mapper.map(line: line).compactMap {
+            if case let .catalog(catalog) = $0 { catalog } else { nil }
+        }.first)
+        #expect(catalog.current.map(\.id) == ["opus", "fable", "sonnet", "haiku"])
+        #expect(catalog.more.count == 8)
+        #expect(catalog.commands.map(\.name)
+            == ["compact", "clear", "model", "impeccable", "frontend-design:frontend-design", "p6t3-probe", "help",
+                "status", "permissions", "memory", "add-dir"])
+        #expect(catalog.commands.prefix(6).map(\.group) == [.command, .command, .command, .skill, .plugin, .skill])
+        #expect(catalog.commands.first { $0.name == "clear" }?.action == .newSession)
+        #expect(catalog.commands.first { $0.name == "frontend-design:frontend-design" }?.aliases == ["frontend-design"])
+        #expect(mapper.map(line: line).isEmpty)
     }
 
     @Test func replyWithoutModelsGivesNoCatalog() {
@@ -112,27 +169,18 @@ import Testing
         #expect(ClaudeInitialize.fastMode(state: "on", reason: "something_new") == (false, nil))
     }
 
-    @Test func bundledCatalogMatchesQ12() {
+    @Test func bundledCatalogHoldsNoModelsAndOnlyTheCommandsShuttleNeedsFirst() {
         let catalog = ClaudeBundledCatalog.catalog
-        #expect(catalog.current.map(\.id) == ["opus", "fable", "sonnet", "haiku"])
-        #expect(catalog.current.map(\.displayName) == ["Opus 5.5", "Fable 5.2", "Sonnet 5.5", "Haiku 5.5"])
-        #expect(catalog.current.map(\.resolvedID) == ["claude-opus-5-5", "claude-fable-5-2", "claude-sonnet-5-5",
-                                                      "claude-haiku-5-5"])
-        #expect(catalog.current.map(\.summary) == ["For complex work and everyday tasks", "For your toughest challenges",
-                                                   "Most efficient for simpler tasks", "Fastest for quick answers"])
-        #expect(catalog.current.map(\.supportsFast) == [true, true, false, false])
-        #expect(catalog.current.filter(\.isRecommended).map(\.id) == ["opus"])
-        #expect(catalog.current.allSatisfy { $0.effortLevels == ["low", "medium", "high", "xhigh", "max"] })
+        #expect(catalog.current.isEmpty)
         #expect(catalog.more.isEmpty)
-        #expect(catalog.commands.filter(\.isAvailable).map(\.name)
-            == ["compact", "context", "usage", "model", "fast", "clear", "config", "init", "review"])
         #expect(catalog.commands.filter { !$0.isAvailable }.map(\.name)
             == ["help", "status", "permissions", "memory", "add-dir"])
-        let compact = catalog.commands.first { $0.name == "compact" }
-        #expect(compact?.summary == "Summarize the conversation to free context")
-        #expect(compact?.argumentHint == "[instructions]")
-        #expect(catalog.commands.first { $0.name == "context" }?.summary == "Show what fills the context window")
-        #expect(catalog.commands.first { $0.name == "usage" }?.summary == "Show plan usage")
+        #expect(catalog.commands.filter(\.isAvailable).map(\.name) == ["model", "fast", "clear"])
+        #expect(catalog.commands.filter(\.isAvailable).allSatisfy { $0.action != nil })
+        #expect(catalog.commands.first { $0.name == "clear" }?.aliases == ["reset", "new"])
+        #expect(catalog.commands.allSatisfy { $0.group == .command })
+        #expect(catalog.commands.compactMap(\.action)
+            == [.openCommandList, .openPermissionModes, .addFolder, .chooseModel, .toggleFast, .newSession])
         #expect(ClaudeEngine().descriptor.bundledCatalog == catalog)
     }
 
@@ -149,10 +197,10 @@ import Testing
         guard let text = try? String(contentsOf: folder.appendingPathComponent("stdin.log"), encoding: .utf8) else {
             return []
         }
-        // get_usage follows a successful initialize reply on its own clock; PlanUsageTests covers it.
+        // get_usage and get_settings follow a successful initialize reply on their own clock; covered elsewhere.
         return text.split(separator: "\n").compactMap {
             try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? NSDictionary
-        }.filter { subtype($0) != "get_usage" }
+        }.filter { !["get_usage", "get_settings"].contains(subtype($0)) }
     }
 
     private static func waitForStdin(_ folder: URL, until condition: ([NSDictionary]) -> Bool) async -> Bool {
@@ -257,6 +305,54 @@ import Testing
             #expect(!log.events.contains { if case .fastModeChanged = $0 { true } else { false } })
             #expect(!log.isFinished)
             try await session.send(UserInput(text: "again"))
+        }
+    }
+
+    // MARK: - Without a session
+
+    private static func catalogEngine(_ control: String, root: URL) throws -> ClaudeEngine {
+        ClaudeEngine(locator: CLILocator(shell: NoLoginShell()), executableOverride: try controlScript(),
+                     extraEnvironment: ["FAKE_CONTROL": control, "FAKE_STDIN_LOG": "stdin.log"],
+                     projectsRoot: root.appendingPathComponent("projects", isDirectory: true),
+                     tasksRoot: root.appendingPathComponent("tasks", isDirectory: true))
+    }
+
+    private static func allStdinSubtypes(_ folder: URL) -> [String] {
+        let text = (try? String(contentsOf: folder.appendingPathComponent("stdin.log"), encoding: .utf8)) ?? ""
+        return text.split(separator: "\n").compactMap {
+            (try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? NSDictionary).flatMap(subtype) ?? "?"
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func catalogInFolderAsksOnlyInitialize() async throws {
+        try await withTempFolder { root in
+            let catalog = try await Self.catalogEngine("ok", root: root).catalog(in: root)
+            #expect(catalog.current.map(\.id) == ["opus"])
+            #expect(catalog.more.map(\.id) == ["claude-opus-4-8"])
+            #expect(catalog.commands.first?.name == "compact")
+            try await Task.sleep(for: .milliseconds(200))
+            #expect(Self.allStdinSubtypes(root) == ["initialize"])
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func catalogInFolderThrowsWhenInitializeFails() async throws {
+        try await withTempFolder { root in
+            await #expect(throws: (any Error).self) {
+                _ = try await Self.catalogEngine("error", root: root).catalog(in: root)
+            }
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func catalogInFolderThrowsWhenTheCLIExits() async throws {
+        try await withTempFolder { root in
+            let engine = ClaudeEngine(locator: CLILocator(shell: NoLoginShell()),
+                                      executableOverride: URL(fileURLWithPath: "/usr/bin/true"),
+                                      projectsRoot: root.appendingPathComponent("projects", isDirectory: true),
+                                      tasksRoot: root.appendingPathComponent("tasks", isDirectory: true))
+            await #expect(throws: (any Error).self) { _ = try await engine.catalog(in: root) }
         }
     }
 }

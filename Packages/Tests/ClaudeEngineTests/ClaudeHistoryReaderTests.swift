@@ -32,7 +32,10 @@ import Testing
 
     // MARK: - Live, replayed as Shuttle records it
 
-    private static let commandNames = Set(ClaudeBundledCatalog.catalog.commands.map(\.name))
+    /// The command names the replayed session's catalog routes.
+    private static let commandNames: Set<String> = ["compact", "context", "usage", "model", "fast", "clear", "config",
+                                                    "init", "review", "help", "status", "permissions", "memory",
+                                                    "add-dir"]
 
     /// A `.sent` user line as the `UserMessage` Shuttle records, its blocks read without the reader's decoder.
     private static func sentMessage(_ object: [String: Any]) throws -> UserMessage? {
@@ -445,7 +448,11 @@ import Testing
         let entries = ClaudeHistoryReader.entries(from: data)
         #expect(entries.last == .event(.modelChanged("claude-haiku-5-5")))
         let model = Self.loaded(entries)
-        #expect(ClaudeBundledCatalog.catalog.model(matching: model.model)?.id == "haiku")
+        let catalog = EngineCatalog(current: [ModelOption(id: "haiku", displayName: "Haiku 5.5", summary: nil,
+                                                          resolvedID: "claude-haiku-5-5", effortLevels: [],
+                                                          supportsFast: false, isRecommended: false)],
+                                    more: [], commands: [])
+        #expect(catalog.model(matching: model.model)?.id == "haiku")
     }
 
     @Test func historyWithoutARepliedModelReportsNone() throws {

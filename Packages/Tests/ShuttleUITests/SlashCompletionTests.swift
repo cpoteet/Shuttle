@@ -9,7 +9,7 @@ struct SlashCompletionTests {
         SlashCommand(name: name, summary: name, argumentHint: nil, aliases: aliases, isAvailable: available)
     }
 
-    private static let bundled = ClaudeBundledCatalog.catalog.commands
+    private static let bundled = ReportedClaudeCatalog.catalog.commands
 
     private static func names(_ text: String, in commands: [SlashCommand] = bundled) -> [String] {
         SlashCompletion.matches(text, in: commands).map(\.name)

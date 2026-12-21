@@ -1369,6 +1369,47 @@ Fixtures, each with a `.sent.ndjson`: `claude-p5-background-bash-output.ndjson`,
 `claude-p5-history-usage.jsonl`, `claude-p5-history-usage-subagent.jsonl`, `claude-p5-history-checklist.jsonl`,
 `claude-p5-history-checklist-subagent.jsonl`, and the folder `claude-p5-task-store/<session id>/`.
 
+
+## Q14. Plan 6 captures: starting from the user's own settings
+
+Chris (2026-12-20): new sessions start from the user's own agent config, read at runtime, never from values built into
+Shuttle. These runs used Q13's launch without `--permission-mode`, `--model` or `--effort` (plus
+`--allow-dangerously-skip-permissions`), CLI 2.1.352, env cleaned as above, scratch folders `runs/p6c-*`, scripts
+`p6c_*.py`, fixtures `claude-p6-*.ndjson` (10 pairs). Each reply was `ok`; no tool ran. `~/.claude/settings.json` was
+only read, and only its relevant keys were noted.
+
+1. **Mode:** `initialize.current_permission_mode` is the starting mode, already resolved from every settings source
+   (user, project, local, flag, managed). With no settings it is `default` (Manual). `get_settings`'s
+   `effective.permissions.defaultMode` is not the live mode: it ignores a refused project bypass and stays put after
+   `set_permission_mode` (`claude-p6-no-flags-user-settings`, `-no-user-settings`, `-project-settings`).
+2. **Model and effort:** `initialize` has neither. A `get_settings` control sent right after it, before any message,
+   answers in 0 to 10 ms with `applied.model` (a resolved id) and `applied.effort`. The first `init` line confirms the
+   model and never reports effort. `effective.effortLevel` can be wrong for the running model (Haiku got `medium`
+   while it said `high`). The reply's `effective` and `sources` hold the user's whole merged settings (hooks, env,
+   rules): decode only the keys needed and never log it.
+3. **Effort follows the model silently:** after `set_model` the reply is `{model}` only and no line follows, but
+   `get_settings.applied.effort` changes (`claude-p6-set-model-moves-effort`). Ask again after each model change.
+4. **Per folder:** a project `.claude/settings.json` changes mode, model and effort before any message. Shuttle must
+   read the values back from the session, not from the settings files.
+5. **Plan-mode swap:** with `model: haiku` and plan mode, the turn runs on Sonnet 5.5 while `applied.model` and `init`
+   still say Haiku; `get_context_usage.model` names the model the request really goes to.
+6. **Resume:** the CLI restores the session's last model. Mode comes from settings again and effort is derived afresh
+   for that model (`claude-p6-resume-no-flags-switched`). History lines record `permissionMode`, `model` and `effort`.
+7. **Bypass:** a project file's `bypassPermissions` is silently ignored (the next source's mode wins); a `--settings`
+   one is reported even without `--allow-dangerously-skip-permissions`. A user-file bypass is untested.
+8. **Fast:** a project `fastMode: true` shows in `get_settings.effective.fastMode` but `initialize` still says off
+   (`sdk_opt_in_required`); only the opt-in control turns it on under `-p`.
+9. **Catalog facts:** `initialize.models` (same as `list_models` at any time) gives display names, descriptions, effort
+   ids per model, `supportsFastMode`, `supportsAutoMode` and `overflow: true` on the older entries (the CLI's own
+   "more models" split). The `default` entry names the account's recommended model, not the user's configured one.
+10. **Still not reported:** the permission-mode list (only ids, in `claude --help`: `acceptEdits`, `auto`,
+    `bypassPermissions`, `manual`, `dontAsk`, `plan`; the wire spells Manual `default`), mode names and descriptions,
+    and effort level names. `get_status` reports the `/status` rows but includes the account's email and organization.
+
+**Consequence:** until `initialize` and `get_settings` answer (0.14 to 0.38 s after spawn), Shuttle's model chip and
+mode menu show no value rather than a guess. A value the user picked before the session started still goes out as a
+flag. On resume Shuttle keeps passing the last-reported mode and effort, since the CLI restores only the model.
+
 ---
 
 ## What the current decoder (Plan 1) does with these lines

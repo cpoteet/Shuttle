@@ -64,9 +64,12 @@ struct ClaudeEventMapper {
         return [.planUsage(usage)]
     }
 
-    /// The `initialize` reply's catalog and fast mode state (nothing when it lists no model), and its plan name.
+    /// The `initialize` reply's mode, catalog and fast state (both only when it lists a model), and plan name.
     mutating func initialized(_ payload: JSONValue?) -> [EngineEvent] {
         var events: [EngineEvent] = []
+        if let mode = payload?["current_permission_mode"]?.stringValue, !mode.isEmpty {
+            events.append(.permissionModeChanged(mode))
+        }
         if let reported = ClaudeInitialize.catalog(from: payload) {
             catalog = reported
             events.append(.catalog(reported))
@@ -78,6 +81,14 @@ struct ClaudeEventMapper {
             planName = name
             events.append(.planUsage(PlanUsage(planName: name, windows: [], readAt: Date(), isComplete: false)))
         }
+        return events
+    }
+
+    // See docs/notes/implementation-notes.md#starting-from-the-users-settings
+    func settingsReplied(_ applied: ClaudeSettings.Applied, includingModel: Bool) -> [EngineEvent] {
+        var events: [EngineEvent] = []
+        if includingModel, let model = applied.model, !model.isEmpty { events.append(.modelChanged(model)) }
+        if let effort = applied.effort, !effort.isEmpty { events.append(.effortChanged(effort)) }
         return events
     }
 
@@ -119,6 +130,9 @@ struct ClaudeEventMapper {
                 if let mode = line.permissionMode { events.append(.permissionModeChanged(mode)) }
             }
             return events + sessionState(line)
+
+        case let .commandsChanged(entries):
+            return replaceCommands(ClaudeInitialize.commands(from: entries))
 
         case let .commandOutput(id, text):
             return openAgentTurn() + [.commandOutput(id: id, text: text)]
@@ -346,13 +360,16 @@ struct ClaudeEventMapper {
             }
         }
         if let names = line.slash_commands {
-            let commands = ClaudeInitialize.commands(named: names, over: catalog.commands)
-            if commands != catalog.commands {
-                catalog = EngineCatalog(current: catalog.current, more: catalog.more, commands: commands)
-                events.append(.catalog(catalog))
-            }
+            events += replaceCommands(ClaudeInitialize.commands(named: names, over: catalog.commands))
         }
         return events
+    }
+
+    private mutating func replaceCommands(_ commands: [SlashCommand]) -> [EngineEvent] {
+        guard commands != catalog.commands else { return [] }
+        catalog = EngineCatalog(current: catalog.current, more: catalog.more, commands: commands,
+                                permissionModes: catalog.permissionModes)
+        return [.catalog(catalog)]
     }
 
     private mutating func fastModeChanged(state: String, reason: String?) -> [EngineEvent] {

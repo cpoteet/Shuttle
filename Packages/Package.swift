@@ -7,11 +7,13 @@ let package = Package(
     products: [
         .library(name: "ShuttleCore", targets: ["ShuttleCore"]),
         .library(name: "ClaudeEngine", targets: ["ClaudeEngine"]),
+        .library(name: "CodexEngine", targets: ["CodexEngine"]),
         .library(name: "ShuttleUI", targets: ["ShuttleUI"]),
     ],
     targets: [
         .target(name: "ShuttleCore"),
         .target(name: "ClaudeEngine", dependencies: ["ShuttleCore"]),
+        .target(name: "CodexEngine", dependencies: ["ShuttleCore"]),
         .target(
             name: "ShuttleUI",
             dependencies: ["ShuttleCore"],
@@ -21,6 +23,11 @@ let package = Package(
         .testTarget(
             name: "ClaudeEngineTests",
             dependencies: ["ClaudeEngine", "ShuttleCore"],
+            resources: [.copy("Fixtures")]
+        ),
+        .testTarget(
+            name: "CodexEngineTests",
+            dependencies: ["CodexEngine", "ShuttleCore"],
             resources: [.copy("Fixtures")]
         ),
         .testTarget(name: "ShuttleUITests", dependencies: ["ShuttleUI", "ShuttleCore", "ClaudeEngine"]),

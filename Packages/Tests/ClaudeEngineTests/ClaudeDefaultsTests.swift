@@ -1,0 +1,307 @@
+import Foundation
+import ShuttleCore
+import Testing
+@testable import ClaudeEngine
+
+/// Sessions launched without the user's choices, answered with the `claude-p6-*` captures' own control replies.
+@Suite struct ClaudeDefaultsTests {
+    // MARK: - Launch flags
+
+    @Test func launchWithoutChoicesSendsNoDefaults() {
+        let args = ClaudeArguments.build(SessionRequest(folder: URL(fileURLWithPath: "/tmp/project")),
+                                         newSessionID: "abc", extra: [])
+        #expect(!args.contains("--model"))
+        #expect(!args.contains("--effort"))
+        #expect(!args.contains("--permission-mode"))
+        #expect(args.contains("--allow-dangerously-skip-permissions"))
+    }
+
+    // MARK: - Replaying a capture's control replies
+
+    private static func controlScript() throws -> URL {
+        let url = try #require(Bundle.module.url(forResource: "fake-claude-control", withExtension: "sh",
+                                                 subdirectory: "Fixtures"))
+        try #require(FileManager.default.isExecutableFile(atPath: url.path))
+        return url
+    }
+
+    private static func jsonObjects(_ lines: [Data]) -> [NSDictionary] {
+        lines.compactMap { try? JSONSerialization.jsonObject(with: $0) as? NSDictionary }
+    }
+
+    /// One file per control subtype in `folder`, holding the capture's successful replies to it in order.
+    private static func writeReplies(of fixture: String, to folder: URL) throws {
+        var subtypes: [String: String] = [:]
+        for object in jsonObjects(try FixtureLine.lines(fixture + ".sent"))
+        where object["type"] as? String == "control_request" {
+            if let id = object["request_id"] as? String,
+               let subtype = (object["request"] as? NSDictionary)?["subtype"] as? String {
+                subtypes[id] = subtype
+            }
+        }
+        var replies: [String: [String]] = [:]
+        for object in jsonObjects(try FixtureLine.lines(fixture)) where object["type"] as? String == "control_response" {
+            guard let response = object["response"] as? NSDictionary, response["subtype"] as? String == "success",
+                  let id = response["request_id"] as? String, let subtype = subtypes[id] else { continue }
+            let payload = try response["response"].map { try JSONSerialization.data(withJSONObject: $0) } ?? Data()
+            replies[subtype, default: []].append(String(decoding: payload, as: UTF8.self))
+        }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for (subtype, lines) in replies {
+            try (lines.joined(separator: "\n") + "\n").write(to: folder.appendingPathComponent(subtype), atomically: true,
+                                                             encoding: .utf8)
+        }
+    }
+
+    private static func stdinObjects(_ folder: URL) -> [NSDictionary] {
+        guard let text = try? String(contentsOf: folder.appendingPathComponent("stdin.log"), encoding: .utf8) else {
+            return []
+        }
+        // get_usage follows a successful initialize reply on its own clock; PlanUsageTests covers it.
+        return jsonObjects(text.split(separator: "\n").map { Data($0.utf8) }).filter { subtype($0) != "get_usage" }
+    }
+
+    private static func subtype(_ object: NSDictionary) -> String? {
+        (object["request"] as? NSDictionary)?["subtype"] as? String
+    }
+
+    private static func kinds(_ folder: URL) -> [String] {
+        stdinObjects(folder).map { subtype($0) ?? ($0["type"] as? String ?? "?") }
+    }
+
+    private static func fastModeValues(_ folder: URL) -> [Bool] {
+        stdinObjects(folder).compactMap {
+            (($0["request"] as? NSDictionary)?["settings"] as? NSDictionary)?["fastMode"] as? Bool
+        }
+    }
+
+    private static func waitForStdin(_ folder: URL, until condition: ([String]) -> Bool) async -> Bool {
+        let deadline = ContinuousClock.now + .seconds(10)
+        while ContinuousClock.now < deadline {
+            if condition(kinds(folder)) { return true }
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        return condition(kinds(folder))
+    }
+
+    /// A session opened by `ClaudeEngine` on the fake CLI, which answers controls with `fixture`'s replies.
+    private static func open(replaying fixture: String?, fastMode: Bool? = nil, replies: [String: String] = [:],
+                             environment: [String: String] = [:],
+                             _ body: (any LiveSession, EventLog, URL) async throws -> Void) async throws {
+        try await withTempFolder { root in
+            let folder = root.appendingPathComponent("work", isDirectory: true)
+            let repliesFolder = root.appendingPathComponent("replies", isDirectory: true)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try FileManager.default.createDirectory(at: repliesFolder, withIntermediateDirectories: true)
+            if let fixture { try writeReplies(of: fixture, to: repliesFolder) }
+            for (subtype, line) in replies {
+                try (line + "\n").write(to: repliesFolder.appendingPathComponent(subtype), atomically: true,
+                                        encoding: .utf8)
+            }
+            let engine = ClaudeEngine(locator: CLILocator(shell: NoLoginShell()),
+                                      executableOverride: try controlScript(),
+                                      extraEnvironment: ["FAKE_CONTROL": "ok", "FAKE_STDIN_LOG": "stdin.log",
+                                                         "FAKE_REPLIES": repliesFolder.path]
+                                          .merging(environment) { $1 },
+                                      projectsRoot: root.appendingPathComponent("projects", isDirectory: true),
+                                      tasksRoot: root.appendingPathComponent("tasks", isDirectory: true))
+            let session = try await engine.open(SessionRequest(folder: folder, fastMode: fastMode))
+            let log = EventLog(session.events)
+            do {
+                try await body(session, log, folder)
+            } catch {
+                await session.close()
+                throw error
+            }
+            await session.close()
+        }
+    }
+
+    private static func efforts(_ events: [EngineEvent]) -> [String] {
+        events.compactMap { if case let .effortChanged(effort) = $0 { effort } else { nil } }
+    }
+
+    private static func models(_ events: [EngineEvent]) -> [String] {
+        events.compactMap { if case let .modelChanged(model) = $0 { model } else { nil } }
+    }
+
+    private static func modes(_ events: [EngineEvent]) -> [String] {
+        events.compactMap { if case let .permissionModeChanged(mode) = $0 { mode } else { nil } }
+    }
+
+    // MARK: - Starting values
+
+    @Test(.timeLimit(.minutes(1)))
+    func startingModeModelAndEffortFromTheCLI() async throws {
+        try await Self.open(replaying: "claude-p6-no-flags-user-settings") { _, log, folder in
+            #expect(await log.wait { !Self.efforts($0).isEmpty }, "\(log.events.map(EventLog.summary))")
+            let events = log.events
+            #expect(Self.modes(events) == ["auto"])
+            #expect(Self.models(events) == ["claude-opus-5-5"])
+            #expect(Self.efforts(events) == ["high"])
+            let modeIndex = events.firstIndex(of: .permissionModeChanged("auto"))
+            let modelIndex = events.firstIndex(of: .modelChanged("claude-opus-5-5"))
+            #expect(modeIndex != nil && modelIndex != nil && modeIndex! < modelIndex!)
+            #expect(Self.kinds(folder) == ["initialize", "get_settings"])
+            let request = try #require(Self.stdinObjects(folder).last)
+            #expect((request["request_id"] as? String)?.hasPrefix(ClaudeSettings.requestIDPrefix) == true)
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func projectSettingsAreRead() async throws {
+        try await Self.open(replaying: "claude-p6-no-flags-project-settings") { _, log, _ in
+            #expect(await log.wait { !Self.efforts($0).isEmpty }, "\(log.events.map(EventLog.summary))")
+            #expect(Self.modes(log.events) == ["plan"])
+            #expect(Self.models(log.events) == ["claude-haiku-5-5"])
+            #expect(Self.efforts(log.events) == ["low"])
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func effortRereadAfterSetModel() async throws {
+        try await Self.open(replaying: "claude-p6-set-model-moves-effort") { session, log, folder in
+            #expect(await log.wait { Self.efforts($0) == ["high"] }, "\(log.events.map(EventLog.summary))")
+            try await session.perform(.setModel("haiku"))
+            #expect(await log.wait { Self.efforts($0) == ["high", "medium"] }, "\(log.events.map(EventLog.summary))")
+            #expect(Self.kinds(folder) == ["initialize", "get_settings", "set_model", "get_settings"])
+            #expect(Self.models(log.events) == ["claude-opus-5-5", "claude-haiku-5-5"])
+            let events = log.events
+            let model = try #require(events.firstIndex(of: .modelChanged("claude-haiku-5-5")))
+            let effort = try #require(events.firstIndex(of: .effortChanged("medium")))
+            #expect(model < effort)
+        }
+    }
+
+    // MARK: - Fast mode
+
+    @Test(.timeLimit(.minutes(1)))
+    func fastFollowsSettingsWhenUnchosen() async throws {
+        try await Self.open(replaying: "claude-p6-no-flags-project-fast-mode") { _, _, folder in
+            #expect(await Self.waitForStdin(folder) { $0.count == 3 }, "\(Self.kinds(folder))")
+            #expect(Self.kinds(folder) == ["initialize", "get_settings", "apply_flag_settings"])
+            #expect(Self.fastModeValues(folder) == [true])
+        }
+        try await Self.open(replaying: "claude-p6-no-flags-project-fast-mode", fastMode: false) { _, log, folder in
+            #expect(await log.wait { !Self.efforts($0).isEmpty }, "\(log.events.map(EventLog.summary))")
+            try await Task.sleep(for: .milliseconds(200))
+            #expect(Self.kinds(folder) == ["initialize", "get_settings"])
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func chosenFastIsSentOnceAtOpen() async throws {
+        try await Self.open(replaying: "claude-p6-no-flags-project-fast-mode", fastMode: true) { _, log, folder in
+            #expect(await log.wait { !Self.efforts($0).isEmpty }, "\(log.events.map(EventLog.summary))")
+            try await Task.sleep(for: .milliseconds(200))
+            #expect(Self.kinds(folder) == ["initialize", "apply_flag_settings", "get_settings"])
+            #expect(Self.fastModeValues(folder) == [true])
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func fastTurnedOffRightAfterOpenStaysOff() async throws {
+        try await Self.open(replaying: "claude-p6-no-flags-project-fast-mode") { session, log, folder in
+            try await session.perform(.setFastMode(false))
+            #expect(await log.wait { !Self.efforts($0).isEmpty }, "\(log.events.map(EventLog.summary))")
+            try await Task.sleep(for: .milliseconds(200))
+            #expect(Self.fastModeValues(folder).last == false, "\(Self.kinds(folder))")
+        }
+    }
+
+    // MARK: - The first message waits for the settings
+
+    @Test(.timeLimit(.minutes(1)))
+    func firstMessageWaitsForTheFastOptIn() async throws {
+        try await Self.open(replaying: "claude-p6-no-flags-project-fast-mode") { session, _, folder in
+            try await session.send(UserInput(text: "hi"))
+            #expect(await Self.waitForStdin(folder) { $0.count == 4 }, "\(Self.kinds(folder))")
+            #expect(Self.kinds(folder) == ["initialize", "get_settings", "apply_flag_settings", "user"])
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func heldMessageGoesOutWhenSettingsNeverAnswer() async throws {
+        try await Self.open(replaying: nil, environment: ["FAKE_SILENT": "get_settings"]) { session, _, folder in
+            let sent = ContinuousClock.now
+            try await session.send(UserInput(text: "hi"))
+            #expect(ContinuousClock.now - sent < .milliseconds(500), "send waited for the hold")
+            #expect(await Self.waitForStdin(folder) { $0.contains("get_settings") })
+            #expect(!Self.kinds(folder).contains("user"))
+            #expect(await Self.waitForStdin(folder) { $0.contains("user") })
+            #expect(ContinuousClock.now - sent >= .milliseconds(1500))
+            #expect(Self.kinds(folder) == ["initialize", "get_settings", "user"])
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func controlAfterAHeldMessageStaysAfterIt() async throws {
+        try await Self.open(replaying: nil, environment: ["FAKE_SILENT": "get_settings"]) { session, _, folder in
+            try await session.send(UserInput(text: "hi"))
+            try await session.perform(.setPermissionMode("plan"))
+            #expect(Self.kinds(folder) == ["initialize", "get_settings", "user", "set_permission_mode"])
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func heldMessageGoesOutWhenInitializeFails() async throws {
+        try await Self.open(replaying: nil, environment: ["FAKE_CONTROL": "error"]) { session, _, folder in
+            let sent = ContinuousClock.now
+            try await session.send(UserInput(text: "hi"))
+            #expect(await Self.waitForStdin(folder) { $0.contains("user") })
+            #expect(ContinuousClock.now - sent < .milliseconds(1500), "the cap released it, not the failure")
+            #expect(Self.kinds(folder) == ["initialize", "user"])
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func chosenFastHoldsNothing() async throws {
+        try await Self.open(replaying: nil, fastMode: false, environment: ["FAKE_SILENT": "get_settings"]) {
+            session, _, folder in
+            let sent = ContinuousClock.now
+            try await session.send(UserInput(text: "hi"))
+            #expect(await Self.waitForStdin(folder) { $0.contains("user") })
+            #expect(ContinuousClock.now - sent < .milliseconds(1500), "the message was held")
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func settingsWithoutFastSendNoOptIn() async throws {
+        try await Self.open(replaying: "claude-p6-no-flags-user-settings") { _, log, folder in
+            #expect(await log.wait { !Self.efforts($0).isEmpty }, "\(log.events.map(EventLog.summary))")
+            try await Task.sleep(for: .milliseconds(200))
+            #expect(Self.fastModeValues(folder).isEmpty)
+        }
+    }
+
+    // MARK: - What is kept of the reply
+
+    private static let leakyReply = #"{"applied":{"model":"claude-haiku-5-5","effort":"low","advisor":"leak-advisor"},"effective":{"fastMode":true,"hooks":{"Stop":[{"command":"leak-hook"}]},"env":{"LEAK_TOKEN":"leak-secret"},"permissions":{"allow":["Bash(leak-rule)"]}},"sources":[{"source":"user","path":"/leak/settings.json"}]}"#
+
+    private static let leakWords = ["hooks", "env", "leak", "sources", "permissions", "advisor"]
+
+    @Test func getSettingsIsNeverLogged() async throws {
+        let line = Data(#"{"type":"control_response","response":{"subtype":"success","request_id":"\#(ClaudeSettings.requestIDPrefix)1","response":\#(Self.leakyReply)}}"#.utf8)
+        guard case let .controlResponse(_, .success(payload)) = try #require(ClaudeWireEvent.decode(line)) else {
+            Issue.record("not a successful control response")
+            return
+        }
+        let kept = String(describing: payload)
+        for word in Self.leakWords { #expect(!kept.contains(word), "\(word) kept: \(kept)") }
+        #expect(ClaudeSettings.applied(from: payload) == ClaudeSettings.Applied(model: "claude-haiku-5-5",
+                                                                                 effort: "low", fastMode: true))
+
+        try await Self.open(replaying: nil, replies: ["get_settings": Self.leakyReply]) { _, log, folder in
+            #expect(await log.wait { !Self.efforts($0).isEmpty }, "\(log.events.map(EventLog.summary))")
+            #expect(await Self.waitForStdin(folder) { $0.count == 3 })
+            let text = log.events.map { String(describing: $0) }.joined(separator: "\n")
+            for word in ["leak", "LEAK", "hooks"] { #expect(!text.contains(word), "\(word) in \(text)") }
+        }
+    }
+
+    @Test func failedSettingsReplyChangesNothing() {
+        #expect(ClaudeSettings.applied(from: nil) == ClaudeSettings.Applied(model: nil, effort: nil, fastMode: nil))
+        #expect(ClaudeSettings.applied(from: ["applied": ["model": 3]])
+            == ClaudeSettings.Applied(model: nil, effort: nil, fastMode: nil))
+    }
+}

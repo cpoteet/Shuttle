@@ -9,8 +9,12 @@ enum FixtureLine {
 
     static func lines(_ fixture: String = openFixture) throws -> [Data] {
         let url = try #require(Bundle.module.url(forResource: fixture, withExtension: "ndjson", subdirectory: "Fixtures"))
+        return lines(try Data(contentsOf: url))
+    }
+
+    static func lines(_ data: Data) -> [Data] {
         var buffer = NDJSONLineBuffer()
-        var lines = buffer.append(try Data(contentsOf: url))
+        var lines = buffer.append(data)
         if let rest = buffer.finish() { lines.append(rest) }
         return lines
     }

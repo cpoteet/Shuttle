@@ -89,7 +89,7 @@ private final class WorkspaceEngine: AgentEngine {
 
     init(canUndoFiles: Bool = false, bundledCatalog: EngineCatalog = .empty) {
         descriptor = EngineDescriptor(
-            id: .claude, displayName: "Fake", cliName: "fake",
+            id: .fake, displayName: "Fake", cliName: "fake",
             capabilities: EngineCapabilities(acceptsInputMidTurn: false, canInterrupt: false, canStopTasks: false,
                                              changesModelInPlace: false, changesEffortInPlace: false,
                                              canUndoFiles: canUndoFiles, permissionModes: [],
@@ -109,7 +109,7 @@ private final class WorkspaceEngine: AgentEngine {
     func failOpens(_ fails: Bool) { state.withLock { $0.failsOpens = fails } }
 
     func list(_ id: String, title: String, updatedAt: Date = Date(timeIntervalSince1970: 1000), in folder: URL) {
-        let summary = SessionSummary(id: id, engine: .claude, folder: folder, title: title, updatedAt: updatedAt)
+        let summary = SessionSummary(id: id, engine: .fake, folder: folder, title: title, updatedAt: updatedAt)
         state.withLock { $0.sessions[folder.path, default: []].append(summary) }
     }
 
@@ -209,6 +209,8 @@ private final class WorkspaceEngine: AgentEngine {
     }
 
     func transcript(_ output: TaskOutput) async throws -> [HistoryEntry] { throw CocoaError(.fileNoSuchFile) }
+
+    func catalog(in folder: URL) async throws -> EngineCatalog { .empty }
 }
 
 /// Each `sleep` waits until `resumeAll()`.
@@ -291,7 +293,7 @@ final class WorkspaceTests {
     @Test func selectionPersists() {
         let workspace = makeWorkspace()
         let project = workspace.addProject(folderA)
-        let ref = SessionRef(engine: .claude, sessionID: newID(), projectID: project.id)
+        let ref = SessionRef(engine: .fake, sessionID: newID(), projectID: project.id)
         workspace.selection = ref
         #expect(makeWorkspace().selection == ref)
     }
@@ -299,7 +301,7 @@ final class WorkspaceTests {
     @Test func selectionOfAGoneProjectIsCleared() async throws {
         let workspace = makeWorkspace()
         let project = workspace.addProject(folderA)
-        workspace.selection = SessionRef(engine: .claude, sessionID: newID(), projectID: project.id)
+        workspace.selection = SessionRef(engine: .fake, sessionID: newID(), projectID: project.id)
         try await workspace.removeProject(project.id)
         #expect(workspace.selection == nil)
         #expect(workspace.projects.isEmpty)
@@ -316,7 +318,7 @@ final class WorkspaceTests {
         let project = workspace.addProject(folderA)
         await workspace.refresh()
         #expect(titles(workspace, project) == ["Fix bug"])
-        let ref = SessionRef(engine: .claude, sessionID: id, projectID: project.id)
+        let ref = SessionRef(engine: .fake, sessionID: id, projectID: project.id)
         workspace.rename(ref, to: "Release notes")
         #expect(titles(workspace, project) == ["Release notes"])
         let reloaded = makeWorkspace()
@@ -329,7 +331,7 @@ final class WorkspaceTests {
     @Test func newSessionListedBeforeSaved() async throws {
         let workspace = makeWorkspace()
         let project = workspace.addProject(folderA)
-        let ref = workspace.newSession(in: project.id, engine: .claude)
+        let ref = workspace.newSession(in: project.id, engine: .fake)
         #expect(ref.sessionID == ref.sessionID.lowercased())
         #expect(UUID(uuidString: ref.sessionID) != nil)
         #expect(ref.projectID == project.id)
@@ -360,7 +362,7 @@ final class WorkspaceTests {
         let project = workspace.addProject(folderA)
         await workspace.refresh()
         #expect(titles(workspace, project) == ["New", "Old"])
-        _ = workspace.newSession(in: project.id, engine: .claude)
+        _ = workspace.newSession(in: project.id, engine: .fake)
         #expect(titles(workspace, project) == ["New session", "New", "Old"])
         workspace.terminateAllNow()
     }
@@ -405,8 +407,8 @@ final class WorkspaceTests {
         let workspace = makeWorkspace()
         let project = workspace.addProject(folderA)
         await workspace.refresh()
-        let refFirst = SessionRef(engine: .claude, sessionID: first, projectID: project.id)
-        let refSecond = SessionRef(engine: .claude, sessionID: second, projectID: project.id)
+        let refFirst = SessionRef(engine: .fake, sessionID: first, projectID: project.id)
+        let refSecond = SessionRef(engine: .fake, sessionID: second, projectID: project.id)
 
         workspace.selection = refFirst
         let idle = await workspace.controller(for: refFirst)
@@ -427,7 +429,7 @@ final class WorkspaceTests {
     @Test func runningDotFollowsWork() async throws {
         let workspace = makeWorkspace()
         let project = workspace.addProject(folderA)
-        let ref = workspace.newSession(in: project.id, engine: .claude)
+        let ref = workspace.newSession(in: project.id, engine: .fake)
         await waitUntil { !engine.opened.isEmpty }
         let session = try #require(engine.opened.first)
         let controller = await workspace.controller(for: ref)
@@ -447,7 +449,7 @@ final class WorkspaceTests {
         session.emit(.taskFinished(id: "t1", status: .completed, outputFile: nil, summary: nil))
         await waitUntil { controller.model.tasks.first?.status == .completed }
         #expect(!workspace.isRunning(ref))
-        #expect(!workspace.isRunning(SessionRef(engine: .claude, sessionID: newID(), projectID: project.id)))
+        #expect(!workspace.isRunning(SessionRef(engine: .fake, sessionID: newID(), projectID: project.id)))
         workspace.terminateAllNow()
     }
 
@@ -459,8 +461,8 @@ final class WorkspaceTests {
         let a = workspace.addProject(folderA)
         let b = workspace.addProject(folderB)
         await workspace.refresh()
-        let refA = SessionRef(engine: .claude, sessionID: id, projectID: a.id)
-        let refB = SessionRef(engine: .claude, sessionID: id, projectID: b.id)
+        let refA = SessionRef(engine: .fake, sessionID: id, projectID: a.id)
+        let refB = SessionRef(engine: .fake, sessionID: id, projectID: b.id)
         workspace.selection = refA
         let controller = await workspace.controller(for: refA)
         await controller.send("hi")
@@ -481,7 +483,7 @@ final class WorkspaceTests {
     @Test func deleteRefusesWhileAnApprovalWaits() async throws {
         let workspace = makeWorkspace()
         let project = workspace.addProject(folderA)
-        let ref = workspace.newSession(in: project.id, engine: .claude)
+        let ref = workspace.newSession(in: project.id, engine: .fake)
         await waitUntil { !engine.opened.isEmpty }
         let session = try #require(engine.opened.first)
         let controller = await workspace.controller(for: ref)
@@ -499,7 +501,7 @@ final class WorkspaceTests {
     @Test func deleteClosesAnIdleStartedSessionFirst() async throws {
         let workspace = makeWorkspace()
         let project = workspace.addProject(folderA)
-        let ref = workspace.newSession(in: project.id, engine: .claude)
+        let ref = workspace.newSession(in: project.id, engine: .fake)
         await waitUntil { !engine.opened.isEmpty }
         let session = try #require(engine.opened.first)
         let controller = await workspace.controller(for: ref)
@@ -524,7 +526,7 @@ final class WorkspaceTests {
         engine.holdCloses()
         let workspace = makeWorkspace()
         let project = workspace.addProject(folderA)
-        let ref = workspace.newSession(in: project.id, engine: .claude)
+        let ref = workspace.newSession(in: project.id, engine: .fake)
         await waitUntil { !engine.opened.isEmpty }
         let session = try #require(engine.opened.first)
         _ = await workspace.controller(for: ref)
@@ -540,7 +542,7 @@ final class WorkspaceTests {
     @Test func removingAProjectClosesItsIdleStartedSession() async throws {
         let workspace = makeWorkspace()
         let project = workspace.addProject(folderA)
-        let ref = workspace.newSession(in: project.id, engine: .claude)
+        let ref = workspace.newSession(in: project.id, engine: .fake)
         await waitUntil { !engine.opened.isEmpty }
         let session = try #require(engine.opened.first)
         let controller = await workspace.controller(for: ref)
@@ -559,7 +561,7 @@ final class WorkspaceTests {
     @Test func removingAProjectRefusesWhileASessionRuns() async throws {
         let workspace = makeWorkspace()
         let project = workspace.addProject(folderA)
-        let ref = workspace.newSession(in: project.id, engine: .claude)
+        let ref = workspace.newSession(in: project.id, engine: .fake)
         await waitUntil { !engine.opened.isEmpty }
         let session = try #require(engine.opened.first)
         let controller = await workspace.controller(for: ref)
@@ -577,7 +579,7 @@ final class WorkspaceTests {
     @Test func aSentMessageCountsUntilTheAgentTakesItUp() async throws {
         let workspace = makeWorkspace()
         let project = workspace.addProject(folderA)
-        let ref = workspace.newSession(in: project.id, engine: .claude)
+        let ref = workspace.newSession(in: project.id, engine: .fake)
         await waitUntil { !engine.opened.isEmpty }
         let session = try #require(engine.opened.first)
         let controller = await workspace.controller(for: ref)
@@ -610,7 +612,7 @@ final class WorkspaceTests {
         let workspace = makeWorkspace()
         let project = workspace.addProject(folderA)
         await workspace.refresh()
-        let ref = SessionRef(engine: .claude, sessionID: id, projectID: project.id)
+        let ref = SessionRef(engine: .fake, sessionID: id, projectID: project.id)
         workspace.selection = ref
         let controller = await workspace.controller(for: ref)
         await controller.send("hi")
@@ -628,7 +630,7 @@ final class WorkspaceTests {
     @Test func aSessionEndingClearsItsUnansweredMessages() async throws {
         let workspace = makeWorkspace()
         let project = workspace.addProject(folderA)
-        let ref = workspace.newSession(in: project.id, engine: .claude)
+        let ref = workspace.newSession(in: project.id, engine: .fake)
         await waitUntil { !engine.opened.isEmpty }
         let session = try #require(engine.opened.first)
         let controller = await workspace.controller(for: ref)
@@ -646,7 +648,7 @@ final class WorkspaceTests {
         let workspace = makeWorkspace()
         let project = workspace.addProject(folderA)
         await workspace.refresh()
-        let ref = SessionRef(engine: .claude, sessionID: id, projectID: project.id)
+        let ref = SessionRef(engine: .fake, sessionID: id, projectID: project.id)
         #expect(!workspace.isDeleting(ref))
         engine.holdDeletes()
         let deleting = Task { try await workspace.delete(ref) }
@@ -658,15 +660,6 @@ final class WorkspaceTests {
         #expect(!workspace.isDeleting(ref))
     }
 
-    @Test func newSessionPassesThePermissionMode() async throws {
-        let workspace = makeWorkspace()
-        let project = workspace.addProject(folderA)
-        _ = workspace.newSession(in: project.id, engine: .claude, permissionMode: "auto")
-        await waitUntil { !engine.requests.isEmpty }
-        #expect(engine.requests.first?.permissionMode == "auto")
-        workspace.terminateAllNow()
-    }
-
     @Test func deleteRemovesEverything() async throws {
         let (id, other) = (newID(), newID())
         engine.list(id, title: "Doomed", in: folderA)
@@ -674,7 +667,7 @@ final class WorkspaceTests {
         let workspace = makeWorkspace()
         let project = workspace.addProject(folderA)
         await workspace.refresh()
-        let ref = SessionRef(engine: .claude, sessionID: id, projectID: project.id)
+        let ref = SessionRef(engine: .fake, sessionID: id, projectID: project.id)
         workspace.rename(ref, to: "Renamed")
         workspace.selection = ref
         let controller = await workspace.controller(for: ref)
@@ -701,7 +694,7 @@ final class WorkspaceTests {
         let workspace = makeWorkspace()
         let project = workspace.addProject(folderA)
         await workspace.refresh()
-        let ref = SessionRef(engine: .claude, sessionID: id, projectID: project.id)
+        let ref = SessionRef(engine: .fake, sessionID: id, projectID: project.id)
         try await workspace.delete(ref)
 
         workspace.selectNotified(ref)
@@ -712,7 +705,7 @@ final class WorkspaceTests {
 
     @Test func notifiedSessionMissingAtLaunchIsNotSelected() async throws {
         let project = makeWorkspace().addProject(folderA)
-        let ref = SessionRef(engine: .claude, sessionID: newID(), projectID: project.id)
+        let ref = SessionRef(engine: .fake, sessionID: newID(), projectID: project.id)
         let workspace = makeWorkspace()
 
         workspace.selectNotified(ref)
@@ -726,7 +719,7 @@ final class WorkspaceTests {
         let id = newID()
         engine.list(id, title: "Kept", in: folderA)
         let project = makeWorkspace().addProject(folderA)
-        let ref = SessionRef(engine: .claude, sessionID: id, projectID: project.id)
+        let ref = SessionRef(engine: .fake, sessionID: id, projectID: project.id)
         let workspace = makeWorkspace()
         engine.holdNextListing()
         let refreshing = Task { await workspace.refresh() }
@@ -744,8 +737,8 @@ final class WorkspaceTests {
         engine.list(id, title: "Kept", in: folderA)
         let earlier = makeWorkspace()
         let project = earlier.addProject(folderA)
-        earlier.selection = SessionRef(engine: .claude, sessionID: newID(), projectID: project.id)
-        let ref = SessionRef(engine: .claude, sessionID: id, projectID: project.id)
+        earlier.selection = SessionRef(engine: .fake, sessionID: newID(), projectID: project.id)
+        let ref = SessionRef(engine: .fake, sessionID: id, projectID: project.id)
         let workspace = makeWorkspace()
         engine.holdNextListing()
         let refreshing = Task { await workspace.refresh() }
@@ -762,7 +755,7 @@ final class WorkspaceTests {
         let workspace = makeWorkspace()
         let project = workspace.addProject(folderA)
         await workspace.refresh()
-        let ref = workspace.newSession(in: project.id, engine: .claude)
+        let ref = workspace.newSession(in: project.id, engine: .fake)
         workspace.selection = nil
 
         workspace.selectNotified(ref)
@@ -773,7 +766,7 @@ final class WorkspaceTests {
     @Test func deleteAllowsASessionWhoseProcessEnded() async throws {
         let workspace = makeWorkspace()
         let project = workspace.addProject(folderA)
-        let ref = workspace.newSession(in: project.id, engine: .claude)
+        let ref = workspace.newSession(in: project.id, engine: .fake)
         await waitUntil { !engine.opened.isEmpty }
         let session = try #require(engine.opened.first)
         let controller = await workspace.controller(for: ref)
@@ -791,7 +784,7 @@ final class WorkspaceTests {
         let workspace = makeWorkspace()
         let project = workspace.addProject(folderA)
         await workspace.refresh()
-        let ref = SessionRef(engine: .claude, sessionID: id, projectID: project.id)
+        let ref = SessionRef(engine: .fake, sessionID: id, projectID: project.id)
         workspace.selection = ref
         engine.holdDeletes()
         let deleting = Task { try await workspace.delete(ref) }
@@ -830,7 +823,7 @@ final class WorkspaceTests {
     @Test func deletingAnUnsavedSessionOnlyForgetsIt() async throws {
         let workspace = makeWorkspace()
         let project = workspace.addProject(folderA)
-        let ref = workspace.newSession(in: project.id, engine: .claude)
+        let ref = workspace.newSession(in: project.id, engine: .fake)
         await waitUntil { !engine.opened.isEmpty }
         let session = try #require(engine.opened.first)
         let controller = await workspace.controller(for: ref)
@@ -850,9 +843,9 @@ final class WorkspaceTests {
         let workspace = makeWorkspace()
         let project = workspace.addProject(folderA)
         await workspace.refresh()
-        #expect(workspace.hasSavedHistory(SessionRef(engine: .claude, sessionID: listed, projectID: project.id)))
+        #expect(workspace.hasSavedHistory(SessionRef(engine: .fake, sessionID: listed, projectID: project.id)))
 
-        let fresh = workspace.newSession(in: project.id, engine: .claude)
+        let fresh = workspace.newSession(in: project.id, engine: .fake)
         #expect(!workspace.hasSavedHistory(fresh))
         let controller = await workspace.controller(for: fresh)
         await controller.send("hi")
@@ -868,7 +861,7 @@ final class WorkspaceTests {
         let a = workspace.addProject(folderA)
         let b = workspace.addProject(folderB)
         await workspace.refresh()
-        let fresh = workspace.newSession(in: a.id, engine: .claude)
+        let fresh = workspace.newSession(in: a.id, engine: .fake)
         var rows = workspace.projects.flatMap { workspace.sessions[$0.id] ?? [] }
         #expect(rows.count == 3)
         #expect(Set(rows.map(\.id)).count == rows.count)
@@ -892,7 +885,7 @@ final class WorkspaceTests {
         let workspace = reload()
         let project = workspace.addProject(folderA)
         await workspace.refresh()
-        let ref = SessionRef(engine: .claude, sessionID: id, projectID: project.id)
+        let ref = SessionRef(engine: .fake, sessionID: id, projectID: project.id)
         workspace.selection = ref
         let controller = await workspace.controller(for: ref)
         let plan = await controller.planUndo(turnID: "turn-1")
@@ -905,6 +898,16 @@ final class WorkspaceTests {
         let fromHistory = await reloaded.controller(for: ref)
         #expect(fromHistory.model.turns.map(\.isUndone) == [true, true, false])
         #expect(fromHistory.undoAvailability(turnID: "turn-1") == .undone)
+        await fromHistory.start()
+        #expect(undoEngine.requests.last?.undoneMessageIDs == [first, second])
+
+        for copy in [reloaded.newSession(like: ref), reloaded.changeFolder(of: ref, to: folderB)] {
+            let fresh = await reloaded.controller(for: copy)
+            await fresh.startOrWaitForOpen()
+            let request = undoEngine.requests.first { $0.newSessionID == copy.sessionID }
+            #expect(request?.undoneMessageIDs == [])
+            #expect(fresh.request.undoneMessageIDs.isEmpty)
+        }
 
         try await reloaded.delete(ref)
         undoEngine.list(id, title: "Edits", in: folderA)
@@ -929,7 +932,7 @@ final class WorkspaceTests {
         let workspace = makeWorkspace()
         let project = workspace.addProject(folderA)
         await workspace.refresh()
-        let ref = SessionRef(engine: .claude, sessionID: id, projectID: project.id)
+        let ref = SessionRef(engine: .fake, sessionID: id, projectID: project.id)
         workspace.rename(ref, to: "Renamed")
         workspace.selection = ref
         _ = await workspace.controller(for: ref)
@@ -944,7 +947,7 @@ final class WorkspaceTests {
     @Test func anEndedSessionIsReopenedFromHistory() async throws {
         let workspace = makeWorkspace()
         let project = workspace.addProject(folderA)
-        let ref = workspace.newSession(in: project.id, engine: .claude)
+        let ref = workspace.newSession(in: project.id, engine: .fake)
         await waitUntil { !engine.opened.isEmpty }
         let session = try #require(engine.opened.first)
         let ended = await workspace.controller(for: ref)
@@ -974,8 +977,8 @@ final class WorkspaceTests {
         let a = workspace.addProject(folderA)
         let b = workspace.addProject(folderB)
         await workspace.refresh()
-        let refA = SessionRef(engine: .claude, sessionID: shared, projectID: a.id)
-        let refB = SessionRef(engine: .claude, sessionID: shared, projectID: b.id)
+        let refA = SessionRef(engine: .fake, sessionID: shared, projectID: a.id)
+        let refB = SessionRef(engine: .fake, sessionID: shared, projectID: b.id)
         workspace.selection = refA
         #expect(await workspace.controller(for: refA).request.folder == a.folder)
         workspace.selection = refB
@@ -1003,8 +1006,8 @@ final class WorkspaceTests {
         let workspace = makeWorkspace()
         let project = workspace.addProject(folderA)
         await workspace.refresh()
-        let refFirst = SessionRef(engine: .claude, sessionID: first, projectID: project.id)
-        let refSecond = SessionRef(engine: .claude, sessionID: second, projectID: project.id)
+        let refFirst = SessionRef(engine: .fake, sessionID: first, projectID: project.id)
+        let refSecond = SessionRef(engine: .fake, sessionID: second, projectID: project.id)
         workspace.selection = refFirst
         let controller = await workspace.controller(for: refFirst)
         engine.failOpens(true)
@@ -1030,7 +1033,7 @@ final class WorkspaceTests {
         engine.list(kept, title: "Kept", in: folderA)
         let workspace = makeWorkspace()
         let project = workspace.addProject(folderA)
-        let unsaved = workspace.newSession(in: project.id, engine: .claude)
+        let unsaved = workspace.newSession(in: project.id, engine: .fake)
         workspace.selection = unsaved
         workspace.terminateAllNow()
 
@@ -1040,12 +1043,12 @@ final class WorkspaceTests {
         await relaunched.refresh()
         #expect(relaunched.selection == nil)
 
-        let listed = SessionRef(engine: .claude, sessionID: kept, projectID: project.id)
+        let listed = SessionRef(engine: .fake, sessionID: kept, projectID: project.id)
         relaunched.selection = listed
         let again = makeWorkspace()
         await again.refresh()
         #expect(again.selection == listed)
-        let fresh = again.newSession(in: project.id, engine: .claude)
+        let fresh = again.newSession(in: project.id, engine: .fake)
         again.selection = fresh
         await again.refresh()
         #expect(again.selection == fresh)
@@ -1058,7 +1061,7 @@ final class WorkspaceTests {
         let workspace = makeWorkspace()
         let project = workspace.addProject(folderA)
         await workspace.refresh()
-        let ref = workspace.newSession(in: project.id, engine: .claude)
+        let ref = workspace.newSession(in: project.id, engine: .fake)
         workspace.selection = ref
         await waitUntil { !engine.opened.isEmpty }
         let session = try #require(engine.opened.first)
@@ -1067,7 +1070,7 @@ final class WorkspaceTests {
         session.emit(.turnStarted(.user))
         await waitUntil { controller.model.isTurnRunning }
 
-        workspace.selection = SessionRef(engine: .claude, sessionID: other, projectID: project.id)
+        workspace.selection = SessionRef(engine: .fake, sessionID: other, projectID: project.id)
         engine.list(ref.sessionID, title: "Saved", in: folderA)
         session.emit(.turnFinished(usage))
         await waitUntil { titles(workspace, project).contains("Saved") }
@@ -1110,6 +1113,19 @@ final class WorkspaceTests {
         #expect(try Data(contentsOf: setAside) == Data("not json".utf8))
     }
 
+    @Test(arguments: [#""aliases": ["odd"]"#, #""aliases": {"a": 7}"#, #""lastUsedEngine": 7"#])
+    func wrongTypedAliasesOrEngineKeepTheRest(field: String) throws {
+        let project = makeWorkspace().addProject(folderA)
+        let file = storage.appending(path: "workspace.json")
+        var saved = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+        let odd = try #require(try JSONSerialization.jsonObject(with: Data("{\(field)}".utf8)) as? [String: Any])
+        saved.merge(odd) { $1 }
+        try JSONSerialization.data(withJSONObject: saved).write(to: file)
+
+        #expect(makeWorkspace().projects == [project])
+        #expect(!FileManager.default.fileExists(atPath: file.path + ".unreadable"))
+    }
+
     @Test func missingStoreIsNotSetAside() {
         let workspace = makeWorkspace()
         #expect(workspace.projects.isEmpty)
@@ -1131,14 +1147,14 @@ final class WorkspaceTests {
 
     @Test func commandsSavedWithoutActionsTakeTheBundledOnes() throws {
         try FileManager.default.createDirectory(at: storage, withIntermediateDirectories: true)
-        let json = #"{"claude":{"commands":{"/tmp/shuttle-workspace/a b":[{"name":"wipe"},{"name":"context"}]}}}"#
+        let json = #"{"fake":{"commands":{"/tmp/shuttle-workspace/a b":[{"name":"wipe"},{"name":"context"}]}}}"#
         try Data(json.utf8).write(to: storage.appending(path: "catalog.json"))
         let bundled = EngineCatalog(current: [], more: [], commands: [
             SlashCommand(name: "wipe", summary: "", argumentHint: nil, aliases: [], isAvailable: true,
                          action: .newSession),
         ])
         let workspace = Workspace(engines: [WorkspaceEngine(bundledCatalog: bundled)], storage: storage)
-        let commands = workspace.catalog(for: .claude, folder: folderA).commands
+        let commands = workspace.catalog(for: .fake, folder: folderA).commands
         #expect(commands.map(\.name) == ["wipe", "context"])
         #expect(commands.map(\.action) == [.newSession, nil])
     }
@@ -1146,26 +1162,26 @@ final class WorkspaceTests {
     @Test func catalogPersistsAcrossLaunch() async throws {
         let workspace = makeWorkspace()
         let project = workspace.addProject(folderA)
-        #expect(workspace.catalogs[.claude] == .empty)
-        let ref = workspace.newSession(in: project.id, engine: .claude)
+        #expect(workspace.catalogs[.fake] == .empty)
+        let ref = workspace.newSession(in: project.id, engine: .fake)
         await waitUntil { !engine.opened.isEmpty }
         try #require(engine.opened.first).emit(.catalog(Self.reportedCatalog))
-        await waitUntil { workspace.catalogs[.claude]?.current == Self.reportedCatalog.current }
+        await waitUntil { workspace.catalogs[.fake]?.current == Self.reportedCatalog.current }
         let modelsOnly = EngineCatalog(current: Self.reportedCatalog.current, more: [], commands: [])
-        #expect(workspace.catalogs[.claude] == modelsOnly)
-        #expect(workspace.catalog(for: .claude, folder: folderA) == Self.reportedCatalog)
-        #expect(workspace.catalog(for: .claude, folder: folderB) == modelsOnly)
+        #expect(workspace.catalogs[.fake] == modelsOnly)
+        #expect(workspace.catalog(for: .fake, folder: folderA) == Self.reportedCatalog)
+        #expect(workspace.catalog(for: .fake, folder: folderB) == modelsOnly)
         workspace.terminateAllNow()
 
         let reloaded = makeWorkspace()
-        #expect(reloaded.catalogs[.claude] == modelsOnly)
-        #expect(reloaded.catalog(for: .claude, folder: URL(fileURLWithPath: "/tmp/shuttle-workspace/a b"))
+        #expect(reloaded.catalogs[.fake] == modelsOnly)
+        #expect(reloaded.catalog(for: .fake, folder: URL(fileURLWithPath: "/tmp/shuttle-workspace/a b"))
                 == Self.reportedCatalog)
-        #expect(reloaded.catalog(for: .claude, folder: folderB) == modelsOnly)
+        #expect(reloaded.catalog(for: .fake, folder: folderB) == modelsOnly)
         let controller = await reloaded.controller(for: ref)
         #expect(controller.model.catalog == Self.reportedCatalog)
         let other = reloaded.addProject(folderB)
-        let fresh = reloaded.newSession(in: other.id, engine: .claude)
+        let fresh = reloaded.newSession(in: other.id, engine: .fake)
         #expect(await reloaded.controller(for: fresh).model.catalog == modelsOnly)
         reloaded.terminateAllNow()
     }
@@ -1176,13 +1192,16 @@ final class WorkspaceTests {
         let workspace = makeWorkspace()
         let project = workspace.addProject(folderA)
         await workspace.refresh()
-        let ref = SessionRef(engine: .claude, sessionID: id, projectID: project.id)
+        let ref = SessionRef(engine: .fake, sessionID: id, projectID: project.id)
         let controller = await workspace.controller(for: ref)
         await controller.setModel("sonnet")
         await controller.addExtraFolder(folderB)
         #expect(engine.requests.isEmpty)
-        let fresh = workspace.newSession(in: project.id, engine: .claude, permissionMode: "auto")
-        await workspace.controller(for: fresh).send("hi")
+        let fresh = workspace.newSession(in: project.id, engine: .fake)
+        let freshController = await workspace.controller(for: fresh)
+        await freshController.startOrWaitForOpen()
+        await freshController.setPermissionMode("auto")
+        await freshController.send("hi")
 
         let reloaded = makeWorkspace()
         let again = await reloaded.controller(for: ref)
@@ -1207,7 +1226,7 @@ final class WorkspaceTests {
         let workspace = makeWorkspace()
         let project = workspace.addProject(folderA)
         await workspace.refresh()
-        let ref = SessionRef(engine: .claude, sessionID: id, projectID: project.id)
+        let ref = SessionRef(engine: .fake, sessionID: id, projectID: project.id)
         await workspace.controller(for: ref).setModel("sonnet")
         try await workspace.delete(ref)
         engine.list(id, title: "Saved", in: folderA)
@@ -1217,10 +1236,11 @@ final class WorkspaceTests {
     @Test func changeFolderBeforeFirstMessageDropsEmptySession() async throws {
         let workspace = makeWorkspace()
         let a = workspace.addProject(folderA)
-        let old = workspace.newSession(in: a.id, engine: .claude, permissionMode: "plan")
+        let old = workspace.newSession(in: a.id, engine: .fake)
         workspace.selection = old
         let oldController = await workspace.controller(for: old)
         await oldController.startOrWaitForOpen()
+        await oldController.setPermissionMode("plan")
         await oldController.setModel("haiku")
         await oldController.addExtraFolder(folderB)
         await oldController.addExtraFolder(folderC)
@@ -1249,7 +1269,7 @@ final class WorkspaceTests {
     @Test func changeFolderAfterMessagesKeepsOldSession() async throws {
         let workspace = makeWorkspace()
         let a = workspace.addProject(folderA)
-        let old = workspace.newSession(in: a.id, engine: .claude)
+        let old = workspace.newSession(in: a.id, engine: .fake)
         workspace.selection = old
         await workspace.controller(for: old).send("hi")
         await waitUntil { engine.opened.first?.sent == ["hi"] }
@@ -1270,7 +1290,7 @@ final class WorkspaceTests {
         engine.list(earlier, title: "Earlier", in: folderB)
         let workspace = makeWorkspace()
         let a = workspace.addProject(folderA)
-        let old = workspace.newSession(in: a.id, engine: .claude)
+        let old = workspace.newSession(in: a.id, engine: .fake)
         workspace.selection = old
         let new = workspace.changeFolder(of: old, to: folderB)
         await waitUntil { workspace.sessions[new.projectID]?.count == 2 }
@@ -1285,7 +1305,7 @@ final class WorkspaceTests {
         let workspace = makeWorkspace()
         let project = workspace.addProject(folderA)
         await workspace.refresh()
-        let ref = SessionRef(engine: .claude, sessionID: id, projectID: project.id)
+        let ref = SessionRef(engine: .fake, sessionID: id, projectID: project.id)
         workspace.selection = ref
         let controller = await workspace.controller(for: ref)
         #expect(controller.model.model == "claude-sonnet-5-5")
@@ -1318,9 +1338,10 @@ final class WorkspaceTests {
     @Test func newSessionLikeCopiesSettings() async throws {
         let workspace = makeWorkspace()
         let project = workspace.addProject(folderA)
-        let old = workspace.newSession(in: project.id, engine: .claude, permissionMode: "auto")
+        let old = workspace.newSession(in: project.id, engine: .fake)
         let controller = await workspace.controller(for: old)
         await controller.startOrWaitForOpen()
+        await controller.setPermissionMode("auto")
         await controller.setModel("sonnet")
         await controller.setEffort("low")
         await controller.setFastMode(true)
@@ -1344,13 +1365,199 @@ final class WorkspaceTests {
     @Test func reportedModeSurvivesRelaunch() async throws {
         let workspace = makeWorkspace()
         let project = workspace.addProject(folderA)
-        let ref = workspace.newSession(in: project.id, engine: .claude, permissionMode: "plan")
+        let ref = workspace.newSession(in: project.id, engine: .fake)
         await waitUntil { !engine.opened.isEmpty }
         let controller = await workspace.controller(for: ref)
-        try #require(engine.opened.first).emit(.permissionModeChanged("acceptEdits"))
+        let session = try #require(engine.opened.first)
+        session.emit(.permissionModeChanged("default"))
+        session.emit(.permissionModeChanged("acceptEdits"))
         await waitUntil { controller.request.permissionMode == "acceptEdits" }
         #expect(controller.request.permissionMode == "acceptEdits")
         #expect(await makeWorkspace().controller(for: ref).request.permissionMode == "acceptEdits")
+        workspace.terminateAllNow()
+    }
+
+    @Test func firstReportsOfAnOpenAreNotPinned() async throws {
+        let workspace = makeWorkspace()
+        let project = workspace.addProject(folderA)
+        let ref = workspace.newSession(in: project.id, engine: .fake)
+        workspace.selection = ref
+        let controller = await workspace.controller(for: ref)
+        await controller.startOrWaitForOpen()
+        let session = try #require(engine.opened.first)
+        session.emit(.modelChanged("config-model"))
+        session.emit(.effortChanged("xhigh"))
+        session.emit(.permissionModeChanged("bypassPermissions"))
+        await waitUntil { controller.model.permissionMode == "bypassPermissions" }
+        #expect(controller.model.model == "config-model")
+        #expect(controller.model.effort == "xhigh")
+        #expect(controller.request.model == nil)
+        #expect(controller.request.effort == nil)
+        #expect(controller.request.permissionMode == nil)
+        let saved = await makeWorkspace().controller(for: ref).request
+        #expect(saved.model == nil)
+        #expect(saved.effort == nil)
+        #expect(saved.permissionMode == nil)
+
+        _ = workspace.newSession(like: ref)
+        await waitUntil { engine.requests.count == 2 }
+        _ = workspace.changeFolder(of: ref, to: folderB)
+        await waitUntil { engine.requests.count == 3 }
+        for request in engine.requests.dropFirst() {
+            #expect(request.model == nil)
+            #expect(request.effort == nil)
+            #expect(request.permissionMode == nil)
+        }
+        workspace.terminateAllNow()
+    }
+
+    @Test func configModeReportedDuringTheFirstTurnIsNotCarried() async throws {
+        let workspace = makeWorkspace()
+        let project = workspace.addProject(folderA)
+        let ref = workspace.newSession(in: project.id, engine: .fake)
+        workspace.selection = ref
+        let controller = await workspace.controller(for: ref)
+        await controller.startOrWaitForOpen()
+        await controller.send("hi")
+        let session = try #require(engine.opened.first)
+        session.emit(.turnStarted(.user))
+        session.emit(.permissionModeChanged("plan"))
+        session.emit(.turnFinished(usage))
+        await waitUntil { controller.model.permissionMode == "plan" && !controller.isBusy }
+        #expect(controller.request.permissionMode == nil)
+
+        let moved = workspace.changeFolder(of: ref, to: folderB)
+        await waitUntil { engine.requests.count == 2 }
+        #expect(engine.requests.last?.newSessionID == moved.sessionID)
+        #expect(engine.requests.last?.permissionMode == nil)
+        workspace.terminateAllNow()
+    }
+
+    @Test func configReportedAfterASendOpenedTheSessionIsNotSaved() async throws {
+        let id = newID()
+        engine.list(id, title: "Saved", in: folderA)
+        let workspace = makeWorkspace()
+        let project = workspace.addProject(folderA)
+        await workspace.refresh()
+        let ref = SessionRef(engine: .fake, sessionID: id, projectID: project.id)
+        workspace.selection = ref
+        let controller = await workspace.controller(for: ref)
+        await controller.send("hi")
+        let session = try #require(engine.opened.first)
+        session.emit(.turnStarted(.user))
+        session.emit(.permissionModeChanged("plan"))
+        session.emit(.modelChanged("config-model"))
+        session.emit(.effortChanged("xhigh"))
+        session.emit(.turnFinished(usage))
+        await waitUntil { controller.model.effort == "xhigh" && !controller.isBusy }
+        #expect(controller.request.model == nil)
+        #expect(controller.request.effort == nil)
+        #expect(controller.request.permissionMode == nil)
+        let saved = await makeWorkspace().controller(for: ref).request
+        #expect(saved.model == nil)
+        #expect(saved.effort == nil)
+        #expect(saved.permissionMode == nil)
+
+        let cleared = workspace.newSession(like: ref)
+        await waitUntil { engine.requests.count == 2 }
+        let request = try #require(engine.requests.last)
+        #expect(request.newSessionID == cleared.sessionID)
+        #expect(request.model == nil)
+        #expect(request.effort == nil)
+        #expect(request.permissionMode == nil)
+        workspace.terminateAllNow()
+    }
+
+    @Test func aChangedModePersistsAndReopens() async throws {
+        let workspace = makeWorkspace()
+        let project = workspace.addProject(folderA)
+        let ref = workspace.newSession(in: project.id, engine: .fake)
+        workspace.selection = ref
+        let controller = await workspace.controller(for: ref)
+        await controller.startOrWaitForOpen()
+        await controller.send("plan it")
+        let session = try #require(engine.opened.first)
+        session.emit(.permissionModeChanged("plan"))
+        session.emit(.turnStarted(.user))
+        session.emit(.permissionModeChanged("acceptEdits"))
+        session.emit(.turnFinished(usage))
+        await waitUntil { controller.request.permissionMode == "acceptEdits" && !controller.isBusy }
+        #expect(controller.request.permissionMode == "acceptEdits")
+        #expect(await makeWorkspace().controller(for: ref).request.permissionMode == "acceptEdits")
+        #expect(await controller.suspend())
+        await controller.start()
+        await waitUntil { engine.requests.count == 2 }
+        #expect(engine.requests.last?.permissionMode == "acceptEdits")
+        workspace.terminateAllNow()
+    }
+
+    @Test func aRepeatedReportChangesNothing() async throws {
+        let workspace = makeWorkspace()
+        let project = workspace.addProject(folderA)
+        let ref = workspace.newSession(in: project.id, engine: .fake)
+        let controller = await workspace.controller(for: ref)
+        await controller.startOrWaitForOpen()
+        var changes = 0
+        let saving = controller.onRequestChanged
+        controller.onRequestChanged = { request in
+            changes += 1
+            saving?(request)
+        }
+        let session = try #require(engine.opened.first)
+        session.emit(.permissionModeChanged("plan"))
+        session.emit(.turnStarted(.user))
+        session.emit(.permissionModeChanged("plan"))
+        session.emit(.modelChanged("config-model"))
+        session.emit(.modelChanged("config-model"))
+        await waitUntil { controller.model.model == "config-model" }
+        #expect(changes == 0)
+        #expect(controller.request.permissionMode == nil)
+        #expect(controller.request.model == nil)
+        #expect(await makeWorkspace().controller(for: ref).request.permissionMode == nil)
+        workspace.terminateAllNow()
+    }
+
+    @Test func pickPersistsOverTheFirstReport() async throws {
+        let workspace = makeWorkspace()
+        let project = workspace.addProject(folderA)
+        let ref = workspace.newSession(in: project.id, engine: .fake)
+        let controller = await workspace.controller(for: ref)
+        await controller.startOrWaitForOpen()
+        await controller.setModel("picked")
+        try #require(engine.opened.first).emit(.modelChanged("picked-resolved"))
+        await waitUntil { controller.model.model == "picked-resolved" }
+        #expect(controller.request.model == "picked")
+        #expect(await makeWorkspace().controller(for: ref).request.model == "picked")
+        workspace.terminateAllNow()
+    }
+
+    @Test func reopenResetsTheBaselines() async throws {
+        let workspace = makeWorkspace()
+        let project = workspace.addProject(folderA)
+        let ref = workspace.newSession(in: project.id, engine: .fake)
+        workspace.selection = ref
+        let controller = await workspace.controller(for: ref)
+        await controller.startOrWaitForOpen()
+        await controller.send("go")
+        let first = try #require(engine.opened.first)
+        first.emit(.permissionModeChanged("default"))
+        first.emit(.turnStarted(.user))
+        first.emit(.permissionModeChanged("acceptEdits"))
+        first.emit(.turnFinished(usage))
+        await waitUntil { controller.request.permissionMode == "acceptEdits" && !controller.isBusy }
+        #expect(await controller.suspend())
+        await controller.start()
+        await waitUntil { engine.opened.count == 2 }
+        let second = engine.opened[1]
+        second.emit(.permissionModeChanged("default"))
+        second.emit(.modelChanged("config-model"))
+        await waitUntil { controller.model.model == "config-model" }
+        #expect(controller.model.permissionMode == "default")
+        #expect(controller.request.permissionMode == "acceptEdits")
+        #expect(controller.request.model == nil)
+        second.emit(.permissionModeChanged("plan"))
+        await waitUntil { controller.request.permissionMode == "plan" }
+        #expect(controller.request.permissionMode == "plan")
         workspace.terminateAllNow()
     }
 
@@ -1367,10 +1574,12 @@ final class WorkspaceTests {
     @Test func aForgottenSessionGetsNoLateSettings() async throws {
         let workspace = makeWorkspace()
         let a = workspace.addProject(folderA)
-        let old = workspace.newSession(in: a.id, engine: .claude)
+        let old = workspace.newSession(in: a.id, engine: .fake)
         let controller = await workspace.controller(for: old)
         await controller.startOrWaitForOpen()
-        try #require(engine.opened.first).emit(.permissionModeChanged("acceptEdits"))
+        let session = try #require(engine.opened.first)
+        session.emit(.permissionModeChanged("default"))
+        session.emit(.permissionModeChanged("acceptEdits"))
         _ = workspace.changeFolder(of: old, to: folderB)
         await waitUntil { controller.request.permissionMode == "acceptEdits" }
         #expect(controller.request.permissionMode == "acceptEdits")
@@ -1381,10 +1590,12 @@ final class WorkspaceTests {
     @Test func aDeletedSessionGetsNoLateSettings() async throws {
         let workspace = makeWorkspace()
         let project = workspace.addProject(folderA)
-        let ref = workspace.newSession(in: project.id, engine: .claude)
+        let ref = workspace.newSession(in: project.id, engine: .fake)
         let controller = await workspace.controller(for: ref)
         await controller.startOrWaitForOpen()
-        try #require(engine.opened.first).emit(.permissionModeChanged("acceptEdits"))
+        let session = try #require(engine.opened.first)
+        session.emit(.permissionModeChanged("default"))
+        session.emit(.permissionModeChanged("acceptEdits"))
         try await workspace.delete(ref)
         #expect(controller.request.permissionMode == "acceptEdits")
         #expect(await makeWorkspace().controller(for: ref).request.permissionMode == nil)
@@ -1393,7 +1604,7 @@ final class WorkspaceTests {
     private func changeFolderKeepsABusySession(_ work: EngineEvent) async throws {
         let workspace = makeWorkspace()
         let a = workspace.addProject(folderA)
-        let old = workspace.newSession(in: a.id, engine: .claude)
+        let old = workspace.newSession(in: a.id, engine: .fake)
         let controller = await workspace.controller(for: old)
         await controller.startOrWaitForOpen()
         try #require(engine.opened.first).emit(work)
@@ -1422,7 +1633,7 @@ final class WorkspaceTests {
         engine.list(id, title: "Earlier", in: folderA)
         let workspace = makeWorkspace()
         let a = workspace.addProject(folderA)
-        let ref = SessionRef(engine: .claude, sessionID: id, projectID: a.id)
+        let ref = SessionRef(engine: .fake, sessionID: id, projectID: a.id)
         workspace.selection = ref
         let controller = await workspace.controller(for: ref)
         await controller.setModel("sonnet")
@@ -1440,11 +1651,12 @@ final class WorkspaceTests {
     @Test func reportedFastModeIsNotStored() async throws {
         let workspace = makeWorkspace()
         let project = workspace.addProject(folderA)
-        let ref = workspace.newSession(in: project.id, engine: .claude)
+        let ref = workspace.newSession(in: project.id, engine: .fake)
         let controller = await workspace.controller(for: ref)
         await controller.startOrWaitForOpen()
         await controller.setFastMode(true)
         let session = try #require(engine.opened.first)
+        session.emit(.effortChanged("high"))
         session.emit(.fastModeChanged(isOn: false, unavailableReason: nil))
         session.emit(.effortChanged("low"))
         await waitUntil { controller.model.effort == "low" }
@@ -1546,8 +1758,8 @@ final class WorkspaceTests {
         let project = workspace.addProject(folderA)
         await workspace.refresh()
         await startWatching(workspace)
-        let ref = SessionRef(engine: .claude, sessionID: id, projectID: project.id)
-        let live = workspace.newSession(in: project.id, engine: .claude)
+        let ref = SessionRef(engine: .fake, sessionID: id, projectID: project.id)
+        let live = workspace.newSession(in: project.id, engine: .fake)
         workspace.selection = ref
         workspace.rename(ref, to: "Mine")
 
@@ -1593,7 +1805,7 @@ final class WorkspaceTests {
         engine.holdNextListing()
         sleeper.resumeAll()
         await waitUntil { engine.isHoldingListing }
-        try await workspace.delete(SessionRef(engine: .claude, sessionID: id, projectID: project.id))
+        try await workspace.delete(SessionRef(engine: .fake, sessionID: id, projectID: project.id))
         #expect(titles(workspace, project).isEmpty)
         engine.releaseListing()
         for refresh in pending { await refresh.value }

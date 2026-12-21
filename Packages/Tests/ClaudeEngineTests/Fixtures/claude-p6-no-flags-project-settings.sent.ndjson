@@ -1,0 +1,8 @@
+{"type":"control_request","request_id":"i1","request":{"subtype":"initialize"}}
+{"type":"control_request","request_id":"before-get_settings","request":{"subtype":"get_settings"}}
+{"type":"control_request","request_id":"before-list_models","request":{"subtype":"list_models"}}
+{"type":"control_request","request_id":"before-get_context_usage","request":{"subtype":"get_context_usage"}}
+{"type":"control_request","request_id":"before-get_session_cost","request":{"subtype":"get_session_cost"}}
+{"type":"control_request","request_id":"before-get_session","request":{"subtype":"get_session"}}
+{"type":"user","message":{"role":"user","content":"Reply with the word ok."},"uuid":"6566fd2f-611d-473d-adfa-8d2ccb6dd2ab"}
+{"type":"control_request","request_id":"g3","request":{"subtype":"get_settings"}}

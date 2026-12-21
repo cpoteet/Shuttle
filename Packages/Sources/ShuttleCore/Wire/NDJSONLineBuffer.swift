@@ -1,13 +1,15 @@
 import Foundation
 
 /// Chunks may end anywhere; a line is returned once, whole, when its newline arrives.
-struct NDJSONLineBuffer {
+package struct NDJSONLineBuffer {
     private var pending = Data()
     /// Bytes at the front of `pending` already known to contain no newline.
     private var scanned = 0
 
+    package init() {}
+
     /// Returns every complete, non-empty line that `data` finishes (without the newline).
-    mutating func append(_ data: Data) -> [Data] {
+    package mutating func append(_ data: Data) -> [Data] {
         pending.append(data)
         var lines: [Data] = []
         var lineStart = 0
@@ -36,7 +38,7 @@ struct NDJSONLineBuffer {
     }
 
     /// The trailing partial line at end of stream, if any.
-    mutating func finish() -> Data? {
+    package mutating func finish() -> Data? {
         var rest = pending
         pending = Data()
         scanned = 0

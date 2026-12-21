@@ -52,6 +52,7 @@ final class EventLog: Sendable {
         case let .runningTasks(tasks): "runningTasks \(tasks.map(\.id))"
         case let .taskProgress(progress): "taskProgress \(progress.id): \(progress.activity ?? "-")"
         case let .planUsage(usage): "planUsage \(usage.windows.map { "\($0.key)=\($0.fraction)" })"
+        case let .contextUsage(usage): "contextUsage \(usage.usedTokens)/\(usage.windowTokens)"
         case let .checklist(checklist): "checklist \(checklist.items.map(\.id))"
         case let .approvalRequested(request): "approvalRequested \(request.id)"
         case let .approvalWithdrawn(id): "approvalWithdrawn \(id)"

@@ -15,8 +15,6 @@ extension FocusedValues {
 
 public struct SidebarView: View {
     private let workspace: Workspace
-    private let newSessionEngine: EngineID
-    private let newSessionPermissionMode: String?
     private let onDeleteFinished: () -> Void
 
     @AppStorage("sidebarExpandedProjects") private var expandedProjectsJSON = "[]"
@@ -30,11 +28,8 @@ public struct SidebarView: View {
     @State private var failure: String?
     @State private var lastAddedProjectID: UUID?
 
-    public init(workspace: Workspace, newSessionEngine: EngineID, newSessionPermissionMode: String? = nil,
-                onDeleteFinished: @escaping () -> Void = {}) {
+    public init(workspace: Workspace, onDeleteFinished: @escaping () -> Void = {}) {
         self.workspace = workspace
-        self.newSessionEngine = newSessionEngine
-        self.newSessionPermissionMode = newSessionPermissionMode
         self.onDeleteFinished = onDeleteFinished
     }
 
@@ -67,9 +62,7 @@ public struct SidebarView: View {
             Button("Delete", role: .destructive) { delete(session) }
             Button("Cancel", role: .cancel) {}
         } message: { session in
-            Text(workspace.hasSavedHistory(session.ref)
-                ? "Its history moves to the Trash."
-                : "It has no saved history.")
+            Text(verbatim: deletionNote(for: session.ref))
         }
         .alert(refusal ?? "", isPresented: isPresent($refusal)) {
             Button("OK", role: .cancel) {}
@@ -197,6 +190,11 @@ public struct SidebarView: View {
         "Delete “\(deleting?.title ?? "")”?"
     }
 
+    private func deletionNote(for ref: SessionRef) -> String {
+        guard workspace.hasSavedHistory(ref) else { return "It has no saved history." }
+        return workspace.engineDescriptors.first { $0.id == ref.engine }?.deletedHistoryNote ?? ""
+    }
+
     private func newSession() {
         if let projectID = newSessionProjectID {
             startSession(in: projectID)
@@ -215,8 +213,7 @@ public struct SidebarView: View {
     private func startSession(in projectID: UUID) {
         searchText = ""
         setExpanded(projectID, true)
-        workspace.selection = workspace.newSession(in: projectID, engine: newSessionEngine,
-                                                   permissionMode: newSessionPermissionMode)
+        workspace.selection = workspace.newSession(in: projectID, engine: workspace.newSessionEngine)
     }
 
     private func add(_ folder: URL) -> Project {

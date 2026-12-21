@@ -103,6 +103,14 @@ public final class Workspace {
     @ObservationIgnored public var onNotice: ((SessionNoticeEvent) -> Void)?
 
     @ObservationIgnored private let engines: [EngineID: any AgentEngine]
+    @ObservationIgnored private let engineOrder: [EngineID]
+    /// The engine of the session a message was last sent in; kept even when that engine is not registered.
+    private var lastUsedEngine: EngineID?
+    // See docs/notes/implementation-notes.md#agent-assigned-session-ids
+    @ObservationIgnored private var aliases: [String: String] {
+        didSet { shuttleIDs = Self.reversed(aliases) }
+    }
+    @ObservationIgnored private var shuttleIDs: [String: String]
     @ObservationIgnored private let store: WorkspaceStore
     @ObservationIgnored private let catalogStore: CatalogStore
     /// By engine, then folder key.
@@ -132,6 +140,8 @@ public final class Workspace {
     @ObservationIgnored private let activityStore: ActivityStore
     /// Readings for engines this build does not have, kept so a save does not erase them.
     @ObservationIgnored private var otherEnginesUsage: [String: PlanUsage] = [:]
+    /// Catalogs of engines this build does not have, kept so a save does not erase them.
+    @ObservationIgnored private var otherEnginesCatalogs: [String: StoredCatalog] = [:]
     @ObservationIgnored private var taskSaves: [SessionKey: TaskSave] = [:]
     /// History controllers whose saved list is not merged yet; their lists are not written until it is.
     @ObservationIgnored private var restoringTasks: Set<SessionKey> = []
@@ -147,10 +157,13 @@ public final class Workspace {
     public init(engines: [any AgentEngine], storage: URL, now: @escaping @Sendable () -> Date = Date.init,
                 sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) {
         var byID: [EngineID: any AgentEngine] = [:]
+        var order: [EngineID] = []
         for engine in engines where byID[engine.descriptor.id] == nil {
             byID[engine.descriptor.id] = engine
+            order.append(engine.descriptor.id)
         }
         self.engines = byID
+        engineOrder = order
         self.store = WorkspaceStore(storage: storage)
         self.catalogStore = CatalogStore(storage: storage)
         self.activityStore = ActivityStore(storage: storage)
@@ -162,6 +175,9 @@ public final class Workspace {
         undone = state.undone.mapValues(Set.init)
         sessionSettings = state.sessionSettings
         recentFolders = state.recentFolders
+        aliases = state.aliases
+        shuttleIDs = Self.reversed(state.aliases)
+        lastUsedEngine = state.lastUsedEngine
         loadCatalogs()
         var usage = activityStore.loadUsage()
         for id in byID.keys { planUsage[id] = usage.removeValue(forKey: id.rawValue) }
@@ -234,8 +250,9 @@ public final class Workspace {
         resolveHistoryDirectories(of: ids)
     }
 
-    public func newSession(in projectID: UUID, engine: EngineID, permissionMode: String? = nil) -> SessionRef {
-        startSession(in: projectID, engine: engine, settings: SessionSettings(permissionMode: permissionMode))
+    /// Sends no model, effort, permission mode or fast mode: the agent's own config decides them.
+    public func newSession(in projectID: UUID, engine: EngineID) -> SessionRef {
+        startSession(in: projectID, engine: engine, settings: SessionSettings())
     }
 
     /// Same folder and settings, for a fresh conversation.
@@ -261,6 +278,18 @@ public final class Workspace {
         return new
     }
 
+    // See docs/notes/implementation-notes.md#one-agent-per-session
+    public func changeEngine(of ref: SessionRef, to engine: EngineID, model: String) -> SessionRef {
+        guard engine != ref.engine, engines[engine] != nil, let hosted = controllers[SessionKey(ref)],
+              !hosted.fromHistory, !hasSavedHistory(ref), !hosted.controller.isBusy else { return ref }
+        let settings = SessionSettings(model: model, extraFolders: settings(of: ref).extraFolders)
+        let new = startSession(in: ref.projectID, engine: engine, settings: settings)
+        forgetUnsaved(ref)
+        selection = new
+        noteEngineUsed(engine)
+        return new
+    }
+
     public func noteFolderUsed(_ folder: URL) {
         let folder = folder.standardizedFileURL
         var folders = recentFolders.filter { FolderPath.key($0) != FolderPath.key(folder) }
@@ -273,7 +302,8 @@ public final class Workspace {
     public func catalog(for engine: EngineID, folder: URL?) -> EngineCatalog {
         let base = catalogs[engine] ?? engines[engine]?.descriptor.bundledCatalog ?? .empty
         guard let folder, let commands = folderCommands[engine]?[FolderPath.key(folder)] else { return base }
-        return EngineCatalog(current: base.current, more: base.more, commands: commands)
+        return EngineCatalog(current: base.current, more: base.more, commands: commands,
+                             permissionModes: base.permissionModes)
     }
 
     public func controller(for ref: SessionRef) async -> SessionController {
@@ -292,7 +322,7 @@ public final class Workspace {
             }
         }
         let request = (sessionSettings[ref.sessionID] ?? SessionSettings())
-            .request(folder: folder, resumeSessionID: ref.sessionID)
+            .request(folder: folder, resumeSessionID: agentSessionID(of: ref))
         let controller = SessionController(engine: agent, request: request, now: now)
         if deletingSessionIDs.contains(ref.sessionID) {
             controller.beginClose()
@@ -361,10 +391,11 @@ public final class Workspace {
         await beginClosing(matching.values.map(\.controller)).value
 
         let (agent, folder) = resolve(ref)
+        let agentID = agentSessionID(of: ref)
         do {
-            if await agent.sessions(in: folder).contains(where: { $0.id == ref.sessionID }) {
+            if await agent.sessions(in: folder).contains(where: { $0.id == agentID }) {
                 if hasProcess(ref.sessionID) { throw SessionIsRunning() }
-                try await agent.deleteSession(ref.sessionID, in: folder)
+                try await agent.deleteSession(agentID, in: folder)
             }
         } catch {
             rebuildSessions()
@@ -373,6 +404,7 @@ public final class Workspace {
         titles[ref.sessionID] = nil
         undone[ref.sessionID] = nil
         sessionSettings[ref.sessionID] = nil
+        aliases[ref.sessionID] = nil
         activityStore.removeTasks(of: ref.sessionID)
         if selection?.sessionID == ref.sessionID { selection = nil }
         save()
@@ -408,6 +440,66 @@ public final class Workspace {
         let (agent, folder) = resolve(ref)
         guard let entries = try? await agent.transcript(output) else { return nil }
         return SessionController.readOnly(engine: agent, folder: folder, entries: entries)
+    }
+
+    // MARK: - Engines
+
+    /// In registration order.
+    public var engineDescriptors: [EngineDescriptor] {
+        engineOrder.compactMap { engines[$0]?.descriptor }
+    }
+
+    /// The engine of the session a message was last sent in, else the first registered.
+    public var newSessionEngine: EngineID {
+        if let lastUsedEngine, engines[lastUsedEngine] != nil { return lastUsedEngine }
+        return engineOrder.first ?? lastUsedEngine ?? EngineID(rawValue: "")
+    }
+
+    /// The id the agent knows the session by.
+    func agentSessionID(of ref: SessionRef) -> String {
+        aliases[ref.sessionID] ?? ref.sessionID
+    }
+
+    // See docs/notes/implementation-notes.md#catalog
+    public func refreshCatalogs() async {
+        let selected = selection.flatMap { ref in projects.first { $0.id == ref.projectID } }
+        let folder = selected?.folder ?? projects.first?.folder ?? FileManager.default.homeDirectoryForCurrentUser
+        let asked = engineOrder.compactMap { engines[$0] }
+        let reported = await withTaskGroup(of: (EngineID, EngineCatalog?).self) { group in
+            for engine in asked {
+                group.addTask { (engine.descriptor.id, try? await engine.catalog(in: folder)) }
+            }
+            var reported: [EngineID: EngineCatalog] = [:]
+            for await (id, catalog) in group { reported[id] = catalog }
+            return reported
+        }
+        for id in engineOrder {
+            guard let catalog = reported[id], !Self.isEmpty(catalog) else { continue }
+            noteCatalog(catalog, engine: id, folder: folder)
+        }
+    }
+
+    private func noteEngineUsed(_ engine: EngineID) {
+        guard lastUsedEngine != engine else { return }
+        lastUsedEngine = engine
+        save()
+    }
+
+    private func noteSessionStarted(_ agentID: String, of ref: SessionRef) {
+        let alias = agentID == ref.sessionID ? nil : agentID
+        guard aliases[ref.sessionID] != alias else { return }
+        aliases[ref.sessionID] = alias
+        save()
+        rebuildSessions()
+    }
+
+    /// Agent id to Shuttle id; of two ids aliased to one agent id, the first in sorted order wins.
+    private static func reversed(_ aliases: [String: String]) -> [String: String] {
+        var reversed: [String: String] = [:]
+        for (sessionID, agentID) in aliases.sorted(by: { $0.key < $1.key }) where reversed[agentID] == nil {
+            reversed[agentID] = sessionID
+        }
+        return reversed
     }
 
     // MARK: - Idle shutdown
@@ -585,7 +677,8 @@ public final class Workspace {
     }
 
     private func isListed(_ ref: SessionRef) -> Bool {
-        summaries[ref.projectID]?.contains { $0.id == ref.sessionID && $0.engine == ref.engine } ?? false
+        let agentID = agentSessionID(of: ref)
+        return summaries[ref.projectID]?.contains { $0.id == agentID && $0.engine == ref.engine } ?? false
     }
 
     private func startSession(in projectID: UUID, engine: EngineID, settings: SessionSettings) -> SessionRef {
@@ -618,6 +711,7 @@ public final class Workspace {
         titles[ref.sessionID] = nil
         undone[ref.sessionID] = nil
         sessionSettings[ref.sessionID] = nil
+        aliases[ref.sessionID] = nil
         if selection?.sessionID == ref.sessionID { selection = nil }
         save()
         rebuildSessions()
@@ -642,6 +736,14 @@ public final class Workspace {
             guard let self, let controller, hosts(controller, as: ref) else { return }
             storeSettings(of: sessionID, from: controller.request)
             noteFolderUsed(controller.request.folder)
+        }
+        controller.onSend = { [weak self, weak controller] in
+            guard let self, let controller, hosts(controller, as: ref) else { return }
+            noteEngineUsed(ref.engine)
+        }
+        controller.onSessionStarted = { [weak self, weak controller] agentID in
+            guard let self, let controller, hosts(controller, as: ref) else { return }
+            noteSessionStarted(agentID, of: ref)
         }
         controller.onCatalog = { [weak self, weak controller] catalog in
             guard let self, let controller else { return }
@@ -773,20 +875,24 @@ public final class Workspace {
     // MARK: - Catalog
 
     private func loadCatalogs() {
-        let stored = catalogStore.load()
+        var stored = catalogStore.load()
         for (id, engine) in engines {
             let bundled = engine.descriptor.bundledCatalog
-            let saved = stored[id.rawValue]
-            let models = saved.map(\.models).flatMap { Self.hasModels($0) ? $0 : nil } ?? bundled
-            catalogs[id] = EngineCatalog(current: models.current, more: models.more, commands: bundled.commands)
+            let saved = stored.removeValue(forKey: id.rawValue)
+            let models = saved.map(\.models).flatMap { $0.hasModels ? $0 : nil } ?? bundled
+            let modes = saved.map(\.models.permissionModes).flatMap { $0.isEmpty ? nil : $0 } ?? bundled.permissionModes
+            catalogs[id] = EngineCatalog(current: models.current, more: models.more, commands: bundled.commands,
+                                         permissionModes: modes)
             folderCommands[id] = saved?.commands.mapValues { $0.map { Self.command($0, over: bundled) } } ?? [:]
         }
+        otherEnginesCatalogs = stored
     }
 
     private func noteCatalog(_ catalog: EngineCatalog, engine: EngineID, folder: URL) {
         let bundled = engines[engine]?.descriptor.bundledCatalog ?? .empty
-        let reported = Self.hasModels(catalog) ? catalog : catalogs[engine] ?? bundled
-        let models = EngineCatalog(current: reported.current, more: reported.more, commands: bundled.commands)
+        let reported = catalog.filled(from: catalogs[engine] ?? bundled)
+        let models = EngineCatalog(current: reported.current, more: reported.more, commands: bundled.commands,
+                                   permissionModes: reported.permissionModes)
         let key = FolderPath.key(folder)
         guard catalogs[engine] != models || folderCommands[engine]?[key] != catalog.commands else { return }
         catalogs[engine] = models
@@ -803,15 +909,16 @@ public final class Workspace {
         guard command.action == nil,
               let action = bundled.commands.first(where: { $0.name == command.name })?.action else { return command }
         return SlashCommand(name: command.name, summary: command.summary, argumentHint: command.argumentHint,
-                            aliases: command.aliases, isAvailable: command.isAvailable, action: action)
+                            aliases: command.aliases, isAvailable: command.isAvailable, action: action,
+                            group: command.group)
     }
 
-    private static func hasModels(_ catalog: EngineCatalog) -> Bool {
-        !catalog.current.isEmpty || !catalog.more.isEmpty
+    private static func isEmpty(_ catalog: EngineCatalog) -> Bool {
+        !catalog.hasModels && catalog.commands.isEmpty && catalog.permissionModes.isEmpty
     }
 
     private func saveCatalogs() {
-        var stored: [String: StoredCatalog] = [:]
+        var stored = otherEnginesCatalogs
         for (id, catalog) in catalogs {
             var entry = StoredCatalog(models: catalog)
             entry.commands = (folderCommands[id] ?? [:]).mapValues { $0.map(StoredCommand.init) }
@@ -823,7 +930,7 @@ public final class Workspace {
     /// Read-only: the session's process belongs to a controller made for another project's folder.
     private func openElsewhere(_ ref: SessionRef, agent: any AgentEngine, folder: URL,
                                hostedIn projectID: UUID) async -> SessionController {
-        let request = SessionRequest(folder: folder, resumeSessionID: ref.sessionID)
+        let request = SessionRequest(folder: folder, resumeSessionID: agentSessionID(of: ref))
         let controller = SessionController(engine: agent, request: request, now: now)
         await controller.loadHistory(undone: undone[ref.sessionID] ?? [])
         controller.beginClose()
@@ -865,9 +972,10 @@ public final class Workspace {
         for project in projects {
             var listed: [String: SidebarSession] = [:]
             for summary in summaries[project.id] ?? [] {
-                let ref = SessionRef(engine: summary.engine, sessionID: summary.id, projectID: project.id)
-                listed[summary.id] = SidebarSession(ref: ref, title: titles[summary.id] ?? summary.title,
-                                                    updatedAt: summary.updatedAt)
+                let sessionID = shuttleIDs[summary.id] ?? summary.id
+                let ref = SessionRef(engine: summary.engine, sessionID: sessionID, projectID: project.id)
+                listed[sessionID] = SidebarSession(ref: ref, title: titles[sessionID] ?? summary.title,
+                                                   updatedAt: summary.updatedAt)
             }
             for hosted in controllers.values
             where hosted.ref.projectID == project.id && hosted.isLive && listed[hosted.ref.sessionID] == nil {
@@ -890,6 +998,8 @@ public final class Workspace {
         state.undone = undone.mapValues { $0.sorted { $0.uuidString < $1.uuidString } }
         state.sessionSettings = sessionSettings
         state.recentFolders = recentFolders
+        state.aliases = aliases
+        state.lastUsedEngine = lastUsedEngine
         store.save(state)
     }
 
@@ -925,6 +1035,7 @@ private struct UnavailableEngine: AgentEngine {
     func deleteSession(_ sessionID: String, in folder: URL) async throws { throw Unavailable() }
     func historyDirectories(for folder: URL) -> [URL] { [] }
     func transcript(_ output: TaskOutput) async throws -> [HistoryEntry] { throw Unavailable() }
+    func catalog(in folder: URL) async throws -> EngineCatalog { throw Unavailable() }
 }
 
 enum FolderPath {

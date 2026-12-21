@@ -244,12 +244,12 @@ import Testing
                                                      subdirectory: "Fixtures"))
         try await Self.open(["FAKE_CONTROL": "ok", "FAKE_USAGE": "silent", "FAKE_FIXTURE": fixture.path]) {
             session, log, folder in
-            // The fake prints the fixture (two results) at the first line after initialize: the first get_usage.
+            // The fake prints the fixture (two results) at the first line after initialize.
             #expect(await Self.waitForStdin(folder) { Self.usageRequests($0).count == 3 },
                     "\(Self.stdinObjects(folder))")
             #expect(await log.wait { $0.turnFinishedCount == 2 })
             let lines = Self.stdinObjects(folder)
-            #expect(lines.prefix(2).compactMap(Self.subtype) == ["initialize", "get_usage"])
+            #expect(lines.compactMap(Self.subtype).filter { $0 != "get_settings" }.prefix(2) == ["initialize", "get_usage"])
             let ids = Self.usageRequests(lines).compactMap { $0["request_id"] as? String }
             #expect(Set(ids).count == 3)
             #expect(ids.allSatisfy { $0.hasPrefix("shuttle-usage-") })

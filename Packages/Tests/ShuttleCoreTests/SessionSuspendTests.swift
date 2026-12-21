@@ -132,7 +132,7 @@ final class SuspendFakeEngine: AgentEngine {
     }
 
     let descriptor = EngineDescriptor(
-        id: .claude, displayName: "Fake", cliName: "fake",
+        id: .fake, displayName: "Fake", cliName: "fake",
         capabilities: EngineCapabilities(acceptsInputMidTurn: false, canInterrupt: true, canStopTasks: true,
                                          changesModelInPlace: true, changesEffortInPlace: true, canUndoFiles: false,
                                          permissionModes: [], supportsFastMode: false, attachmentKinds: [],
@@ -190,6 +190,7 @@ final class SuspendFakeEngine: AgentEngine {
     func deleteSession(_ sessionID: String, in folder: URL) async throws {}
     func historyDirectories(for folder: URL) -> [URL] { [] }
     func transcript(_ output: TaskOutput) async throws -> [HistoryEntry] { throw CocoaError(.fileNoSuchFile) }
+    func catalog(in folder: URL) async throws -> EngineCatalog { .empty }
 }
 
 @MainActor

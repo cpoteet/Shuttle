@@ -9,7 +9,7 @@ import Testing
 @MainActor @Suite(.serialized)
 struct ComposerMenuTests {
     private static let modes = ClaudeEngine().descriptor.capabilities.permissionModes
-    private static let catalog = ClaudeEngine().descriptor.bundledCatalog
+    private static let catalog = ReportedClaudeCatalog.catalog
 
     // MARK: - Placement
 
@@ -48,9 +48,9 @@ struct ComposerMenuTests {
         #expect(items.modes.map(\.name) == ["Manual", "Accept edits", "Plan", "Auto", "Bypass permissions"])
     }
 
-    @Test func noReportedModeShowsTheFirstAndAnUnknownOneItsID() {
-        #expect(PermissionModeItems(modes: Self.modes, current: nil).currentID == "default")
-        #expect(PermissionModeItems(modes: Self.modes, current: nil).currentName == "Manual")
+    @Test func noReportedModeShowsNoneAndAnUnknownOneItsID() {
+        #expect(PermissionModeItems(modes: Self.modes, current: nil).currentID == nil)
+        #expect(PermissionModeItems(modes: Self.modes, current: nil).currentName == "")
         let unknown = PermissionModeItems(modes: Self.modes, current: "dontAsk")
         #expect(unknown.currentID == nil)
         #expect(unknown.currentName == "dontAsk")
@@ -80,8 +80,9 @@ struct ComposerMenuTests {
     }
 
     @Test func modelPickerAndFolderMenuLayOut() {
-        let items = ModelMenuItems(groups: [ModelGroup(title: "Claude", models: Self.catalog.current)],
-                                   current: "opus", lockedTo: nil)
+        let items = ModelMenuItems(groups: [ModelGroup(engine: .claude, title: "Claude",
+                                                       current: Self.catalog.current)],
+                                   current: "opus", engine: .claude, isLocked: false)
         let picker = ModelPickerContent(items: items, effort: "high", fastMode: true, fastUnavailableReason: nil,
                                         side: nil, actions: .init())
         let pickerSize = Self.size(picker)
@@ -90,6 +91,19 @@ struct ComposerMenuTests {
         let effort = ModelPickerContent(items: items, effort: "high", fastMode: true, fastUnavailableReason: nil,
                                         side: .effort, actions: .init())
         #expect(Self.size(effort).width > 268)
+
+        func effortHeight(_ level: String, default defaultEffort: String?) -> CGFloat {
+            let model = ModelOption(id: "m", displayName: "M", summary: nil, resolvedID: nil,
+                                    effortLevels: ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"],
+                                    supportsFast: false, isRecommended: false, defaultEffort: defaultEffort)
+            let items = ModelMenuItems(groups: [ModelGroup(engine: .claude, title: "Claude", current: [model])],
+                                       current: "m", engine: .claude, isLocked: false)
+            return Self.size(ModelPickerContent(items: items, effort: level, fastMode: nil, fastUnavailableReason: nil,
+                                                side: .effort, actions: .init())).height
+        }
+        for level in ["medium", "xhigh", "persistent"] {
+            #expect(effortHeight(level, default: level) == effortHeight(level, default: nil), "\(level)")
+        }
 
         let folder = FolderMenuItems(folder: URL(fileURLWithPath: "/work/Shuttle", isDirectory: true),
                                      extraFolders: [URL(fileURLWithPath: "/work/dotfiles", isDirectory: true)],
@@ -202,6 +216,12 @@ struct ComposerMenuTests {
 
     private struct PickerHost: View {
         @Bindable var state: MenuState
+        private let groups = [
+            ModelGroup(engine: .claude, title: "Claude", current: catalog.current),
+            ModelGroup(engine: EngineID(rawValue: "other"), title: "Other",
+                       current: [ModelOption(id: "astra", displayName: "Astra", summary: nil, resolvedID: nil,
+                                             effortLevels: [], supportsFast: false, isRecommended: false)]),
+        ]
 
         var body: some View {
             VStack {
@@ -209,8 +229,8 @@ struct ComposerMenuTests {
                 HStack {
                     Spacer()
                     ModelPicker(menu: $state.menu,
-                                items: ModelMenuItems(groups: [ModelGroup(title: "Claude", models: catalog.current)],
-                                                      current: "claude-opus-5-5", lockedTo: nil),
+                                items: ModelMenuItems(groups: groups, current: "claude-opus-5-5", engine: .claude,
+                                                      isLocked: false),
                                 effort: "high", fastMode: false, fastUnavailableReason: nil,
                                 onPickModel: { state.picked.append($0.id) }, onPickEffort: { _ in },
                                 onSetFast: { _ in })
@@ -238,10 +258,15 @@ struct ComposerMenuTests {
         #expect(MenuPanelController.handle(Self.key("3", code: 20, flags: .command, window: window)) == false)
         #expect(MenuPanelController.handle(Self.key("0", code: 29, window: window)) == false)
         #expect(MenuPanelController.handle(Self.key("3", code: 20, window: window)) == true)
-        #expect(state.picked == ["sonnet"])
+        #expect(state.picked == ["claude/sonnet"])
         #expect(state.menu == nil)
         await Self.settle()
         #expect(window.childWindows?.isEmpty ?? true)
+
+        state.menu = .model
+        await Self.settle()
+        #expect(MenuPanelController.handle(Self.key("5", code: 23, window: window)) == true)
+        #expect(state.picked == ["claude/sonnet", "other/astra"])
         window.close()
     }
 

@@ -1,0 +1,5 @@
+{"dir": "client", "t": 1, "msg": {"id": 1, "method": "initialize", "params": {"clientInfo": {"name": "shuttle-capture", "version": "0"}, "capabilities": {"experimentalApi": true}}}}
+{"dir": "server", "t": 52, "msg": {"id": 1, "result": {"userAgent": "shuttle-capture/0.179.0 (Mac OS 27.3.0; arm64) unknown (shuttle-capture; 0)", "codexHome": "/Users/user/.codex", "platformFamily": "unix", "platformOs": "macos"}}}
+{"dir": "client", "t": 52, "msg": {"method": "initialized"}}
+{"dir": "client", "t": 52, "msg": {"id": 2, "method": "config/read", "params": {"cwd": "/Users/user/Documents/Claude/Shuttle/.superpowers/spikes/runs/p6b-hist-a"}}}
+{"dir": "server", "t": 56, "msg": {"id": 2, "result": {"config": {"model": "gpt-6.3-astra", "model_reasoning_effort": "medium", "approval_policy": "never", "sandbox_mode": "danger-full-access", "service_tier": "default", "review_model": null, "model_reasoning_summary": null, "model_provider": null, "model_context_window": null, "approvals_reviewer": "user"}, "_trimmed": "other config keys, layers and origins removed (private)"}}}

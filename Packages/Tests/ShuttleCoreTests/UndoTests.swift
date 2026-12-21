@@ -99,7 +99,7 @@ private final class UndoEngine: AgentEngine {
     init(session: UndoSession, log: CallLog = CallLog(), entries: [HistoryEntry] = [], canUndoFiles: Bool = true,
          failingOpens: Int = 0) {
         descriptor = EngineDescriptor(
-            id: .claude, displayName: "Fake", cliName: "fake",
+            id: .fake, displayName: "Fake", cliName: "fake",
             capabilities: EngineCapabilities(acceptsInputMidTurn: true, canInterrupt: true, canStopTasks: true,
                                              changesModelInPlace: true, changesEffortInPlace: true,
                                              canUndoFiles: canUndoFiles, permissionModes: [],
@@ -144,6 +144,7 @@ private final class UndoEngine: AgentEngine {
     func deleteSession(_ sessionID: String, in folder: URL) async throws {}
     func historyDirectories(for folder: URL) -> [URL] { [] }
     func transcript(_ output: TaskOutput) async throws -> [HistoryEntry] { throw CocoaError(.fileNoSuchFile) }
+    func catalog(in folder: URL) async throws -> EngineCatalog { .empty }
 }
 
 private let finished = TurnUsage(inputTokens: 0, outputTokens: 0, cacheCreationTokens: 0, cacheReadTokens: 0,
@@ -491,6 +492,23 @@ struct UndoTests {
         #expect(controller.model.turns.map(\.isUndone) == [true, false])
         #expect(controller.undoAvailability(turnID: "turn-1") == .undone)
         #expect(controller.undoAvailability(turnID: "turn-2") == .available)
+    }
+
+    @Test func anOpeningTellsTheEngineWhatWasUndone() async {
+        let (undone, kept) = (UUID(), UUID())
+        let entries = Self.history(undone, editing: ["/p/a"]) + [.event(.turnFinished(finished))]
+            + Self.history(kept, editing: ["/p/b"])
+        let engine = UndoEngine(session: UndoSession(), entries: entries)
+        let controller = SessionController(engine: engine, request: Self.resumed)
+        var changes: [SessionRequest] = []
+        controller.onRequestChanged = { changes.append($0) }
+        await controller.loadHistory(undone: [undone, UUID()])
+        await controller.start()
+        #expect(engine.openRequests.map(\.undoneMessageIDs) == [[undone]])
+        #expect(controller.request == Self.resumed)
+        #expect(controller.requestWithQueuedSettings == Self.resumed)
+        #expect(changes.isEmpty)
+        await controller.close()
     }
 
     @Test func failedUndoShowsError() async {

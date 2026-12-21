@@ -167,6 +167,22 @@ import Testing
         #expect(asked == [computed, notified])
     }
 
+    @Test func conversationLoadsLikeATranscript() async {
+        let conversation = TaskOutput.conversation("01a2b3c4-d5e6-7f80-9a1b-2c3d4e5f6a7b")
+        var asked: [TaskOutput] = []
+        let loader = TaskOutputLoader(output: conversation, isRunning: { true }, loadTranscript: { output in
+            asked.append(output)
+            return Self.readOnly(["Reading"])
+        }, logInterval: .milliseconds(5))
+        await loader.run()
+        #expect(asked == [conversation])
+        #expect(loader.offersRefresh)
+        guard case .transcript = loader.content else {
+            Issue.record("\(loader.content)")
+            return
+        }
+    }
+
     @Test func finishedTranscriptOffersNoRefresh() async {
         let loader = TaskOutputLoader(output: Self.transcript, isRunning: { false }, loadTranscript: { _ in
             Self.readOnly(["Done"])

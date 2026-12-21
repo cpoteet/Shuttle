@@ -1,9 +1,9 @@
-// Copied from Clarc (https://github.com/ttnear/Clarc), Packages/Sources/ClarcCore/Models/JSONValue.swift, Apache License 2.0. Changed: made internal.
+// Copied from Clarc (https://github.com/ttnear/Clarc), Packages/Sources/ClarcCore/Models/JSONValue.swift, Apache License 2.0. Changed: package access.
 
 import Foundation
 
 /// A type-safe representation of arbitrary JSON values.
-enum JSONValue: Codable, Sendable, Hashable {
+package enum JSONValue: Codable, Sendable, Hashable {
     case string(String)
     case number(Double)
     case bool(Bool)
@@ -13,7 +13,7 @@ enum JSONValue: Codable, Sendable, Hashable {
 
     // MARK: - Decodable
 
-    init(from decoder: Decoder) throws {
+    package init(from decoder: Decoder) throws {
         let container = try decoder.singleValueContainer()
 
         if container.decodeNil() {
@@ -43,7 +43,7 @@ enum JSONValue: Codable, Sendable, Hashable {
 
     // MARK: - Encodable
 
-    func encode(to encoder: Encoder) throws {
+    package func encode(to encoder: Encoder) throws {
         var container = encoder.singleValueContainer()
 
         switch self {
@@ -64,44 +64,44 @@ enum JSONValue: Codable, Sendable, Hashable {
 
     // MARK: - Subscript
 
-    subscript(key: String) -> JSONValue? {
+    package subscript(key: String) -> JSONValue? {
         guard case .object(let dict) = self else { return nil }
         return dict[key]
     }
 
-    subscript(index: Int) -> JSONValue? {
+    package subscript(index: Int) -> JSONValue? {
         guard case .array(let arr) = self, arr.indices.contains(index) else { return nil }
         return arr[index]
     }
 
     // MARK: - Convenience Accessors
 
-    var stringValue: String? {
+    package var stringValue: String? {
         guard case .string(let value) = self else { return nil }
         return value
     }
 
-    var numberValue: Double? {
+    package var numberValue: Double? {
         guard case .number(let value) = self else { return nil }
         return value
     }
 
-    var boolValue: Bool? {
+    package var boolValue: Bool? {
         guard case .bool(let value) = self else { return nil }
         return value
     }
 
-    var objectValue: [String: JSONValue]? {
+    package var objectValue: [String: JSONValue]? {
         guard case .object(let value) = self else { return nil }
         return value
     }
 
-    var arrayValue: [JSONValue]? {
+    package var arrayValue: [JSONValue]? {
         guard case .array(let value) = self else { return nil }
         return value
     }
 
-    var isNull: Bool {
+    package var isNull: Bool {
         if case .null = self { return true }
         return false
     }
@@ -110,7 +110,7 @@ enum JSONValue: Codable, Sendable, Hashable {
 // MARK: - CustomStringConvertible
 
 extension JSONValue: CustomStringConvertible {
-    var description: String {
+    package var description: String {
         switch self {
         case .string(let value):
             return "\"\(value)\""
@@ -136,43 +136,43 @@ extension JSONValue: CustomStringConvertible {
 // MARK: - ExpressibleBy Literals
 
 extension JSONValue: ExpressibleByStringLiteral {
-    init(stringLiteral value: String) {
+    package init(stringLiteral value: String) {
         self = .string(value)
     }
 }
 
 extension JSONValue: ExpressibleByIntegerLiteral {
-    init(integerLiteral value: Int) {
+    package init(integerLiteral value: Int) {
         self = .number(Double(value))
     }
 }
 
 extension JSONValue: ExpressibleByFloatLiteral {
-    init(floatLiteral value: Double) {
+    package init(floatLiteral value: Double) {
         self = .number(value)
     }
 }
 
 extension JSONValue: ExpressibleByBooleanLiteral {
-    init(booleanLiteral value: Bool) {
+    package init(booleanLiteral value: Bool) {
         self = .bool(value)
     }
 }
 
 extension JSONValue: ExpressibleByNilLiteral {
-    init(nilLiteral: ()) {
+    package init(nilLiteral: ()) {
         self = .null
     }
 }
 
 extension JSONValue: ExpressibleByDictionaryLiteral {
-    init(dictionaryLiteral elements: (String, JSONValue)...) {
+    package init(dictionaryLiteral elements: (String, JSONValue)...) {
         self = .object(Dictionary(uniqueKeysWithValues: elements))
     }
 }
 
 extension JSONValue: ExpressibleByArrayLiteral {
-    init(arrayLiteral elements: JSONValue...) {
+    package init(arrayLiteral elements: JSONValue...) {
         self = .array(elements)
     }
 }

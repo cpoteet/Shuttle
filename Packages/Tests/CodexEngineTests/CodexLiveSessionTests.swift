@@ -1,0 +1,944 @@
+import Foundation
+import ShuttleCore
+import Synchronization
+import Testing
+@testable import CodexEngine
+
+@Suite struct CodexLiveSessionTests {
+    private typealias Harness = CodexSessionHarness
+
+    private static let folder = URL(fileURLWithPath: CodexSessionHarness.folder)
+
+    private static func request(resume: String? = nil, _ edit: (inout SessionRequest) -> Void = { _ in })
+        -> SessionRequest {
+        var request = SessionRequest(folder: folder, resumeSessionID: resume, newSessionID: "ignored")
+        edit(&request)
+        return request
+    }
+
+    private static func message(_ text: String) -> UserInput { UserInput(text: text) }
+
+    private static func replay(_ lines: [FixtureLine], _ request: SessionRequest = request()) async throws
+        -> (session: CodexLiveSession, transport: ReplayTransport, log: EventLog) {
+        let transport = ReplayTransport(lines)
+        let session = try await CodexLiveSession.open(request, connection: CodexConnection(
+            transport: transport, requestTimeout: .seconds(5)))
+        return (session, transport, EventLog(session))
+    }
+
+    private static func written(_ transport: ReplayTransport, _ method: String) async -> [JSONValue] {
+        await transport.written.filter { $0["method"]?.stringValue == method }.map { $0["params"] ?? .null }
+    }
+
+    /// A capture that starts mid-session, behind the open it left out.
+    private static func opened(_ name: String, thread: String) throws -> [FixtureLine] {
+        let start = CodexEventMapperTests.withOpenedThread(name, id: thread)
+        return try Array(FixtureReplay.load("codex-initialize").prefix(3)) + start
+    }
+
+    // MARK: - Opening
+
+    @Test func threadStartOmitsUnchosenSettings() async throws {
+        let (session, transport, log) = try await Self.replay(
+            try FixtureReplay.load("codex-config-read-omitted-defaults"))
+        let starts = await Self.written(transport, "thread/start")
+        #expect(starts == [["cwd": .string(Harness.folder)]])
+        #expect(await log.wait(for: .permissionModeChanged(CodexModes.fullAccess)))
+        let events = await log.events
+        #expect(events.contains(.sessionStarted(id: "01a29537-b3ba-7fd0-9c6c-1aaf0e6c7033", model: "gpt-6.3-astra")))
+        #expect(events.contains(.modelChanged("gpt-6.3-astra")))
+        #expect(events.contains(.effortChanged("medium")))
+
+        try await session.send(Self.message("hi"))
+        let turn = try #require(await Self.written(transport, "turn/start").first)
+        #expect(turn.keys == ["threadId", "input", "clientUserMessageId"])
+        await session.close()
+    }
+
+    @Test func pickedSettingsGoWithTheStartOrTheFirstTurn() async throws {
+        let harness = try await Harness.open(Self.request {
+            $0.model = "gpt-6-luna"; $0.effort = "high"; $0.fastMode = true; $0.permissionMode = CodexModes.autoReview
+            $0.extraFolders = [URL(fileURLWithPath: "/tmp/extra")]
+        }, thread: ["model": "gpt-6-luna", "serviceTier": "priority", "approvalsReviewer": "auto_review",
+                    "sandbox": ["type": "workspaceWrite", "networkAccess": true],
+                    "runtimeWorkspaceRoots": [.string(Harness.folder), "/tmp/extra"]])
+        #expect(await harness.requests("thread/start") == [[
+            "cwd": .string(Harness.folder), "model": "gpt-6-luna", "serviceTier": "priority",
+            "sandbox": "workspace-write", "approvalPolicy": "on-request", "approvalsReviewer": "auto_review",
+            "runtimeWorkspaceRoots": [.string(Harness.folder), "/tmp/extra"],
+        ]])
+        #expect(await harness.log.wait(for: .effortChanged("high")))
+        #expect(await !harness.log.events.contains(.effortChanged("medium")))
+
+        try await harness.session.send(Self.message("one"))
+        let turn = try #require(await harness.request("turn/start"))
+        #expect(turn["effort"] == "high")
+        #expect(turn.keys == ["threadId", "input", "clientUserMessageId", "effort"])
+    }
+
+    @Test func planPickGoesWithTheFirstTurn() async throws {
+        let harness = try await Harness.open(Self.request { $0.permissionMode = CodexModes.plan; $0.effort = "low" })
+        #expect(await harness.requests("thread/start") == [["cwd": .string(Harness.folder)]])
+        #expect(await harness.log.wait(for: .permissionModeChanged(CodexModes.plan)))
+
+        try await harness.session.send(Self.message("one"))
+        let turn = try #require(await harness.request("turn/start"))
+        #expect(turn["collaborationMode"] == ["mode": "plan", "settings": [
+            "model": "gpt-6.3-astra", "reasoning_effort": "low", "developer_instructions": nil,
+        ]])
+        #expect(turn["sandboxPolicy"] == nil)
+    }
+
+    @Test func resumedPlanThreadLeavesPlanWhenAnotherModeIsPicked() async throws {
+        let harness = try await Harness.open(Self.request(resume: Harness.threadID) {
+            $0.permissionMode = CodexModes.readOnly
+        }, thread: ["collaborationMode": ["mode": "plan"]])
+        try await harness.session.send(Self.message("one"))
+        let turn = try #require(await harness.request("turn/start"))
+        #expect(turn["collaborationMode"]?["mode"] == "default")
+    }
+
+    @Test func fastOffIsSentOnlyWhenTheConfigTurnsItOn() async throws {
+        let off = try await Harness.open(Self.request { $0.fastMode = false })
+        try await off.session.send(Self.message("one"))
+        #expect(await off.request("turn/start")?.keys.contains("serviceTier") == false)
+
+        let config = try await Harness.open(Self.request { $0.fastMode = false }, thread: ["serviceTier": "priority"])
+        #expect(await config.requests("thread/start").first?["serviceTier"] == nil)
+        try await config.session.send(Self.message("one"))
+        #expect(await config.request("turn/start")?["serviceTier"] == .null)
+    }
+
+    @Test func customModeIsOfferedAndNeverSent() async throws {
+        let custom = "custom:workspaceWrite:never"
+        let harness = try await Harness.open(Self.request { $0.permissionMode = custom }, thread: [
+            "sandbox": ["type": "workspaceWrite"], "approvalPolicy": "never",
+        ])
+        #expect(await harness.requests("thread/start") == [["cwd": .string(Harness.folder)]])
+        #expect(await harness.log.wait(for: .permissionModeChanged(custom)))
+        let catalogs = await harness.log.events.compactMap { if case .catalog(let value) = $0 { value } else { nil } }
+        #expect(catalogs.count == 1)
+        #expect(catalogs.first?.permissionModes.last == CodexModes.option(forCustom: custom))
+        try await harness.session.send(Self.message("one"))
+        #expect(await harness.request("turn/start")?.keys == ["threadId", "input", "clientUserMessageId"])
+    }
+
+    @Test func modelPagesAreAllRead() async throws {
+        let first = try MapperHarness.result("codex-model-list", line: 11)
+        let harness = try await Harness.open(answers: { method, params in
+            guard method == "model/list" else { return nil }
+            guard params["cursor"] != nil else { return ["result": first] }
+            return ["result": ["data": [["id": "gpt-9-last", "model": "gpt-9-last"]], "nextCursor": nil]]
+        })
+        _ = await harness.log.wait { $0.contains { if case .catalog = $0 { true } else { false } } }
+        let catalog = await harness.log.events.lazy.compactMap { if case .catalog(let value) = $0 { value } else { nil } }
+            .first
+        #expect(await harness.requests("model/list").map { $0["cursor"] } == [nil, "2"])
+        #expect(catalog?.current.contains { $0.id == "gpt-9-last" } == true)
+        #expect(catalog?.current.contains { $0.id == "gpt-6.3-astra" } == true)
+    }
+
+    @Test func unansweredListsDoNotStopTheOpen() async throws {
+        let lists: Set = ["model/list", "skills/list", "permissionProfile/list", "collaborationMode/list",
+                          "config/read", "account/rateLimits/read"]
+        let harness = try await Harness.open(answers: { method, _ in
+            lists.contains(method) ? ["error": ["code": -32600, "message": "no"]] : nil
+        })
+        #expect(await harness.log.wait(for: .effortChanged("medium")))
+        #expect(await !harness.log.events.contains { if case .catalog = $0 { true } else { false } })
+        #expect(await !harness.log.events.contains { if case .failure = $0 { true } else { false } })
+    }
+
+    @Test func failedOpenEndsTheServerAndSaysWhy() async throws {
+        let transport = ScriptedTransport(exitCode: 1, stderrTail: "config.toml is not valid\n")
+        await transport.end()
+        await #expect(throws: CodexError.exited(message: "config.toml is not valid")) {
+            _ = try await CodexLiveSession.open(Self.request(), connection: CodexConnection(transport: transport))
+        }
+
+        let rejecting = ScriptedTransport { method, _ in
+            method == "thread/resume" ? ["error": ["code": -32600, "message": "thread not found: x"]] : ["result": [:]]
+        }
+        await #expect(throws: CodexError.rejected(code: -32600, message: "thread not found: x")) {
+            _ = try await CodexLiveSession.open(Self.request(resume: "x"),
+                                                connection: CodexConnection(transport: rejecting))
+        }
+        await #expect(throws: CodexError.closed) { try await rejecting.write(Data("{}".utf8)) }
+    }
+
+    @Test func resumeExcludesTurns() async throws {
+        let thread = "01a29537-b3ba-7fd0-9c6c-1aaf0e6c7033"
+        let (session, transport, log) = try await Self.replay(
+            try FixtureReplay.load("codex-resume-omitted-defaults"), Self.request(resume: thread))
+        #expect(await Self.written(transport, "thread/resume") == [["threadId": .string(thread), "excludeTurns": true]])
+        #expect(await Self.written(transport, "thread/start").isEmpty)
+
+        try await session.send(Self.message("hi"))
+        #expect(await log.wait { $0.contains { $0.turnFinished != nil } })
+        let expected = try MapperHarness.run("codex-resume-omitted-defaults").events.compactMap(\.turnFinished).first
+        #expect(await log.events.compactMap(\.turnFinished).first == expected)
+        await session.close()
+    }
+
+    @Test func planUsageIsReadOnceAfterOpening() async throws {
+        let usage = try MapperHarness.result("codex-rate-limits", line: 8)
+        let harness = try await Harness.open(answers: { method, _ in
+            method == "account/rateLimits/read" ? ["result": usage] : nil
+        })
+        #expect(await harness.log.wait { $0.contains { if case .planUsage = $0 { true } else { false } } })
+        #expect(await harness.requests("account/rateLimits/read").count == 1)
+        #expect(await harness.requests("account/read").isEmpty)
+    }
+
+    @Test func changedSkillsRefreshTheCatalog() async throws {
+        let harness = try await Harness.open()
+        _ = await harness.log.wait { $0.contains { if case .catalog = $0 { true } else { false } } }
+        harness.transport.send(["method": "skills/changed", "params": [:]])
+        #expect(await harness.request("skills/list", 2) == ["cwds": [.string(Harness.folder)]])
+        try await Task.sleep(for: .milliseconds(50))
+        let catalogs = await harness.log.events.filter { if case .catalog = $0 { true } else { false } }
+        #expect(catalogs.count == 1)
+    }
+
+    // MARK: - Sending
+
+    @Test func sendWhileRunningSteers() async throws {
+        // Lines 18 and 19 are the capture's deliberate wrong turn id.
+        let lines = try FixtureReplay.load("codex-steer-midturn-queue").enumerated()
+            .filter { ![18, 19].contains($0.offset + 1) }.map(\.element)
+        let (session, transport, log) = try await Self.replay(lines)
+        try await session.send(Self.message("first"))
+        #expect(await log.wait { $0.contains(where: \.turnStarted) })
+        let second = Self.message("second")
+        try await session.send(second)
+        #expect(await Self.written(transport, "turn/start").count == 1)
+        #expect(await Self.written(transport, "turn/steer") == [[
+            "threadId": "01a2953d-6846-7392-88b8-f103feeeb2b6", "expectedTurnId": "01a2953d-6877-7710-89b7-874f271ca514",
+            "input": [["type": "text", "text": "second"]], "clientUserMessageId": .string(second.id.uuidString),
+        ]])
+        await session.close()
+    }
+
+    @Test func aTurnIsRunningFromItsAnswerOn() async throws {
+        let harness = try await Harness.open()
+        try await harness.session.send(Self.message("one"))
+        try await harness.session.send(Self.message("two"))
+        #expect(await harness.requests("turn/steer").map { $0["expectedTurnId"] } == ["turn-1"])
+    }
+
+    @Test func steerAfterTheTurnEndedStartsATurn() async throws {
+        let harness = try await Harness.open(answers: { method, _ in
+            method == "turn/steer" ? ["error": ["code": -32600, "message": "no active turn to steer"]] : nil
+        })
+        try await harness.session.send(Self.message("one"))
+        try await harness.session.perform(.setEffort("high"))
+        try await harness.session.send(Self.message("two"))
+        let turns = await harness.requests("turn/start")
+        #expect(turns.count == 2)
+        #expect(turns.last?["input"] == [["type": "text", "text": "two"]])
+        #expect(turns.last?["effort"] == "high")
+    }
+
+    @Test func imagesGoAsLocalImages() async throws {
+        let harness = try await Harness.open()
+        let image = Attachment(kind: .image, name: "a.png", mediaType: "image/png",
+                               fileURL: URL(fileURLWithPath: "/tmp/a.png"), data: Data([1]))
+        try await harness.session.send(UserInput(text: "look", attachments: [image]))
+        #expect(await harness.request("turn/start")?["input"]
+            == [["type": "text", "text": "look"], ["type": "localImage", "path": "/tmp/a.png"]])
+        await harness.startTurn("turn-1")
+        await harness.finishTurn("turn-1")
+        try await harness.session.send(UserInput(text: "", attachments: [image]))
+        #expect(await harness.request("turn/start", 2)?["input"] == [["type": "localImage", "path": "/tmp/a.png"]])
+    }
+
+    @Test func slashCompactAndReviewUseMethods() async throws {
+        let thread = "01a2953e-d9d3-77a3-95db-6c5adbbea3a2"
+        let (session, transport, log) = try await Self.replay(
+            try Self.opened("codex-compact", thread: thread) + FixtureReplay.load("codex-review"))
+        try await session.send(Self.message("/compact"))
+        #expect(await log.wait { $0.contains(.compacted) && $0.compactMap(\.turnFinished).count == 1 })
+        try await session.send(Self.message("/review"))
+        #expect(await log.wait { $0.compactMap(\.turnFinished).count == 2 })
+        #expect(await Self.written(transport, "thread/compact/start") == [["threadId": .string(thread)]])
+        #expect(await Self.written(transport, "review/start")
+            == [["threadId": .string(thread), "target": ["type": "uncommittedChanges"]]])
+        #expect(await Self.written(transport, "turn/start").isEmpty)
+        await session.close()
+
+        let harness = try await Harness.open()
+        try await harness.session.send(Self.message("/review only the parser"))
+        #expect(await harness.request("review/start")?["target"]
+            == ["type": "custom", "instructions": "only the parser"])
+    }
+
+    @Test func pendingSettingsReachAReview() async throws {
+        let harness = try await Harness.open(Self.request { $0.effort = "high" })
+        try await harness.session.send(Self.message("/review"))
+        #expect(await harness.requests("thread/settings/update").first?["effort"] == "high")
+    }
+
+    @Test func skillCommandSendsSkillItem() async throws {
+        let captured = try #require(try FixtureReplay.load("codex-skill-invocation").first?.params["input"])
+        let skill = try #require(captured[1])
+        let harness = try await Harness.open(answers: { method, _ in
+            method == "skills/list" ? ["result": ["data": [["cwd": .string(Harness.folder), "skills": [
+                ["name": "shout-word", "description": "", "path": skill["path"] ?? .null, "enabled": true],
+            ]]]]] : nil
+        })
+        try await harness.session.send(Self.message("/shout-word"))
+        #expect(await harness.request("turn/start")?["input"] == captured)
+        await harness.startTurn("turn-1")
+        await harness.finishTurn("turn-1")
+        try await harness.session.send(Self.message("/shout-word loudly, please"))
+        #expect(await harness.request("turn/start", 2)?["input"]
+            == [["type": "text", "text": "$shout-word loudly, please"], skill])
+        await harness.startTurn("turn-2")
+        await harness.finishTurn("turn-2")
+        try await harness.session.send(Self.message("/no-such-skill x"))
+        #expect(await harness.request("turn/start", 3)?["input"] == [["type": "text", "text": "/no-such-skill x"]])
+    }
+
+    // MARK: - Commands while a turn runs
+
+    /// A server that answers `turn/start` with ids of its own; the commands name no turn, as `thread/compact/start`.
+    private static func running(_ answers: @escaping ScriptedTransport.Answer = { _, _ in nil }) async throws -> Harness {
+        let harness = try await Harness.open(answers: answers)
+        try await harness.session.send(message("one"))
+        await harness.startTurn("turn-1")
+        return harness
+    }
+
+    private static func sentTexts(_ harness: Harness) async -> [String] {
+        await harness.transport.written.compactMap { line in
+            switch line["method"]?.stringValue {
+            case "thread/compact/start": "/compact"
+            case "review/start": "/review"
+            case "turn/start", "turn/steer": line["params"]?["input"]?[0]?["text"]?.stringValue
+            default: nil
+            }
+        }
+    }
+
+    @Test func commandsWaitForTheRunningTurn() async throws {
+        for text in ["/compact", "/review"] {
+            let harness = try await Self.running()
+            let command = Self.message(text)
+            try await harness.session.send(command)
+            #expect(await harness.log.wait(for: .userMessage(id: command.id, delivery: .queued)))
+            #expect(await Self.sentTexts(harness) == ["one"])
+            await harness.finishTurn("turn-1")
+            #expect(await harness.request(text == "/compact" ? "thread/compact/start" : "review/start") != nil)
+            let events = await harness.log.events
+            let finished = try #require(events.firstIndex { $0.turnFinished?.outcome == .completed })
+            let started = try #require(events.firstIndex(of: .userMessage(id: command.id, delivery: .started)))
+            #expect(finished < started)
+        }
+    }
+
+    @Test func messagesBehindAHeldCommandKeepTheirOrder() async throws {
+        let harness = try await Self.running()
+        for text in ["/compact", "two", "three", "/review", "four"] {
+            try await harness.session.send(Self.message(text))
+        }
+        #expect(await Self.sentTexts(harness) == ["one"])
+        await harness.finishTurn("turn-1")
+        _ = await harness.request("thread/compact/start")
+        // Sent before the compaction's turn has started, so nothing may steer or start one yet.
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(await Self.sentTexts(harness) == ["one", "/compact"])
+        await harness.startTurn("compaction")
+        await harness.finishTurn("compaction")
+        #expect(await harness.request("turn/steer") != nil)
+        #expect(await Self.sentTexts(harness) == ["one", "/compact", "two", "three"])
+        await harness.startTurn("turn-2")
+        await harness.finishTurn("turn-2")
+        _ = await harness.request("review/start")
+        await harness.startTurn("review")
+        #expect(await Self.sentTexts(harness) == ["one", "/compact", "two", "three", "/review"])
+        await harness.finishTurn("review")
+        #expect(await harness.request("turn/start", 3) != nil)
+        #expect(await Self.sentTexts(harness) == ["one", "/compact", "two", "three", "/review", "four"])
+    }
+
+    @Test func aMessageDuringACommandsTurnWaitsForIt() async throws {
+        let harness = try await Harness.open()
+        try await harness.session.send(Self.message("/compact"))
+        let input = Self.message("two")
+        try await harness.session.send(input)
+        #expect(await harness.log.wait(for: .userMessage(id: input.id, delivery: .queued)))
+        await harness.startTurn("compaction")
+        #expect(await Self.sentTexts(harness) == ["/compact"])
+        await harness.finishTurn("compaction")
+        #expect(await harness.request("turn/start") != nil)
+    }
+
+    @MainActor @Test func aTurnOfSeveralHeldMessagesBelongsToTheFirst() async throws {
+        let harness = try await Self.running { method, _ in method == "turn/steer" ? [:] : nil }
+        try await harness.session.send(Self.message("/compact"))
+        let held = ["two", "three", "four"].map(Self.message)
+        for input in held { try await harness.session.send(input) }
+        await harness.finishTurn("turn-1")
+        _ = await harness.request("thread/compact/start")
+        await harness.startTurn("compaction")
+        await harness.finishTurn("compaction")
+
+        #expect(await harness.request("turn/steer") != nil)
+        await harness.startTurn("turn-2")
+        for count in 1...2 {
+            #expect(await harness.request("turn/steer", count) != nil)
+            let id = await harness.transport.written.last { $0["method"] == "turn/steer" }?["id"]
+            harness.transport.send(["id": id ?? .null, "result": [:]])
+        }
+        for input in held {
+            harness.item(["type": "userMessage", "id": .string(UUID().uuidString),
+                          "clientId": .string(input.id.uuidString)], turn: "turn-2", completed: false)
+            #expect(await harness.log.wait(for: .userMessage(id: input.id, delivery: .started)))
+        }
+        await harness.finishTurn("turn-2")
+
+        let model = SessionModel()
+        for event in await harness.log.events { model.apply(event) }
+        #expect(model.turns.last?.userMessageID == held[0].id)
+        #expect(model.queuedMessageIDs.isEmpty)
+    }
+
+    @Test func aHeldCommandGoesOutAfterAnInterrupt() async throws {
+        let harness = try await Self.running()
+        try await harness.session.send(Self.message("/compact"))
+        try await harness.session.perform(.interrupt)
+        #expect(await harness.requests("thread/compact/start").isEmpty)
+        await harness.finishTurn("turn-1", status: "interrupted")
+        #expect(await harness.request("thread/compact/start") != nil)
+    }
+
+    @Test func heldMessagesEndWithTheSession() async throws {
+        let closed = try await Self.running()
+        try await closed.session.send(Self.message("/compact"))
+        await closed.session.close()
+        #expect(await closed.requests("thread/compact/start").isEmpty)
+
+        let ended = try await Self.running()
+        try await ended.session.send(Self.message("/compact"))
+        await ended.transport.end()
+        #expect(await ended.log.waitUntilFinished())
+        #expect(await ended.requests("thread/compact/start").isEmpty)
+        #expect(await ended.log.events.last == .ended(exitCode: 0))
+    }
+
+    @Test func aRejectedHeldCommandLetsTheNextOneGo() async throws {
+        let harness = try await Self.running { method, _ in
+            method == "thread/compact/start" ? ["error": ["code": -32600, "message": "no"]] : nil
+        }
+        try await harness.session.send(Self.message("/compact"))
+        try await harness.session.send(Self.message("two"))
+        await harness.finishTurn("turn-1")
+        #expect(await harness.log.wait(for: .failure(message: "Codex did not accept the request: no")))
+        #expect(await harness.request("turn/start", 2)?["input"] == [["type": "text", "text": "two"]])
+    }
+
+    @Test func anAnswerWaitsForACommandAndOutlivesItsRejection() async throws {
+        let harness = try await Harness.open(answers: { method, _ in method == "thread/compact/start" ? [:] : nil })
+        let card = try await Self.askQuestions(harness)
+        let session = harness.session
+        let command = Task { try await session.send(Self.message("/compact")) }
+        _ = await harness.request("thread/compact/start")
+        let answer = Task { try await session.respond(to: card, with: .answer(["Greeting word": ["Howdy"]])) }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(await harness.requests("turn/start").count == 1)
+        let id = await harness.transport.written.last { $0["method"] == "thread/compact/start" }?["id"]
+        harness.transport.send(["id": id ?? .null, "error": ["code": -32600, "message": "no"]])
+        await #expect(throws: CodexError.rejected(code: -32600, message: "no")) { try await command.value }
+        try await answer.value
+        #expect(await harness.request("turn/start", 2)?["toolOutput"] != nil)
+    }
+
+    /// The approved plan's turn starts first; the command would end it.
+    @Test func aHeldCommandWaitsForAnApprovedPlan() async throws {
+        let harness = try await Harness.open(thread: ["collaborationMode": ["mode": "plan"]])
+        let card = try await Self.showPlan(harness)
+        let session = harness.session
+        try await session.send(Self.message("/compact"))
+        let approval = Task { try await session.respond(to: card, with: .allow) }
+        try await Task.sleep(for: .milliseconds(50))
+        await harness.finishTurn("turn-1")
+        try await approval.value
+        #expect(await Self.sentTexts(harness) == ["plan it", "Implement the plan."])
+        await harness.startTurn("turn-2")
+        await harness.finishTurn("turn-2")
+        #expect(await harness.request("thread/compact/start") != nil)
+    }
+
+    // MARK: - Settings
+
+    @Test func settingsWaitForTheNextTurnWhileRunning() async throws {
+        let harness = try await Harness.open()
+        try await harness.session.send(Self.message("one"))
+        await harness.startTurn("turn-1")
+        try await harness.session.perform(.setModel("gpt-6-luna"))
+        try await harness.session.perform(.setEffort("high"))
+        try await harness.session.perform(.setFastMode(true))
+        try await harness.session.perform(.setPermissionMode(CodexModes.workspace))
+        try await harness.session.perform(.setExtraFolders([URL(fileURLWithPath: "/tmp/extra")]))
+        #expect(await harness.requests("thread/settings/update").isEmpty)
+        #expect(await harness.log.wait(for: .permissionModeChanged(CodexModes.workspace)))
+        #expect(await harness.log.events.contains(.effortChanged("high")))
+        await harness.finishTurn("turn-1")
+
+        try await harness.session.send(Self.message("two"))
+        let turn = try #require(await harness.request("turn/start", 2))
+        #expect(turn["model"] == "gpt-6-luna")
+        #expect(turn["effort"] == "high")
+        #expect(turn["serviceTier"] == "priority")
+        #expect(turn["runtimeWorkspaceRoots"] == [.string(Harness.folder), "/tmp/extra"])
+        #expect(turn["approvalPolicy"] == "on-request")
+        #expect(turn["sandboxPolicy"] == ["type": "workspaceWrite", "networkAccess": true,
+                                          "writableRoots": ["/tmp/configured", "/tmp/extra"]])
+        #expect(turn["collaborationMode"]?["settings"]?["model"] == "gpt-6-luna")
+        #expect(turn["collaborationMode"]?["settings"]?["reasoning_effort"] == "high")
+
+        await harness.startTurn("turn-2")
+        await harness.finishTurn("turn-2")
+        try await harness.session.send(Self.message("three"))
+        #expect(await harness.request("turn/start", 3)?.keys == ["threadId", "input", "clientUserMessageId"])
+    }
+
+    @Test func rejectedTurnKeepsTheSettingsForTheNextOne() async throws {
+        let harness = try await Harness.open(Self.request { $0.effort = "high" }, answers: { method, params in
+            method == "turn/start" && params["input"]?[0]?["text"] == "bad"
+                ? ["error": ["code": -32600, "message": "no"]] : nil
+        })
+        await #expect(throws: CodexError.rejected(code: -32600, message: "no")) {
+            try await harness.session.send(Self.message("bad"))
+        }
+        try await harness.session.send(Self.message("good"))
+        #expect(await harness.requests("turn/start").map { $0["effort"] } == ["high", "high"])
+    }
+
+    @Test func idleSettingsUpdateAtOnce() async throws {
+        let harness = try await Harness.open()
+        try await harness.session.perform(.setModel("gpt-6-luna"))
+        try await harness.session.perform(.setPermissionMode(CodexModes.workspace))
+        try await harness.session.perform(.setFastMode(false))
+        let updates = await harness.requests("thread/settings/update")
+        #expect(updates.count == 3)
+        #expect(updates[0] == ["threadId": .string(Harness.threadID), "model": "gpt-6-luna"])
+        // The server has not reported the new model yet; the mode must not bring the old one back.
+        #expect(updates[1]["collaborationMode"]?["settings"]?["model"] == "gpt-6-luna")
+        #expect(updates[1]["sandboxPolicy"]?["networkAccess"] == true)
+        #expect(updates[2] == ["threadId": .string(Harness.threadID), "serviceTier": .null])
+    }
+
+    @Test func idleExtraFoldersGoWithTheNextTurn() async throws {
+        let harness = try await Harness.open()
+        let extra = URL(fileURLWithPath: "/tmp/extra")
+        try await harness.session.perform(.setExtraFolders([extra]))
+        #expect(await harness.log.wait(for: .extraFoldersChanged([extra])))
+        #expect(await harness.requests("thread/settings/update").isEmpty)
+        try await harness.session.send(Self.message("one"))
+        #expect(await harness.request("turn/start")?["runtimeWorkspaceRoots"]
+            == [.string(Harness.folder), "/tmp/extra"])
+    }
+
+    @Test func unknownModeIsRefused() async throws {
+        let harness = try await Harness.open()
+        await #expect(throws: CodexError.self) {
+            try await harness.session.perform(.setPermissionMode("acceptEdits"))
+        }
+        #expect(await harness.requests("thread/settings/update").isEmpty)
+    }
+
+    // MARK: - Interrupt and tasks
+
+    @Test func interruptNamesTheRunningTurn() async throws {
+        let harness = try await Harness.open()
+        try await harness.session.perform(.interrupt)
+        #expect(await harness.requests("turn/interrupt").isEmpty)
+        try await harness.session.send(Self.message("one"))
+        try await harness.session.perform(.interrupt)
+        #expect(await harness.requests("turn/interrupt")
+            == [["threadId": .string(Harness.threadID), "turnId": "turn-1"]])
+    }
+
+    @Test func stopTaskTerminatesProcess() async throws {
+        let (session, transport, log) = try await Self.replay(
+            try FixtureReplay.load("codex-background-terminal-terminate-one"))
+        try await session.send(Self.message("start two"))
+        #expect(await log.wait { $0.compactMap(\.taskStarted).count == 2 })
+        let task = "exec-7ae5a687-35b0-4c7b-ad93-4471837e9bda"
+        try await session.perform(.stopTask(id: task))
+        #expect(await Self.written(transport, "thread/backgroundTerminals/terminate")
+            == [["threadId": "01a29553-e16e-7673-a493-16acc27f6de9", "processId": "22206"]])
+        #expect(await log.wait { $0.contains { $0.taskFinished?.id == task } })
+        let events = await log.events
+        #expect(events.compactMap(\.taskFinished).filter { $0.id == task }.map(\.status) == [.stopped])
+        #expect(events.compactMap(\.toolResult).filter { $0.toolCallID == task }.map(\.isError) == [false])
+        // The capture's second answer is `terminated: false`.
+        try await session.perform(.stopTask(id: task))
+        await #expect(throws: CodexError.self) { try await session.perform(.stopTask(id: "no-such-task")) }
+        await session.close()
+    }
+
+    @Test(arguments: [(["result": ["terminated": true]], TaskStatus.stopped),
+                      (["result": ["terminated": false]], .failed),
+                      (["error": ["code": -32600, "message": "no"]], .failed)] as [([String: JSONValue], TaskStatus)])
+    func completionReadBeforeTheStopAnswerWaitsForIt(answer: [String: JSONValue], status: TaskStatus) async throws {
+        let harness = try await Harness.open { method, _ in
+            method == "thread/backgroundTerminals/terminate" ? [:] : nil
+        }
+        let command: [String: JSONValue] = ["type": "commandExecution", "id": "exec-1", "processId": "11",
+                                            "command": "sleep 60"]
+        try await harness.session.send(Self.message("one"))
+        await harness.startTurn("turn-1")
+        harness.item(.object(command), turn: "turn-1", completed: false)
+        await harness.finishTurn("turn-1")
+
+        let session = harness.session
+        let stop = Task { try await session.perform(.stopTask(id: "exec-1")) }
+        #expect(await harness.request("thread/backgroundTerminals/terminate") != nil)
+        harness.item(.object(command.merging(["status": "failed", "exitCode": 137]) { $1 }), turn: "turn-1",
+                     completed: true)
+        await harness.startTurn("turn-2")
+        #expect(await harness.log.events.compactMap(\.taskFinished).isEmpty)
+
+        let id = try #require(await harness.transport.written.last {
+            $0["method"] == "thread/backgroundTerminals/terminate"
+        }?["id"])
+        harness.transport.send(.object(answer.merging(["id": id]) { $1 }))
+        _ = await stop.result
+        #expect(await harness.log.wait { $0.contains { $0.taskFinished != nil } })
+        let events = await harness.log.events
+        #expect(events.compactMap(\.taskFinished).map(\.status) == [status])
+        #expect(events.compactMap(\.toolResult).map(\.isError) == [status == .failed])
+    }
+
+    // MARK: - Approvals
+
+    private static let command: [String: JSONValue] = ["itemId": "exec-1", "command": "/bin/zsh -lc 'touch a'"]
+
+    @Test func approvalDecisionsMapToWire() async throws {
+        let decisions: [(ApprovalDecision, JSONValue)] = [
+            (.allow, "accept"), (.allowForSession, "acceptForSession"),
+            (.deny(message: nil, interrupt: false), "decline"), (.deny(message: nil, interrupt: true), "cancel"),
+        ]
+        let harness = try await Harness.open()
+        for (index, (decision, wire)) in decisions.enumerated() {
+            for (offset, method) in ["item/commandExecution/requestApproval", "item/fileChange/requestApproval"]
+                .enumerated() {
+                let id = index * 2 + offset
+                harness.request(id: .number(Double(id)), method, Self.command)
+                #expect(await harness.card { $0.id == String(id) } == String(id))
+                try await harness.session.respond(to: String(id), with: decision)
+                #expect(await harness.reply(to: .number(Double(id)))?["result"] == ["decision": wire])
+            }
+        }
+        await #expect(throws: ApprovalNotPending.self) { try await harness.session.respond(to: "0", with: .allow) }
+        await #expect(throws: ApprovalNotPending.self) { try await harness.session.respond(to: "99", with: .allow) }
+        #expect(await harness.requests("turn/start").isEmpty)
+    }
+
+    @Test func permissionRequestsAreGrantedAsAsked() async throws {
+        let harness = try await Harness.open()
+        let asked: JSONValue = ["network": ["enabled": true], "fileSystem": nil]
+        let decisions: [(ApprovalDecision, JSONValue)] = [
+            (.allow, ["permissions": asked, "scope": "turn"]),
+            (.allowForSession, ["permissions": asked, "scope": "session"]),
+            (.deny(message: nil, interrupt: false), ["permissions": [:], "scope": "turn"]),
+        ]
+        for (id, (decision, result)) in decisions.enumerated() {
+            harness.request(id: .number(Double(id)), "item/permissions/requestApproval",
+                            ["itemId": "exec-1", "permissions": asked])
+            _ = await harness.card { $0.id == String(id) }
+            try await harness.session.respond(to: String(id), with: decision)
+            #expect(await harness.reply(to: .number(Double(id)))?["result"] == result)
+        }
+    }
+
+    @Test func denyNoteJoinsTheRunningTurn() async throws {
+        let harness = try await Harness.open()
+        try await harness.session.send(Self.message("one"))
+        await harness.startTurn("turn-1")
+        harness.request(id: 0, "item/commandExecution/requestApproval", Self.command)
+        _ = await harness.card()
+        try await harness.session.respond(to: "0", with: .deny(message: "use a.txt", interrupt: false))
+        #expect(await harness.reply(to: 0)?["result"] == ["decision": "decline"])
+        #expect(await harness.request("turn/steer")?["input"] == [["type": "text", "text": "use a.txt"]])
+    }
+
+    @Test func cancelNoteBecomesTheNextTurn() async throws {
+        let harness = try await Harness.open()
+        try await harness.session.send(Self.message("one"))
+        await harness.startTurn("turn-1")
+        harness.request(id: 0, "item/commandExecution/requestApproval", Self.command)
+        _ = await harness.card()
+        try await harness.session.respond(to: "0", with: .deny(message: "use a.txt", interrupt: true))
+        #expect(await harness.reply(to: 0)?["result"] == ["decision": "cancel"])
+        #expect(await harness.requests("turn/start").count == 1)
+        await harness.finishTurn("turn-1", status: "interrupted")
+        #expect(await harness.request("turn/start", 2)?["input"] == [["type": "text", "text": "use a.txt"]])
+        #expect(await harness.requests("turn/steer").isEmpty)
+    }
+
+    @Test func unknownServerRequestGetsError() async throws {
+        let harness = try await Harness.open()
+        harness.request(id: 7, "item/tool/requestUserInput", [:])
+        #expect(await harness.reply(to: 7)?["error"]
+            == ["code": -32601, "message": "Shuttle does not handle item/tool/requestUserInput."])
+        harness.request(id: 8, "item/commandExecution/requestApproval", ["threadId": "another-thread"])
+        #expect(await harness.reply(to: 8)?["error"]?["code"] == -32601)
+        #expect(await harness.log.events.compactMap(\.approval).isEmpty)
+    }
+
+    // MARK: - Plans and questions
+
+    private static func showPlan(_ harness: CodexSessionHarness) async throws -> String {
+        try await harness.session.send(message("plan it"))
+        await harness.startTurn("turn-1")
+        harness.item(["type": "plan", "id": "plan-1", "text": "# Plan"], turn: "turn-1", completed: true)
+        return try #require(await harness.card())
+    }
+
+    @Test func planApprovalPreparesAndStarts() async throws {
+        let harness = try await Harness.open(thread: ["collaborationMode": ["mode": "plan"]])
+        let card = try await Self.showPlan(harness)
+        let session = harness.session
+        // Approved while the plan's own turn still runs: the start waits for its end.
+        let approval = Task { try await session.respond(to: card, with: .allowAndSetMode(CodexModes.workspace)) }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(await harness.requests("turn/start").count == 1)
+        await harness.finishTurn("turn-1")
+        try await approval.value
+
+        #expect(await harness.requests("thread/prepareApprovedPlan")
+            == [["threadId": .string(Harness.threadID), "markdown": "# Plan"]])
+        let turn = try #require(await harness.request("turn/start", 2))
+        #expect(turn["input"] == [["type": "text", "text": "Implement the plan."]])
+        #expect(turn["collaborationMode"]?["mode"] == "default")
+        #expect(turn["sandboxPolicy"]?["type"] == "workspaceWrite")
+        await #expect(throws: ApprovalNotPending.self) { try await session.respond(to: card, with: .allow) }
+    }
+
+    @Test func plainPlanApprovalReturnsToTheModeBefore() async throws {
+        let harness = try await Harness.open(thread: ["collaborationMode": ["mode": "plan"]])
+        let card = try await Self.showPlan(harness)
+        await harness.finishTurn("turn-1")
+        try await harness.session.respond(to: card, with: .allow)
+        let turn = try #require(await harness.request("turn/start", 2))
+        #expect(turn["sandboxPolicy"] == ["type": "readOnly", "networkAccess": false])
+        #expect(turn["collaborationMode"]?["mode"] == "default")
+    }
+
+    private enum PickTime: CaseIterable { case duringThePlanTurn, afterIt, afterItAndReported }
+
+    @Test(arguments: PickTime.allCases)
+    private func aModePickedAfterThePlanCardWinsOverTheCards(_ time: PickTime) async throws {
+        let harness = try await Harness.open(thread: [
+            "sandbox": ["type": "dangerFullAccess"], "approvalPolicy": "never", "collaborationMode": ["mode": "plan"],
+        ])
+        let card = try await Self.showPlan(harness)
+        guard case .plan(_, let approvals) = await harness.log.events.compactMap(\.approval).last?.kind else {
+            Issue.record("not a plan card")
+            return
+        }
+        #expect(approvals.map(\.modeID) == [CodexModes.fullAccess])
+        if time != .duringThePlanTurn { await harness.finishTurn("turn-1") }
+        try await harness.session.perform(.setPermissionMode(CodexModes.readOnly))
+        if time == .duringThePlanTurn { await harness.finishTurn("turn-1") }
+        if time == .afterItAndReported {
+            let reports = await harness.log.events.filter { $0 == .permissionModeChanged(CodexModes.readOnly) }.count
+            harness.notify("thread/settings/updated", ["threadSettings": [
+                "model": "gpt-6.3-astra", "effort": "medium", "cwd": .string(Harness.folder),
+                "sandboxPolicy": ["type": "readOnly"], "approvalPolicy": "on-request", "approvalsReviewer": "user",
+                "collaborationMode": ["mode": "default"],
+            ]])
+            #expect(await harness.log.wait {
+                $0.filter { $0 == .permissionModeChanged(CodexModes.readOnly) }.count > reports
+            })
+        }
+
+        try await harness.session.respond(to: card, with: .allowAndSetMode(approvals[0].modeID))
+        let turn = try #require(await harness.request("turn/start", 2))
+        #expect(turn["sandboxPolicy"]?["type"] == "readOnly")
+        #expect(turn["approvalPolicy"] == "on-request")
+        #expect(turn["collaborationMode"]?["mode"] == "default")
+    }
+
+    @Test func aModePickedWhileThePlanIsPreparedWins() async throws {
+        let harness = try await Harness.open(thread: [
+            "sandbox": ["type": "dangerFullAccess"], "approvalPolicy": "never", "collaborationMode": ["mode": "plan"],
+        ], answers: { method, _ in method == "thread/prepareApprovedPlan" ? [:] : nil })
+        let card = try await Self.showPlan(harness)
+        await harness.finishTurn("turn-1")
+        let session = harness.session
+        let approval = Task { try await session.respond(to: card, with: .allowAndSetMode(CodexModes.fullAccess)) }
+        #expect(await harness.request("thread/prepareApprovedPlan") != nil)
+        try await session.perform(.setPermissionMode(CodexModes.readOnly))
+        let id = await harness.transport.written.last { $0["method"] == "thread/prepareApprovedPlan" }?["id"]
+        harness.transport.send(["id": id ?? .null, "result": ["prompt": "Implement the plan."]])
+        try await approval.value
+        #expect(await harness.request("turn/start", 2)?["sandboxPolicy"]?["type"] == "readOnly")
+    }
+
+    @Test func keepPlanningSendsTheNoteInPlanMode() async throws {
+        let harness = try await Harness.open(thread: ["collaborationMode": ["mode": "plan"]])
+        let card = try await Self.showPlan(harness)
+        await harness.finishTurn("turn-1")
+        try await harness.session.respond(to: card, with: .deny(message: "shorter", interrupt: false))
+        let turn = try #require(await harness.request("turn/start", 2))
+        #expect(turn["input"] == [["type": "text", "text": "shorter"]])
+        #expect(turn.keys == ["threadId", "input"])
+        #expect(await harness.requests("thread/prepareApprovedPlan").isEmpty)
+    }
+
+    private static let questions: JSONValue = [
+        "type": "agentMessage", "id": "call-1", "delivery": "async", "text": "…", "questions": [
+            ["title": "Greeting word", "options": ["Hello", "Howdy"]],
+            ["title": "Language", "options": ["English", "Spanish"]],
+        ],
+    ]
+
+    private static func askQuestions(_ harness: CodexSessionHarness) async throws -> String {
+        try await harness.session.send(message("ask me"))
+        await harness.startTurn("turn-1")
+        harness.item(questions, turn: "turn-1", completed: true)
+        await harness.finishTurn("turn-1")
+        return try #require(await harness.card())
+    }
+
+    @Test func questionAnswerUsesToolOutput() async throws {
+        let captured = try #require(try FixtureReplay.load("codex-plan-question-answered-by-tool-output")
+            .first { $0.method == "turn/start" && $0.params["toolOutput"] != nil })
+        let harness = try await Harness.open()
+        let card = try await Self.askQuestions(harness)
+        try await harness.session.respond(to: card, with: .answer(["Language": ["English", "Spanish"],
+                                                                   "Greeting word": ["Howdy"]]))
+        let turn = try #require(await harness.request("turn/start", 2))
+        #expect(turn["input"] == captured.params["input"])
+        #expect(turn["toolOutput"]?["name"] == captured.params["toolOutput"]?["name"])
+        #expect(turn["toolOutput"]?["output"] == "Greeting word: Howdy\nLanguage: English, Spanish")
+        #expect(turn.keys == ["threadId", "input", "toolOutput"])
+    }
+
+    /// Rejects the first request of `method` that carries `field`.
+    private static func rejectingOnce(_ method: String, field: String) -> ScriptedTransport.Answer {
+        let isDone = Mutex(false)
+        return { sent, params in
+            guard sent == method, params[field] != nil, !isDone.withLock({ was in defer { was = true }; return was })
+            else { return nil }
+            return ["error": ["code": -32600, "message": "not now"]]
+        }
+    }
+
+    private static let notNow = CodexError.rejected(code: -32600, message: "not now")
+
+    private static func cardCount(_ harness: CodexSessionHarness, _ id: String) async -> Int {
+        await harness.log.events.compactMap(\.approval).filter { $0.id == id }.count
+    }
+
+    @Test func rejectedAnswerBringsTheQuestionsBack() async throws {
+        let harness = try await Harness.open(answers: Self.rejectingOnce("turn/start", field: "toolOutput"))
+        let card = try await Self.askQuestions(harness)
+        let answer = ApprovalDecision.answer(["Greeting word": ["Howdy"]])
+        await #expect(throws: Self.notNow) { try await harness.session.respond(to: card, with: answer) }
+        #expect(await harness.log.wait { $0.compactMap(\.approval).filter { $0.id == card }.count == 2 })
+        try await harness.session.respond(to: card, with: answer)
+        #expect(await harness.requests("turn/start").count == 3)
+        #expect(await Self.cardCount(harness, card) == 2)
+    }
+
+    @Test func rejectedPlanApprovalBringsThePlanBack() async throws {
+        for (method, field) in [("thread/prepareApprovedPlan", "markdown"), ("turn/start", "sandboxPolicy")] {
+            let harness = try await Harness.open(thread: ["collaborationMode": ["mode": "plan"]],
+                                                 answers: Self.rejectingOnce(method, field: field))
+            let card = try await Self.showPlan(harness)
+            await harness.finishTurn("turn-1")
+            await #expect(throws: Self.notNow) {
+                try await harness.session.respond(to: card, with: .allowAndSetMode(CodexModes.workspace))
+            }
+            #expect(await harness.log.wait { $0.compactMap(\.approval).filter { $0.id == card }.count == 2 })
+            // Nothing was approved, so the thread stays in Plan.
+            try await harness.session.respond(to: card, with: .deny(message: "shorter", interrupt: false))
+            #expect(await harness.requests("turn/start").last?.keys == ["threadId", "input"])
+        }
+    }
+
+    @Test func aPlanModeThatIsNoModeDoesNotStick() async throws {
+        let harness = try await Harness.open(thread: ["collaborationMode": ["mode": "plan"]])
+        let card = try await Self.showPlan(harness)
+        await harness.finishTurn("turn-1")
+        await #expect(throws: CodexError.self) {
+            try await harness.session.respond(to: card, with: .allowAndSetMode("custom:unknown:unknown"))
+        }
+        #expect(await harness.requests("thread/prepareApprovedPlan").isEmpty)
+        try await harness.session.send(Self.message("go on"))
+        #expect(await harness.request("turn/start", 2)?["input"] == [["type": "text", "text": "go on"]])
+    }
+
+    @Test func declinedQuestionSendsNothing() async throws {
+        let harness = try await Harness.open()
+        let card = try await Self.askQuestions(harness)
+        try await harness.session.respond(to: card, with: .deny(message: "The user declined to answer.",
+                                                                interrupt: true))
+        #expect(await harness.log.wait(for: .approvalWithdrawn(id: card)))
+        #expect(await harness.requests("turn/start").count == 1)
+        #expect(await harness.requests("turn/interrupt").isEmpty)
+    }
+
+    @Test func messageWithdrawsPendingQuestion() async throws {
+        let harness = try await Harness.open()
+        let card = try await Self.askQuestions(harness)
+        try await harness.session.send(Self.message("Howdy, in English"))
+        #expect(await harness.log.wait(for: .approvalWithdrawn(id: card)))
+        #expect(await harness.request("turn/start", 2)?["input"] == [["type": "text", "text": "Howdy, in English"]])
+        await #expect(throws: ApprovalNotPending.self) {
+            try await harness.session.respond(to: card, with: .answer(["Greeting word": ["Howdy"]]))
+        }
+    }
+
+    @Test func messageWithdrawsPendingPlan() async throws {
+        let harness = try await Harness.open(thread: ["collaborationMode": ["mode": "plan"]])
+        let card = try await Self.showPlan(harness)
+        await harness.finishTurn("turn-1")
+        try await harness.session.send(Self.message("make it shorter"))
+        #expect(await harness.log.wait(for: .approvalWithdrawn(id: card)))
+    }
+
+    // MARK: - The end
+
+    @Test func closeEndsTheEventsWithoutAFailure() async throws {
+        let harness = try await Harness.open(exitCode: 143, stderrTail: "terminated")
+        await harness.session.close()
+        #expect(await harness.log.waitUntilFinished())
+        #expect(await harness.log.events.last == .ended(exitCode: 143))
+        #expect(await !harness.log.events.contains { if case .failure = $0 { true } else { false } })
+        await harness.session.close()
+        await #expect(throws: CodexError.closed) { try await harness.session.send(Self.message("late")) }
+        await #expect(throws: CodexError.closed) { try await harness.session.perform(.setEffort("low")) }
+    }
+
+    @Test func serverExitIsReported() async throws {
+        let harness = try await Harness.open(exitCode: 3, stderrTail: "Codex crashed")
+        await harness.transport.end()
+        #expect(await harness.log.waitUntilFinished())
+        #expect(await harness.log.events.suffix(2) == [.failure(message: "Codex crashed"), .ended(exitCode: 3)])
+        await harness.session.close()
+    }
+
+    @Test func terminateIsNotAFailure() async throws {
+        let harness = try await Harness.open(exitCode: 143, stderrTail: "terminated")
+        harness.session.terminateNow()
+        #expect(await harness.log.waitUntilFinished())
+        #expect(await harness.log.events.last == .ended(exitCode: 143))
+        #expect(await !harness.log.events.contains { if case .failure = $0 { true } else { false } })
+    }
+
+    @Test func planApprovalEndsWithTheSession() async throws {
+        let harness = try await Harness.open(thread: ["collaborationMode": ["mode": "plan"]])
+        let card = try await Self.showPlan(harness)
+        let session = harness.session
+        let approval = Task { try await session.respond(to: card, with: .allow) }
+        try await Task.sleep(for: .milliseconds(20))
+        await harness.transport.end()
+        await #expect(throws: CodexError.closed) { try await approval.value }
+    }
+}

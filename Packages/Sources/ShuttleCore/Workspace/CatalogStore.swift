@@ -8,6 +8,7 @@ struct StoredModel: Codable, Equatable {
     var effortLevels: [String]
     var supportsFast: Bool
     var isRecommended: Bool
+    var defaultEffort: String?
 
     init(_ option: ModelOption) {
         id = option.id
@@ -17,6 +18,7 @@ struct StoredModel: Codable, Equatable {
         effortLevels = option.effortLevels
         supportsFast = option.supportsFast
         isRecommended = option.isRecommended
+        defaultEffort = option.defaultEffort
     }
 
     init(from decoder: any Decoder) throws {
@@ -28,11 +30,13 @@ struct StoredModel: Codable, Equatable {
         effortLevels = try container.decodeIfPresent([String].self, forKey: .effortLevels) ?? []
         supportsFast = try container.decodeIfPresent(Bool.self, forKey: .supportsFast) ?? false
         isRecommended = try container.decodeIfPresent(Bool.self, forKey: .isRecommended) ?? false
+        defaultEffort = try container.decodeIfPresent(String.self, forKey: .defaultEffort)
     }
 
     var option: ModelOption {
         ModelOption(id: id, displayName: displayName, summary: summary, resolvedID: resolvedID,
-                    effortLevels: effortLevels, supportsFast: supportsFast, isRecommended: isRecommended)
+                    effortLevels: effortLevels, supportsFast: supportsFast, isRecommended: isRecommended,
+                    defaultEffort: defaultEffort)
     }
 }
 
@@ -43,6 +47,7 @@ struct StoredCommand: Codable, Equatable {
     var aliases: [String]
     var isAvailable: Bool
     var action: CommandAction?
+    var group: CommandGroup?
 
     init(_ command: SlashCommand) {
         name = command.name
@@ -51,6 +56,7 @@ struct StoredCommand: Codable, Equatable {
         aliases = command.aliases
         isAvailable = command.isAvailable
         action = command.action
+        group = command.group
     }
 
     init(from decoder: any Decoder) throws {
@@ -61,35 +67,61 @@ struct StoredCommand: Codable, Equatable {
         aliases = try container.decodeIfPresent([String].self, forKey: .aliases) ?? []
         isAvailable = try container.decodeIfPresent(Bool.self, forKey: .isAvailable) ?? true
         action = (try? container.decodeIfPresent(String.self, forKey: .action)).flatMap(CommandAction.init)
+        group = (try? container.decodeIfPresent(String.self, forKey: .group)).flatMap(CommandGroup.init)
     }
 
     var command: SlashCommand {
         SlashCommand(name: name, summary: summary, argumentHint: argumentHint, aliases: aliases,
-                     isAvailable: isAvailable, action: action)
+                     isAvailable: isAvailable, action: action, group: group)
     }
 }
 
-/// One engine's last reported models, and its commands by folder path.
+struct StoredPermissionMode: Codable, Equatable {
+    var id: String
+    var name: String
+    var summary: String
+
+    init(_ mode: PermissionModeOption) {
+        id = mode.id
+        name = mode.name
+        summary = mode.summary
+    }
+
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        name = try container.decodeIfPresent(String.self, forKey: .name) ?? id
+        summary = try container.decodeIfPresent(String.self, forKey: .summary) ?? ""
+    }
+
+    var mode: PermissionModeOption { PermissionModeOption(id: id, name: name, summary: summary) }
+}
+
+/// One engine's last reported models and permission modes, and its commands by folder path.
 struct StoredCatalog: Codable, Equatable {
     var current: [StoredModel] = []
     var more: [StoredModel] = []
+    var permissionModes: [StoredPermissionMode] = []
     var commands: [String: [StoredCommand]] = [:]
 
     init(models catalog: EngineCatalog) {
         current = catalog.current.map(StoredModel.init)
         more = catalog.more.map(StoredModel.init)
+        permissionModes = catalog.permissionModes.map(StoredPermissionMode.init)
     }
 
     init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         current = try container.decodeIfPresent([StoredModel].self, forKey: .current) ?? []
         more = try container.decodeIfPresent([StoredModel].self, forKey: .more) ?? []
+        permissionModes = try container.decodeIfPresent([StoredPermissionMode].self, forKey: .permissionModes) ?? []
         commands = try container.decodeIfPresent([String: [StoredCommand]].self, forKey: .commands) ?? [:]
     }
 
-    /// The models, with no commands.
+    /// The models and permission modes, with no commands.
     var models: EngineCatalog {
-        EngineCatalog(current: current.map(\.option), more: more.map(\.option), commands: [])
+        EngineCatalog(current: current.map(\.option), more: more.map(\.option), commands: [],
+                      permissionModes: permissionModes.map(\.mode))
     }
 }
 
