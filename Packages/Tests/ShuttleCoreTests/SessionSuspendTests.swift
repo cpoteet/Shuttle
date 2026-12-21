@@ -28,11 +28,13 @@ final class SuspendFakeSession: LiveSession {
     private let closeExitCode: Int32
     private let finishesOnClose: Bool
     private let sendError: (any Error)?
+    private let controlError: @Sendable (SessionControl) -> (any Error)?
 
     /// `sendError` is thrown before anything is written, as the engine does for an attachment it can't read.
     init(emitting scripted: [EngineEvent] = [], holdsClose: Bool = false, holdsControls: Bool = false,
          closeEvents: [EngineEvent] = [], closeExitCode: Int32 = 0, finishesOnClose: Bool = true,
-         sendError: (any Error)? = nil) {
+         sendError: (any Error)? = nil,
+         controlError: @escaping @Sendable (SessionControl) -> (any Error)? = { _ in nil }) {
         (events, continuation) = AsyncStream.makeStream()
         self.holdsClose = holdsClose
         self.holdsControls = holdsControls
@@ -40,6 +42,7 @@ final class SuspendFakeSession: LiveSession {
         self.closeExitCode = closeExitCode
         self.finishesOnClose = finishesOnClose
         self.sendError = sendError
+        self.controlError = controlError
         scripted.forEach { continuation.yield($0) }
     }
 
@@ -61,15 +64,17 @@ final class SuspendFakeSession: LiveSession {
 
     func perform(_ control: SessionControl) async throws {
         state.withLock { $0.controls.append(control) }
-        guard holdsControls else { return }
-        await withCheckedContinuation { (waiter: CheckedContinuation<Void, Never>) in
-            let passNow = state.withLock { state -> Bool in
-                if state.controlsReleased { return true }
-                state.controlWaiters.append(waiter)
-                return false
+        if holdsControls {
+            await withCheckedContinuation { (waiter: CheckedContinuation<Void, Never>) in
+                let passNow = state.withLock { state -> Bool in
+                    if state.controlsReleased { return true }
+                    state.controlWaiters.append(waiter)
+                    return false
+                }
+                if passNow { waiter.resume() }
             }
-            if passNow { waiter.resume() }
         }
+        if let error = controlError(control) { throw error }
     }
 
     func releaseControls() {
@@ -142,12 +147,15 @@ final class SuspendFakeEngine: AgentEngine {
     private let holdsOpens: Bool
     private let historyEntries: [HistoryEntry]
     private let makeSession: @Sendable (Int) -> SuspendFakeSession
+    private let openError: @Sendable (Int) -> (any Error)?
 
     init(holdsOpens: Bool = false, history: [HistoryEntry] = [],
-         makeSession: @escaping @Sendable (Int) -> SuspendFakeSession = { _ in SuspendFakeSession() }) {
+         makeSession: @escaping @Sendable (Int) -> SuspendFakeSession = { _ in SuspendFakeSession() },
+         openError: @escaping @Sendable (Int) -> (any Error)? = { _ in nil }) {
         self.holdsOpens = holdsOpens
         historyEntries = history
         self.makeSession = makeSession
+        self.openError = openError
     }
 
     var requests: [SessionRequest] { state.withLock { $0.requests } }
@@ -171,6 +179,7 @@ final class SuspendFakeEngine: AgentEngine {
                 if passNow { waiter.resume() }
             }
         }
+        if let error = openError(index) { throw error }
         let session = makeSession(index)
         state.withLock { $0.sessions.append(session) }
         return session
@@ -185,7 +194,7 @@ final class SuspendFakeEngine: AgentEngine {
         waiters.forEach { $0.resume() }
     }
 
-    func sessions(in folder: URL) async -> [SessionSummary] { [] }
+    func sessions(in folders: [URL]) async throws -> [SessionSummary] { [] }
     func history(of sessionID: String, in folder: URL) async throws -> [HistoryEntry] { historyEntries }
     func deleteSession(_ sessionID: String, in folder: URL) async throws {}
     func historyDirectories(for folder: URL) -> [URL] { [] }

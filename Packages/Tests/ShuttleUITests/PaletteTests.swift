@@ -1,0 +1,212 @@
+import AppKit
+import SwiftUI
+import Testing
+@testable import ShuttleUI
+
+@MainActor
+@Suite struct PaletteTests {
+    struct RGBA {
+        var red, green, blue, alpha: Double
+
+        init(_ color: Color, _ appearance: NSAppearance.Name) {
+            var resolved = NSColor.clear
+            NSAppearance(named: appearance)!.performAsCurrentDrawingAppearance {
+                resolved = NSColor(color).usingColorSpace(.sRGB)!
+            }
+            (red, green, blue, alpha) = (resolved.redComponent, resolved.greenComponent, resolved.blueComponent,
+                                         resolved.alphaComponent)
+        }
+
+        func over(_ below: RGBA) -> RGBA {
+            var mixed = self
+            mixed.red = red * alpha + below.red * (1 - alpha)
+            mixed.green = green * alpha + below.green * (1 - alpha)
+            mixed.blue = blue * alpha + below.blue * (1 - alpha)
+            mixed.alpha = 1
+            return mixed
+        }
+
+        var luminance: Double {
+            func linear(_ value: Double) -> Double {
+                value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+            }
+            return 0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue)
+        }
+    }
+
+    /// Colors painted on each other, the opaque one first.
+    struct Surface {
+        let name: String
+        let layers: [Color]
+
+        func painted(_ appearance: NSAppearance.Name) -> RGBA {
+            layers.dropFirst().reduce(RGBA(layers[0], appearance)) { RGBA($1, appearance).over($0) }
+        }
+
+        func with(_ name: String, _ layer: Color) -> Surface { Surface(name: name, layers: layers + [layer]) }
+    }
+
+    struct Pair {
+        let name: String
+        let color: Color
+        let surfaces: [Surface]
+        let allowed: ClosedRange<Double>
+
+        init(_ name: String, _ color: Color, on surfaces: [Surface], _ allowed: ClosedRange<Double>) {
+            (self.name, self.color, self.surfaces, self.allowed) = (name, color, surfaces, allowed)
+        }
+    }
+
+    static func contrast(_ color: Color, on surface: Surface, _ appearance: NSAppearance.Name) -> Double {
+        let below = surface.painted(appearance)
+        let front = RGBA(color, appearance).over(below).luminance
+        let back = below.luminance
+        return (max(front, back) + 0.05) / (min(front, back) + 0.05)
+    }
+
+    // MARK: - Surfaces
+
+    static let window = Surface(name: "window", layers: [Color(nsColor: .windowBackgroundColor)])
+    static let box = Surface(name: "message box, card or menu", layers: [Color(nsColor: .textBackgroundColor)])
+    static let hoveredRow = box.with("hovered row", ComposerLook.hoverFill)
+    static let badge = hoveredRow.with("key badge in a hovered row", ComposerLook.hoverFill)
+    static let openChip = window.with("open menu chip", ComposerLook.pressedFill)
+    static let row = window.with("tool or work row", ShuttleTheme.rowBackground)
+    static let code = window.with("code block", ShuttleTheme.codeBackground)
+    static let codeHeader = code.with("code header or hunk line", ShuttleTheme.codeHeaderBackground)
+    static let toolText = row.with("tool row text", ShuttleTheme.codeBackground)
+    static let cardCode = box.with("command in a card", ShuttleTheme.codeBackground)
+    static let inlineCode = window.with("inline code", ShuttleTheme.inlineCodeBackground)
+    static let addedLine = code.with("added line", ShuttleTheme.added.opacity(0.12))
+    static let removedLine = code.with("removed line", ShuttleTheme.removed.opacity(0.12))
+    static let panel = Surface(name: "panel", layers: [ActivityPalette.background])
+    static let card = Surface(name: "panel card", layers: [ActivityPalette.card])
+    static let highlightedCard = card.with("highlighted card", ShuttleTheme.accent.opacity(0.08))
+    static let highlightedRow = panel.with("highlighted finished row", ShuttleTheme.accent.opacity(0.12))
+    static let hover = Surface(name: "panel hover", layers: [ActivityPalette.hover])
+    static let logBox = Surface(name: "log box", layers: [ActivityPalette.logBox])
+    static let chip = Surface(name: "task chip", layers: [ActivityPalette.taskChip])
+    static let hoveredChip = window.with("hovered task chip", ActivityPalette.taskChip.opacity(0.8))
+
+    static let sheetRow = panel.with("transcript sheet row", ShuttleTheme.rowBackground)
+    static let sheetToolText = sheetRow.with("transcript sheet tool text", ShuttleTheme.codeBackground)
+    static let sheetCode = panel.with("transcript sheet code", ShuttleTheme.codeBackground)
+    static let sheetCodeHeader = sheetCode.with("transcript sheet code header",
+                                                ShuttleTheme.codeHeaderBackground)
+
+    static let thread = [window, box, hoveredRow, row, code, toolText, cardCode, panel, sheetRow, sheetToolText]
+    static let codeLines = [codeHeader, sheetCodeHeader, addedLine, removedLine]
+    static let pressedRow = box.with("pressed menu row", ComposerLook.pressedFill)
+    static let activity = [panel, card, highlightedCard]
+
+    // MARK: - Pairs
+
+    static let text = 4.5...21.0
+    static let muted = 3.0...21.0
+    static let hairline = 1.15...2.0
+
+    static let pairs: [Pair] = [
+        Pair("primary", .primary, on: thread + codeLines + [openChip, inlineCode], text),
+        Pair("secondaryText", ShuttleTheme.secondaryText, on: thread + [openChip, codeHeader, sheetCodeHeader, badge],
+             text),
+        Pair("tertiaryText", ShuttleTheme.tertiaryText, on: thread + codeLines, muted),
+        Pair("added", ShuttleTheme.added, on: [window, box, row, code, panel, sheetRow], text),
+        Pair("removed", ShuttleTheme.removed, on: [window, box, row, code, panel, sheetRow], text),
+        Pair("warning", ShuttleTheme.warning, on: [window, row, panel, sheetRow], text),
+        Pair("error", ShuttleTheme.error, on: [window, box, row, toolText, panel, sheetToolText], text),
+        Pair("accent", ShuttleTheme.accent, on: thread + activity + [chip, hoveredChip, openChip, pressedRow],
+             muted),
+        Pair("reply link", ActivityPalette.link, on: [window, row, panel, sheetRow], text),
+
+        Pair("panel text", ActivityPalette.text, on: activity + [hover, highlightedRow], text),
+        Pair("panel secondary", ActivityPalette.secondary, on: activity + [hover, highlightedRow, logBox], text),
+        Pair("panel value", ActivityPalette.value, on: [panel], text),
+        Pair("log text", ActivityPalette.logText, on: [logBox], text),
+        Pair("chip text", ActivityPalette.chipText, on: [window, panel, card, hover], text),
+        Pair("link", ActivityPalette.link, on: activity, text),
+        Pair("link hover", ActivityPalette.linkHover, on: activity, text),
+        Pair("completed", ActivityPalette.completed, on: [panel], text),
+        Pair("failed", ActivityPalette.failed, on: [panel], text),
+        Pair("usage warning", ActivityPalette.warning, on: [panel], muted),
+        Pair("panel muted", ActivityPalette.muted, on: activity + [hover, highlightedRow], muted),
+        Pair("task chip text", ActivityPalette.taskChipText, on: [chip, hoveredChip], text),
+        Pair("task chip time", ActivityPalette.taskChipElapsed, on: [chip, hoveredChip], text),
+
+        Pair("white count", .white, on: [Surface(name: "accent", layers: [ShuttleTheme.accent])], text),
+        Pair("white glyph", .white, on: [ActivityPalette.completed, ActivityPalette.failed, ActivityPalette.muted]
+            .map { Surface(name: "status dot", layers: [$0]) }, muted),
+
+        Pair("hairline", ShuttleTheme.hairline, on: [window, box, row, code, panel, sheetRow],
+             hairline),
+        Pair("approval border", ApprovalLook.border, on: [box], hairline),
+        Pair("plan block border", ApprovalLook.border.opacity(0.6), on: [box], hairline),
+        Pair("table row line", ShuttleTheme.tableRowLine, on: [window, panel], hairline),
+        Pair("menu divider", ShuttleTheme.hairline.opacity(0.6), on: [box], hairline),
+        Pair("panel hairline", ActivityPalette.hairline, on: [window, panel, card], hairline),
+        Pair("panel header rule", ActivityPalette.headerRule, on: [panel], hairline),
+        Pair("panel divider", ActivityPalette.divider, on: [panel], hairline),
+        Pair("usage track", ActivityPalette.track, on: [panel], hairline),
+        Pair("spinner track", ActivityPalette.spinnerTrack, on: activity + [chip, hoveredChip], hairline),
+    ] + syntax
+
+    static let syntax: [Pair] = [
+        ("keyword", TokenKind.keyword), ("string", .string), ("comment", .comment), ("number", .number),
+        ("type", .builtinType), ("attribute", .attribute), ("property", .property), ("plain", .plain),
+    ].map { Pair("syntax \($0.0)", SyntaxHighlighter.color(for: $0.1), on: [code, sheetCode], text) }
+
+    @Test(arguments: [NSAppearance.Name.aqua, .darkAqua])
+    func contrast(_ appearance: NSAppearance.Name) {
+        for pair in Self.pairs {
+            for surface in pair.surfaces {
+                let ratio = Self.contrast(pair.color, on: surface, appearance)
+                #expect(pair.allowed.contains(ratio),
+                        "\(pair.name) on \(surface.name), \(appearance.rawValue): \(ratio)")
+            }
+        }
+    }
+
+    @Test func contrastFormula() {
+        let black = Surface(name: "black", layers: [.black])
+        #expect(abs(Self.contrast(.white, on: black, .aqua) - 21) < 0.01)
+        let white = Surface(name: "white", layers: [.white])
+        let gray = Color(nsColor: NSColor(srgbRed: 0x76 / 255, green: 0x76 / 255, blue: 0x76 / 255, alpha: 1))
+        #expect(abs(Self.contrast(gray, on: white, .aqua) - 4.54) < 0.01)
+        #expect(abs(Self.contrast(.black.opacity(0.5), on: white, .aqua) - 3.95) < 0.05)
+    }
+
+    @Test func darkSurfacesKeepTheirOrder() {
+        func light(_ color: Color, _ appearance: NSAppearance.Name) -> Double { RGBA(color, appearance).luminance }
+        let window = Color(nsColor: .windowBackgroundColor)
+        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+            #expect(light(ActivityPalette.background, appearance) < light(window, appearance))
+            #expect(light(ActivityPalette.card, appearance) > light(ActivityPalette.background, appearance))
+            #expect(light(ActivityPalette.logBox, appearance) < light(ActivityPalette.background, appearance))
+        }
+        #expect(light(ActivityPalette.hover, .darkAqua) > light(ActivityPalette.card, .darkAqua))
+    }
+
+    /// System controls take the app's accent color, which only the asset catalog can set.
+    @Test func theAppsAccentIsThePalettes() throws {
+        struct ColorSet: Decodable {
+            struct Entry: Decodable {
+                struct Appearance: Decodable { let value: String }
+                struct Value: Decodable { let components: [String: String] }
+                let appearances: [Appearance]?
+                let color: Value
+            }
+            let colors: [Entry]
+        }
+        let file = URL(fileURLWithPath: #filePath).appending(path: "../../../../Shuttle/Assets.xcassets")
+            .appending(path: "AccentColor.colorset/Contents.json").standardizedFileURL
+        let set = try JSONDecoder().decode(ColorSet.self, from: Data(contentsOf: file))
+        #expect(set.colors.count == 2)
+        for entry in set.colors {
+            let isDark = entry.appearances?.contains { $0.value == "dark" } ?? false
+            let accent = RGBA(ShuttleTheme.accent, isDark ? .darkAqua : .aqua)
+            for (name, value) in [("red", accent.red), ("green", accent.green), ("blue", accent.blue)] {
+                let hex = try #require(entry.color.components[name]?.dropFirst(2))
+                #expect(Int(hex, radix: 16) == Int((value * 255).rounded()), "\(name), dark: \(isDark)")
+            }
+        }
+    }
+}

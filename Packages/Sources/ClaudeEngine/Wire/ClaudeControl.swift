@@ -96,6 +96,9 @@ struct WireControlResponse: Decodable {
         if requestID.hasPrefix(ClaudeSettings.requestIDPrefix) {
             return body.lenient(NarrowSettingsReply.self, forKey: .response)?.value
         }
+        if requestID.hasPrefix(ClaudeContext.requestIDPrefix) {
+            return body.lenient(NarrowContextReply.self, forKey: .response)?.value
+        }
         return body.lenient(JSONValue.self, forKey: .response)
     }
 

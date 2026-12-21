@@ -1,6 +1,12 @@
 import AppKit
 import SwiftUI
 
+/// A folder the session reaches beside its own; `path` has the home folder as `~`.
+public nonisolated struct ExtraFolder: Sendable, Equatable {
+    public let url: URL
+    public let path: String
+}
+
 public nonisolated struct FolderMenuItems: Sendable, Equatable {
     public enum Action: Sendable, Equatable {
         case reveal
@@ -16,14 +22,14 @@ public nonisolated struct FolderMenuItems: Sendable, Equatable {
     public let folder: URL
     /// With the home folder as `~`.
     public let path: String
-    public let extraPaths: [String]
+    public let extraFolders: [ExtraFolder]
     public let recent: [URL]
 
     public init(folder: URL, extraFolders: [URL], recentFolders: [URL],
                 home: URL = FileManager.default.homeDirectoryForCurrentUser) {
         self.folder = folder
         path = Self.displayPath(folder, home: home)
-        extraPaths = extraFolders.map { Self.displayPath($0, home: home) }
+        self.extraFolders = extraFolders.map { ExtraFolder(url: $0, path: Self.displayPath($0, home: home)) }
         let current = Self.absolutePath(folder)
         recent = Array(recentFolders.filter { Self.absolutePath($0) != current }.prefix(Self.recentLimit))
     }
@@ -67,15 +73,18 @@ public struct FolderMenu: View {
     private let actions: any FolderActions
     private let onChangeFolder: (URL) -> Void
     private let onAddFolder: (URL) -> Void
+    private let onRemoveFolder: (URL) -> Void
 
-    /// `onChangeFolder` gets a chosen or recent folder, `onAddFolder` a folder for the session to reach as well.
+    /// `onChangeFolder` gets a chosen or recent folder; the other two get a folder the session reaches as well.
     public init(menu: Binding<ComposerMenu?>, items: FolderMenuItems, actions: any FolderActions,
-                onChangeFolder: @escaping (URL) -> Void, onAddFolder: @escaping (URL) -> Void) {
+                onChangeFolder: @escaping (URL) -> Void, onAddFolder: @escaping (URL) -> Void,
+                onRemoveFolder: @escaping (URL) -> Void) {
         _menu = menu
         self.items = items
         self.actions = actions
         self.onChangeFolder = onChangeFolder
         self.onAddFolder = onAddFolder
+        self.onRemoveFolder = onRemoveFolder
     }
 
     public var body: some View {
@@ -95,7 +104,10 @@ public struct FolderMenu: View {
                 .accessibilityHidden(true)
         }
         .composerMenu(isPresented: isOpen, edge: .leading, onDismiss: { menu = nil }) {
-            FolderMenuContent(items: items, onAction: run)
+            FolderMenuContent(items: items, onAction: run) { folder in
+                menu = nil
+                onRemoveFolder(folder)
+            }
         }
     }
 
@@ -108,14 +120,18 @@ public struct FolderMenu: View {
 struct FolderMenuContent: View {
     let items: FolderMenuItems
     let onAction: (FolderMenuItems.Action) -> Void
+    let onRemoveFolder: (URL) -> Void
 
     var body: some View {
         ComposerMenuCard(width: 260) {
-            VStack(alignment: .leading, spacing: 2) {
-                path(items.path)
-                ForEach(items.extraPaths, id: \.self) { path($0) }
+            VStack(alignment: .leading, spacing: 0) {
+                FolderPathText(path: items.path)
+                    .frame(height: ExtraFolderRow.height)
+                ForEach(items.extraFolders, id: \.url) { folder in
+                    ExtraFolderRow(folder: folder) { onRemoveFolder(folder.url) }
+                }
             }
-            .padding(EdgeInsets(top: 6, leading: 10, bottom: 8, trailing: 10))
+            .padding(EdgeInsets(top: 4, leading: 10, bottom: 6, trailing: 6))
             row("Show in Finder", .reveal)
             Button { onAction(.copyPath) } label: {
                 HStack(spacing: 10) {
@@ -144,17 +160,62 @@ struct FolderMenuContent: View {
         .accessibilityLabel("Folder")
     }
 
-    private func path(_ text: String) -> some View {
-        Text(text)
+    private func row(_ title: String, _ action: FolderMenuItems.Action) -> some View {
+        Button(title) { onAction(action) }
+            .buttonStyle(MenuRowStyle())
+    }
+}
+
+private struct FolderPathText: View {
+    let path: String
+
+    var body: some View {
+        Text(path)
             .font(.system(size: 12, design: .monospaced))
             .foregroundStyle(ShuttleTheme.secondaryText)
             .lineLimit(1)
             .truncationMode(.middle)
-            .help(text)
+            .help(path)
+    }
+}
+
+struct ExtraFolderRow: View {
+    static let height: CGFloat = 20
+
+    let folder: ExtraFolder
+    let onRemove: () -> Void
+
+    var body: some View {
+        HStack(spacing: 6) {
+            FolderPathText(path: folder.path)
+            Spacer(minLength: 0)
+            Button(action: onRemove) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 9, weight: .semibold))
+                    .frame(width: Self.height, height: Self.height)
+            }
+            .buttonStyle(RemoveButtonStyle())
+            .help("Remove \(folder.path)")
+            .accessibilityLabel("Remove \(folder.path)")
+        }
+        .frame(height: Self.height)
+    }
+}
+
+private struct RemoveButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Glyph(configuration: configuration)
     }
 
-    private func row(_ title: String, _ action: FolderMenuItems.Action) -> some View {
-        Button(title) { onAction(action) }
-            .buttonStyle(MenuRowStyle())
+    private struct Glyph: View {
+        let configuration: Configuration
+        @State private var isHovered = false
+
+        var body: some View {
+            configuration.label
+                .foregroundStyle(isHovered || configuration.isPressed ? Color.primary : ShuttleTheme.tertiaryText)
+                .contentShape(Rectangle())
+                .onHover { isHovered = $0 }
+        }
     }
 }

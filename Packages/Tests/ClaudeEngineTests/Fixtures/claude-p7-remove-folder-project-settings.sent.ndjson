@@ -1,0 +1,5 @@
+{"type":"control_request","request_id":"i1","request":{"subtype":"initialize"}}
+{"type":"control_request","request_id":"fl-1","request":{"subtype":"apply_flag_settings","settings":{"permissions":{"additionalDirectories":[]}}}}
+{"type":"user","message":{"role":"user","content":"/model"},"uuid":"c5bdc061-537f-4104-af62-ce96c1f99972"}
+{"type":"control_request","request_id":"gs-after","request":{"subtype":"get_settings"}}
+{"type":"user","message":{"role":"user","content":"Use the Read tool once on /Users/me/Documents/Claude/Shuttle/.superpowers/spikes/runs/p7a-folders-B1/fx-project-B1-after-1797871447.txt and reply with only its contents. If it is refused, reply with only: refused."},"uuid":"0d8b3ae9-2c6f-4070-bd20-74b396a37930"}

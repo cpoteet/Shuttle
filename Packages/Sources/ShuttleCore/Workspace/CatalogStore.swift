@@ -80,11 +80,13 @@ struct StoredPermissionMode: Codable, Equatable {
     var id: String
     var name: String
     var summary: String
+    var isReportedOnly: Bool
 
     init(_ mode: PermissionModeOption) {
         id = mode.id
         name = mode.name
         summary = mode.summary
+        isReportedOnly = mode.isReportedOnly
     }
 
     init(from decoder: any Decoder) throws {
@@ -92,9 +94,12 @@ struct StoredPermissionMode: Codable, Equatable {
         id = try container.decode(String.self, forKey: .id)
         name = try container.decodeIfPresent(String.self, forKey: .name) ?? id
         summary = try container.decodeIfPresent(String.self, forKey: .summary) ?? ""
+        isReportedOnly = try container.decodeIfPresent(Bool.self, forKey: .isReportedOnly) ?? false
     }
 
-    var mode: PermissionModeOption { PermissionModeOption(id: id, name: name, summary: summary) }
+    var mode: PermissionModeOption {
+        PermissionModeOption(id: id, name: name, summary: summary, isReportedOnly: isReportedOnly)
+    }
 }
 
 /// One engine's last reported models and permission modes, and its commands by folder path.

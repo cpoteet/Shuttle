@@ -124,6 +124,13 @@ public struct EngineCatalog: Sendable, Equatable {
             .max { ($0.resolvedID?.count ?? 0) < ($1.resolvedID?.count ?? 0) }
     }
 
+    /// With no model, the levels every current model lists; an unknown model has none.
+    public func effortLevels(forModel id: String?) -> [String] {
+        if let id { return model(matching: id)?.effortLevels ?? [] }
+        guard let first = current.first else { return [] }
+        return first.effortLevels.filter { level in current.allSatisfy { $0.effortLevels.contains(level) } }
+    }
+
     private static func id(_ id: String, extends resolvedID: String) -> Bool {
         guard !resolvedID.isEmpty, id.hasPrefix(resolvedID), let next = id.dropFirst(resolvedID.count).first else {
             return false

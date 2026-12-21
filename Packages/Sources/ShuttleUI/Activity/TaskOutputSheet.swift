@@ -11,29 +11,38 @@ public struct TaskOutputSheet: View {
     /// `task` is the row as the sheet opened; `currentTask` reads the same row as it stands, nil once it is gone.
     public init(task: TaskItem, currentTask: @escaping () -> TaskItem?,
                 loadTranscript: @escaping (TaskOutput) async -> SessionController?, onClose: @escaping () -> Void) {
+        self.init(task: task, currentTask: currentTask,
+                  loader: Self.loader(task: task, currentTask: currentTask, loadTranscript: loadTranscript),
+                  onClose: onClose)
+    }
+
+    init(task: TaskItem, currentTask: @escaping () -> TaskItem?, loader: TaskOutputLoader,
+         onClose: @escaping () -> Void) {
         self.task = task
         self.currentTask = currentTask
         self.onClose = onClose
-        _loader = State(initialValue: Self.loader(task: task, currentTask: currentTask, loadTranscript: loadTranscript))
+        _loader = State(initialValue: loader)
     }
 
     static func loader(task: TaskItem, currentTask: @escaping () -> TaskItem?,
-                       loadTranscript: @escaping (TaskOutput) async -> SessionController?) -> TaskOutputLoader {
+                       loadTranscript: @escaping (TaskOutput) async -> SessionController?,
+                       logInterval: Duration = .seconds(1)) -> TaskOutputLoader {
         TaskOutputLoader(currentOutput: { currentTask()?.output ?? task.output },
-                         isRunning: { currentTask()?.status == .running }, loadTranscript: loadTranscript)
+                         isRunning: { currentTask()?.status == .running }, loadTranscript: loadTranscript,
+                         logInterval: logInterval)
     }
 
     public var body: some View {
         VStack(spacing: 0) {
             header
-            TaskOutputContentView(content: loader.content)
+            TaskOutputContentView(content: loader.content) { loader.readerIsAway = $0 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             footer
         }
         .frame(width: 720, height: 560)
         .background(ActivityPalette.background)
         .foregroundStyle(ActivityPalette.text)
-        .task { await loader.run() }
+        .modifier(RunsLoader(loader: loader))
     }
 
     private var header: some View {
@@ -93,10 +102,20 @@ public struct TaskOutputSheet: View {
     }
 }
 
+/// Apart from the sheet's body, so a change in the task's row doesn't build the output view again.
+private struct RunsLoader: ViewModifier {
+    let loader: TaskOutputLoader
+
+    func body(content: Content) -> some View {
+        content.task(id: loader.source) { await loader.run() }
+    }
+}
+
 struct TaskOutputContentView: View {
     static let unavailableText = "The output is no longer available."
 
     let content: TaskOutputLoader.Content
+    var onReaderAway: (Bool) -> Void = { _ in }
 
     var body: some View {
         switch content {
@@ -105,18 +124,12 @@ struct TaskOutputContentView: View {
                 .controlSize(.small)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .log(let text):
-            ScrollView {
-                Text(verbatim: text)
-                    .font(.system(size: 12, design: .monospaced))
-                    .foregroundStyle(ActivityPalette.logText)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(16)
-            }
-            .defaultScrollAnchor(.bottom, for: .initialOffset)
-            .background(ActivityPalette.logBox)
+            TaskLogView(text: text, onReaderAway: onReaderAway)
         case .transcript(let controller):
             ThreadView(controller: controller, density: .full)
+                .onScrollGeometryChange(for: Bool.self) { ScrollMetrics($0).isAwayFromTheEnd } action: { _, isAway in
+                    onReaderAway(isAway)
+                }
         case .unavailable:
             Text(verbatim: Self.unavailableText)
                 .font(.system(size: 13))
@@ -124,6 +137,44 @@ struct TaskOutputContentView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
+}
+
+private struct TaskLogView: View {
+    let text: String
+    let onReaderAway: (Bool) -> Void
+
+    @State private var position = ScrollPosition()
+    @State private var follow = ScrollFollow()
+
+    var body: some View {
+        ScrollView {
+            Text(verbatim: text)
+                .font(.system(size: 12, design: .monospaced))
+                .foregroundStyle(ActivityPalette.logText)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(16)
+        }
+        .scrollPosition($position)
+        .defaultScrollAnchor(.bottom, for: .initialOffset)
+        .defaultScrollAnchor(.top, for: .sizeChanges)
+        .onScrollPhaseChange { _, phase in follow.phaseChanged(to: phase) }
+        .onScrollGeometryChange(for: ScrollMetrics.self) { ScrollMetrics($0) } action: { old, new in
+            if follow.scrolled(from: old, to: new) { position.scrollTo(edge: .bottom) }
+        }
+        .onChange(of: follow.isFollowing) { _, isFollowing in onReaderAway(!isFollowing) }
+        .background(ActivityPalette.logBox)
+    }
+}
+
+private extension ScrollMetrics {
+    init(_ geometry: ScrollGeometry) {
+        self.init(contentHeight: geometry.contentSize.height, containerHeight: geometry.containerSize.height,
+                  offset: geometry.contentOffset.y + geometry.contentInsets.top,
+                  distanceFromBottom: geometry.contentSize.height - geometry.visibleRect.maxY)
+    }
+
+    var isAwayFromTheEnd: Bool { distanceFromBottom > ScrollFollow.bottomSlack }
 }
 
 // See docs/notes/implementation-notes.md#output-and-transcript-sheet
@@ -145,9 +196,36 @@ final class TaskOutputLoader {
         }
     }
 
+    /// Where the output comes from and whether it may still grow.
+    struct Source: Equatable {
+        let output: TaskOutput?
+        let isRunning: Bool
+
+        var isTranscript: Bool {
+            switch output {
+            case .transcript?, .conversation?: true
+            case .log?, nil: false
+            }
+        }
+    }
+
+    private struct Log {
+        let text: String
+        let lacksItsStart: Bool
+    }
+
     private(set) var content = Content.loading
     /// A transcript last read while its task ran, so a later read may show more.
     private(set) var offersRefresh = false
+
+    @ObservationIgnored var readerIsAway = false {
+        didSet {
+            guard !readerIsAway, holdsBackLog else { return }
+            Task { await refresh() }
+        }
+    }
+    @ObservationIgnored private var holdsBackLog = false
+    @ObservationIgnored private var lastLoad = 0
 
     private let currentOutput: () -> TaskOutput?
     private let isRunning: () -> Bool
@@ -170,43 +248,74 @@ final class TaskOutputLoader {
                   logInterval: logInterval)
     }
 
+    var source: Source { Source(output: currentOutput(), isRunning: isRunning()) }
+
+    /// Reads a log until its task ends, and a transcript once unless that would move a reader who scrolled up.
     func run() async {
         while !Task.isCancelled {
-            let wasRunning = isRunning()
-            let isTranscript = Self.isTranscript(currentOutput())
-            await refresh()
-            guard wasRunning, !isTranscript else { return }
+            let source = source
+            if source.isTranscript, await wouldMoveTheReader() { return }
+            await load(source, keepsPlace: true)
+            guard source.isRunning, !source.isTranscript else { return }
             try? await Task.sleep(for: logInterval)
         }
     }
 
     func refresh() async {
-        let output = currentOutput()
-        if Self.isTranscript(output) { offersRefresh = isRunning() }
-        switch output {
+        await load(source, keepsPlace: false)
+    }
+
+    /// Another transcript starts again at its end; one just shown is away from it until the thread lands there.
+    private func wouldMoveTheReader() async -> Bool {
+        guard case .transcript = content, readerIsAway else { return false }
+        try? await Task.sleep(for: ScrollFollow.toggleSettleTime)
+        return readerIsAway
+    }
+
+    private func load(_ source: Source, keepsPlace: Bool) async {
+        lastLoad += 1
+        let load = lastLoad
+        switch source.output {
         case nil:
             content = .unavailable
         case .log(let url):
-            let next = await Self.readLog(url).map(Content.log) ?? .unavailable
-            if next != content { content = next }
+            let log = await Self.readLog(url)
+            guard load == lastLoad else { return }
+            show(log)
         case .transcript?, .conversation?:
-            guard let output, let controller = await loadTranscript(output) else {
-                if content == .loading { content = .unavailable }
-                return
-            }
-            if case .transcript(let shown) = content, shown.model.items == controller.model.items { return }
-            content = .transcript(controller)
+            guard let output = source.output else { return }
+            let controller = await loadTranscript(output)
+            if keepsPlace, await wouldMoveTheReader() { return }
+            guard load == lastLoad else { return }
+            show(controller, isRunning: source.isRunning)
         }
     }
 
-    private static func isTranscript(_ output: TaskOutput?) -> Bool {
-        switch output {
-        case .transcript?, .conversation?: true
-        case .log?, nil: false
+    private func show(_ log: Log?) {
+        if let log, log.lacksItsStart, readerIsAway, case .log = content {
+            holdsBackLog = true
+            return
+        }
+        holdsBackLog = false
+        let next = log.map { Content.log($0.text) } ?? .unavailable
+        if next != content { content = next }
+    }
+
+    private func show(_ controller: SessionController?, isRunning: Bool) {
+        if case .transcript(let shown) = content {
+            guard let controller else { return }
+            offersRefresh = isRunning
+            if shown.model.items != controller.model.items { content = .transcript(controller) }
+        } else {
+            offersRefresh = isRunning
+            content = controller.map(Content.transcript) ?? .unavailable
         }
     }
 
-    @concurrent nonisolated private static func readLog(_ url: URL) async -> String? {
-        TaskLogTail.lines(of: url, maxBytes: 262_144, count: .max)?.joined(separator: "\n")
+    @concurrent nonisolated private static func readLog(_ url: URL) async -> Log? {
+        let maxBytes = 262_144
+        guard let lines = TaskLogTail.lines(of: url, maxBytes: maxBytes, count: .max) else { return nil }
+        let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
+        return Log(text: lines.joined(separator: "\n"), lacksItsStart: size > maxBytes)
     }
 }

@@ -37,6 +37,29 @@ struct ApprovalViewSmokeTests {
         }
     }
 
+    private static func toolCard(requester: String?) -> ApprovalView {
+        ApprovalView(request: ApprovalRequest(id: "r", toolCallID: nil,
+                                              kind: .tool(name: "Bash", summary: "touch one.txt", detail: nil,
+                                                          sessionRule: nil, switchMode: nil),
+                                              requester: requester),
+                     agentName: "Agent", keys: ApprovalKeyRouter(settleTime: .zero)) { _ in }
+    }
+
+    @Test func requesterLineShows() {
+        #expect(Self.host(Self.toolCard(requester: "Atlas")).height > Self.host(Self.toolCard(requester: nil)).height)
+        #expect(ApprovalLook.askedBy("Atlas") == "Asked by Atlas")
+    }
+
+    @Test func requesterCardTakesNoNote() {
+        let choices = ApprovalChoices.forTool(name: "Bash", sessionRule: "`touch *`", switchMode: nil,
+                                              takesNote: false)
+        #expect(choices.map(\.id) == ["allow", "allowForSession", "deny"])
+        #expect(choices.allSatisfy { !$0.takesNote })
+        #expect(ApprovalChoices.toolKey(.tab, choices: choices, note: nil) == .handled)
+        #expect(ApprovalChoices.toolKey(.digit(3), choices: choices, note: nil) == .respond(ApprovalChoices.bareDeny))
+        #expect(ApprovalChoices.toolKey(.cancel, choices: choices, note: nil) == .respond(ApprovalChoices.bareDeny))
+    }
+
     @Test func routerReachesNothingWithoutACard() {
         #expect(!ApprovalKeyRouter(settleTime: .zero).handle(.confirm, isRepeat: false))
         #expect(!ApprovalKeyRouter(settleTime: .zero).handle(.confirm, isRepeat: true))
@@ -56,10 +79,12 @@ struct ApprovalRouterTests {
         var decisions: [ApprovalDecision] = []
     }
 
-    private static func show(_ kind: ApprovalRequest.Kind) -> (ApprovalKeyRouter, Box, NSWindow) {
+    private static func show(_ kind: ApprovalRequest.Kind,
+                             requester: String? = nil) -> (ApprovalKeyRouter, Box, NSWindow) {
         let router = ApprovalKeyRouter(settleTime: .zero)
         let box = Box()
-        let view = ApprovalView(request: ApprovalRequest(id: UUID().uuidString, toolCallID: nil, kind: kind),
+        let view = ApprovalView(request: ApprovalRequest(id: UUID().uuidString, toolCallID: nil, kind: kind,
+                                                         requester: requester),
                                 agentName: "Agent", keys: router) { box.decisions.append($0) }
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 700), styleMask: [.titled],
                               backing: .buffered, defer: false)
@@ -93,6 +118,17 @@ struct ApprovalRouterTests {
         #expect(router.handle(.tab, isRepeat: false))
         Self.settle()
         #expect(router.handle(.confirm, isRepeat: false))
+        #expect(box.decisions == [.deny(message: nil, interrupt: true)])
+    }
+
+    @Test func tabOpensNoNoteOnARequestersCard() {
+        let (router, box, window) = Self.show(Self.bash, requester: "Atlas")
+        defer { window.close() }
+        let height = window.contentView?.fittingSize.height
+        #expect(router.handle(.tab, isRepeat: false))
+        Self.settle()
+        #expect(window.contentView?.fittingSize.height == height)
+        #expect(router.handle(.digit(2), isRepeat: false))
         #expect(box.decisions == [.deny(message: nil, interrupt: true)])
     }
 

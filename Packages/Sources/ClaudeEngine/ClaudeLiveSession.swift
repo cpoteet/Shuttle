@@ -58,10 +58,15 @@ actor ClaudeLiveSession: LiveSession {
     private var controlsSent = 0
     private var controlWaiters: [String: ControlWaiter] = [:]
     private var awaitingInitialize: Bool
-    /// Off for sessions that skip `initialize`, which also skip `get_usage`.
+    /// Off for sessions that skip `initialize`, which also skip `get_usage` and `get_context_usage`.
     private let requestsUsage: Bool
     private var usageRequestsSent = 0
     private var pendingUsageRequests: Set<String> = []
+    private var contextRequests = ClaudeContextRequests()
+    private var contextTimer: Task<Void, Never>?
+    private let contextTimeout: Duration
+    private let contextClock: @Sendable () -> ContinuousClock.Instant
+    private let launchedFolders: Set<String>
     private enum SettingsRead { case atOpen, afterModelChange }
     private let readsSettings: Bool
     private var settingsRequestsSent = 0
@@ -87,7 +92,9 @@ actor ClaudeLiveSession: LiveSession {
          closeGrace: Duration = .seconds(5), killGrace: Duration = .seconds(2),
          drainAfterExit: Duration = .seconds(2), controlTimeout: Duration = .seconds(30),
          holdLimit: Duration = .seconds(2), initializes: Bool = false, fastMode: Bool? = nil,
-         catalogOnly: Bool = false, projectDirectory: URL? = nil, tasksRoot: URL? = nil) throws {
+         catalogOnly: Bool = false, projectDirectory: URL? = nil, tasksRoot: URL? = nil,
+         launchedFolders: [URL] = [], contextTimeout: Duration = .seconds(30),
+         contextClock: @escaping @Sendable () -> ContinuousClock.Instant = { .now }) throws {
         _ = ignoreSIGPIPE
         let (events, continuation) = AsyncStream.makeStream(of: EngineEvent.self)
         let (rawItems, raw) = AsyncStream.makeStream(of: Raw.self)
@@ -130,6 +137,9 @@ actor ClaudeLiveSession: LiveSession {
         self.holdsUserLines = initializes && !catalogOnly && fastMode == nil
         self.holdLimit = holdLimit
         self.tasksRoot = tasksRoot
+        self.launchedFolders = Set(launchedFolders.map(Self.folderKey)).subtracting([Self.folderKey(folder)])
+        self.contextTimeout = contextTimeout
+        self.contextClock = contextClock
         self.mapper = ClaudeEventMapper(projectDirectory: projectDirectory)
         let fastModeLine = initializes && !catalogOnly && fastMode == true
             ? try? ClaudeControl.requestLine(id: "shuttle-1", .setFastMode(true)) : nil
@@ -179,6 +189,11 @@ actor ClaudeLiveSession: LiveSession {
     }
 
     func perform(_ control: SessionControl) async throws {
+        // See docs/notes/implementation-notes.md#extra-folders
+        if case .setExtraFolders(let folders) = control, closing == nil, !hasEnded, exitCode == nil,
+           !launchedFolders.isSubset(of: folders.map(Self.folderKey)) {
+            throw RequiresReopen()
+        }
         if case .setFastMode = control { fastModeDecided = true }
         _ = try await sendControl(control) { try ClaudeControl.requestLine(id: $0, control) }
     }
@@ -361,7 +376,17 @@ actor ClaudeLiveSession: LiveSession {
         }
         emit(mapper.map(wire))
         if mapper.takeChecklistChange() { readChecklist() }
-        if case .result = wire { requestUsage() }
+        switch wire {
+        case .result:
+            requestUsage()
+            requestContext(after: .growth)
+        case .compactBoundary:
+            requestContext(after: .replacement)
+        case .user(let line) where !line.results.isEmpty:
+            requestContext(after: .toolResult)
+        default:
+            break
+        }
     }
 
     // MARK: - Settings
@@ -464,6 +489,31 @@ actor ClaudeLiveSession: LiveSession {
         stdin.write(line) { _ in }
     }
 
+    // See docs/notes/implementation-notes.md#context-from-the-cli
+    private func requestContext(after trigger: ClaudeContextRequests.Trigger) {
+        guard requestsUsage, closing == nil, !hasEnded, exitCode == nil else { return }
+        if let id = contextRequests.trigger(trigger, at: contextClock()) { askForContext(id) }
+    }
+
+    private func askForContext(_ id: String) {
+        guard let line = try? ClaudeContext.requestLine(id: id) else { return }
+        stdin.write(line) { _ in }
+        let timeout = contextTimeout
+        contextTimer = Task { [weak self] in
+            try? await Task.sleep(for: timeout)
+            guard !Task.isCancelled else { return }
+            await self?.contextFinished(id, payload: nil)
+        }
+    }
+
+    /// `payload` is nil after an error reply or none in time.
+    private func contextFinished(_ id: String, payload: JSONValue?) {
+        let (isShown, next) = contextRequests.finish(id, at: contextClock())
+        if isShown || next != nil { contextTimer?.cancel() }
+        if isShown { emit(mapper.contextReplied(payload)) }
+        if let next, closing == nil, !hasEnded, exitCode == nil { askForContext(next) }
+    }
+
     // See docs/notes/implementation-notes.md#checklist-store
     private func readChecklist() {
         guard let tasksRoot, let sessionID = mapper.sessionID, closing == nil, !hasEnded else { return }
@@ -494,6 +544,7 @@ actor ClaudeLiveSession: LiveSession {
                 requestSettings(.atOpen)
                 if pendingSettingsRequests.isEmpty { releaseHeldLines() }
                 requestUsage()
+                requestContext(after: .growth)
             } else {
                 answerCatalog(nil)
                 releaseHeldLines()
@@ -502,6 +553,14 @@ actor ClaudeLiveSession: LiveSession {
         }
         if pendingUsageRequests.remove(id) != nil {
             if case .success(let payload) = reply { emit(mapper.usageReplied(payload)) }
+            return
+        }
+        if id.hasPrefix(ClaudeContext.requestIDPrefix) {
+            if case .success(let payload) = reply {
+                contextFinished(id, payload: payload)
+            } else {
+                contextFinished(id, payload: nil)
+            }
             return
         }
         if let read = pendingSettingsRequests.removeValue(forKey: id) {
@@ -515,7 +574,10 @@ actor ClaudeLiveSession: LiveSession {
             if let control = waiter.control {
                 emit(mapper.applied(ClaudeControl.events(after: control, payload: payload)))
                 // The CLI moves effort with the model and says nothing (spike Q14 §3).
-                if case .setModel = control { requestSettings(.afterModelChange) }
+                if case .setModel = control {
+                    requestSettings(.afterModelChange)
+                    requestContext(after: .replacement)
+                }
             }
             settleControl(id, .success(payload))
         case .error(let text):
@@ -537,6 +599,7 @@ actor ClaudeLiveSession: LiveSession {
     private func finishSession() {
         guard !hasEnded, exitCode != nil || endedWithoutExit else { return }
         hasEnded = true
+        contextTimer?.cancel()
         flushPartialLine()
         failPendingControls()
         answerCatalog(nil)
@@ -566,6 +629,10 @@ actor ClaudeLiveSession: LiveSession {
     }
 
     // MARK: - Helpers
+
+    private static func folderKey(_ folder: URL) -> String {
+        folder.resolvingSymlinksInPath().standardizedFileURL.path
+    }
 
     /// EPIPE means the child is gone, so the session is over; anything else keeps its own text.
     private static func sendError(_ error: any Error) -> ClaudeEngineError {

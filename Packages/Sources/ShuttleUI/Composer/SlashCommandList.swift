@@ -1,49 +1,34 @@
-// Copied from Clarc (https://github.com/ttnear/Clarc), Packages/Sources/ClarcChatKit/SlashCommandBar.swift, Apache License 2.0. Changed: rows from the engine's catalog with argument hints, mockup menu look; detail sheet, registry and @-file popup dropped.
+// Copied from Clarc (https://github.com/ttnear/Clarc), Packages/Sources/ClarcChatKit/SlashCommandBar.swift, Apache License 2.0. Changed: rows from the engine's catalog with argument hints, mockup menu look, sections; detail sheet, registry and @-file popup dropped.
 import ShuttleCore
 import SwiftUI
 
 public struct SlashCommandList: View {
-    private let commands: [SlashCommand]
+    private let rows: [SlashListRow]
     private let onPick: (SlashCommand) -> Void
-    @State private var hovered: String?
 
     public init(commands: [SlashCommand], onPick: @escaping (SlashCommand) -> Void) {
-        self.commands = commands.filter(\.isAvailable)
+        rows = SlashListRow.rows(of: commands.filter(\.isAvailable))
         self.onPick = onPick
     }
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("Slash commands")
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(ShuttleTheme.secondaryText)
-                .textCase(.uppercase)
-                .padding(.horizontal, 10)
-                .padding(.top, 6)
-                .padding(.bottom, 2)
-            if commands.isEmpty {
+            if rows.first?.header == nil {
+                MenuSectionHeader(title: "Slash commands", top: 12)
+                    .padding(.horizontal, SlashRowList.inset)
+            }
+            if rows.isEmpty {
                 Text("No commands yet")
                     .font(.system(size: 13))
                     .foregroundStyle(ShuttleTheme.secondaryText)
-                    .padding(10)
+                    .padding(16)
             } else {
-                ScrollView {
-                    VStack(spacing: 0) {
-                        ForEach(commands) { command in
-                            Button { onPick(command) } label: {
-                                SlashCommandRow(command: command, isSelected: hovered == command.id)
-                            }
-                            .buttonStyle(.plain)
-                            .onHover { hovered = $0 ? command.id : (hovered == command.id ? nil : hovered) }
-                        }
-                    }
-                }
-                .frame(maxHeight: 360)
-                .fixedSize(horizontal: false, vertical: true)
+                SlashRowList(rows: rows, selection: nil, maxHeight: 372, onPick: onPick)
             }
         }
-        .padding(6)
-        .frame(width: 320)
+        .frame(width: 320, alignment: .leading)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Slash commands")
     }
 }
 
@@ -53,20 +38,109 @@ struct SlashCompletionList: View {
     let onPick: (SlashCommand) -> Void
 
     var body: some View {
-        VStack(spacing: 0) {
-            ForEach(Array(commands.enumerated()), id: \.element.id) { index, command in
-                Button { onPick(command) } label: {
-                    SlashCommandRow(command: command, isSelected: index == selection)
-                }
-                .buttonStyle(.plain)
+        SlashRowList(rows: SlashListRow.rows(of: commands), selection: selection, maxHeight: 320, onPick: onPick)
+            .clipShape(ComposerLook.menuShape)
+            .background {
+                ComposerLook.menuShape
+                    .fill(Color(nsColor: .textBackgroundColor))
+                    .shadow(color: .black.opacity(0.14), radius: 16, y: 6)
+            }
+            .overlay(ComposerLook.menuShape.strokeBorder(ShuttleTheme.hairline, lineWidth: 1))
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Slash commands")
+    }
+}
+
+// MARK: - Rows
+
+nonisolated struct SlashListRow: Equatable {
+    static let headerHeight: CGFloat = 24
+
+    let command: SlashCommand
+    /// On a section's first row, when the list has several sections.
+    let header: String?
+
+    var commandHeight: CGFloat { command.summary.isEmpty ? 28 : 44 }
+    var height: CGFloat { commandHeight + (header == nil ? 0 : Self.headerHeight) }
+
+    static func rows(of commands: [SlashCommand]) -> [SlashListRow] {
+        let sections = SlashSections.sections(of: commands)
+        return sections.flatMap { section in
+            section.commands.enumerated().map { index, command in
+                SlashListRow(command: command, header: index == 0 && sections.count > 1 ? section.title : nil)
             }
         }
-        .padding(6)
-        .background(Color(nsColor: .textBackgroundColor), in: ComposerLook.menuShape)
-        .overlay(ComposerLook.menuShape.strokeBorder(ShuttleTheme.hairline, lineWidth: 1))
-        .shadow(color: .black.opacity(0.14), radius: 16, y: 6)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Slash commands")
+    }
+}
+
+// See docs/notes/implementation-notes.md#composer
+private struct SlashRowList: View {
+    static let inset: CGFloat = 6
+
+    let rows: [SlashListRow]
+    /// The keyboard's row; nil when the pointer picks.
+    let selection: Int?
+    let maxHeight: CGFloat
+    let onPick: (SlashCommand) -> Void
+    @State private var latest = LatestPick()
+
+    var body: some View {
+        let _ = latest.pick = onPick
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
+                        SlashListRowView(row: row, isSelected: index == selection,
+                                         highlightsOnHover: selection == nil) { latest.pick(row.command) }
+                            .equatable()
+                    }
+                }
+                .padding(.horizontal, Self.inset)
+            }
+            .contentMargins(.vertical, Self.inset, for: .scrollContent)
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(height: min(rows.map(\.height).reduce(0, +) + 2 * Self.inset, maxHeight))
+            .onAppear { reveal(proxy) }
+            .onChange(of: selection) { reveal(proxy) }
+            .onChange(of: rows) { reveal(proxy) }
+        }
+    }
+
+    private func reveal(_ proxy: ScrollViewProxy) {
+        if let selection { proxy.scrollTo(selection) }
+    }
+}
+
+/// Rows that skip a redraw still reach the action of the latest one.
+private final class LatestPick {
+    var pick: (SlashCommand) -> Void = { _ in }
+}
+
+/// Equal without its action, so an arrow key redraws two rows and not the whole list.
+private struct SlashListRowView: View, Equatable {
+    let row: SlashListRow
+    let isSelected: Bool
+    let highlightsOnHover: Bool
+    let action: () -> Void
+    @State private var isHovered = false
+
+    nonisolated static func == (a: Self, b: Self) -> Bool {
+        a.row == b.row && a.isSelected == b.isSelected && a.highlightsOnHover == b.highlightsOnHover
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if let header = row.header {
+                MenuSectionHeader(title: header)
+                    .frame(height: SlashListRow.headerHeight, alignment: .bottomLeading)
+            }
+            Button(action: action) {
+                SlashCommandRow(command: row.command, isSelected: isSelected || (highlightsOnHover && isHovered))
+            }
+            .buttonStyle(.plain)
+            .onHover { isHovered = $0 }
+            .frame(height: row.commandHeight)
+        }
     }
 }
 
@@ -93,9 +167,8 @@ struct SlashCommandRow: View {
                     .lineLimit(1)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 10)
-        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .background(isSelected ? ComposerLook.hoverFill : .clear, in: ComposerLook.rowShape)
         .contentShape(ComposerLook.rowShape)
         .accessibilityAddTraits(isSelected ? .isSelected : [])

@@ -167,11 +167,11 @@ private final class WorkspaceEngine: AgentEngine {
         return session
     }
 
-    func sessions(in folder: URL) async -> [SessionSummary] {
+    func sessions(in folders: [URL]) async throws -> [SessionSummary] {
         let (listed, holds) = state.withLock { state in
             defer { state.holdsNextListing = false }
-            state.listings[folder.path, default: 0] += 1
-            return (state.sessions[folder.path] ?? [], state.holdsNextListing)
+            for folder in folders { state.listings[folder.path, default: 0] += 1 }
+            return (folders.flatMap { state.sessions[$0.path] ?? [] }, state.holdsNextListing)
         }
         if holds {
             await withCheckedContinuation { (waiter: CheckedContinuation<Void, Never>) in
@@ -773,6 +773,7 @@ final class WorkspaceTests {
         session.emit(.ended(exitCode: 1))
         await waitUntil { controller.model.hasEnded }
         engine.list(ref.sessionID, title: "Saved", in: folderA)
+        await workspace.refresh()
         try await workspace.delete(ref)
         #expect(engine.deletions == [Deletion(sessionID: ref.sessionID, folder: project.folder)])
         #expect(workspace.sessions[project.id] == [])
@@ -901,7 +902,7 @@ final class WorkspaceTests {
         await fromHistory.start()
         #expect(undoEngine.requests.last?.undoneMessageIDs == [first, second])
 
-        for copy in [reloaded.newSession(like: ref), reloaded.changeFolder(of: ref, to: folderB)] {
+        for copy in [reloaded.newSession(like: ref), try #require(reloaded.changeFolder(of: ref, to: folderB).ref)] {
             let fresh = await reloaded.controller(for: copy)
             await fresh.startOrWaitForOpen()
             let request = undoEngine.requests.first { $0.newSessionID == copy.sessionID }
@@ -1246,7 +1247,7 @@ final class WorkspaceTests {
         await oldController.addExtraFolder(folderC)
         workspace.rename(old, to: "Draft")
 
-        let new = workspace.changeFolder(of: old, to: folderB)
+        let new = try #require(workspace.changeFolder(of: old, to: folderB).ref)
         let b = try #require(workspace.projects.first { $0.folder == folderB.standardizedFileURL })
         #expect(new.projectID == b.id)
         #expect(new.sessionID != old.sessionID)
@@ -1275,13 +1276,13 @@ final class WorkspaceTests {
         await waitUntil { engine.opened.first?.sent == ["hi"] }
         #expect(workspace.recentFolders == [a.folder])
 
-        let new = workspace.changeFolder(of: old, to: folderB)
+        let new = try #require(workspace.changeFolder(of: old, to: folderB).ref)
         #expect(workspace.sessions[a.id]?.map(\.ref) == [old])
         #expect(workspace.selection == new)
         #expect(new.projectID != a.id)
         #expect(engine.opened.first?.closeCalls == 0)
         #expect(workspace.recentFolders == [folderB.standardizedFileURL, a.folder])
-        #expect(workspace.changeFolder(of: new, to: folderB) == new)
+        #expect(workspace.changeFolder(of: new, to: folderB) == .refused("This session is already in b."))
         workspace.terminateAllNow()
     }
 
@@ -1292,7 +1293,7 @@ final class WorkspaceTests {
         let a = workspace.addProject(folderA)
         let old = workspace.newSession(in: a.id, engine: .fake)
         workspace.selection = old
-        let new = workspace.changeFolder(of: old, to: folderB)
+        let new = try #require(workspace.changeFolder(of: old, to: folderB).ref)
         await waitUntil { workspace.sessions[new.projectID]?.count == 2 }
         #expect(Set(workspace.sessions[new.projectID]?.map(\.ref.sessionID) ?? []) == [new.sessionID, earlier])
         workspace.terminateAllNow()
@@ -1316,7 +1317,7 @@ final class WorkspaceTests {
         #expect(engine.requests.last?.newSessionID == cleared.sessionID)
         #expect(engine.requests.last?.model == "claude-sonnet-5-5")
 
-        let moved = workspace.changeFolder(of: ref, to: folderB)
+        let moved = try #require(workspace.changeFolder(of: ref, to: folderB).ref)
         await waitUntil { engine.requests.count == 2 }
         #expect(engine.requests.last?.newSessionID == moved.sessionID)
         #expect(engine.requests.last?.model == "claude-sonnet-5-5")
@@ -1426,7 +1427,7 @@ final class WorkspaceTests {
         await waitUntil { controller.model.permissionMode == "plan" && !controller.isBusy }
         #expect(controller.request.permissionMode == nil)
 
-        let moved = workspace.changeFolder(of: ref, to: folderB)
+        let moved = try #require(workspace.changeFolder(of: ref, to: folderB).ref)
         await waitUntil { engine.requests.count == 2 }
         #expect(engine.requests.last?.newSessionID == moved.sessionID)
         #expect(engine.requests.last?.permissionMode == nil)
@@ -1610,7 +1611,7 @@ final class WorkspaceTests {
         try #require(engine.opened.first).emit(work)
         await waitUntil { controller.isBusy }
         #expect(controller.model.items.allSatisfy { if case .user = $0 { false } else { true } })
-        let new = workspace.changeFolder(of: old, to: folderB)
+        let new = try #require(workspace.changeFolder(of: old, to: folderB).ref)
         #expect(workspace.selection == new)
         #expect(workspace.sessions[a.id]?.map(\.ref) == [old])
         #expect(engine.opened.first?.closeCalls == 0)
@@ -1640,7 +1641,7 @@ final class WorkspaceTests {
         workspace.rename(ref, to: "Kept")
         #expect(!workspace.hasSavedHistory(ref))
 
-        let new = workspace.changeFolder(of: ref, to: folderB)
+        let new = try #require(workspace.changeFolder(of: ref, to: folderB).ref)
         #expect(workspace.selection == new)
         await workspace.refresh()
         #expect(workspace.sessions[a.id]?.map(\.title) == ["Kept"])
@@ -1706,8 +1707,8 @@ final class WorkspaceTests {
             await workspace.historyChanged(paths: [changedFile(directory, "\(index).jsonl")])
         }
         #expect(engine.listings(of: folderA) == listedA)
-        await runScheduledRefreshes(workspace, expecting: 2)
-        #expect(sleeper.durations == [.seconds(2), .seconds(2)])
+        await runScheduledRefreshes(workspace, expecting: 1)
+        #expect(sleeper.durations == [.seconds(2)])
         #expect(engine.listings(of: folderA) == listedA + 1)
         #expect(engine.listings(of: folderB) == listedB + 1)
         #expect(workspace.pendingHistoryRefreshes.isEmpty)

@@ -1,4 +1,3 @@
-import AppKit
 import ShuttleCore
 import SwiftUI
 
@@ -131,44 +130,6 @@ public struct ActivityPanel: View {
 }
 
 // MARK: - Shared pieces
-
-nonisolated enum ActivityPalette {
-    static let background = dynamic(0xFBFBFC, 0x1E1E20)
-    static let hairline = dynamic(0xE6E6E9, 0x3A3A3F)
-    static let headerRule = dynamic(0xEFEFF2, 0x2F2F33)
-    static let divider = dynamic(0xE9E9EC, 0x34343A)
-    static let text = dynamic(0x1C1C1E, 0xECECEF)
-    static let secondary = dynamic(0x6B6B73, 0x9C9CA4)
-    static let value = dynamic(0x55555D, 0xB6B6BE)
-    static let card = dynamic(0xFFFFFF, 0x2A2A2E)
-    static let logBox = dynamic(0xF4F4F6, 0x222225)
-    static let logText = dynamic(0x4A4A52, 0xC6C6CE)
-    static let track = dynamic(0xE6E6EA, 0x3A3A3F)
-    static let hover = dynamic(0xEDEDF0, 0x36363C)
-    static let chipText = dynamic(0x4A4A52, 0xC6C6CE)
-    static let link = dynamic(0x3451C7, 0x8AA0F2)
-    static let linkHover = dynamic(0x23389A, 0xB3C1F7)
-    static let spinnerTrack = dynamic(0xC9D1F5, 0x3D4672)
-    static let completed = dynamic(0x2F7D4F, 0x4FB57A)
-    static let failed = dynamic(0xB42318, 0xF0685C)
-    static let warning = dynamic(0xC2410C, 0xF08A4B)
-    static let muted = dynamic(0x8E8E96, 0x707078)
-    static let taskChip = dynamic(0xEEF1FD, 0x262C48)
-    static let taskChipText = dynamic(0x23389A, 0xB3C1F7)
-    static let taskChipElapsed = dynamic(0x4A5BA8, 0x8E9CD8)
-
-    private static func dynamic(_ light: UInt32, _ dark: UInt32) -> Color {
-        Color(nsColor: NSColor(name: nil) { appearance in
-            let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            return rgb(isDark ? dark : light)
-        })
-    }
-
-    private static func rgb(_ hex: UInt32) -> NSColor {
-        NSColor(srgbRed: CGFloat((hex >> 16) & 0xFF) / 255, green: CGFloat((hex >> 8) & 0xFF) / 255,
-                blue: CGFloat(hex & 0xFF) / 255, alpha: 1)
-    }
-}
 
 struct ActivitySectionHeader<Trailing: View>: View {
     let title: String

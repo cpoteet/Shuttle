@@ -1,12 +1,16 @@
+import AppKit
 import ShuttleCore
+import SwiftUI
 import Testing
 @testable import ClaudeEngine
 @testable import ShuttleUI
 
 @MainActor
 struct SlashCompletionTests {
-    private static func command(_ name: String, aliases: [String] = [], available: Bool = true) -> SlashCommand {
-        SlashCommand(name: name, summary: name, argumentHint: nil, aliases: aliases, isAvailable: available)
+    private static func command(_ name: String, aliases: [String] = [], available: Bool = true,
+                                group: ShuttleCore.CommandGroup? = nil) -> SlashCommand {
+        SlashCommand(name: name, summary: name, argumentHint: nil, aliases: aliases, isAvailable: available,
+                     group: group)
     }
 
     private static let bundled = ReportedClaudeCatalog.catalog.commands
@@ -18,12 +22,6 @@ struct SlashCompletionTests {
     @Test func slashListsAvailableCommands() {
         let commands = [Self.command("compact"), Self.command("help", available: false), Self.command("usage")]
         #expect(Self.names("/", in: commands) == ["compact", "usage"])
-    }
-
-    @Test func slashAloneIsCappedAtEight() {
-        let available = Self.bundled.filter(\.isAvailable).map(\.name)
-        #expect(available.count > 8)
-        #expect(Self.names("/") == Array(available.prefix(8)))
     }
 
     @Test func prefixMatchesComeInCatalogOrder() {
@@ -62,8 +60,142 @@ struct SlashCompletionTests {
         #expect(Self.names("/CO").prefix(3) == ["compact", "context", "config"])
     }
 
-    @Test func atMostEight() {
-        let commands = (1...12).map { Self.command("a\($0)") }
-        #expect(Self.names("/a", in: commands) == (1...8).map { "a\($0)" })
+    @Test func noLimit() {
+        let commands = (1...120).map { Self.command("a\($0)") }
+        #expect(Self.names("/a", in: commands).count == 120)
+        #expect(Self.names("/") == Self.bundled.filter(\.isAvailable).map(\.name))
+    }
+
+    // MARK: - Sections
+
+    private static let mixed = [
+        command("recount", group: .command), command("tidy", group: .skill), command("team:code", group: .plugin),
+        command("commit", group: .skill), command("compact", group: .command), command("mine"),
+    ]
+
+    @Test func sectionsInOrder() {
+        let sections = SlashSections.sections(of: Self.mixed)
+        #expect(sections.map(\.title) == ["Commands", "Plugins", "Skills"])
+        #expect(sections.map { $0.commands.map(\.name) }
+                == [["recount", "compact", "mine"], ["team:code"], ["tidy", "commit"]])
+        #expect(SlashSections.sections(of: [Self.command("x", group: .skill)]).map(\.title) == ["Skills"])
+        #expect(SlashSections.sections(of: []).isEmpty)
+    }
+
+    @Test func nilGroupIsACommand() {
+        #expect(SlashSections.sections(of: [Self.command("mine")]).map(\.title) == ["Commands"])
+    }
+
+    @Test func prefixMatchesLeadTheirSection() {
+        #expect(Self.names("/co", in: Self.mixed) == ["compact", "recount", "team:code", "commit"])
+    }
+
+    @Test func firstChoiceIsThePrefixMatch() {
+        let commands = [Self.command("recount", group: .command), Self.command("commit", group: .skill)]
+        let matches = SlashCompletion.matches("/co", in: commands)
+        #expect(matches.map(\.name) == ["recount", "commit"])
+        #expect(SlashCompletion.firstChoice(matches, for: "/co") == 1)
+        #expect(SlashCompletion.firstChoice(matches, for: "/oun") == 0)
+        #expect(SlashCompletion.firstChoice(matches, for: "/") == 0)
+    }
+
+    // MARK: - List
+
+    private static let many = (1...100).map { number in
+        command("c\(number)", group: number <= 40 ? .command : number <= 70 ? .plugin : .skill)
+    }
+
+    @Test func headersShowOnlyWithSeveralSections() {
+        #expect(SlashListRow.rows(of: Self.many).compactMap(\.header) == ["Commands", "Plugins", "Skills"])
+        #expect(SlashListRow.rows(of: Array(Self.many.prefix(40))).allSatisfy { $0.header == nil })
+        #expect(SlashListRow.rows(of: Self.many).map(\.command) == Self.many)
+    }
+
+    @MainActor private final class Hosted {
+        let host: NSHostingView<AnyView>
+        let window: NSWindow
+
+        init(_ view: AnyView) {
+            host = NSHostingView(rootView: view)
+            window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 500), styleMask: [.borderless],
+                              backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = host
+            window.orderFront(nil)
+        }
+
+        /// Lays out now, since the window's own pass has no set time; the pause lets a late scroll show itself.
+        func settle() async {
+            host.layoutSubtreeIfNeeded()
+            try? await Task.sleep(for: .milliseconds(60))
+            host.layoutSubtreeIfNeeded()
+        }
+    }
+
+    private static func list(_ selection: Int) -> AnyView {
+        AnyView(SlashCompletionList(commands: many, selection: selection) { _ in }
+            .fixedSize(horizontal: false, vertical: true))
+    }
+
+    private static func scrollView(in view: NSView) -> NSScrollView? {
+        (view as? NSScrollView) ?? view.subviews.lazy.compactMap(scrollView(in:)).first
+    }
+
+    @Test func aLongListStaysWithinItsHeight() {
+        let host = NSHostingView(rootView: Self.list(0))
+        host.layoutSubtreeIfNeeded()
+        #expect(host.fittingSize.height <= 320)
+        #expect(host.fittingSize.height > 300)
+    }
+
+    @Test func theSelectedRowIsScrolledIntoViewOnlyWhenNeeded() async throws {
+        let hosted = Hosted(Self.list(0))
+        defer { hosted.window.close() }
+        func visible() -> ClosedRange<CGFloat> {
+            let rect = scroll.documentVisibleRect
+            return rect.minY...rect.maxY
+        }
+        await hosted.settle()
+        let scroll = try #require(Self.scrollView(in: hosted.host))
+        let rows = SlashListRow.rows(of: Self.many)
+        func frame(_ index: Int) -> (top: CGFloat, bottom: CGFloat) {
+            let top = rows[..<index].map(\.height).reduce(0, +)
+            return (top, top + rows[index].height)
+        }
+        let top = visible().lowerBound
+        #expect(top <= 0)
+        hosted.host.rootView = Self.list(2)
+        await hosted.settle()
+        #expect(visible().lowerBound == top)
+        for index in [7, 8, 39, 40, 41, 71, 99, 98, 50, 1, 0, 99, 0] {
+            hosted.host.rootView = Self.list(index)
+            await hosted.settle()
+            let row = frame(index)
+            #expect(visible().lowerBound <= row.top + 1, "\(index)")
+            #expect(visible().upperBound >= row.bottom - 1, "\(index)")
+        }
+    }
+
+    @Test func aSelectionInALaterSectionShowsAtOnce() async throws {
+        let hosted = Hosted(Self.list(80))
+        defer { hosted.window.close() }
+        hosted.host.layoutSubtreeIfNeeded()
+        let scroll = try #require(Self.scrollView(in: hosted.host))
+        #expect(scroll.documentVisibleRect.minY > 2_000)
+    }
+
+    @Test func anUnchangedRowPicksForTheLatestOwner() async {
+        var picked: [String] = []
+        func list(_ owner: String) -> AnyView {
+            AnyView(SlashCompletionList(commands: Self.many, selection: 0) { picked.append("\(owner) \($0.name)") }
+                .fixedSize(horizontal: false, vertical: true).frame(maxHeight: .infinity, alignment: .top))
+        }
+        let hosted = Hosted(list("a"))
+        defer { hosted.window.close() }
+        await hosted.settle()
+        hosted.host.rootView = list("b")
+        await hosted.settle()
+        await hosted.window.click(at: NSPoint(x: 80, y: 500 - 6 - 24 - 14))
+        #expect(picked == ["b c1"])
     }
 }

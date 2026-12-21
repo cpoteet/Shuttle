@@ -43,7 +43,7 @@ Hygiene:
 | C6 | Steer, queue, interrupt | steer joins the turn; queue starts a new one; interrupt leaves commands running |
 | C7 | Approvals | command and file requests; all four answers work; one answer writes a persistent rule |
 | C8 | Plan mode and questions | `plan` item; questions are async messages answered with `toolOutput` |
-| C9 | Lifecycle and errors | closing stdin kills everything; resume keeps settings; errors are `-32600` |
+| C9 | Lifecycle and errors | closing stdin kills everything; resume keeps settings (corrected by C20); errors are `-32600` |
 | C10 | Attachments, extra folders | `localImage` works; `runtimeWorkspaceRoots` works in place |
 | C11 | Models | `model/list` has everything but a current/older flag and the context window |
 | C12 | History | `thread/list {cwd}` and `thread/turns/list` suffice; archive is reversible |
@@ -111,8 +111,8 @@ Response with everything omitted (`codex-config-read-omitted-defaults.jsonl:12`,
   luna/`low`. After the file was edited, the same process returned the new values, and the next `thread/start` used
   them. Shown for a project layer in a trusted folder only; the user layer's re-read is inferred.
 - Resume with only `{threadId, excludeTurns:true}` restores the thread's last model, effort, approval policy, sandbox
-  and collaboration mode, not the config's (`codex-resume-settings-persisted.jsonl`). A fork without `model` does the
-  opposite: it takes the config's default model (C17).
+  (corrected by C20) and collaboration mode, not the config's (`codex-resume-settings-persisted.jsonl`). A fork
+  without `model` does the opposite: it takes the config's default model (C17).
 - Trust writes: B's only scratch folder with its own `.git` (`runs/p6b-cmds`) opened with a `configWarning` that its
   `.codex` was ignored "until the project is trusted", and was trusted afterwards. So `thread/start` in an untrusted
   git root appears to trust it. A's runs, all inside the Shuttle repo, wrote nothing. The reports disagree on the
@@ -573,3 +573,199 @@ Still open:
 8. `clientInfo.name` is written into every thread's `originator`: use "shuttle"?
 9. Subagent transcripts: add `TaskOutput.thread(id)`, or open the child as a read-only session?
 10. Items from `multiAgentVersion: v1` models, and why the skill count differs by folder (73 versus 19).
+
+## C20. Plan 7 captures
+
+Captured 2026-12-21 with the same CLI (0.179.0), model and rules as above, in `runs/p7b-*`. The user config here says
+`sandbox_mode = "danger-full-access"`, `approval_policy = "never"`; every captured thread was started with an explicit
+Read only or Workspace mode and `on-request`. Fixtures are `codex-p7-*.jsonl` (14 files). They also drop `account/*`,
+`skills/changed`, `remoteControl/*` and `thread/readState/changed`, some keep only the requests that matter, and one
+long command output is cut. All threads were archived; `config.toml` and `default.rules` did not change.
+
+| Question | Verdict |
+|---|---|
+| One listing for many projects | `cwd` takes an array; entries can be split by folder, best with `useStateDbOnly` |
+| Mode of an unopened thread | not on the wire; **a bare resume of a Workspace thread takes the config's sandbox** |
+| Subagent approvals | same requests under the child's `threadId`; `cancel` leaves the parent waiting |
+| Context use before a resume | not on the wire; after `/compact` `last.totalTokens` is right, as an estimate |
+| Removing a folder while idle | works with `thread/settings/update {environments}` and a `sandboxPolicy`, until a resume |
+| `codex --version` | `codex-cli 0.179.0`, 8 ms |
+
+### One listing for many projects
+
+**Verdict: works.** `thread/list {cwd:[…]}` returns the threads of all the folders in one sorted, paged list, and every
+entry carries its `cwd`.
+
+`codex-p7-thread-list-many-cwds.jsonl` (three folders, one since deleted, one symlink to the first):
+- Four folders in one array (`:4-5`), newest first across all of them. Two pages of `limit:4` give the same entries in
+  the same order (`:10-13`). An empty array returns nothing, not everything (`:14-15`).
+- Matching ignores a trailing slash and resolves symlinks both ways; a folder that never existed adds nothing and is no
+  error (`:8-9`). A folder deleted since still lists its threads. A relative path matches nothing.
+- The entry's `cwd` is the thread's own. A trailing slash is already gone at `thread/start`, but a thread started
+  through a symlink says the symlink's path, even when the array named the real folder (`:5`).
+- `useStateDbOnly:true` returned the same threads with `cwd` resolved to the real path (`:6-7`), so it splits directly.
+- Real data, 10 folders with 210 threads, median of 6, `limit` 100:
+
+| | One call (3 pages) | Ten calls |
+|---|---|---|
+| default | 238 ms | 1,373 ms |
+| `useStateDbOnly:true` | 8 ms | 9 ms |
+
+- Over all 327 threads both forms gave the same ids; with `sortKey:"updated_at"` also the same order. The fields that
+  differed were `originator` (null in 238 database rows), `updatedAt` (4, by 1 to 13 s), `createdAt` (2), `path` (1)
+  and `cwd` (1, the symlink); never `name` or `preview`. The differences were the same before and after default calls,
+  so those repair nothing here. A second process saw a rename and a new `updatedAt` at the first call after each, and
+  a new thread once its first turn had ended (0.2 s into that turn neither form listed it). Without `limit` a page had
+  25 entries.
+
+**Consequence:** one paged `thread/list {cwd:[every folder], useStateDbOnly:true, limit:100}` can fill the whole
+sidebar. Split by comparing symlink-resolved paths. Nothing Shuttle shows was missing from the database rows;
+`originator` is the one field that needs the default form. Never rely on an empty array meaning "all".
+
+### The mode an unopened session resumes in
+
+**Verdict: nothing on the wire tells, and the resume itself is a trap.** A thread left in Workspace does not come back
+in Workspace: without a mode in the params, `thread/resume` gives it the config's sandbox, here full access. This
+corrects C2, whose evidence was a Read only thread.
+
+What each resume reported (always a different process from the one that left it, no turn run after it):
+
+| Thread was left in | `thread/resume {threadId, excludeTurns}` reports |
+|---|---|
+| Workspace, by `thread/start` | **`dangerFullAccess`**, `on-request`, `user` |
+| Read only, then Workspace by `thread/settings/update` | **`dangerFullAccess`**, `on-request`, `user` |
+| Workspace, then `auto_review` and an extra root by turn | **`dangerFullAccess`**, `auto_review` and root kept |
+| Workspace, then plan mode by `thread/settings/update` | **`dangerFullAccess`**, `on-request`, plan mode kept |
+| Workspace, in a folder whose project config says `read-only` | `readOnly`, `on-request` |
+| Read only, or Workspace then Read only (by turn or update) | `readOnly`, `on-request` |
+| Profile `:workspace`, by `thread/settings/update {permissions}` | `workspaceWrite`, `activePermissionProfile` kept |
+
+- So approval policy, reviewer, collaboration mode, roots, model and effort are the thread's own, also when changed by
+  an update with no turn after it. Only an unnamed Workspace sandbox is lost.
+- It is more than a label: a following `thread/settings/update` still reports `dangerFullAccess`
+  (`codex-p7-resume-workspace-without-mode.jsonl:4-11`), and the rollout records `permission_profile:
+  {"type":"disabled"}`. No turn was run in that state, so the missing sandbox was not tried with a write.
+- With `sandbox:"workspace-write"` in the params, alone or with the approval half, the thread is in Workspace and keeps
+  its extra root as a writable root (`codex-p7-resume-workspace-with-mode.jsonl:4-6`). The next bare resume loses it
+  again. An explicit Read only does stick.
+- Calls that do not load the thread (`thread/loaded/list` stayed empty after each) and name no mode: `thread/list`,
+  `thread/read` with and without turns, `thread/turns/list` in every view (`codex-p7-unopened-thread-reads.jsonl`),
+  and `thread/items/list`, `thread/metadata/list`, `thread/timeline/list`, `thread/queue/list`, `thread/goal/get`,
+  `thread/attachment/list`. `thread/settings/update` and `thread/memory/read` answer "thread not found" until it is
+  loaded; there is no `thread/settings/read`. `config/read` has the config only.
+- Last resort, the rollout: each turn writes a `turn_context` line with `approval_policy`, `approvals_reviewer` and
+  `sandbox_policy {type:"workspace-write"|"read-only", writable_roots, network_access}`. A change with no turn after
+  it is only in `event_msg` `thread_settings_applied`, which has the collaboration mode but a `permission_profile`
+  (path entries) instead of the sandbox. Most older rollouts are `.zst` (C12).
+
+**Consequence:** always send a mode on `thread/resume`: the one Shuttle saved, else one it decides. A thread from
+another client, or one with no saved mode, otherwise opens with the config's sandbox, whatever it ran in before.
+Before opening, Shuttle can show only its own saved mode, or the last `turn_context` as a hint. Read the answer's
+`sandbox` before the first turn. Setting Workspace as the profile `:workspace` survives a bare resume, but drops
+network access (C3).
+
+### Subagent approvals
+
+**Verdict: works like the parent's, with two traps around stopping.** The child inherits the parent's mode and asks on
+the same connection under its own thread id. `cancel` interrupts only the child, and the parent then waits for it.
+
+`codex-p7-subagent-approval-accept.jsonl`:
+```
+14  item/started {threadId:<parent>, item:{type:"subAgentActivity",kind:"started",agentThreadId:<child>,
+                  agentPath:"/root/outside_touch",model,reasoningEffort}}
+20  item/started {threadId:<parent>, item:{type:"collabAgentToolCall",tool:"wait",status:"inProgress"}}
+21  item/started {threadId:<child>, item:{type:"commandExecution",id:"exec-4295…",…}}
+22  thread/status/changed {threadId:<child>, status:{type:"active",activeFlags:["waitingOnApproval"]}}
+23  item/commandExecution/requestApproval id 0 {threadId:<child>, turnId:<child's turn>, itemId:"exec-4295…",…}
+24  >> {"decision":"accept"}   25 serverRequest/resolved {threadId:<child>, requestId:0}   27 item/completed
+```
+The child's own `item/started` always came first, for commands and files, so a file's diff is known
+(`codex-p7-subagent-file-approval-accept.jsonl:21-23`). The request has nothing about the parent. The parent stays
+`active` with no flag and streams nothing while it waits.
+
+| Answer | Child | Parent |
+|---|---|---|
+| `accept` | runs, continues, `turn/completed completed` | `subAgentActivity completed`, wait ends, turn goes on |
+| `acceptForSession` | the same command runs again unasked | asked for the same command itself: scope is one thread |
+| `decline` | item `declined`, turn continues | as `accept` (`…-declined.jsonl:24-49`) |
+| `cancel` | item `declined` (a file item never completes), turn `interrupted` | **hears nothing and keeps waiting** |
+| JSON-RPC error `-32601` | command `failed` or file `declined`, turn continues | as `accept` (`…-error-reply.jsonl`) |
+
+- `serverRequest/resolved` came for every answer, the error too. Today's error reply is therefore a silent no: nothing
+  is written, the model reports that the request failed, and nothing hangs.
+- After `cancel` there is no `subAgentActivity` for the child's end. The parent's `wait_agent` call had
+  `timeout_ms: 3600000`; it was still waiting 140 s later, twice (command and file). `turn/interrupt` on the parent ends
+  its turn. `turn/steer` also wakes it: the wait completes 5 ms later and the model answers
+  (`codex-p7-subagent-approval-cancelled.jsonl:24-52`).
+- The other way round, `turn/interrupt` on the parent does not touch the child: its turn and its approval stayed open
+  for the 10 s watched. `turn/interrupt {threadId:<child>, turnId:<child's turn>}` works and resolves the request
+  (`codex-p7-subagent-approval-parent-interrupted.jsonl:23-35`).
+- Mode: children of a Workspace and of a Read only parent had the parent's sandbox, `on-request` and `user` in their
+  `turn_context`; under Read only a plain `touch` was denied by the sandbox, then asked.
+- Name: `agentPath` is in the parent's `subAgentActivity` before the child does anything; its last part is a task name
+  the model chose (`outside_touch`). `thread/read {threadId:<child>}` adds `agentNickname` ("Planck"), `agentRole`
+  (null) and `parentThreadId` (`…-accept.jsonl:85-86`).
+
+**Consequence:** show the child's request as a normal card, keyed by `threadId` as well as `itemId`, titled from
+`agentPath` or the nickname. Offer allow, allow for session (only this subagent) and no as `decline`. A no that stops
+must also interrupt, or steer, the parent. Stop must interrupt every child with an open turn as well as the parent,
+and withdraw their cards on `serverRequest/resolved`.
+
+### Token usage before a resume and after /compact
+
+**Verdict: unknown before a resume; right after `/compact`.** `thread/list`, `thread/read`, `thread/turns/list`,
+`thread/items/list`, `thread/metadata/list` and `thread/timeline/list` have no token field. The first number is the
+replay after `thread/resume`. As a last resort the rollout has it: the last `event_msg` `token_count` line held the same
+`last_token_usage.total_tokens` and `model_context_window` at every step below (19,085 after the compaction).
+
+`codex-p7-compact-token-usage.jsonl` and `-resumed.jsonl`, window 258,400:
+
+| Moment | `last.totalTokens` | `total.totalTokens` |
+|---|---|---|
+| End of the turn before (`:20`) | 27,245 | 42,649 |
+| During `/compact`, just before its item completes (`:28`) | 19,085 | 42,649 |
+| Replay after `thread/resume` in a new process (`-resumed:7`) | 19,085 | 42,649 |
+| The next small turn (`-resumed:18`) | 16,495 | 59,144 |
+
+After `/compact` every other field of `last` is 0, so `totalTokens` is the server's estimate of the compacted context,
+and the next model call replaces it. `total` does not count the compaction.
+
+**Consequence:** keep `last.totalTokens / modelContextWindow`, and never compute it from `inputTokens`, which is 0
+after a compaction. For an unopened session show the last value Shuttle saw, the rollout's last `token_count` if it is
+a plain `.jsonl`, or nothing.
+
+### Extra folders while idle
+
+**Verdict: works, through `environments`.** `thread/settings/update` has no `runtimeWorkspaceRoots` (sent anyway, the
+key drew `{}` and no `thread/settings/updated`; no turn followed), but its `environments:[{environmentId:"local", cwd,
+runtimeWorkspaceRoots}]` changes the roots at once. Judged by whether a sandboxed `touch` in the folder left a file,
+in Workspace mode (`codex-p7-extra-folder-removal.jsonl`):
+
+| Step | Reported `writableRoots` / roots | Written |
+|---|---|---|
+| Start with `runtimeWorkspaceRoots:[cwd, extra]` (`:4-22`) | extra / cwd, extra | yes |
+| Idle `environments` `[cwd]`, then a plain turn (`:23-40`) | none / cwd | **no** |
+| Turn with both roots and `sandboxPolicy.writableRoots:[extra]` (`:41`) | extra / cwd, extra | yes |
+| Turn with `runtimeWorkspaceRoots:[cwd]` only (`:57-72`) | **extra** / cwd | **yes** |
+| Idle `environments` `[cwd]` and `writableRoots:[]`, then a plain turn (`:73-90`) | none / cwd | **no** |
+
+- A root that came only from `runtimeWorkspaceRoots` goes away with it, on `turn/start` as well. A root also named in a
+  `sandboxPolicy` stays writable until a `sandboxPolicy` without it is sent; `turn/start` with both works too.
+- `sandboxPolicy.writableRoots:[]` alone does not remove a folder that is still a runtime root.
+- The server lists runtime roots in `sandboxPolicy.writableRoots`, so sending a reported policy back pins them.
+- **It lasts only as long as the process** (seen later, live test `liveRemovedFolderStaysAway`): after an idle removal,
+  `thread/resume` in a new process brings the folder back, writable. So a reopen names the remaining folders in
+  `runtimeWorkspaceRoots` on `thread/resume` itself.
+
+**Consequence:** a removal sends `environments` without the folder and a `sandboxPolicy` whose `writableRoots` leave
+it out, at once when idle, or `runtimeWorkspaceRoots` and `sandboxPolicy` with the next `turn/start`. Read the result
+from `thread/settings/updated`. Today's code sends only `runtimeWorkspaceRoots`, and a mode change in Workspace sends
+the reported policy back, so a folder removed after a mode change would stay writable (read from the code, not run in
+the app).
+
+### codex --version
+
+**Verdict: works.** Prints `codex-cli 0.179.0` and a newline to stdout, nothing to stderr, exit 0; 7.5 to 8.8 ms over 11
+runs. It needs no app-server.
+
+**Consequence:** cheap enough to run whenever a settings page opens; the version is the text after the last space.

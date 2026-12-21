@@ -141,7 +141,7 @@ struct FileDiffView: View {
     }
 }
 
-private struct DiffRowView: View {
+struct DiffRowView: View {
     let row: DiffRow
     let gutter: CGFloat
 
@@ -155,7 +155,7 @@ private struct DiffRowView: View {
                 .padding(.leading, 8)
         }
         .font(.system(size: 12, design: .monospaced))
-        .padding(.vertical, row.kind == .hunk ? 4 : 0.5)
+        .padding(.vertical, 0.5)
         .background(background)
     }
 
@@ -178,7 +178,7 @@ private struct DiffRowView: View {
     }
 
     private func number(_ value: Int?) -> some View {
-        Text(verbatim: value.map(String.init) ?? "")
+        Text(verbatim: value.map(String.init) ?? " ")
             .foregroundStyle(ShuttleTheme.tertiaryText)
             .frame(width: gutter, alignment: .trailing)
     }

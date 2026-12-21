@@ -17,6 +17,8 @@ struct CodexEventMapper {
 
     private var snapshot: CodexSettings?
     private var pending: [String: CodexPendingRequest] = [:]
+    /// Pending requests a subagent made, with its thread.
+    private var childOfRequest: [String: String] = [:]
     private var openMessages: [String: String] = [:]
     private var questionItems: Set<String> = []
     private var callsShown: Set<String> = []
@@ -34,7 +36,12 @@ struct CodexEventMapper {
 
     private struct ChildAgent {
         let callID: String
+        let name: String
+        var openTurnID: String?
+        var fileChangeItems: [String: JSONValue] = [:]
         var lastActivityMs: Double?
+        /// Held back by the one-second limit.
+        var heldActivity: String?
     }
 
     init(threadID: String) {
@@ -63,8 +70,14 @@ struct CodexEventMapper {
     /// Takes a request off the pending list once Shuttle answers or withdraws it; nil when it was not pending.
     @discardableResult
     mutating func noteAnswered(requestID: String) -> CodexPendingRequest? {
-        pending.removeValue(forKey: requestID)
+        childOfRequest[requestID] = nil
+        return pending.removeValue(forKey: requestID)
     }
+
+    func isFromSubagent(_ requestID: String) -> Bool { childOfRequest[requestID] != nil }
+
+    /// Subagent thread to the turn it is running.
+    var openChildTurns: [String: String] { children.compactMapValues(\.openTurnID) }
 
     /// Puts back a request whose answer the server did not take.
     mutating func restore(_ request: CodexPendingRequest, requestID: String) {
@@ -118,7 +131,7 @@ struct CodexEventMapper {
     private mutating func notification(_ method: String, _ params: JSONValue) -> [EngineEvent] {
         if let thread = params["threadId"]?.stringValue, thread != threadID {
             guard children[thread] != nil else { return [] }
-            return childActivity(of: thread, method: method, params: params)
+            return childEvents(of: thread, method: method, params: params)
         }
         switch method {
         case "turn/started":
@@ -158,14 +171,7 @@ struct CodexEventMapper {
             return CodexUsage.planUsage(from: params).map { [.planUsage($0)] } ?? []
 
         case "serverRequest/resolved":
-            guard let id = params["requestId"].map(Self.requestKey), let request = pending[id] else { return [] }
-            switch request {
-            case .command, .fileChange, .permissions:
-                pending[id] = nil
-                return [.approvalWithdrawn(id: id)]
-            case .plan, .questions:
-                return []
-            }
+            return requestResolved(params)
 
         case "error":
             guard params["willRetry"]?.boolValue != true else { return [] }
@@ -177,6 +183,17 @@ struct CodexEventMapper {
             return [.failure(message: message)]
 
         default:
+            return []
+        }
+    }
+
+    private mutating func requestResolved(_ params: JSONValue) -> [EngineEvent] {
+        guard let id = params["requestId"].map(Self.requestKey), let request = pending[id] else { return [] }
+        switch request {
+        case .command, .fileChange, .permissions:
+            noteAnswered(requestID: id)
+            return [.approvalWithdrawn(id: id)]
+        case .plan, .questions:
             return []
         }
     }
@@ -377,10 +394,10 @@ struct CodexEventMapper {
         switch item["kind"]?.stringValue {
         case "started":
             guard children[child] == nil else { return [] }
-            children[child] = ChildAgent(callID: id)
             let path = item["agentPath"]?.stringValue ?? ""
             let name = item["agentNickname"]?.stringValue
                 ?? path.split(separator: "/").last.map(String.init) ?? "Subagent"
+            children[child] = ChildAgent(callID: id, name: name)
             let started = item["startedAtMs"]?.numberValue.map { Date(timeIntervalSince1970: $0 / 1000) }
             let row = EngineEvent.toolCall(ToolCall(id: id, name: "Subagent", kind: .subagent, summary: name))
             guard live else { return [row] }
@@ -401,14 +418,59 @@ struct CodexEventMapper {
     }
 
     // See docs/notes/implementation-notes.md#codex-events
+    private mutating func childEvents(of child: String, method: String, params: JSONValue) -> [EngineEvent] {
+        switch method {
+        case "turn/started":
+            children[child]?.openTurnID = params["turn"]?["id"]?.stringValue
+            return []
+        case "turn/completed":
+            return childTurnCompleted(child, params["turn"] ?? .null)
+        case "serverRequest/resolved":
+            return requestResolved(params)
+        case "item/started", "item/completed":
+            if method == "item/started", let item = params["item"], item["type"] == "fileChange",
+               let id = item["id"]?.stringValue {
+                children[child]?.fileChangeItems[id] = item
+            }
+            return childActivity(of: child, method: method, params: params)
+        default:
+            return []
+        }
+    }
+
+    private mutating func childTurnCompleted(_ child: String, _ turn: JSONValue) -> [EngineEvent] {
+        guard var agent = children[child] else { return [] }
+        var events = childOfRequest.filter { $0.value == child }.keys.sorted().map { id in
+            noteAnswered(requestID: id)
+            return EngineEvent.approvalWithdrawn(id: id)
+        }
+        if let activity = agent.heldActivity {
+            events.append(.taskProgress(TaskProgress(id: child, activity: activity, output: nil)))
+        }
+        agent.heldActivity = nil
+        agent.openTurnID = nil
+        agent.fileChangeItems = [:]
+        children[child] = agent
+        // The session's own thread names only a child that completed.
+        let end: TaskStatus? = switch turn["status"]?.stringValue {
+        case "interrupted": .stopped
+        case "failed": .failed
+        default: nil
+        }
+        if let end { events.append(.taskFinished(id: child, status: end, outputFile: nil, summary: nil)) }
+        return events
+    }
+
     private mutating func childActivity(of child: String, method: String, params: JSONValue) -> [EngineEvent] {
-        guard method == "item/started" || method == "item/completed", let item = params["item"],
+        guard let item = params["item"],
               let activity = Self.activity(of: item, completed: method == "item/completed"),
               var agent = children[child] else { return [] }
         let now = params["emittedAtMs"]?.numberValue ?? Date().timeIntervalSince1970 * 1000
-        if let last = agent.lastActivityMs, now - last < 1000 { return [] }
-        agent.lastActivityMs = now
+        let isTooSoon = agent.lastActivityMs.map { now - $0 < 1000 } ?? false
+        agent.heldActivity = isTooSoon ? activity : nil
+        if !isTooSoon { agent.lastActivityMs = now }
         children[child] = agent
+        guard !isTooSoon else { return [] }
         return [.taskProgress(TaskProgress(id: child, activity: activity, output: nil))]
     }
 
@@ -429,7 +491,9 @@ struct CodexEventMapper {
     // MARK: - Approvals
 
     private mutating func serverRequest(id rpcID: JSONValue, method: String, params: JSONValue) -> [EngineEvent] {
-        guard params["threadId"]?.stringValue.map({ $0 == threadID }) ?? true else { return [] }
+        let child = params["threadId"]?.stringValue.flatMap { $0 == threadID ? nil : $0 }
+        let agent = child.flatMap { children[$0] }
+        guard child == nil || agent != nil else { return [] }
         let id = Self.requestKey(rpcID)
         let itemID = params["itemId"]?.stringValue
         let reason = params["reason"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
@@ -441,7 +505,7 @@ struct CodexEventMapper {
                          switchMode: nil)
             pending[id] = .command(rpcID: rpcID)
         case "item/fileChange/requestApproval":
-            let item = itemID.flatMap { fileChangeItems[$0] } ?? .null
+            let item = itemID.flatMap { (agent?.fileChangeItems ?? fileChangeItems)[$0] } ?? .null
             let paths = CodexItems.changes(item).map { CodexItems.display($0.path, cwd: snapshot?.cwd) }
             kind = .tool(name: "Edit", summary: paths.isEmpty ? "File changes" : paths.joined(separator: ", "),
                          detail: reason, sessionRule: "edits to these files", switchMode: nil)
@@ -454,7 +518,9 @@ struct CodexEventMapper {
         default:
             return []
         }
-        return [.approvalRequested(ApprovalRequest(id: id, toolCallID: itemID, kind: kind))]
+        childOfRequest[id] = child
+        return [.approvalRequested(ApprovalRequest(id: id, toolCallID: child == nil ? itemID : nil, kind: kind,
+                                                   requester: agent?.name))]
     }
 
     private static func permissionsSummary(_ requested: JSONValue) -> String {

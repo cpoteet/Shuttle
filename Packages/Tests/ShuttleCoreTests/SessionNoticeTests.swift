@@ -47,8 +47,8 @@ struct SessionNoticeTests {
         await waitFor { log.notices.count >= 7 }
         try? await Task.sleep(for: .milliseconds(20))
         #expect(log.notices == [
-            .replyFinished(failed: false),
-            .replyFinished(failed: true),
+            .replyFinished(failed: false, followsTask: false),
+            .replyFinished(failed: true, followsTask: false),
             .taskFinished(title: "Build the app", failed: false),
             .taskFinished(title: "Run the linter", failed: true),
             .waiting(isQuestion: false),
@@ -56,6 +56,219 @@ struct SessionNoticeTests {
             .waiting(isQuestion: false),
         ])
         await controller.close()
+    }
+
+    private static func taskEnded(_ id: String, _ status: TaskStatus = .completed) -> EngineEvent {
+        .taskFinished(id: id, status: status, outputFile: nil, summary: nil)
+    }
+
+    @Test func followUpReplyIsMarked() async {
+        let (controller, session, log) = await liveController()
+        session.emit(.turnStarted(.user))
+        session.emit(backgroundTask("t1", "Build the app"))
+        session.emit(finished(.completed))
+        session.emit(Self.taskEnded("t1"))
+        session.emit(.turnStarted(.agent))
+        session.emit(finished(.completed))
+        await waitFor { log.notices.count == 3 }
+        #expect(log.notices == [
+            .replyFinished(failed: false, followsTask: false),
+            .taskFinished(title: "Build the app", failed: false),
+            .replyFinished(failed: false, followsTask: true),
+        ])
+        await controller.close()
+    }
+
+    @Test func twoTasksTwoFollowUps() async {
+        let (controller, session, log) = await liveController()
+        session.emit(.turnStarted(.user))
+        session.emit(backgroundTask("t1", "Build"))
+        session.emit(backgroundTask("t2", "Lint"))
+        session.emit(finished(.completed))
+        session.emit(Self.taskEnded("t1"))
+        session.emit(Self.taskEnded("t2", .failed))
+        session.emit(.turnStarted(.agent))
+        session.emit(finished(.completed))
+        session.emit(.turnStarted(.agent))
+        session.emit(finished(.failed(message: "Overloaded")))
+        await waitFor { log.notices.count == 5 }
+        #expect(log.notices.suffix(2) == [.replyFinished(failed: false, followsTask: true),
+                                          .replyFinished(failed: true, followsTask: true)])
+        await controller.close()
+    }
+
+    @Test func nextUserTurnClearsTheMark() async {
+        let (controller, session, log) = await liveController()
+        session.emit(backgroundTask("t1", "Build"))
+        session.emit(Self.taskEnded("t1"))
+        session.emit(.turnStarted(.user))
+        session.emit(finished(.completed))
+        session.emit(.turnStarted(.agent))
+        session.emit(finished(.completed))
+        await waitFor { log.notices.count == 3 }
+        #expect(log.notices == [
+            .taskFinished(title: "Build", failed: false),
+            .replyFinished(failed: false, followsTask: false),
+            .replyFinished(failed: false, followsTask: false),
+        ])
+        await controller.close()
+    }
+
+    @Test func userMessageJoiningAFollowUpClearsTheMark() async {
+        let (controller, session, log) = await liveController()
+        session.emit(backgroundTask("t1", "Build"))
+        session.emit(backgroundTask("t2", "Lint"))
+        session.emit(Self.taskEnded("t1"))
+        session.emit(.turnStarted(.agent))
+        session.emit(.userMessage(id: UUID(), delivery: .queued))
+        session.emit(.userMessage(id: UUID(), delivery: .started))
+        session.emit(finished(.completed))
+        session.emit(.turnStarted(.agent))
+        session.emit(finished(.completed))
+        await waitFor { log.notices.count == 3 }
+        #expect(log.notices.suffix(2) == [.replyFinished(failed: false, followsTask: false),
+                                          .replyFinished(failed: false, followsTask: false)])
+
+        session.emit(.turnStarted(.agent))
+        session.emit(.userMessage(id: UUID(), delivery: .started))
+        session.emit(Self.taskEnded("t2"))
+        session.emit(finished(.completed))
+        session.emit(.turnStarted(.agent))
+        session.emit(finished(.completed))
+        await waitFor { log.notices.count == 6 }
+        #expect(log.notices.suffix(3) == [.taskFinished(title: "Lint", failed: false),
+                                          .replyFinished(failed: false, followsTask: false),
+                                          .replyFinished(failed: false, followsTask: true)])
+        await controller.close()
+    }
+
+    @Test func queuedUserMessageKeepsTheMark() async {
+        let (controller, session, log) = await liveController()
+        session.emit(backgroundTask("t1", "Build"))
+        session.emit(Self.taskEnded("t1"))
+        session.emit(.turnStarted(.agent))
+        session.emit(.userMessage(id: UUID(), delivery: .queued))
+        session.emit(finished(.completed))
+        await waitFor { log.notices.count == 2 }
+        #expect(log.notices.last == .replyFinished(failed: false, followsTask: true))
+        await controller.close()
+    }
+
+    @Test func taskEndingInAUserTurnLeavesItsReplyUnmarked() async {
+        let (controller, session, log) = await liveController()
+        session.emit(.turnStarted(.user))
+        session.emit(backgroundTask("t1", "Build"))
+        session.emit(Self.taskEnded("t1"))
+        session.emit(finished(.completed))
+        await waitFor { log.notices.count == 2 }
+        #expect(log.notices.last == .replyFinished(failed: false, followsTask: false))
+        await controller.close()
+    }
+
+    @Test func stoppedTaskFollowUpIsNotMarked() async {
+        let (controller, session, log) = await liveController()
+        session.emit(.turnStarted(.user))
+        session.emit(backgroundTask("t1", "Serve"))
+        session.emit(finished(.completed))
+        await waitFor { log.notices.count == 1 }
+        await controller.stopTask(id: "t1")
+        session.emit(Self.taskEnded("t1", .stopped))
+        session.emit(.turnStarted(.agent))
+        session.emit(finished(.completed))
+        await waitFor { log.notices.count == 2 }
+        #expect(log.notices == [.replyFinished(failed: false, followsTask: false),
+                                .replyFinished(failed: false, followsTask: false)])
+        await controller.close()
+    }
+
+    @Test func choicesDecide() {
+        let both = NoticeChoices()
+        let repliesOnly = NoticeChoices(replies: true, tasks: false)
+        let tasksOnly = NoticeChoices(replies: false, tasks: true)
+        let neither = NoticeChoices(replies: false, tasks: false)
+        #expect(both == NoticeChoices(replies: true, tasks: true))
+        let table: [(SessionNotice, both: Bool, repliesOnly: Bool, tasksOnly: Bool)] = [
+            (.taskFinished(title: "Build", failed: false), true, false, true),
+            (.taskFinished(title: "Build", failed: true), true, false, true),
+            (.waiting(isQuestion: false), true, false, true),
+            (.waiting(isQuestion: true), true, false, true),
+            (.replyFinished(failed: false, followsTask: false), true, true, false),
+            (.replyFinished(failed: true, followsTask: false), true, true, false),
+            (.replyFinished(failed: false, followsTask: true), false, true, false),
+            (.replyFinished(failed: true, followsTask: true), true, true, true),
+        ]
+        for row in table {
+            #expect(both.wants(row.0) == row.both, "both: \(row.0)")
+            #expect(repliesOnly.wants(row.0) == row.repliesOnly, "replies: \(row.0)")
+            #expect(tasksOnly.wants(row.0) == row.tasksOnly, "tasks: \(row.0)")
+            #expect(!neither.wants(row.0), "neither: \(row.0)")
+        }
+    }
+
+    // MARK: - What is posted
+
+    private static func event(_ notice: SessionNotice, session: String = "s1") -> SessionNoticeEvent {
+        SessionNoticeEvent(ref: SessionRef(engine: .fake, sessionID: session, projectID: projectID),
+                           sessionTitle: "Title", agentName: "Agent", notice: notice)
+    }
+
+    private static let projectID = UUID()
+    private static let task = SessionNotice.taskFinished(title: "Build", failed: false)
+    private static let followUp = SessionNotice.replyFinished(failed: false, followsTask: true)
+    private static let reply = SessionNotice.replyFinished(failed: false, followsTask: false)
+
+    @Test func nothingIsPostedWhileTheAppIsInFront() {
+        let gate = NoticeGate()
+        for notice in [Self.task, Self.followUp, Self.reply, .waiting(isQuestion: false)] {
+            #expect(!gate.posts(Self.event(notice), isAppActive: true, choices: NoticeChoices()))
+        }
+    }
+
+    @Test func aFollowUpToAnUnseenTaskIsPosted() {
+        let gate = NoticeGate()
+        func posts(_ notice: SessionNotice, active: Bool = false, session: String = "s1") -> Bool {
+            gate.posts(Self.event(notice, session: session), isAppActive: active, choices: NoticeChoices())
+        }
+        #expect(posts(Self.task) && !posts(Self.followUp))
+
+        #expect(!posts(Self.task, active: true))
+        #expect(!posts(Self.followUp, session: "s2"))
+        #expect(posts(Self.followUp))
+        #expect(!posts(Self.followUp))
+
+        #expect(!posts(Self.task, active: true) && !posts(Self.task, active: true))
+        #expect(posts(Self.followUp) && posts(Self.followUp) && !posts(Self.followUp))
+    }
+
+    @Test func aFollowUpSeenInTheAppUsesUpItsTask() {
+        let gate = NoticeGate()
+        let choices = NoticeChoices()
+        _ = gate.posts(Self.event(Self.task), isAppActive: true, choices: choices)
+        _ = gate.posts(Self.event(Self.followUp), isAppActive: true, choices: choices)
+        #expect(!gate.posts(Self.event(Self.followUp), isAppActive: false, choices: choices))
+    }
+
+    /// The task can end during the user's own turn, and its follow-up comes after that.
+    @Test func anOrdinaryReplyKeepsUnseenTasks() {
+        let gate = NoticeGate()
+        let choices = NoticeChoices()
+        _ = gate.posts(Self.event(Self.task), isAppActive: true, choices: choices)
+        #expect(!gate.posts(Self.event(Self.reply), isAppActive: true, choices: choices))
+        #expect(gate.posts(Self.event(Self.reply), isAppActive: false, choices: choices))
+        #expect(gate.posts(Self.event(Self.followUp), isAppActive: false, choices: choices))
+        #expect(!gate.posts(Self.event(Self.followUp), isAppActive: false, choices: choices))
+    }
+
+    @Test func theSwitchesStillDecideAnUnseenTasksFollowUp() {
+        let failed = SessionNotice.replyFinished(failed: true, followsTask: true)
+        for (choices, completed) in [(NoticeChoices(replies: true, tasks: false), true),
+                                     (NoticeChoices(replies: false, tasks: true), false)] {
+            for (notice, expected) in [(Self.followUp, completed), (failed, true)] {
+                let gate = NoticeGate()
+                _ = gate.posts(Self.event(Self.task), isAppActive: true, choices: choices)
+                #expect(gate.posts(Self.event(notice), isAppActive: false, choices: choices) == expected)
+            }
+        }
     }
 
     @Test func taskUpdatedThenFinishedNotifiesOnce() async {

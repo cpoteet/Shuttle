@@ -1,0 +1,6 @@
+{"type":"control_request","request_id":"i1","request":{"subtype":"initialize"}}
+{"type":"control_request","request_id":"ctx-haiku","request":{"subtype":"get_context_usage"}}
+{"type":"control_request","request_id":"m1","request":{"subtype":"set_model","model":"claude-haiku-4-5-20251001"}}
+{"type":"control_request","request_id":"ctx-200k-model","request":{"subtype":"get_context_usage"}}
+{"type":"control_request","request_id":"off","request":{"subtype":"apply_flag_settings","settings":{"autoCompactEnabled":false}}}
+{"type":"control_request","request_id":"ctx-auto-compact-off","request":{"subtype":"get_context_usage"}}

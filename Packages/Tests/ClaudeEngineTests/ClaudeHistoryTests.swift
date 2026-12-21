@@ -377,7 +377,7 @@ import Testing
             try Self.write(big + "\n" + (try Self.fixture()), root: root)
             let clock = ContinuousClock()
             let start = clock.now
-            let sessions = await Self.engine(root).sessions(in: Self.fixtureFolder)
+            let sessions = try await Self.engine(root).sessions(in: Self.fixtureFolder)
             let elapsed = clock.now - start
             #expect(sessions.map(\.title) == ["Renamed by host"])
             #expect(elapsed < .seconds(1), "\(elapsed)")
@@ -391,21 +391,22 @@ import Testing
         try await Self.withRoot { root in
             let engine = Self.engine(root)
             let file = try Self.write(lines.joined(separator: "\n") + "\n", root: root)
-            #expect(await engine.sessions(in: Self.fixtureFolder).map(\.title) == ["Renamed by host"])
+            #expect(try await engine.sessions(in: Self.fixtureFolder).map(\.title) == ["Renamed by host"])
 
             try Data((untitled.joined(separator: "\n") + "\n").utf8).write(to: file)
-            #expect(await engine.sessions(in: Self.fixtureFolder).map(\.title) == [String(Self.firstRequest.prefix(80))])
+            #expect(try await engine.sessions(in: Self.fixtureFolder).map(\.title)
+                == [String(Self.firstRequest.prefix(80))])
 
             let aiTitle = #"{"type":"ai-title","aiTitle":"Named by the CLI","sessionId":"\#(Self.sessionID)"}"#
             try Data((untitled.joined(separator: "\n") + "\n" + aiTitle + "\n").utf8).write(to: file)
-            #expect(await engine.sessions(in: Self.fixtureFolder).map(\.title) == ["Named by the CLI"])
+            #expect(try await engine.sessions(in: Self.fixtureFolder).map(\.title) == ["Named by the CLI"])
 
             try Data((lines.joined(separator: "\n") + "\n" + aiTitle + "\n").utf8).write(to: file)
-            #expect(await engine.sessions(in: Self.fixtureFolder).map(\.title) == ["Renamed by host"])
+            #expect(try await engine.sessions(in: Self.fixtureFolder).map(\.title) == ["Renamed by host"])
 
             let bookkeeping = lines.filter { !$0.contains(#""type":"user""#) && !$0.contains(#""custom-title""#) }
             try Data((bookkeeping.joined(separator: "\n") + "\n").utf8).write(to: file)
-            #expect(await engine.sessions(in: Self.fixtureFolder).map(\.title) == ["New session"])
+            #expect(try await engine.sessions(in: Self.fixtureFolder).map(\.title) == ["New session"])
         }
     }
 
@@ -418,7 +419,7 @@ import Testing
             try FileManager.default.setAttributes([.modificationDate: olderDate], ofItemAtPath: older.path)
             try FileManager.default.setAttributes([.modificationDate: newerDate], ofItemAtPath: newer.path)
             try Data("x".utf8).write(to: older.deletingLastPathComponent().appendingPathComponent("notes.jsonl"))
-            let sessions = await Self.engine(root).sessions(in: Self.fixtureFolder)
+            let sessions = try await Self.engine(root).sessions(in: Self.fixtureFolder)
             #expect(sessions.map(\.id) == [Self.otherID, Self.sessionID])
             #expect(sessions.map(\.updatedAt) == [newerDate, olderDate])
             #expect(sessions.allSatisfy { $0.engine == .claude && $0.folder == Self.fixtureFolder })
@@ -433,8 +434,8 @@ import Testing
             try Self.write(try Self.fixture(cwd: "/tmp/a/b/c"), id: Self.otherID, directory: "-tmp-a-b-c.9f8e7d",
                            root: root)
             let engine = Self.engine(root)
-            #expect(await engine.sessions(in: URL(fileURLWithPath: "/tmp/a b.c")).map(\.id) == [Self.sessionID])
-            #expect(await engine.sessions(in: URL(fileURLWithPath: "/tmp/a/b/c")).map(\.id) == [Self.otherID])
+            #expect(try await engine.sessions(in: URL(fileURLWithPath: "/tmp/a b.c")).map(\.id) == [Self.sessionID])
+            #expect(try await engine.sessions(in: URL(fileURLWithPath: "/tmp/a/b/c")).map(\.id) == [Self.otherID])
             #expect(ClaudeProjectDirectory.directories(for: URL(fileURLWithPath: "/tmp/a b.c"), root: root)
                 .map(\.lastPathComponent) == ["-tmp-a-b-c"])
         }
@@ -455,8 +456,11 @@ import Testing
             let engine = Self.engine(root)
             let a = URL(fileURLWithPath: "/tmp/a b.c")
             let abc = URL(fileURLWithPath: "/tmp/a/b/c")
-            #expect(await engine.sessions(in: a).map(\.id) == [noCWD, Self.sessionID])
-            #expect(await engine.sessions(in: abc).map(\.id) == [Self.otherID, noCWD])
+            #expect(try await engine.sessions(in: a).map(\.id) == [noCWD, Self.sessionID])
+            #expect(try await engine.sessions(in: abc).map(\.id) == [Self.otherID, noCWD])
+            let both = try await engine.sessions(in: [abc, a])
+            #expect(both.map(\.id) == [Self.otherID, noCWD, noCWD, Self.sessionID])
+            #expect(both.map(\.folder) == [abc, abc, a, a])
             await #expect(throws: (any Error).self) { try await engine.history(of: Self.otherID, in: a) }
             await #expect(throws: (any Error).self) { try await engine.deleteSession(Self.sessionID, in: abc) }
             #expect(!(try await engine.history(of: Self.otherID, in: abc)).isEmpty)
@@ -466,7 +470,8 @@ import Testing
     @Test func suffixedDirectoryFound() async throws {
         try await Self.withRoot { root in
             try Self.write(try Self.fixture(cwd: "/tmp/x"), directory: "-tmp-x.1a2b", root: root)
-            #expect(await Self.engine(root).sessions(in: URL(fileURLWithPath: "/tmp/x")).map(\.id) == [Self.sessionID])
+            #expect(try await Self.engine(root).sessions(in: URL(fileURLWithPath: "/tmp/x")).map(\.id)
+                == [Self.sessionID])
         }
     }
 
@@ -474,7 +479,7 @@ import Testing
         try await Self.withRoot { root in
             try Self.write(try Self.fixture(cwd: "/tmp/caf\u{e9}"), directory: "renamed-by-someone", root: root)
             try Self.write(try Self.fixture(cwd: "/tmp/other"), id: Self.otherID, directory: "-tmp-caf-", root: root)
-            #expect(await Self.engine(root).sessions(in: URL(fileURLWithPath: "/tmp/caf\u{e9}")).map(\.id)
+            #expect(try await Self.engine(root).sessions(in: URL(fileURLWithPath: "/tmp/caf\u{e9}")).map(\.id)
                 == [Self.sessionID])
         }
     }
@@ -483,9 +488,9 @@ import Testing
         try await Self.withRoot { root in
             try Self.write(try Self.fixture(), root: root)
             let engine = Self.engine(root)
-            #expect(await engine.sessions(in: URL(fileURLWithPath: "/tmp/never-used-\(UUID().uuidString)")).isEmpty)
+            #expect(try await engine.sessions(in: URL(fileURLWithPath: "/tmp/never-used-\(UUID().uuidString)")).isEmpty)
             let missingRoot = Self.engine(root.appendingPathComponent("missing", isDirectory: true))
-            #expect(await missingRoot.sessions(in: Self.fixtureFolder).isEmpty)
+            #expect(try await missingRoot.sessions(in: Self.fixtureFolder).isEmpty)
         }
     }
 
@@ -512,7 +517,7 @@ import Testing
             await #expect(throws: TrashFailed.self) { try await engine.deleteSession(Self.sessionID, in: Self.fixtureFolder) }
             #expect(FileManager.default.fileExists(atPath: file.path))
             #expect(FileManager.default.fileExists(atPath: folder.path))
-            #expect(await engine.sessions(in: Self.fixtureFolder).map(\.id) == [Self.sessionID])
+            #expect(try await engine.sessions(in: Self.fixtureFolder).map(\.id) == [Self.sessionID])
         }
     }
 
@@ -533,7 +538,7 @@ import Testing
             let engine = Self.engine(root) { url in
                 try FileManager.default.moveItem(at: url, to: trashed.appendingPathComponent(url.lastPathComponent))
             }
-            #expect(await engine.sessions(in: Self.fixtureFolder).count == 2)
+            #expect(try await engine.sessions(in: Self.fixtureFolder).count == 2)
             await #expect(throws: (any Error).self) { try await engine.deleteSession("notes", in: Self.fixtureFolder) }
             await #expect(throws: (any Error).self) {
                 try await engine.deleteSession(UUID().uuidString.lowercased(), in: Self.fixtureFolder)
@@ -544,7 +549,7 @@ import Testing
             #expect(remaining == [Self.otherID, Self.otherID + ".jsonl", "notes.txt"].sorted())
             #expect(try FileManager.default.contentsOfDirectory(atPath: trashed.path).sorted()
                 == [Self.sessionID, Self.sessionID + ".jsonl"])
-            #expect(await engine.sessions(in: Self.fixtureFolder).map(\.id) == [Self.otherID])
+            #expect(try await engine.sessions(in: Self.fixtureFolder).map(\.id) == [Self.otherID])
         }
     }
 }

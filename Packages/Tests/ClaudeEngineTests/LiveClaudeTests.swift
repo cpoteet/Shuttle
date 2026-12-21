@@ -8,7 +8,9 @@ import UniformTypeIdentifiers
 
 // See docs/notes/implementation-notes.md#live-cli-tests
 @Suite(.serialized) struct LiveClaudeTests {
-    static let enabled = ProcessInfo.processInfo.environment["SHUTTLE_LIVE_TESTS"] == "1"
+    static let enabled = ["SHUTTLE_LIVE_CLAUDE", "SHUTTLE_LIVE_TESTS"].contains {
+        ProcessInfo.processInfo.environment[$0] == "1"
+    }
     static let prompt = "Use the Bash tool with run_in_background=true to run: sleep 8 && echo bg-done. "
         + "Then immediately reply with the single word started. Do not wait for it."
 
@@ -384,7 +386,7 @@ import UniformTypeIdentifiers
 
         let folder = Self.scratchFolder(run: "p3-live", "history")
         let reader = ClaudeEngine()
-        let listed = await reader.sessions(in: folder)
+        let listed = try await reader.sessions(in: folder)
         print("LIVE| sessions(in:) for p3-live-history: \(listed.map { "\($0.id) \($0.title)" })")
         #expect(listed.contains { $0.id == id }, "session \(id) not listed")
         #expect(listed.first?.id == id, "not the newest: \(listed.map(\.id))")
@@ -558,6 +560,102 @@ import UniformTypeIdentifiers
         #expect(error == nil)
         let reported = try #require(model)
         #expect(reported != "sonnet" && reported.localizedCaseInsensitiveContains("sonnet"), "model: \(reported)")
+    }
+
+    // MARK: - Context and folders
+
+    @Test(.enabled(if: enabled), .timeLimit(.minutes(3)))
+    func liveContextUsage() async throws {
+        try await withLiveSession("context", run: "p7-t3-live", mode: "default") { session, log, _ in
+            let reading: (EngineEvent) -> ContextUsage? = {
+                if case .contextUsage(let usage) = $0 { usage } else { nil }
+            }
+            let before = try await Self.first(log, after: 0, within: .seconds(40), "first context reading", reading)
+            #expect(before.usedTokens > 0 && before.windowTokens >= 100_000)
+            #expect(before.breakdown?.categories.contains { $0.kind == .used } == true)
+
+            let turn = try await Self.runTurn(session, log, "Reply with the word ok. Use no tools.")
+            #expect(turn.outcome == .completed)
+            let finished = try #require(log.events.lastIndex { if case .turnFinished = $0 { true } else { false } })
+            let after = try await Self.first(log, after: finished, within: .seconds(40), "reading after the turn",
+                                             reading)
+            #expect(after.usedTokens > before.usedTokens, "\(before.usedTokens) then \(after.usedTokens)")
+            #expect(after.windowTokens == before.windowTokens)
+        }
+    }
+
+    @MainActor
+    @Test(.enabled(if: enabled), .timeLimit(.minutes(4)))
+    func liveRemoveFolder() async throws {
+        try Self.requireCleanEnvironment()
+        let folder = try Self.freshScratchFolder(run: "p7-t3-live", "remove-folder")
+        let other = try Self.freshScratchFolder(run: "p7-t3-live", "remove-folder-extra")
+        let tokens = (0..<2).map { _ in "shuttle-\(UUID().uuidString.prefix(8).lowercased())" }
+        let files = ["first.txt", "second.txt"].map { other.appendingPathComponent($0) }
+        for (token, file) in zip(tokens, files) { try token.write(to: file, atomically: true, encoding: .utf8) }
+
+        let controller = SessionController(engine: ClaudeEngine(),
+                                           request: SessionRequest(folder: folder, model: "haiku",
+                                                                   permissionMode: "default", extraFolders: [other]))
+        let model = controller.model
+        var started: [pid_t] = []
+        func read(_ file: URL) async throws -> (approvals: [ApprovalRequest], reply: String) {
+            let itemsBefore = model.items.count
+            let turnsBefore = model.turns.count
+            let send = Task {
+                await controller.send("Use the Read tool, not Bash, to read the file \(file.path). Use no other tool. "
+                    + "If it is refused, do not try again; reply with the single word refused. "
+                    + "Otherwise reply with its exact content and nothing else.")
+            }
+            var approvals: [ApprovalRequest] = []
+            let deadline = ContinuousClock.now + .seconds(90)
+            while model.turns.count == turnsBefore || model.turns.last?.outcome == nil,
+                  model.lastError == nil, !model.hasEnded, ContinuousClock.now < deadline {
+                let seen = Self.descendants(of: getpid()).filter { !$0.command.hasPrefix("/bin/ps") }.map(\.pid)
+                started += seen.filter { !started.contains($0) }
+                if let request = model.pendingApprovals.first {
+                    approvals.append(request)
+                    await controller.respond(to: request.id, with: .deny(message: "Not allowed.", interrupt: false))
+                }
+                try await Task.sleep(for: .milliseconds(100))
+            }
+            await send.value
+            let reply = model.items.dropFirst(itemsBefore).compactMap {
+                if case .assistant(_, let text) = $0 { text } else { nil }
+            }.joined(separator: "\n")
+            return (approvals, reply)
+        }
+
+        let first = try await read(files[0])
+        let firstOutcome = model.turns.last?.outcome
+        let sessionID = model.sessionID
+        let firstProcesses = started
+        await controller.removeExtraFolder(other)
+        let removalError = model.lastError
+        let requested = controller.request.extraFolders
+        let shown = model.extraFolders
+        let firstGone = await Self.waitUntilGone(firstProcesses, timeout: .seconds(15))
+        let second = try await read(files[1])
+        let secondOutcome = model.turns.last?.outcome
+        let secondSessionID = model.sessionID
+        let error = model.lastError
+        await controller.close()
+        let gone = await Self.waitUntilGone(started, timeout: .seconds(15))
+        for pid in started where Self.isRunning(pid) { kill(pid, SIGKILL) }
+        print("LIVE[remove-folder]| first=\(first.approvals.count) prompts, \(first.reply) second="
+            + "\(second.approvals.count) prompts, \(second.reply) processes=\(firstProcesses) then \(started)")
+
+        #expect(first.approvals.isEmpty && first.reply.contains(tokens[0]), "\(first)")
+        #expect(firstOutcome == .completed)
+        #expect(!firstProcesses.isEmpty && firstGone, "the first process outlived the removal")
+        #expect(removalError == nil && error == nil, "\(removalError ?? "-") \(error ?? "-")")
+        #expect(requested.isEmpty && shown.isEmpty)
+        #expect(started.count > firstProcesses.count, "no second process")
+        #expect(sessionID != nil && secondSessionID == sessionID)
+        #expect(!second.approvals.isEmpty, "read without the folder and no prompt: \(second.reply)")
+        #expect(!second.reply.contains(tokens[1]))
+        #expect(secondOutcome == .completed)
+        #expect(gone, "still running after close")
     }
 
     // MARK: - Live session helpers

@@ -77,11 +77,62 @@ import Testing
         #expect(CodexModes.id(for: try MapperHarness.result(fixture, line: 32)) == "custom:readOnly:never")
         #expect(CodexModes.isCustom(id))
         #expect(CodexModes.option(forCustom: id) == PermissionModeOption(
-            id: id, name: "Custom (from config)", summary: "Workspace write · never asks"))
+            id: id, name: "Custom (from config)", summary: "Workspace write · never asks", isReportedOnly: true))
         #expect(CodexModes.option(forCustom: "custom:dangerFullAccess:on-request").summary
             == "Full access · asks when needed")
         #expect(CodexModes.id(for: ["sandbox": ["type": "readOnly"],
                                     "approvalPolicy": ["granular": ["rules": true]]]) == "custom:readOnly:granular")
+    }
+
+    @Test func everyModeIDHasAName() {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("shuttle-\(UUID().uuidString)")
+        let engine: any AgentEngine = CodexEngine(codexHome: home)
+        for id in ["read-only", "workspace", "auto-review", "full-access", "plan"] {
+            #expect(engine.modeOption(for: id) == CodexModes.options(profiles: nil, collaborationModes: nil)
+                .first { $0.id == id })
+        }
+        let custom = "custom:workspaceWrite:never"
+        #expect(engine.modeOption(for: custom) == CodexModes.option(forCustom: custom))
+        #expect(engine.modeOption(for: "profile:strict") == PermissionModeOption(
+            id: "profile:strict", name: "strict", summary: "A permission profile from your config",
+            isReportedOnly: true))
+        #expect(engine.modeOption(for: "profile:") == nil)
+        #expect(engine.modeOption(for: "nonsense") == nil)
+    }
+
+    @Test func customModeIsReportedOnly() {
+        #expect(CodexModes.option(forCustom: "custom:readOnly:never").isReportedOnly)
+        #expect(CodexModes.options(profiles: nil, collaborationModes: nil).allSatisfy { !$0.isReportedOnly })
+    }
+
+    @Test func customModeIsSentAtOpen() {
+        func fields(_ id: String) -> [String: JSONValue]? { CodexModes.openFields(for: id, profiles: nil) }
+        #expect(fields("custom:workspaceWrite:never") == ["sandbox": "workspace-write", "approvalPolicy": "never"])
+        #expect(fields("custom:dangerFullAccess:on-request")
+            == ["sandbox": "danger-full-access", "approvalPolicy": "on-request"])
+        #expect(fields("custom:readOnly:granular") == ["sandbox": "read-only"])
+        // Codex no longer takes this policy; the sandbox still counts.
+        #expect(fields("custom:readOnly:on-failure") == ["sandbox": "read-only"])
+        for id in ["custom:externalSandbox:never", "custom:unknown:unknown", "custom:", "acceptEdits", "",
+                   "profile:not-listed"] {
+            #expect(fields(id) == nil, "\(id)")
+        }
+        #expect(fields(CodexModes.plan) == [:])
+    }
+
+    @Test(arguments: [
+        ("readOnly", "workspaceWrite", "readOnly"), ("readOnly", "dangerFullAccess", "readOnly"),
+        ("workspaceWrite", "dangerFullAccess", "workspaceWrite"), ("workspaceWrite", "workspaceWrite", nil),
+        ("workspaceWrite", "readOnly", nil), ("dangerFullAccess", "readOnly", nil),
+        ("dangerFullAccess", "dangerFullAccess", nil), ("dangerFullAccess", nil, nil),
+        ("workspaceWrite", nil, "workspaceWrite"), ("readOnly", "externalSandbox", "readOnly"),
+        ("externalSandbox", "dangerFullAccess", nil), (nil, "dangerFullAccess", nil),
+    ] as [(String?, String?, String?)])
+    func onlyAStricterSandboxIsRestored(last: String?, config: String?, expected: String?) {
+        func settings(_ type: String?) -> CodexSettings? {
+            type.map { CodexSettings(["sandbox": ["type": .string($0)]]) }
+        }
+        #expect(CodexModes.sandboxToRestore(last: settings(last), config: settings(config)) == expected)
     }
 
     @Test func userProfileReadsBack() {
@@ -186,7 +237,7 @@ import Testing
     }
 
     @Test(arguments: ["acceptEdits", "", "custom:", "custom:readOnly", "custom:bogus:never", "custom:readOnly:sometimes",
-                      "custom:unknown:unknown", "profile:", "profile::read-only"])
+                      "custom:unknown:unknown", "custom:readOnly:on-failure", "profile:", "profile::read-only"])
     func unknownIDHasNoOverrides(_ id: String) {
         let profiles: JSONValue = ["data": [["id": ":read-only", "allowed": true]]]
         #expect(CodexModes.overrides(for: id, current: Self.workspaceCurrent, profiles: profiles) == nil)

@@ -15,7 +15,9 @@ extension FocusedValues {
 
 public struct SidebarView: View {
     private let workspace: Workspace
+    private let advisories: [String]
     private let onDeleteFinished: () -> Void
+    private let onSettings: () -> Void
 
     @AppStorage("sidebarExpandedProjects") private var expandedProjectsJSON = "[]"
 
@@ -28,9 +30,12 @@ public struct SidebarView: View {
     @State private var failure: String?
     @State private var lastAddedProjectID: UUID?
 
-    public init(workspace: Workspace, onDeleteFinished: @escaping () -> Void = {}) {
+    public init(workspace: Workspace, advisories: [String] = [], onDeleteFinished: @escaping () -> Void = {},
+                onSettings: @escaping () -> Void = {}) {
         self.workspace = workspace
+        self.advisories = advisories
         self.onDeleteFinished = onDeleteFinished
+        self.onSettings = onSettings
     }
 
     public var body: some View {
@@ -46,7 +51,7 @@ public struct SidebarView: View {
             projectList
 
             Divider()
-            addProjectRow
+            SidebarFooter(advisories: advisories, onAddProject: addProject, onSettings: onSettings)
         }
         .focusedSceneValue(\.sidebarActions, SidebarActions(newSession: newSession,
                                                             focusSearch: { searchFocusRequest &+= 1 }))
@@ -127,22 +132,6 @@ public struct SidebarView: View {
         .scrollContentBackground(.hidden)
     }
 
-    private var addProjectRow: some View {
-        Button {
-            guard let folder = Self.chooseFolder() else { return }
-            _ = add(folder)
-        } label: {
-            Label("Add project…", systemImage: "plus")
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.borderless)
-        .foregroundStyle(.secondary)
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
-        .help("Add a project folder")
-    }
-
     // MARK: - Context menus
 
     @ViewBuilder
@@ -201,6 +190,11 @@ public struct SidebarView: View {
         } else if let folder = Self.chooseFolder() {
             startSession(in: add(folder).id)
         }
+    }
+
+    private func addProject() {
+        guard let folder = Self.chooseFolder() else { return }
+        _ = add(folder)
     }
 
     private var newSessionProjectID: UUID? {

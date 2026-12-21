@@ -1,7 +1,7 @@
 import Foundation
 import ShuttleCore
 
-struct CodexSettings: Equatable {
+struct CodexSettings: Equatable, Sendable {
     var model: String?
     var effort: String?
     /// nil when the snapshot does not name a tier.
@@ -11,6 +11,7 @@ struct CodexSettings: Equatable {
     var sandboxPolicy: JSONValue?
     var cwd: String?
     var runtimeWorkspaceRoots: [String]?
+    var environments: [JSONValue]?
     var collaborationMode: String?
     var activeProfile: String?
 
@@ -22,11 +23,22 @@ struct CodexSettings: Equatable {
         approvalsReviewer = value["approvalsReviewer"]?.stringValue
         sandboxPolicy = [value["sandboxPolicy"], value["sandbox"]].compactMap { $0 }.first { $0.objectValue != nil }
         cwd = value["cwd"]?.stringValue
+        environments = value["environments"]?.arrayValue ?? value["thread"]?["environments"]?.arrayValue
         let roots = value["runtimeWorkspaceRoots"]?.arrayValue
             ?? value["environments"]?[0]?["runtimeWorkspaceRoots"]?.arrayValue
         runtimeWorkspaceRoots = roots?.compactMap(\.stringValue)
         collaborationMode = value["collaborationMode"]?["mode"]?.stringValue
         activeProfile = value["activePermissionProfile"]?["id"]?.stringValue
+    }
+
+    /// Only the three keys that decide a mode; the config holds the user's own data.
+    init(config: JSONValue) {
+        var fields: [String: JSONValue] = [:]
+        fields["sandboxPolicy"] = config["sandbox_mode"]?.stringValue.flatMap(CodexModes.sandboxType(named:))
+            .map { ["type": .string($0)] }
+        fields["approvalPolicy"] = config["approval_policy"]
+        fields["approvalsReviewer"] = config["approvals_reviewer"]
+        self.init(.object(fields))
     }
 
     var sandboxType: String? { sandboxPolicy?["type"]?.stringValue }
@@ -53,6 +65,7 @@ struct CodexSettings: Equatable {
         fields["sandboxPolicy"] = sandboxPolicy
         fields["cwd"] = cwd.map(JSONValue.string)
         fields["runtimeWorkspaceRoots"] = runtimeWorkspaceRoots.map { .array($0.map(JSONValue.string)) }
+        fields["environments"] = environments.map(JSONValue.array)
         fields["collaborationMode"] = collaborationMode.map { ["mode": .string($0)] }
         fields["activePermissionProfile"] = activeProfile.map { ["id": .string($0)] }
         return .object(fields)
@@ -136,7 +149,17 @@ enum CodexModes {
     static func option(forCustom id: String) -> PermissionModeOption {
         let (sandbox, policy) = customParts(id)
         return PermissionModeOption(id: id, name: "Custom (from config)",
-                                    summary: "\(sandboxLabel(sandbox)) · \(policyLabel(policy))")
+                                    summary: "\(sandboxLabel(sandbox)) · \(policyLabel(policy))", isReportedOnly: true)
+    }
+
+    /// The option for any id a read-back can give, listed or not.
+    static func option(for id: String) -> PermissionModeOption? {
+        if isCustom(id) { return option(forCustom: id) }
+        guard id.hasPrefix(profilePrefix) else { return builtIns.first { $0.id == id } }
+        let profile = String(id.dropFirst(profilePrefix.count))
+        guard !profile.isEmpty else { return nil }
+        return PermissionModeOption(id: id, name: profile, summary: "A permission profile from your config",
+                                    isReportedOnly: true)
     }
 
     /// nil for an id that is no mode; see docs/notes/implementation-notes.md#codex-modes
@@ -180,14 +203,82 @@ enum CodexModes {
         return .object(fields)
     }
 
-    /// What `thread/start` and `thread/resume` can carry of a mode; empty for Plan, a custom or an unknown mode.
-    static func openFields(for id: String, profiles: JSONValue?) -> [String: JSONValue] {
-        guard !isCustom(id), var fields = overrides(for: id, current: [:], profiles: profiles)?.objectValue else {
-            return [:]
+    /// What `thread/start` and `thread/resume` can carry of a mode, nothing for Plan; nil for an id that is no mode.
+    static func openFields(for id: String, profiles: JSONValue?) -> [String: JSONValue]? {
+        if id == plan { return [:] }
+        if isCustom(id) {
+            let (sandbox, policy) = customParts(id)
+            guard let name = sandboxNames[sandbox] else { return nil }
+            var fields: [String: JSONValue] = ["sandbox": .string(name)]
+            if policy != "granular", policyNames.contains(policy) { fields["approvalPolicy"] = .string(policy) }
+            return fields
         }
+        guard var fields = overrides(for: id, current: [:], profiles: profiles)?.objectValue else { return nil }
         let policy = fields.removeValue(forKey: "sandboxPolicy")
         fields["sandbox"] = policy?["type"]?.stringValue.flatMap { sandboxNames[$0] }.map(JSONValue.string)
         return fields
+    }
+
+    // MARK: - Sandboxes
+
+    /// True when the sandbox to open in depends on what the thread last used; Plan is only a collaboration mode.
+    static func needsLastSettings(_ request: SessionRequest) -> Bool {
+        guard let mode = request.permissionMode else { return true }
+        guard mode == plan else { return false }
+        return request.previousPermissionMode.map { $0 == plan || openFields(for: $0, profiles: nil) == nil } ?? true
+    }
+
+    // See docs/notes/implementation-notes.md#codex-resume-mode
+    static func sandboxToRestore(last: CodexSettings?, config: CodexSettings?, shown: String? = nil) -> String? {
+        if let last, last.activeProfile != nil {
+            return shown.flatMap { isLooser(last.sandboxType, than: $0) ? $0 : nil }
+        }
+        let known = [last?.sandboxType, shown].compactMap { $0 }.filter { sandboxNames[$0] != nil }
+        guard let strictest = known.min(by: { isLooser($1, than: $0) }),
+              isLooser(config?.sandboxType, than: strictest) else { return nil }
+        return strictest
+    }
+
+    /// nil for a mode that does not tell, such as a profile. `beneath`: the mode Plan was added to.
+    static func sandboxType(ofMode id: String, beneath: String?) -> String? {
+        switch id {
+        case readOnly: return "readOnly"
+        case workspace, autoReview: return "workspaceWrite"
+        case fullAccess: return "dangerFullAccess"
+        case plan: return beneath.flatMap { $0 == plan ? nil : sandboxType(ofMode: $0, beneath: nil) }
+        default:
+            let type = customParts(id).sandbox
+            return isCustom(id) && sandboxNames[type] != nil ? type : nil
+        }
+    }
+
+    /// A sandbox Shuttle can't place counts as full access.
+    static func isLooser(_ type: String?, than other: String) -> Bool {
+        func rank(_ type: String?) -> Int { type == "readOnly" ? 0 : type == "workspaceWrite" ? 1 : 2 }
+        return rank(type) > rank(other)
+    }
+
+    /// The wire's type for a name as the config, the open params and a thread's file spell it.
+    static func sandboxType(named name: String) -> String? {
+        sandboxNames.first { $0.value == name }?.key
+    }
+
+    static func sandboxName(ofType type: String) -> String? { sandboxNames[type] }
+
+    /// `policy` with the folders in `old` taken out of its writable roots and those in `new` put in.
+    static func replacingFolders(_ old: [String], with new: [String], in policy: JSONValue?) -> JSONValue? {
+        guard case .object(var fields) = policy, fields["type"] == "workspaceWrite" else { return policy }
+        let removed = Set(old.map(resolved)).subtracting(new.map(resolved))
+        var roots = (fields["writableRoots"]?.arrayValue ?? []).filter {
+            !removed.contains(resolved($0.stringValue ?? ""))
+        }
+        for folder in new where !roots.contains(.string(folder)) { roots.append(.string(folder)) }
+        fields["writableRoots"] = .array(roots)
+        return .object(fields)
+    }
+
+    static func resolved(_ path: String) -> String {
+        URL(fileURLWithPath: path).resolvingSymlinksInPath().path
     }
 
     // MARK: - Helpers
@@ -215,7 +306,7 @@ enum CodexModes {
     }
 
     private static let sandboxTypes: Set = ["readOnly", "workspaceWrite", "dangerFullAccess", "externalSandbox"]
-    private static let policyNames: Set = ["untrusted", "on-request", "on-failure", "never", "granular"]
+    private static let policyNames: Set = ["untrusted", "on-request", "never", "granular"]
 
     // See docs/notes/implementation-notes.md#codex-modes
     private static func sandboxPolicy(_ type: String, from current: CodexSettings,
@@ -260,7 +351,6 @@ enum CodexModes {
         case "never": "never asks"
         case "on-request": "asks when needed"
         case "untrusted": "asks before untrusted commands"
-        case "on-failure": "asks when a command fails"
         case "granular": "custom approvals"
         default: policy
         }

@@ -1,5 +1,6 @@
 import AppKit
 import ShuttleCore
+import ShuttleUI
 @preconcurrency import UserNotifications
 
 // See docs/notes/implementation-notes.md#notifications
@@ -8,7 +9,8 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
     var onOpen: ((SessionRef) -> Void)?
 
     private let center = UNUserNotificationCenter.current()
-    private var isRequestingAuthorization = false
+    private let gate = NoticeGate()
+    private lazy var queue = makeQueue()
     nonisolated private static let refKey = "sessionRef"
 
     func install() {
@@ -16,20 +18,21 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
     }
 
     func post(_ event: SessionNoticeEvent) {
-        guard !NSApp.isActive else { return }
+        guard gate.posts(event, isAppActive: NSApp.isActive, choices: NoticeStorage.choices(in: .standard)) else {
+            return
+        }
         let content = UNMutableNotificationContent()
         content.title = event.sessionTitle
         content.body = Self.body(of: event)
         content.sound = .default
         if let ref = try? JSONEncoder().encode(event.ref) { content.userInfo = [Self.refKey: ref] }
-        let request = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
-        Task { await deliver(request) }
+        queue.post(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
     }
 
     static func body(of event: SessionNoticeEvent) -> String {
         let agent = event.agentName
         switch event.notice {
-        case .replyFinished(let failed):
+        case .replyFinished(let failed, _):
             return failed ? "\(agent) stopped with an error." : "\(agent) finished."
         case .taskFinished(let title, let failed):
             let title = title.isEmpty ? "background task" : title
@@ -39,20 +42,32 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
-    private func deliver(_ request: UNNotificationRequest) async {
+    // MARK: - Delivery
+
+    func areBlocked() async -> Bool {
+        await authorization() == .blocked
+    }
+
+    func openSystemSettings() {
+        let page = "x-apple.systempreferences:com.apple.Notifications-Settings.extension"
+        guard let url = URL(string: "\(page)?id=\(Bundle.main.bundleIdentifier ?? "")") else { return }
+        NSWorkspace.shared.open(url)
+    }
+
+    private func authorization() async -> NoticeAuthorization {
         switch await center.notificationSettings().authorizationStatus {
-        case .authorized, .provisional:
-            break
-        case .notDetermined:
-            guard !isRequestingAuthorization else { return }
-            isRequestingAuthorization = true
-            let granted = (try? await center.requestAuthorization(options: [.alert, .sound])) ?? false
-            isRequestingAuthorization = false
-            guard granted else { return }
-        default:
-            return
+        case .authorized, .provisional: .allowed
+        case .notDetermined: .undecided
+        default: .blocked
         }
-        try? await center.add(request)
+    }
+
+    private func makeQueue() -> NoticeQueue<UNNotificationRequest> {
+        NoticeQueue(authorization: { [weak self] in await self?.authorization() ?? .blocked },
+                    ask: { [center] in
+                        (try? await center.requestAuthorization(options: [.alert, .sound])) ?? false
+                    },
+                    add: { [center] request in try? await center.add(request) })
     }
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,

@@ -21,6 +21,10 @@ struct ShuttleApp: App {
         .defaultSize(width: 1240, height: 780)
         .defaultLaunchBehavior(.presented)
         .commands { ShuttleCommands() }
+
+        Settings {
+            SettingsRoot(workspace: appDelegate.workspace, notifications: appDelegate.notifications)
+        }
     }
 }
 
@@ -86,7 +90,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let intake: AttachmentIntake
     let pasteFallback = ComposerPasteFallback()
     var openMainWindow: (() -> Void)?
-    private let notifications = NotificationService()
+    let notifications = NotificationService()
     private let launchDate = Date()
 
     override init() {
@@ -118,7 +122,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // See docs/notes/implementation-notes.md#main-window
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        guard !flag, let openMainWindow else { return true }
+        let showsMainWindow = sender.windows.contains {
+            $0.identifier?.rawValue == Self.mainWindowID && $0.isVisible
+        }
+        guard !showsMainWindow, let openMainWindow else { return true }
         openMainWindow()
         return false
     }

@@ -1,0 +1,7 @@
+{"type":"control_request","request_id":"i1","request":{"subtype":"initialize"}}
+{"type":"user","message":{"role":"user","content":"/status"},"uuid":"c559c2a1-9478-4ccd-9f9d-9413f480ca34"}
+{"type":"user","message":{"role":"user","content":"/memory"},"uuid":"84c79513-0b41-4c7a-9cf3-bd5e90a2f294"}
+{"type":"user","message":{"role":"user","content":"/help"},"uuid":"8cfcd252-5f53-4a86-9cd6-7902bc21e1f4"}
+{"type":"user","message":{"role":"user","content":"/permissions"},"uuid":"b7f6e622-c682-49ce-8c0b-9c96bbcfa009"}
+{"type":"control_request","request_id":"ctx","request":{"subtype":"get_context_usage"}}
+{"type":"control_request","request_id":"lc","request":{"subtype":"list_commands"}}

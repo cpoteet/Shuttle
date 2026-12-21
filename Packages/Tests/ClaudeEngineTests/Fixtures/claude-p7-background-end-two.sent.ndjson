@@ -1,0 +1,2 @@
+{"type":"control_request","request_id":"i1","request":{"subtype":"initialize"}}
+{"type":"user","message":{"role":"user","content":"In one message make two Bash tool calls, both with run_in_background true: first `sleep 8; echo alpha`, second `sleep 8.4; echo beta`. Do not wait for them or check on them. Reply at once with only: started."},"uuid":"63c10277-ffe6-4821-be29-1060d8ec1a20"}

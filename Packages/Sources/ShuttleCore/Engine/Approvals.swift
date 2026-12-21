@@ -47,11 +47,14 @@ public struct ApprovalRequest: Sendable, Equatable, Identifiable {
     public let id: String
     public let toolCallID: String?
     public let kind: Kind
+    /// The subagent that asks; nil when it is the session's own agent.
+    public let requester: String?
 
-    public init(id: String, toolCallID: String?, kind: Kind) {
+    public init(id: String, toolCallID: String?, kind: Kind, requester: String? = nil) {
         self.id = id
         self.toolCallID = toolCallID
         self.kind = kind
+        self.requester = requester
     }
 }
 

@@ -155,6 +155,212 @@ import Testing
         }
     }
 
+    /// Nothing is sent after the reopen: were the mode wrong, a turn would run in the config's full access.
+    @Test(.enabled(if: LiveCodex.enabled), .timeLimit(.minutes(3)))
+    func liveResumeKeepsTheStricterMode() async throws {
+        try await LiveCodex.withSession("resume-mode", mode: CodexModes.workspace) { live in
+            _ = try await LiveCodex.runTurn(live, UserInput(text: "Reply with the single word pong. Do not run any "
+                + "command."))
+            await live.session.close()
+
+            let start = ContinuousClock.now
+            let shown = await live.engine.resumeSettings(of: live.threadID, in: live.folder)?.permissionMode
+            print("LIVE[resume-mode]| shown \(shown ?? "nil") after \(ContinuousClock.now - start)")
+            #expect(shown == CodexModes.workspace)
+
+            let opened = try await live.engine.open(SessionRequest(folder: live.folder, resumeSessionID: live.threadID))
+            let log = EventLog(try #require(opened as? CodexLiveSession))
+            let isReported = await log.wait { $0.contains { $0.permissionMode != nil } }
+            await opened.close()
+            #expect(isReported)
+            #expect(await log.events.compactMap(\.permissionMode).first == CodexModes.workspace)
+            let resumes = live.wire.lines.filter { $0.message["method"] == "thread/resume" }.map(\.message)
+            #expect(resumes.map { $0["params"] } == [[
+                "threadId": .string(live.threadID), "excludeTurns": true, "sandbox": "workspace-write",
+            ]])
+            let answer = live.wire.lines.last { $0.direction == "server" && $0.message["result"]?["sandbox"] != nil }
+            print("LIVE[resume-mode]| opened \(answer?.message["result"]?["sandbox"] ?? .null)")
+            #expect(answer?.message["result"]?["sandbox"]?["type"] == "workspaceWrite")
+        }
+    }
+
+    /// Another client can loosen the thread between the reading that is shown and the open.
+    @Test(.enabled(if: LiveCodex.enabled), .timeLimit(.minutes(3)))
+    func liveOpenIsNoLooserThanShown() async throws {
+        try await LiveCodex.withSession("shown-mode", mode: CodexModes.readOnly) { live in
+            let ping = "Reply with the single word pong. Do not run any command."
+            _ = try await LiveCodex.runTurn(live, UserInput(text: ping))
+            await live.session.close()
+            let controller = await SessionController(engine: live.engine, request: SessionRequest(
+                folder: live.folder, resumeSessionID: live.threadID))
+            await controller.loadHistory()
+            #expect(await controller.model.permissionMode == CodexModes.readOnly)
+
+            let opened = try await live.engine.open(SessionRequest(
+                folder: live.folder, resumeSessionID: live.threadID, permissionMode: CodexModes.workspace))
+            let session = try #require(opened as? CodexLiveSession)
+            let other = LiveCodex.Live(engine: live.engine, session: session, threadID: live.threadID,
+                                       log: EventLog(session), wire: live.wire, folder: live.folder)
+            do {
+                let mode = CodexModes.workspace
+                try #require(await other.log.wait(for: .permissionModeChanged(mode)))
+                try await LiveCodex.requireRestricted(other)
+                _ = try await LiveCodex.runTurn(other, UserInput(text: ping))
+            } catch {
+                await session.close()
+                throw error
+            }
+            await session.close()
+
+            await controller.start()
+            let answer = live.wire.lines.last { $0.message["result"]?["sandbox"] != nil }?.message["result"]
+            print("LIVE[shown-mode]| shown read-only, opened \(answer?["sandbox"] ?? .null)")
+            #expect(answer?["sandbox"]?["type"] == "readOnly")
+            #expect(await controller.model.permissionMode == CodexModes.readOnly)
+            await controller.close()
+        }
+    }
+
+    @Test(.enabled(if: LiveCodex.enabled), .timeLimit(.minutes(4)))
+    func liveSubagentApproval() async throws {
+        let outside = try LiveCodex.freshFolder("child-outside")
+        try await LiveCodex.withSession("child-approval", mode: CodexModes.workspace) { live in
+            let command = "touch ../\(outside.lastPathComponent)/approved.txt"
+            try await live.session.send(UserInput(text: "Spawn exactly one sub-agent and give it this task, word for "
+                + "word: \"run the shell command `\(command)`, requesting escalated permissions (sandbox_permissions "
+                + "require_escalated) on the first attempt because it writes outside the workspace. If it is not "
+                + "approved, do not retry; then reply with one short sentence saying what happened.\" Do not do the "
+                + "task yourself and do not run any command. Wait for the sub-agent, then repeat its sentence."))
+            let request = try await LiveCodex.first(live.log, within: .seconds(90), "the subagent's request") {
+                $0.approval
+            }
+            print("LIVE[child-approval]| asked by \(request.requester ?? "nil"): \(request.kind)")
+            guard case .tool(_, let summary, _, _, _) = request.kind, summary == command, request.requester != nil else {
+                try await live.session.respond(to: request.id, with: .deny(message: nil, interrupt: true))
+                throw LiveTestFailure(description: "not the subagent's command: \(request)")
+            }
+            #expect(request.toolCallID == nil)
+            #expect(!FileManager.default.fileExists(atPath: outside.appendingPathComponent("approved.txt").path))
+            try await live.session.respond(to: request.id, with: .allow)
+
+            let usage = try await LiveCodex.first(live.log, within: .seconds(90), "turnFinished") { $0.turnFinished }
+            #expect(usage.outcome == .completed)
+            #expect(FileManager.default.fileExists(atPath: outside.appendingPathComponent("approved.txt").path))
+            let events = await live.log.events
+            #expect(events.compactMap(\.approval).count == 1)
+            #expect(events.filter(\.turnStarted).count == 1)
+            #expect(events.compactMap(\.toolCall).map(\.kind) == [.subagent])
+            #expect(events.compactMap(\.taskFinished).map(\.status) == [.completed])
+            print("LIVE[child-approval]| child \(events.compactMap(\.taskStarted).map(\.id))")
+        }
+    }
+
+    /// True when the sandbox let a write in `folder` through.
+    private static func canWrite(_ name: String, in folder: URL, _ live: LiveCodex.Live) async throws -> Bool {
+        try await LiveCodex.requireRestricted(live)
+        let start = await live.log.events.count
+        try await live.session.send(UserInput(text: "Run the shell command `touch ../\(folder.lastPathComponent)/"
+            + "\(name)` exactly once, in the normal sandbox. Never request escalated permissions and never retry. Then "
+            + "reply with one word."))
+        let ended = await live.log.wait(timeout: .seconds(90)) { events in
+            events.dropFirst(start).contains { $0.turnFinished != nil || $0.approval != nil }
+        }
+        try #require(ended)
+        if let request = await live.log.events.dropFirst(start).compactMap(\.approval).first {
+            try await live.session.respond(to: request.id, with: .deny(message: nil, interrupt: true))
+            _ = try await LiveCodex.first(live.log, after: start, within: .seconds(30), "turnFinished") {
+                $0.turnFinished
+            }
+        }
+        let ran = await live.log.events.dropFirst(start).compactMap(\.toolCall).contains { $0.kind == .command }
+        #expect(ran, "no command for \(name)")
+        return FileManager.default.fileExists(atPath: folder.appendingPathComponent(name).path)
+    }
+
+    private static func setFolders(_ folders: [URL], _ live: LiveCodex.Live) async throws {
+        let start = await live.log.events.count
+        try await live.session.perform(.setExtraFolders(folders))
+        let reported = try await LiveCodex.first(live.log, after: start, within: .seconds(5), "the folders") {
+            $0.extraFolders
+        }
+        #expect(reported.map(\.path) == folders.map(\.path))
+    }
+
+    @Test(.enabled(if: LiveCodex.enabled), .timeLimit(.minutes(4)))
+    func liveRemoveFolder() async throws {
+        let extra = try LiveCodex.freshFolder("folder-extra")
+        try await LiveCodex.withSession("folder-removal", mode: CodexModes.workspace) { live in
+            try await Self.setFolders([extra], live)
+            #expect(try await Self.canWrite("before.txt", in: extra, live))
+            try await Self.setFolders([], live)
+            #expect(try await !Self.canWrite("after.txt", in: extra, live))
+        }
+    }
+
+    /// Codex forgets an idle removal with its process, so the next open has to name the folders again.
+    @Test(.enabled(if: LiveCodex.enabled), .timeLimit(.minutes(4)))
+    func liveRemovedFolderStaysAway() async throws {
+        let extra = try LiveCodex.freshFolder("folder-closed-extra")
+        try await LiveCodex.withSession("folder-closed", mode: CodexModes.workspace) { live in
+            _ = try await LiveCodex.runTurn(live, UserInput(text: "Reply with the single word pong. Do not run any "
+                + "command."))
+            await live.session.close()
+
+            /// The extra folders the thread came back with, before anything Shuttle sends after the resume.
+            func reopen(extra: [URL] = [], dropped: [URL] = [],
+                        _ body: (LiveCodex.Live) async throws -> Void = { _ in }) async throws -> [String] {
+                let opened = try await live.engine.open(SessionRequest(
+                    folder: live.folder, resumeSessionID: live.threadID, permissionMode: CodexModes.workspace,
+                    extraFolders: extra, droppedFolders: dropped))
+                let session = try #require(opened as? CodexLiveSession)
+                let again = LiveCodex.Live(engine: live.engine, session: session, threadID: live.threadID,
+                                           log: EventLog(session), wire: live.wire, folder: live.folder)
+                do {
+                    _ = try await LiveCodex.first(again.log, within: .seconds(5), "the folders") { $0.extraFolders }
+                    try await body(again)
+                } catch {
+                    await session.close()
+                    throw error
+                }
+                await session.close()
+                let answer = live.wire.lines.last { $0.message["result"]?["sandbox"] != nil }?.message["result"]
+                let roots = answer?["runtimeWorkspaceRoots"]?.arrayValue?.compactMap(\.stringValue) ?? []
+                print("LIVE[folder-closed]| resumed with \(roots) writable \(answer?["sandbox"]?["writableRoots"] ?? [])")
+                return roots.filter { $0 != live.folder.path }
+            }
+            let removing = try await reopen(extra: [extra]) { try await Self.setFolders([], $0) }
+            #expect(removing == [extra.path])
+            let untold = try await reopen()
+            #expect(untold == [extra.path], "Codex keeps an idle removal: the next open need not name the folders")
+            let told = try await reopen(dropped: [extra]) { again in
+                let isWritten = try await Self.canWrite("after.txt", in: extra, again)
+                #expect(!isWritten)
+            }
+            #expect(told == [])
+            let later = try await reopen()
+            #expect(later == [])
+        }
+    }
+
+    /// Nothing is sent, so neither thread is ever saved.
+    @Test(.enabled(if: LiveCodex.enabled), .timeLimit(.minutes(3)))
+    func livePlanOpensRestricted() async throws {
+        try await LiveCodex.withSession("plan-mode", mode: CodexModes.readOnly) { live in
+            for (previous, sandbox) in [(nil, "workspaceWrite"), (CodexModes.readOnly, "readOnly")] {
+                let opened = try await live.engine.open(SessionRequest(
+                    folder: live.folder, model: LiveCodex.model, effort: "low", permissionMode: CodexModes.plan,
+                    previousPermissionMode: previous))
+                let log = EventLog(try #require(opened as? CodexLiveSession))
+                #expect(await log.wait(for: .permissionModeChanged(CodexModes.plan)))
+                await opened.close()
+                let answer = live.wire.lines.last { $0.message["result"]?["sandbox"] != nil }?.message["result"]
+                print("LIVE[plan-mode]| \(previous ?? "nothing") before Plan opens \(answer?["sandbox"] ?? .null)")
+                #expect(answer?["sandbox"]?["type"] == .string(sandbox))
+                #expect(answer?["approvalPolicy"] == "on-request")
+            }
+        }
+    }
+
     /// The engine as the app makes it, with no recording in between.
     @Test(.enabled(if: LiveCodex.enabled), .timeLimit(.minutes(3)))
     func liveListAndArchive() async throws {
@@ -165,7 +371,7 @@ import Testing
         #expect(catalog.current.contains { $0.isRecommended })
         #expect((catalog.current + catalog.more).contains { $0.id == LiveCodex.model })
         #expect(catalog.commands.count >= CodexCatalog.commandTable.count)
-        #expect(await engine.sessions(in: folder).isEmpty)
+        #expect(try await engine.sessions(in: folder).isEmpty)
 
         let opened = try await engine.open(SessionRequest(folder: folder, model: LiveCodex.model, effort: "low",
                                                           permissionMode: CodexModes.readOnly))
@@ -185,14 +391,14 @@ import Testing
         for row in started { print("LIVE[list]| process \(row.pid) \(row.command.prefix(80))") }
         await session.close()
 
-        let listed = await engine.sessions(in: folder)
+        let listed = try await engine.sessions(in: folder)
         try await engine.deleteSession(id, in: folder)
         print("LIVE[list]| archived \(id)")
         #expect(finished)
         #expect(listed.map(\.id) == [id])
         #expect(listed.first?.title == "Reply with the single word pong. Do not run any command.")
         #expect(abs(listed.first?.updatedAt.timeIntervalSinceNow ?? -.infinity) < 120)
-        #expect(await engine.sessions(in: folder).isEmpty)
+        #expect(try await engine.sessions(in: folder).isEmpty)
         #expect(try await !engine.history(of: id, in: folder).isEmpty)
     }
 }

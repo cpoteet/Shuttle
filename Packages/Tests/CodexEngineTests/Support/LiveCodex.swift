@@ -172,7 +172,7 @@ enum LiveCodex {
     }
 
     private static func archive(_ threadID: String, _ engine: CodexEngine, _ folder: URL, _ name: String) async {
-        let isListed = await engine.sessions(in: folder).contains { $0.id == threadID }
+        let isListed = (try? await engine.sessions(in: folder))?.contains { $0.id == threadID } ?? false
         do {
             try await engine.deleteSession(threadID, in: folder)
             print("LIVE[\(name)]| archived \(threadID)")
@@ -180,7 +180,7 @@ enum LiveCodex {
             print("LIVE[\(name)]| not archived \(threadID) listed=\(isListed): \(error)")
             #expect(!isListed, "a listed thread was not archived")
         }
-        #expect(await engine.sessions(in: folder).allSatisfy { $0.id != threadID })
+        #expect((try? await engine.sessions(in: folder))?.allSatisfy { $0.id != threadID } == true)
     }
 
     /// One line per event; catalogs, usage and the earlier states of a growing message are left out.
@@ -213,6 +213,16 @@ enum LiveCodex {
             }
             try await Task.sleep(for: .milliseconds(50))
         }
+    }
+
+    /// Fails unless the last mode the session and the server reported are both restricted.
+    static func requireRestricted(_ live: Live) async throws {
+        let mode = await live.log.events.compactMap(\.permissionMode).last
+        let sandboxes = live.wire.lines.filter { $0.direction == "server" }.compactMap { line in
+            (line.message["result"]?["sandbox"] ?? line.message["params"]?["threadSettings"]?["sandboxPolicy"])?["type"]
+        }
+        try #require([CodexModes.readOnly, CodexModes.workspace].contains(mode ?? ""), "mode \(mode ?? "none")")
+        try #require(["readOnly", "workspaceWrite"].contains(sandboxes.last), "sandbox \(sandboxes)")
     }
 
     /// Sends `input` and returns the turn's events; a prompt for approval is refused.

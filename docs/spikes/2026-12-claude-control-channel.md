@@ -863,7 +863,7 @@ B3 left only B3 in `effective.permissions.additionalDirectories` and in the next
 
 **Consequence for Plan 4:** "Add folder" sends `apply_flag_settings` with the **whole** list of extra folders under
 `permissions.additionalDirectories`, because each call replaces the list. Removing a folder is the same call without
-it. Keep the list in Shuttle's session record and pass each as `--add-dir` on
+it (corrected by Q15 §3). Keep the list in Shuttle's session record and pass each as `--add-dir` on
 every relaunch or `--resume`, because the CLI forgets them. `init.additional_directories` confirms what is in force.
 
 ### 6. Plan approval
@@ -1409,6 +1409,166 @@ only read, and only its relevant keys were noted.
 **Consequence:** until `initialize` and `get_settings` answer (0.14 to 0.38 s after spawn), Shuttle's model chip and
 mode menu show no value rather than a guess. A value the user picked before the session started still goes out as a
 flag. On resume Shuttle keeps passing the last-reported mode and effort, since the CLI restores only the model.
+
+---
+
+## Q15. Plan 7 captures
+
+CLI **2.1.353**. Shuttle's launch as in Q14 (`--permission-mode manual`, `--allow-dangerously-skip-permissions`, hooks
+off through `--settings`), `--model haiku`, env cleaned as above, scratch folders `runs/p7a-*`, scripts `p7a_*.py`,
+fixtures `claude-p7-*.ndjson` (11 pairs). In the fixtures `rate_limit_event` and `thinking_tokens` lines are dropped,
+thinking signatures are `sig`, and lists are cut to a few entries with private names replaced (`example-*`), so list
+tokens no longer add up to their category. Each trimmed reply says what was cut in `_trimmed`.
+
+### 1. `get_context_usage`: when it can be asked
+
+**Verdict: works at any time, mid-turn too, and does not disturb the turn.** It can be slow, so never wait on it.
+Fixtures: `claude-p7-context-usage`, `-context-usage-mid-turn`, `-context-usage-resumed`,
+`-context-usage-200k-and-auto-compact-off`.
+
+| Asked | Answer |
+|---|---|
+| With `initialize`, before any message | 0.45 to 1.0 s for the first call in a process |
+| Between turns | 15 to 40 ms when nothing changed; 0.14 to 0.55 s after a new turn, model or MCP change |
+| While text streams, `sleep 5` runs, an approval waits or `/compact` runs | at once, same times |
+| After `set_model` | the new model's window: 1,000,000 to 200,000 for Haiku 4.5 and Opus 4.6 |
+| Resumed session, before its first message | the whole conversation: the same total as before the exit |
+
+- **Turn untouched:** one `result` per message, no extra `init` or user line, and `sleep 5` still took 5.0 s. Text
+  still streaming is not counted.
+- **Free and invisible:** `get_session_cost` and the history file's line count were the same before and after 4 calls.
+- **It seems to call the token-counting API** and cache the result (inferred from the binary's strings and the times).
+  With the network cut it still answered, in 1.8 s: the rows that could be compared were within 2%, and no field says
+  that they are estimates.
+- **One slow answer:** 1 of 29 first calls took 20.7 s, and a second call sent meanwhile came back 0.3 s after it.
+  The turn went on normally, and the process stayed up for the answer though stdin had closed 13 s before. Five reruns
+  took 0.4 to 0.6 s; the cause is unknown.
+- **Numbers move at the start.** Asked at once: 28,153. Five seconds later: 35,203, because MCP servers had connected.
+  After the first turn: 38,215, which is exactly the last request's `input + cache_creation + cache_read` tokens, so
+  the last reply's own tokens join the total one turn later. Before the first turn, and after `/compact` until the next
+  turn, the total is an estimate (here 2,000 to 3,000 too low).
+- After `/compact` the reply gains `lastCompactedAt` (ms). The total was 37,998, not `compact_boundary`'s
+  `post_tokens` (12,915), which leaves out the baseline.
+
+**Consequence:** ask after `initialize`, after each `result`, after a model change, and when the popover opens, mid-turn
+included. Keep one request in flight, show the last numbers meanwhile, and allow 30 s before giving up.
+
+### 2. The full `get_context_usage` reply
+
+**Verdict: works.** `claude-p7-context-usage` has every key except `lastCompactedAt`.
+- `categories[]` `{id, name, tokens, color, kind, isDeferred?}`. `kind` is one of `used`, `deferred`, `buffer`, `free`.
+  Ids: `system_prompt`, `system_tools`, `mcp_tools`, `mcp_instructions`, `custom_agents`, `memory_files`, `skills`,
+  `messages` (used); `mcp_tools_deferred`, `system_tools_deferred` (deferred); `autocompact_buffer` (buffer);
+  `free_space` (free). An empty category is left out. `color` is a terminal theme name, no use to Shuttle.
+- `totalTokens` is the sum of the `used` rows. Deferred rows (115,149 tokens here) are **not** in the window.
+  `percentage` is `totalTokens / maxTokens`, rounded to a whole number.
+- `maxTokens` and `rawMaxTokens` were equal in every reply, so which one `percentage` divides by is unknown. An
+  `autoCompactWindow` setting of 200,000 lowered both on a 1M model, so they are the window in force, not the model's
+  own.
+- `autoCompactThreshold` was the window minus 33,000. With auto-compact off (`autoCompactEnabled:false`, or
+  `DISABLE_AUTO_COMPACT=1`) `isAutoCompactEnabled` is `false`, the key `autoCompactThreshold` is missing, and the
+  buffer row becomes `compact_buffer`, "Compact buffer", 3,000. Haiku 4.5 has no buffer row while auto-compact is on.
+- `memoryFiles[]` `{path, type, tokens}` (`User`, `Project`) · `agents[]` `{agentType, source, path, tokens}` ·
+  `mcpTools[]` `{name, serverName, tokens, isLoaded}` · `mcpInstructions[]` `{serverName, tokens}` ·
+  `skills` `{totalSkills, includedSkills, tokens, skillFrontmatter[] {name, source, tokens, path?, pluginName?,
+  pluginId?}}`. Each list adds up to its category; for `mcpTools`, `isLoaded:true` adds up to `mcp_tools` and the rest
+  to `mcp_tools_deferred`.
+- `skillFrontmatter` also holds custom command files. `source` is `userSettings`, `projectSettings`, `plugin`,
+  `syncedSkills` or `built-in` (no `path`).
+- `slashCommands` `{totalCommands, includedCommands, tokens}` has counts only. `messageBreakdown` has seven token sums
+  plus `toolCallsByType` and `attachmentsByType`; its `attachmentTokens` covers the baseline too, so it does not add up
+  to `messages`. `gridRows` is the terminal's 10 × 20 grid. `apiUsage` is the last request's usage (`null` before
+  one). `toolSearch` and `autocompactSource` are internal.
+
+**Consequence:** the popover decodes `categories`, `totalTokens`, `maxTokens`, `percentage`, `model`,
+`autoCompactThreshold?`, `isAutoCompactEnabled`, `mcpTools`, `memoryFiles`, `agents` and `skills.skillFrontmatter`, all
+optional. List `used` rows as the table, show deferred rows apart ("loaded on demand"), and mark or fold MCP tools with
+`isLoaded:false` (130 of 132 here). Skip `gridRows`, `color`, `messageBreakdown`, `toolSearch` and `autocompactSource`.
+
+### 3. Removing an extra folder
+
+**Verdict: only folders added by `apply_flag_settings` can be removed that way. This corrects Q12 §5.** Each case was
+checked with the next `init` and with a Read of a fresh file in B1, in mode `default`.
+
+| B1 came from | Then sent | B1 |
+|---|---|---|
+| `apply_flag_settings [B1,B2]` | `[B2]`, or `[]` | **gone:** the Read prompts (`claude-p7-remove-folder-applied`) |
+| `--add-dir B1 --add-dir B2` | `[B2]`, or `[]` | **stays** (`claude-p7-remove-folder-launch-flag`) |
+| `--add-dir B1`, then `[B1,B2]` | `[B2]` | **stays** |
+| `--settings` with both folders | `[B2]` | **stays** |
+| project `.claude/settings.json` | `[B3]`, or `[]` | **stays** (`claude-p7-remove-folder-project-settings`) |
+| `--add-dir`, process ended | `--resume <id> --add-dir B2` | **gone:** the Read prompts |
+
+- After `[B2]` over `--add-dir`, `get_settings` says `[B2]` while B1 is still open: only `init` is right there.
+- For a project-settings folder it is the other way round: `init.additional_directories` was `[]` while the folder was
+  open. Only `get_settings` `effective.permissions.additionalDirectories` (and `sources[]`) shows it.
+- An approval answer with `updatedPermissions [{"type":"removeDirectories","directories":[B1],"destination":"session"}]`
+  did remove an `--add-dir` folder and a project-settings folder for the session, and left the file alone. It needs a
+  waiting approval, and no control does the same (`remove_directory` is for cloud mounts, like `add_directory`).
+- `--add-dir` also loads the folder's `.claude/skills`; a folder added by `apply_flag_settings` does not.
+
+**Consequence:** the cheapest removal is one `apply_flag_settings` with the shorter list, about 20 ms, but only if
+Shuttle passes **no** folder as `--add-dir` and sends the list right after `initialize` in every process, resumes
+included. The price is the folder's own skills. If Shuttle keeps `--add-dir`, removing one of those folders means
+ending the process while idle and `--resume` without the flag (not tried with background work running). Show a
+project-settings folder as set by the project, with no remove button.
+
+### 4. A background command that ends while the session is idle
+
+**Verdict: works, and `result.origin.runId` names the task.** `claude-p7-background-end`:
+```
+ 1.285 background_tasks_changed [b50jkkgaz] · task_started {task_id:"b50jkkgaz", run_id:"0mxxhx79g-98846127", …}
+ 1.752 result (the user's turn ends)
+ 9.311 task_updated {task_id, run_id, patch:{status:"completed", end_time}}
+ 9.312 task_notification {task_id, run_id, tool_use_id, status, output_file, summary, duration_ms}
+ 9.312 background_tasks_changed []
+ 9.332 init (no user_message_uuids) · status "requesting" (no user_message_uuids)
+10.663 assistant text
+10.665 result {"origin":{"kind":"task-notification","producer":"session-task","runId":"0mxxhx79g-98846127"}, …}
+```
+- `runId` equals the `run_id` on `task_started`, `task_updated` and `task_notification`. The live stream has no user
+  line for the notification and no `command_lifecycle`. A turn from a user message has `user_message_uuids` on its
+  `init` and `result`; an agent-started turn has neither. So the owner is known at `init`, the task only at `result`.
+- History: the notification's user line has the same `origin.runId` and `turnOrigin:"task_notification"`.
+- A failed command (`exit 3`) gives the same lines with `status:"failed"` and "failed with exit code 3" in `summary`.
+
+| Two commands end | Follow-up turns |
+|---|---|
+| 0.7 s or 1.4 s apart (`claude-p7-background-end-two`) | two, one after the other, each with its own `runId` |
+| 2 ms apart (`claude-p7-background-end-together`) | two `init`/`result` pairs, one reply (see below) |
+| one, while the user's turn runs a tool | none: the notification joins that turn |
+
+Ending together, the first `result` is empty (`num_turns:0`, `result:""`) and the second turn's text covers both.
+
+**Consequence:** post "background task finished" from `task_notification`, not from the follow-up turn. An `init`
+without `user_message_uuids` opens an agent-started turn; use `result.origin.runId` to link it to the task row, and
+drop a follow-up turn whose `result` has `num_turns:0` and no text.
+
+### 5. Version, `/status`, `/memory` and command kinds
+
+**Verdict: works; one field is missing.** `claude-p7-command-kinds`.
+- **Version:** `claude --version` prints `2.1.353 (Claude Code)` and a newline, exit code 0, nothing on stderr, in 8 to
+  13 ms (60 ms the first time). `initialize` and every `init` have `claude_code_version:"2.1.353"`.
+- **`/status`, `/memory`** (and `/help`, `/permissions`) still answer ``/status isn't available in this environment.``
+  with `num_turns:0`, and are still not in the `initialize` command list, by name or alias.
+- **Kinds:** no `initialize.commands` field tells a skill from a command file. `init.skills` does: a project skill is in
+  it, a `.claude/commands` file is not. 104 commands on this machine, 4 of them the scratch project's:
+
+| Kind | Count | How to tell |
+|---|---|---|
+| Built in | 55 | `builtin:true` (one also has `source:"workflow"`); 21 of them are in `init.skills` |
+| User | 5 | `source:"user"`, all skills |
+| Project | 4 | `source:"project"`: 2 skills (one hidden from the model), 2 command files |
+| Synced from claude.ai | 18 | `source:"synced"`; 12 have a bare name here and `<plugin>:<name>` in `init` |
+| Plugin | 22 | **no** `source` and no `builtin`, name `<plugin>:<name>`: 21 skills, 1 command file |
+
+- `get_context_usage` `skillFrontmatter[].path` tells them apart too (`…/SKILL.md` or `…/commands/….md`), before the
+  first message, but leaves out skills the model may not run (`disable-model-invocation: true`).
+- `descriptionEnding` is the suffix the CLI adds to `description` (` (user)`, ` (project)`, ` (claude.ai sync)`).
+
+**Consequence:** group the slash menu by `builtin`, then `source`, then a `:` in the name for plugins. Strip
+`descriptionEnding` from the description. Label something "Skill" only once an `init` has arrived. Read the version from
+`initialize`; run `claude --version` only when no session is live. Keep hiding `/status` and `/memory`.
 
 ---
 

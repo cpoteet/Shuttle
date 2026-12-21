@@ -26,14 +26,17 @@ struct ToolRowView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Button {
-                rowToggles?.onToggle(!isExpanded)
-                withAnimation(.easeInOut(duration: 0.2)) { isExpanded.toggle() }
-            } label: {
-                header.contentShape(Rectangle())
+            if canExpand {
+                Button {
+                    rowToggles?.onToggle(!isExpanded)
+                    withAnimation(.easeInOut(duration: 0.2)) { isExpanded.toggle() }
+                } label: {
+                    header.contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            } else {
+                header.accessibilityElement(children: .combine)
             }
-            .buttonStyle(.plain)
-            .disabled(!canExpand)
 
             if isDenied {
                 Text("You denied this")

@@ -13,7 +13,7 @@ private extension EngineCapabilities {
 private protocol HistorylessEngine: AgentEngine {}
 
 extension HistorylessEngine {
-    func sessions(in folder: URL) async -> [SessionSummary] { [] }
+    func sessions(in folders: [URL]) async throws -> [SessionSummary] { [] }
     func history(of sessionID: String, in folder: URL) async throws -> [HistoryEntry] { [] }
     func deleteSession(_ sessionID: String, in folder: URL) async throws {}
     func historyDirectories(for folder: URL) -> [URL] { [] }
@@ -439,10 +439,20 @@ private final class HistoryEngine: AgentEngine {
     let session: FakeLiveSession?
     private let entries: [HistoryEntry]
     private let failure: (any Error)?
+    private let resumeSettings: ResumeSettings?
+    private let resumeModeGate: AsyncStream<Void>?
+    private let resumeModeCalls = Mutex(0)
     private let requests = Mutex<[SessionRequest]>([])
 
-    init(entries: [HistoryEntry], failure: (any Error)? = nil, session: FakeLiveSession? = nil) {
+    /// `resumeModeGate`: the resume mode is answered once that stream finishes.
+    init(entries: [HistoryEntry], failure: (any Error)? = nil, session: FakeLiveSession? = nil,
+         resumeMode: String? = nil, resumeModeBeneath: String? = nil, resumeModel: String? = nil,
+         resumeEffort: String? = nil,
+         resumeModeGate: AsyncStream<Void>? = nil) {
+        self.resumeModeGate = resumeModeGate
         self.entries = entries
+        resumeSettings = ResumeSettings(model: resumeModel, effort: resumeEffort, permissionMode: resumeMode,
+                                        previousPermissionMode: resumeModeBeneath)
         self.failure = failure
         self.session = session
     }
@@ -455,10 +465,19 @@ private final class HistoryEngine: AgentEngine {
         guard let session else { throw OpenFailure() }
         return session
     }
-    func sessions(in folder: URL) async -> [SessionSummary] { [] }
+    func sessions(in folders: [URL]) async throws -> [SessionSummary] { [] }
     func history(of sessionID: String, in folder: URL) async throws -> [HistoryEntry] {
         if let failure { throw failure }
         return entries
+    }
+    var isAskedForResumeMode: Bool { resumeModeCalls.withLock { $0 > 0 } }
+    func modeOption(for id: String) -> PermissionModeOption? {
+        id == "own" ? PermissionModeOption(id: id, name: "Your own", summary: "From config", isReportedOnly: true) : nil
+    }
+    func resumeSettings(of sessionID: String, in folder: URL) async -> ResumeSettings? {
+        resumeModeCalls.withLock { $0 += 1 }
+        if let resumeModeGate { for await _ in resumeModeGate {} }
+        return resumeSettings
     }
     func deleteSession(_ sessionID: String, in folder: URL) async throws {}
     func historyDirectories(for folder: URL) -> [URL] { [] }
@@ -1690,5 +1709,644 @@ struct SessionControllerTests {
         #expect(controller.request.fastMode == true)
         #expect(reported.map(\.fastMode) == [true])
         await controller.close()
+    }
+
+    // MARK: - The mode before the picked one
+
+    @Test func aPickedModeRemembersTheOneBefore() async {
+        let seeded = SessionRequest(folder: URL(fileURLWithPath: "/tmp"), permissionMode: "ro")
+        let controller = SessionController(engine: GatedEngine(), request: seeded)
+        await controller.setPermissionMode("ro")
+        #expect(controller.request.previousPermissionMode == nil)
+        await controller.setPermissionMode("plan")
+        #expect(controller.request.previousPermissionMode == "ro")
+        await controller.setPermissionMode("plan")
+        #expect(controller.request.previousPermissionMode == "ro")
+        await controller.setPermissionMode("ws")
+        #expect(controller.request.previousPermissionMode == "plan")
+    }
+
+    /// The report of the pick itself may arrive before the control returns.
+    @Test(arguments: [false, true])
+    func aLivePickRemembersTheReportedMode(reportsFirst: Bool) async {
+        let fake = FakeLiveSession(emitting: [.sessionStarted(id: "s1", model: nil), .permissionModeChanged("full")],
+                                   finishing: false, holdsControls: true)
+        let controller = SessionController(engine: FakeEngine(session: fake),
+                                           request: SessionRequest(folder: URL(fileURLWithPath: "/tmp")))
+        await controller.start()
+        await waitUntil { controller.model.permissionMode == "full" }
+        let picking = Task { await controller.setPermissionMode("plan") }
+        await waitUntil { fake.isHoldingControl }
+        if reportsFirst {
+            fake.emit(.permissionModeChanged("plan"))
+            await waitUntil { controller.request.permissionMode == "plan" }
+        }
+        fake.releaseControls()
+        await picking.value
+        #expect(controller.request.permissionMode == "plan")
+        #expect(controller.request.previousPermissionMode == "full")
+        await controller.close()
+    }
+
+    /// The agent can switch by itself; the mode before an earlier pick would be out of date then.
+    @Test func aReportedChangeRemembersTheOneBefore() async {
+        let fake = FakeLiveSession(emitting: [.sessionStarted(id: "s1", model: nil), .permissionModeChanged("ws")],
+                                   finishing: false)
+        let seeded = SessionRequest(folder: URL(fileURLWithPath: "/tmp"), permissionMode: "ws",
+                                    previousPermissionMode: "full")
+        let controller = SessionController(engine: FakeEngine(session: fake), request: seeded)
+        await controller.start()
+        fake.emit(.permissionModeChanged("plan"))
+        await waitUntil { controller.request.permissionMode == "plan" }
+        #expect(controller.request.previousPermissionMode == "ws")
+        await controller.close()
+    }
+
+    @Test func modesPickedWhileOpeningRememberEachOther() async {
+        let engine = GatedEngine()
+        let controller = SessionController(engine: engine, request: SessionRequest(folder: URL(fileURLWithPath: "/tmp")))
+        let starting = Task { await controller.start() }
+        await waitUntil { engine.openCalls == 1 }
+        await controller.setPermissionMode("ro")
+        await controller.setPermissionMode("plan")
+        #expect(controller.requestWithQueuedSettings.permissionMode == "plan")
+        #expect(controller.requestWithQueuedSettings.previousPermissionMode == "ro")
+        engine.release()
+        await starting.value
+        await waitUntil { controller.request.permissionMode == "plan" }
+        #expect(controller.request.previousPermissionMode == "ro")
+        await controller.close()
+    }
+
+    // MARK: - Removing an extra folder
+
+    private nonisolated static let keptFolder = URL(fileURLWithPath: "/a")
+    private nonisolated static let removedFolder = URL(fileURLWithPath: "/b")
+
+    @Test func removeExtraFolderSendsTheShorterList() async {
+        let configured = URL(fileURLWithPath: "/config")
+        let fake = FakeLiveSession(emitting: [
+            .sessionStarted(id: "s1", model: nil),
+            .extraFoldersChanged([configured, Self.keptFolder, Self.removedFolder]),
+        ], finishing: false)
+        let seeded = SessionRequest(folder: URL(fileURLWithPath: "/tmp"),
+                                    extraFolders: [Self.keptFolder, Self.removedFolder])
+        let controller = SessionController(engine: FakeEngine(session: fake), request: seeded)
+        await controller.start()
+        await waitUntil { controller.model.extraFolders.count == 3 }
+        await controller.removeExtraFolder(URL(fileURLWithPath: "/b/"))
+        #expect(fake.performed == [.setExtraFolders([configured, Self.keptFolder])])
+        #expect(controller.request.extraFolders == [configured, Self.keptFolder])
+        #expect(controller.model.extraFolders == [configured, Self.keptFolder])
+
+        await controller.removeExtraFolder(Self.removedFolder)
+        await controller.removeExtraFolder(URL(fileURLWithPath: "/tmp"))
+        #expect(fake.performed.count == 1)
+
+        let added = URL(fileURLWithPath: "/c")
+        await controller.addExtraFolder(added)
+        #expect(fake.performed.last == .setExtraFolders([configured, Self.keptFolder, added]))
+        await controller.close()
+    }
+
+    @Test func removeWhileIdleChangesTheRequest() async {
+        let engine = GatedEngine()
+        let seeded = SessionRequest(folder: URL(fileURLWithPath: "/tmp"),
+                                    extraFolders: [Self.keptFolder, Self.removedFolder])
+        let controller = SessionController(engine: engine, request: seeded)
+        var reported: [[URL]] = []
+        controller.onRequestChanged = { reported.append($0.extraFolders) }
+        await controller.removeExtraFolder(Self.removedFolder)
+        await controller.removeExtraFolder(Self.removedFolder)
+        #expect(engine.openCalls == 0)
+        #expect(controller.request.extraFolders == [Self.keptFolder])
+        #expect(controller.model.extraFolders == [Self.keptFolder])
+        #expect(reported == [[Self.keptFolder]])
+    }
+
+    @Test func removeWhileIdleIsCarriedUntilAnOpenSucceeds() async {
+        let engine = SuspendFakeEngine(makeSession: { _ in
+            SuspendFakeSession(emitting: [.sessionStarted(id: "s1", model: nil)])
+        }, openError: { $0 == 0 ? OpenFailure() : nil })
+        let seeded = SessionRequest(folder: suspendFolder, resumeSessionID: "s1",
+                                    extraFolders: [Self.keptFolder, Self.removedFolder])
+        let controller = SessionController(engine: engine, request: seeded)
+        var reported: [[URL]] = []
+        controller.onRequestChanged = { reported.append($0.droppedFolders) }
+        await controller.removeExtraFolder(Self.removedFolder)
+        #expect(controller.request.droppedFolders == [Self.removedFolder])
+        #expect(reported == [[Self.removedFolder]])
+
+        await controller.start()
+        #expect(controller.model.lastError == "cannot open")
+        #expect(controller.request.droppedFolders == [Self.removedFolder])
+        #expect(reported.count == 1)
+
+        await controller.start()
+        #expect(engine.requests.last?.droppedFolders == [Self.removedFolder])
+        #expect(controller.request.droppedFolders == [])
+        #expect(reported == [[Self.removedFolder], []])
+
+        await controller.close()
+    }
+
+    /// A report only says what this process does; the agent may still remember the folder for the next one.
+    @Test func aLiveRemovalIsCarriedToTheNextOpen() async {
+        let engine = SuspendFakeEngine(makeSession: { _ in
+            SuspendFakeSession(emitting: [
+                .sessionStarted(id: "s1", model: nil), .extraFoldersChanged([Self.keptFolder, Self.removedFolder]),
+            ])
+        })
+        let controller = await answeredController(engine)
+        await waitUntil { controller.model.extraFolders.count == 2 }
+        var saved: [[URL]] = []
+        controller.onRequestChanged = { saved.append($0.droppedFolders) }
+        await controller.removeExtraFolder(Self.removedFolder)
+        #expect(controller.request.droppedFolders == [Self.removedFolder])
+        #expect(saved == [[Self.removedFolder]])
+        engine.sessions[0].emit(.extraFoldersChanged([Self.keptFolder]))
+        engine.sessions[0].emit(.effortChanged("low"))
+        await waitUntil { controller.model.effort == "low" }
+        #expect(controller.request.droppedFolders == [Self.removedFolder])
+
+        #expect(await controller.suspend())
+        await controller.send("again")
+        #expect(engine.requests.last?.droppedFolders == [Self.removedFolder])
+        #expect(engine.requests.last?.extraFolders == [Self.keptFolder])
+        #expect(controller.request.droppedFolders == [])
+        await controller.close()
+    }
+
+    @Test func aRefusedRemovalIsNotCarried() async {
+        let engine = SuspendFakeEngine(makeSession: { _ in
+            SuspendFakeSession(emitting: [.sessionStarted(id: "s1", model: nil)], controlError: { _ in OpenFailure() })
+        })
+        let controller = await answeredController(engine)
+        await controller.removeExtraFolder(Self.removedFolder)
+        #expect(controller.request.extraFolders == [Self.keptFolder, Self.removedFolder])
+        #expect(controller.request.droppedFolders == [])
+        await controller.close()
+    }
+
+    @Test func addingALiveRemovalAgainTakesItOut() async {
+        let engine = SuspendFakeEngine(makeSession: { _ in
+            SuspendFakeSession(emitting: [.sessionStarted(id: "s1", model: nil)])
+        })
+        let controller = await answeredController(engine)
+        await controller.removeExtraFolder(Self.removedFolder)
+        await controller.addExtraFolder(Self.removedFolder)
+        #expect(controller.request.droppedFolders == [])
+        await controller.close()
+    }
+
+    @Test func addingADroppedFolderAgainTakesItOut() async {
+        let seeded = SessionRequest(folder: URL(fileURLWithPath: "/tmp"),
+                                    extraFolders: [Self.keptFolder, Self.removedFolder])
+        let controller = SessionController(engine: GatedEngine(), request: seeded)
+        await controller.removeExtraFolder(Self.keptFolder)
+        await controller.removeExtraFolder(URL(fileURLWithPath: "/b/"))
+        #expect(controller.request.droppedFolders.map(\.path) == ["/a", "/b"])
+        await controller.addExtraFolder(URL(fileURLWithPath: "/b/"))
+        #expect(controller.request.droppedFolders == [Self.keptFolder])
+        #expect(controller.request.extraFolders.map(\.path) == ["/b"])
+    }
+
+    @Test func removeWhileOpeningIsSentAfterOpen() async throws {
+        let engine = GatedEngine(emitting: [.sessionStarted(id: "s1", model: nil)])
+        let seeded = SessionRequest(folder: URL(fileURLWithPath: "/tmp"),
+                                    extraFolders: [Self.keptFolder, Self.removedFolder])
+        let controller = SessionController(engine: engine, request: seeded)
+        let starting = Task { await controller.start() }
+        await waitUntil { engine.openCalls == 1 }
+        let added = URL(fileURLWithPath: "/c")
+        await controller.removeExtraFolder(Self.removedFolder)
+        await controller.addExtraFolder(added)
+        #expect(controller.request.extraFolders == [Self.keptFolder, Self.removedFolder])
+        #expect(controller.requestWithQueuedSettings.extraFolders == [Self.keptFolder, added])
+        engine.release()
+        await starting.value
+        await waitUntil { controller.request.extraFolders == [Self.keptFolder, added] }
+        let session = try #require(engine.sessions.first)
+        #expect(session.performed == [.setExtraFolders([Self.keptFolder]), .setExtraFolders([Self.keptFolder, added])])
+        await controller.close()
+    }
+
+    /// The first session refuses a list without `removedFolder`, as an engine that was launched with it does.
+    private func folderEngine(holdsControls: Bool = false, holdsClose: Bool = false,
+                              openError: @escaping @Sendable (Int) -> (any Error)? = { _ in nil })
+        -> SuspendFakeEngine {
+        SuspendFakeEngine(makeSession: { index in
+            SuspendFakeSession(emitting: [.sessionStarted(id: "s1", model: nil)], holdsClose: holdsClose && index == 0,
+                               holdsControls: holdsControls && index == 0, controlError: { control in
+                guard index == 0, case .setExtraFolders(let folders) = control,
+                      !folders.contains(Self.removedFolder) else { return nil }
+                return RequiresReopen()
+            })
+        }, openError: openError)
+    }
+
+    /// Open with both folders, one message answered.
+    private func answeredController(_ engine: SuspendFakeEngine) async -> SessionController {
+        let controller = SessionController(
+            engine: engine, request: SessionRequest(folder: suspendFolder,
+                                                    extraFolders: [Self.keptFolder, Self.removedFolder]))
+        await controller.send("hi")
+        engine.sessions[0].emit(.turnStarted(.user))
+        engine.sessions[0].emit(finished(.completed))
+        await waitUntil { controller.model.turns.first?.outcome == .completed }
+        return controller
+    }
+
+    @Test func removeReopensWhenTheEngineRequiresIt() async {
+        let engine = folderEngine()
+        let controller = await answeredController(engine)
+        var reported: [[URL]] = []
+        controller.onRequestChanged = { reported.append($0.extraFolders) }
+        await controller.removeExtraFolder(Self.removedFolder)
+        #expect(engine.sessions[0].closeCalls == 1)
+        #expect(engine.requests.count == 1)
+        #expect(controller.isIdle)
+        #expect(controller.canSend)
+        #expect(controller.model.lastError == nil)
+        #expect(controller.model.extraFolders == [Self.keptFolder])
+        #expect(controller.request.extraFolders == [Self.keptFolder])
+        #expect(reported.first == [Self.keptFolder])
+        #expect(controller.request.droppedFolders == [Self.removedFolder])
+
+        await controller.send("again")
+        #expect(engine.requests.count == 2)
+        #expect(engine.requests.last?.droppedFolders == [Self.removedFolder])
+        #expect(controller.request.droppedFolders == [])
+        #expect(engine.requests.last?.extraFolders == [Self.keptFolder])
+        #expect(engine.requests.last?.resumeSessionID == "s1")
+        #expect(engine.sessions[0].sent == ["hi"])
+        #expect(engine.sessions[1].sent == ["again"])
+        await controller.close()
+    }
+
+    @Test func messageSentWhileTheFolderIsRemovedReachesTheReopenedSession() async {
+        let engine = folderEngine(holdsControls: true, holdsClose: true)
+        let controller = await answeredController(engine)
+        let first = engine.sessions[0]
+        let removing = Task { await controller.removeExtraFolder(Self.removedFolder) }
+        await waitUntil { first.isHoldingControl }
+        let one = Task { await controller.send("one") }
+        await waitUntil { controller.model.items.count == 2 }
+        let mode = Task { await controller.setPermissionMode("plan") }
+        try? await Task.sleep(for: .milliseconds(20))
+        first.releaseControls()
+        await waitUntil { first.isHoldingClose }
+        #expect(first.closeCalls == 1)
+        let two = Task { await controller.send("two") }
+        await waitUntil { controller.model.items.count == 3 }
+        first.releaseClose()
+        for task in [removing, one, mode, two] { await task.value }
+        await waitUntil { engine.sessions.last?.sent.count == 2 }
+        #expect(first.sent == ["hi"])
+        #expect(engine.requests.count == 2)
+        #expect(engine.requests[1].extraFolders == [Self.keptFolder])
+        #expect(engine.requests[1].permissionMode == nil)
+        #expect(engine.sessions[1].sent == ["one", "two"])
+        #expect(engine.sessions[1].performed == [.setPermissionMode("plan")])
+        #expect(controller.model.lastError == nil)
+        #expect(controller.model.items.count == 3)
+        await controller.close()
+    }
+
+    @Test func settingsWaitingBehindARemovalLaunchTheNextSession() async {
+        let engine = folderEngine(holdsControls: true)
+        let controller = await answeredController(engine)
+        let removing = Task { await controller.removeExtraFolder(Self.removedFolder) }
+        await waitUntil { engine.sessions[0].isHoldingControl }
+        let mode = Task { await controller.setPermissionMode("plan") }
+        try? await Task.sleep(for: .milliseconds(20))
+        engine.sessions[0].releaseControls()
+        await removing.value
+        await mode.value
+        #expect(controller.isIdle)
+        #expect(engine.requests.count == 1)
+        #expect(controller.request.permissionMode == "plan")
+        await controller.send("again")
+        #expect(engine.requests.last?.permissionMode == "plan")
+        #expect(engine.sessions[1].performed.isEmpty)
+        await controller.close()
+    }
+
+    @Test func messagesWaitingBehindARemovalSurviveAFailedReopen() async {
+        let engine = folderEngine(holdsControls: true) { $0 == 1 ? OpenFailure() : nil }
+        let controller = await answeredController(engine)
+        let removing = Task { await controller.removeExtraFolder(Self.removedFolder) }
+        await waitUntil { engine.sessions[0].isHoldingControl }
+        let one = Task { await controller.send("one") }
+        await waitUntil { controller.model.items.count == 2 }
+        engine.sessions[0].releaseControls()
+        await removing.value
+        await one.value
+        #expect(controller.model.lastError == "cannot open")
+        #expect(controller.hasUnsentMessages)
+        await controller.send("two")
+        #expect(engine.sessions.count == 2)
+        #expect(engine.sessions[1].sent == ["one", "two"])
+        #expect(engine.requests.last?.extraFolders == [Self.keptFolder])
+        await controller.close()
+    }
+
+    @Test func removeWhileBusyKeepsTheFolder() async {
+        let engine = folderEngine()
+        let controller = await answeredController(engine)
+        let session = engine.sessions[0]
+        session.emit(.turnStarted(.agent))
+        await waitUntil { controller.model.isTurnRunning }
+        await controller.removeExtraFolder(Self.removedFolder)
+        #expect(session.closeCalls == 0)
+        #expect(controller.model.isLive)
+        #expect(controller.request.extraFolders == [Self.keptFolder, Self.removedFolder])
+        #expect(controller.model.extraFolders == [Self.keptFolder, Self.removedFolder])
+        #expect(controller.model.lastError == "Wait for running work to finish, then remove the folder.")
+        await controller.close()
+    }
+
+    @Test func removalThatTakesEffectClearsItsEarlierRefusal() async {
+        let refusal = "Wait for running work to finish, then remove the folder."
+        let engine = folderEngine()
+        let controller = await answeredController(engine)
+        engine.sessions[0].emit(.turnStarted(.agent))
+        await waitUntil { controller.model.isTurnRunning }
+        await controller.removeExtraFolder(Self.removedFolder)
+        #expect(controller.model.lastError == refusal)
+        engine.sessions[0].emit(finished(.completed))
+        await waitUntil { !controller.model.isTurnRunning }
+        await controller.removeExtraFolder(Self.removedFolder)
+        #expect(controller.isIdle)
+        #expect(controller.model.extraFolders == [Self.keptFolder])
+        #expect(controller.model.lastError == nil)
+
+        await controller.send("again")
+        engine.sessions[1].emit(.failure(message: refusal))
+        await waitUntil { controller.model.lastError == refusal }
+        await controller.removeExtraFolder(Self.keptFolder)
+        #expect(engine.sessions[1].performed == [.setExtraFolders([])])
+        #expect(controller.model.lastError == nil)
+
+        engine.sessions[1].emit(.failure(message: "Overloaded"))
+        await waitUntil { controller.model.lastError == "Overloaded" }
+        await controller.addExtraFolder(Self.keptFolder)
+        await controller.removeExtraFolder(Self.keptFolder)
+        #expect(controller.model.lastError == "Overloaded")
+        await controller.close()
+    }
+
+    @Test func removeRightAfterAMessageKeepsTheFolder() async {
+        let engine = folderEngine()
+        let controller = await answeredController(engine)
+        await controller.send("more")
+        await controller.removeExtraFolder(Self.removedFolder)
+        #expect(engine.sessions[0].closeCalls == 0)
+        #expect(engine.sessions[0].sent == ["hi", "more"])
+        #expect(controller.model.extraFolders == [Self.keptFolder, Self.removedFolder])
+        #expect(controller.model.lastError == "Wait for running work to finish, then remove the folder.")
+        await controller.close()
+    }
+
+    @Test func closeDuringAFolderReopenDropsTheWaitingMessage() async {
+        let engine = folderEngine(holdsControls: true, holdsClose: true)
+        let controller = await answeredController(engine)
+        let first = engine.sessions[0]
+        let removing = Task { await controller.removeExtraFolder(Self.removedFolder) }
+        await waitUntil { first.isHoldingControl }
+        let one = Task { await controller.send("one") }
+        await waitUntil { controller.model.items.count == 2 }
+        first.releaseControls()
+        await waitUntil { first.isHoldingClose }
+        let closing = Task { await controller.close() }
+        await waitUntil { !controller.canSend }
+        first.releaseClose()
+        for task in [removing, one, closing] { await task.value }
+        #expect(engine.requests.count == 1)
+        #expect(first.sent == ["hi"])
+        #expect(controller.model.hasEnded)
+        #expect(!controller.mayHaveProcess)
+    }
+
+    // MARK: - Resume mode
+
+    @Test func resumeModeIsShownNotRequested() async {
+        let session = FakeLiveSession(emitting: [.sessionStarted(id: "s1", model: nil),
+                                                 .permissionModeChanged("full")], finishing: false)
+        let engine = HistoryEngine(entries: [.event(.permissionModeChanged("old"))], session: session,
+                                   resumeMode: "workspace")
+        let resumed = SessionRequest(folder: URL(fileURLWithPath: "/tmp"), resumeSessionID: "s1")
+        let controller = SessionController(engine: engine, request: resumed)
+        var reported: [SessionRequest] = []
+        controller.onRequestChanged = { reported.append($0) }
+        await controller.loadHistory()
+        #expect(controller.model.permissionMode == "workspace")
+        #expect(controller.request == resumed)
+        #expect(controller.requestWithQueuedSettings.permissionMode == nil)
+        await controller.send("next")
+        #expect(engine.openRequests.map(\.permissionMode) == [nil])
+        await waitUntil { controller.model.permissionMode == "full" }
+        #expect(controller.model.permissionMode == "full")
+        #expect(controller.request.permissionMode == nil)
+        #expect(reported.isEmpty)
+        await controller.close()
+    }
+
+    private let resumed = SessionRequest(folder: URL(fileURLWithPath: "/tmp"), resumeSessionID: "s1")
+
+    @Test func resumeModeStaysShownUntilTheEngineReportsOne() async {
+        let session = FakeLiveSession(emitting: [.sessionStarted(id: "s1", model: nil)], finishing: false)
+        let engine = HistoryEngine(entries: [], session: session, resumeMode: "workspace")
+        let controller = SessionController(engine: engine, request: resumed)
+        await controller.loadHistory()
+        await controller.start()
+        await waitUntil { controller.model.isLive }
+        #expect(controller.model.permissionMode == "workspace")
+        #expect(engine.openRequests.map(\.permissionMode) == [nil])
+        session.emit(.permissionModeChanged("full"))
+        await waitUntil { controller.model.permissionMode == "full" }
+        #expect(controller.model.permissionMode == "full")
+        #expect(controller.request.permissionMode == nil)
+
+        #expect(await controller.suspend())
+        controller.beginStart()
+        #expect(controller.model.permissionMode != "workspace")
+        await controller.close()
+    }
+
+    @Test func resumeModelAndEffortAreShownNotRequested() async {
+        let session = FakeLiveSession(emitting: [.sessionStarted(id: "s1", model: nil)], finishing: false)
+        let engine = HistoryEngine(entries: [], session: session, resumeModel: "luna", resumeEffort: "low")
+        let controller = SessionController(engine: engine, request: resumed)
+        var reported: [SessionRequest] = []
+        controller.onRequestChanged = { reported.append($0) }
+        await controller.loadHistory()
+        #expect(controller.model.model == "luna" && controller.model.effort == "low")
+        #expect(controller.model.permissionMode == nil && controller.resumeAnswer?.permissionMode == nil)
+        #expect(controller.requestWithQueuedSettings == resumed)
+
+        await controller.start()
+        await waitUntil { controller.model.isLive }
+        #expect(controller.model.model == "luna" && controller.model.effort == "low")
+        #expect(engine.openRequests == [resumed])
+        session.emit(.modelChanged("astra"))
+        await waitUntil { controller.model.model == "astra" }
+        #expect(controller.model.effort == "low")
+        #expect(controller.request == resumed && reported.isEmpty)
+        await controller.close()
+    }
+
+    @Test func pickedAndHistoryModelsBeatTheResumeModel() async {
+        let picked = SessionRequest(folder: resumed.folder, resumeSessionID: "s1", model: "mine", effort: "high")
+        let engine = HistoryEngine(entries: [], resumeModel: "luna", resumeEffort: "low")
+        let controller = SessionController(engine: engine, request: picked)
+        await controller.loadHistory()
+        #expect(controller.model.model == "mine" && controller.model.effort == "high")
+
+        let history = HistoryEngine(entries: [.event(.modelChanged("told"))], resumeModel: "luna")
+        let other = SessionController(engine: history, request: resumed)
+        await other.loadHistory()
+        #expect(other.model.model == "told" && other.requestWithQueuedSettings.model == "told")
+    }
+
+    /// An open that names a model may not keep the session's effort.
+    @Test func theResumeEffortIsShownOnlyWithoutARequestedModel() async {
+        func controller(_ request: SessionRequest, entries: [HistoryEntry] = []) async -> SessionController {
+            let engine = HistoryEngine(entries: entries, resumeModel: "luna", resumeEffort: "low")
+            let controller = SessionController(engine: engine, request: request)
+            await controller.loadHistory()
+            return controller
+        }
+        var saved = resumed
+        saved.model = "mine"
+        let withModel = await controller(saved)
+        #expect(withModel.model.model == "mine" && withModel.model.effort == nil)
+        let told = await controller(resumed, entries: [.event(.modelChanged("told"))])
+        #expect(told.model.model == "told" && told.model.effort == nil)
+
+        let picked = await controller(resumed)
+        #expect(picked.model.effort == "low")
+        await picked.setModel("astra")
+        #expect(picked.model.model == "astra" && picked.model.effort == nil)
+        await picked.start()
+        #expect(picked.model.effort == nil && picked.request.effort == nil)
+
+        let both = await controller(resumed)
+        await both.setEffort("high")
+        await both.setModel("astra")
+        #expect(both.model.effort == "high" && both.request.effort == "high")
+    }
+
+    @Test func theShownModeGoesWithTheOpenOnly() async {
+        let engine = HistoryEngine(entries: [], resumeMode: "plan", resumeModeBeneath: "read-only")
+        let controller = SessionController(engine: engine, request: resumed)
+        var reported: [SessionRequest] = []
+        controller.onRequestChanged = { reported.append($0) }
+        await controller.loadHistory()
+        await controller.start()
+        await controller.start()
+        #expect(engine.openRequests.map(\.shownPermissionMode) == ["plan", "plan"])
+        #expect(engine.openRequests.map(\.previousPermissionMode) == ["read-only", "read-only"])
+        #expect(engine.openRequests.map(\.permissionMode) == [nil, nil])
+        #expect(controller.request == resumed && reported.isEmpty)
+
+        await controller.setPermissionMode("workspace")
+        await controller.start()
+        #expect(engine.openRequests.last?.shownPermissionMode == nil)
+        #expect(engine.openRequests.last?.permissionMode == "workspace")
+    }
+
+    /// Another client can use the session while it is suspended here.
+    @Test func aSuspendedSessionReopensWithTheModeLastReported() async {
+        let engine = SuspendFakeEngine(makeSession: { _ in
+            SuspendFakeSession(emitting: [.sessionStarted(id: "s1", model: nil), .permissionModeChanged("workspace")])
+        }, openError: { $0 == 1 ? OpenFailure() : nil })
+        let controller = await answeredController(engine)
+        #expect(controller.model.permissionMode == "workspace" && controller.request.permissionMode == nil)
+        #expect(await controller.suspend())
+        await controller.start()
+        #expect(controller.model.lastError == "cannot open")
+        await controller.start()
+        #expect(engine.requests.map(\.shownPermissionMode) == [nil, "workspace", "workspace"])
+        #expect(controller.request.shownPermissionMode == nil)
+        await controller.close()
+    }
+
+    @Test func aModeTheCatalogLacksIsNamedByTheEngine() async {
+        let ask = PermissionModeOption(id: "ask", name: "Ask", summary: "Asks")
+        let catalog = EngineCatalog(current: [], more: [], commands: [], permissionModes: [ask])
+        func shown(_ mode: String?) async -> (current: String?, modes: [PermissionModeOption]) {
+            let controller = SessionController(engine: HistoryEngine(entries: [], resumeMode: mode), request: resumed)
+            await controller.loadHistory()
+            #expect(controller.request.permissionMode == nil)
+            return (controller.permissionMode, controller.permissionModes(in: catalog))
+        }
+        #expect(await shown(nil).modes == [ask])
+        #expect(await shown("ask").modes == [ask])
+
+        let own = await shown("own")
+        #expect(own.current == "own")
+        #expect(own.modes.map(\.name) == ["Ask", "Your own"])
+        #expect(own.modes.last?.id == "own")
+
+        let unknown = await shown("xYz:1").modes.last
+        #expect(unknown?.id == "xYz:1" && unknown?.name == "Other mode" && unknown?.summary == "xYz:1")
+    }
+
+    @Test func resumeModeStaysShownAfterAFailedOpen() async {
+        let engine = HistoryEngine(entries: [], resumeMode: "workspace")
+        let controller = SessionController(engine: engine, request: resumed)
+        await controller.loadHistory()
+        await controller.send("next")
+        #expect(controller.model.lastError == "cannot open")
+        #expect(controller.model.permissionMode == "workspace")
+        #expect(controller.request.permissionMode == nil)
+        await controller.setPermissionMode("read-only")
+        await controller.send("again")
+        #expect(controller.model.permissionMode == "read-only")
+        #expect(engine.openRequests.map(\.permissionMode) == [nil, "read-only"])
+    }
+
+    @Test func lateResumeModeIsDroppedAfterASend() async {
+        let (gate, release) = AsyncStream<Void>.makeStream()
+        let session = FakeLiveSession(emitting: [.sessionStarted(id: "s1", model: nil),
+                                                 .permissionModeChanged("full")], finishing: false)
+        let engine = HistoryEngine(entries: [], session: session, resumeMode: "workspace", resumeModeGate: gate)
+        let controller = SessionController(engine: engine, request: resumed)
+        let loading = Task { await controller.loadHistory() }
+        await waitUntil { engine.isAskedForResumeMode }
+        await controller.send("next")
+        await waitUntil { controller.model.permissionMode == "full" }
+        release.finish()
+        await loading.value
+        #expect(session.sent == ["next"])
+        #expect(engine.openRequests.map(\.permissionMode) == [nil])
+        #expect(controller.model.permissionMode == "full")
+        #expect(controller.resumeAnswer?.permissionMode == "workspace")
+        #expect(controller.request.permissionMode == nil)
+        await controller.close()
+    }
+
+    @Test func lateResumeModeIsDroppedAfterAPick() async {
+        let (gate, release) = AsyncStream<Void>.makeStream()
+        let engine = HistoryEngine(entries: [], resumeMode: "workspace", resumeModeGate: gate)
+        let controller = SessionController(engine: engine, request: resumed)
+        let loading = Task { await controller.loadHistory() }
+        await waitUntil { engine.isAskedForResumeMode }
+        await controller.setPermissionMode("read-only")
+        release.finish()
+        await loading.value
+        #expect(controller.model.permissionMode == "read-only")
+        #expect(controller.request.permissionMode == "read-only")
+    }
+
+    @Test func requestedModeBeatsResumeMode() async {
+        let engine = HistoryEngine(entries: [], resumeMode: "workspace")
+        let controller = SessionController(engine: engine,
+                                           request: SessionRequest(folder: URL(fileURLWithPath: "/tmp"),
+                                                                   resumeSessionID: "s1", permissionMode: "read-only"))
+        await controller.loadHistory()
+        #expect(controller.model.permissionMode == "read-only")
+        #expect(controller.request.permissionMode == "read-only")
     }
 }

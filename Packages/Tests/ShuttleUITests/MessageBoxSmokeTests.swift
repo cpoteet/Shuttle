@@ -226,6 +226,29 @@ struct MessageBoxSmokeTests {
         window.close()
     }
 
+    @Test func theFirstPrefixMatchIsPickedAcrossSections() async {
+        func command(_ name: String, _ group: ShuttleCore.CommandGroup) -> SlashCommand {
+            SlashCommand(name: name, summary: "", argumentHint: nil, aliases: [], isAvailable: true, group: group)
+        }
+        let catalog = EngineCatalog(current: [], more: [], commands: [command("commit", .skill),
+                                                                      command("recount", .command)])
+        let drafts = ComposerDrafts()
+        let view = MessageBox(controller: Self.controller(), catalog: catalog,
+                              intake: AttachmentIntake(store: FileManager.default.temporaryDirectory),
+                              drafts: drafts, draftKey: "a", onRoute: { _ in }, onExtraFolder: { _ in }) {
+            ComposerBar(folderName: "Shuttle", modeName: "Manual", modelName: "Opus 5.5")
+        }
+        let (window, textView) = await Self.show(view.frame(width: 680))
+        defer { window.close() }
+        for (moves, picked) in [(0, "/commit"), (1, "/recount"), (2, "/commit")] {
+            drafts.draft(for: "a").text = "/co"
+            await Self.settle(textView)
+            for _ in 0..<moves { await Self.press(#selector(NSResponder.moveDown(_:)), in: textView) }
+            await Self.press(#selector(NSResponder.insertTab(_:)), in: textView)
+            #expect(drafts.draft(for: "a").text == picked)
+        }
+    }
+
     @Test func commandsTheSessionsCatalogDroppedStillRoute() async {
         var mapper = ClaudeEventMapper()
         _ = mapper.initialized([

@@ -33,6 +33,7 @@ final class AgentsFakeSession: LiveSession {
 }
 
 struct CatalogRefused: Error {}
+struct ListingRefused: Error {}
 
 /// Each open reports the next id of `assignedIDs` (else the request's), as an agent that assigns ids does.
 final class AgentsFakeEngine: AgentEngine {
@@ -46,12 +47,23 @@ final class AgentsFakeEngine: AgentEngine {
         var deletions: [String] = []
         var catalog: Result<EngineCatalog, CatalogRefused> = .success(.empty)
         var catalogFolders: [URL] = []
+        var advisory: String?
+        var resumeMode: String?
+        var resumeModeBeneath: String?
+        var listingCalls: [[URL]] = []
+        var failsListings = false
+        var holdsListings = false
+        var heldListings: [CheckedContinuation<Void, Never>] = []
+        var failsListingsAfterDelete = false
+        var answers: [URL: URL] = [:]
+        var directories: [URL] = []
     }
 
     let descriptor: EngineDescriptor
     private let state = Mutex(State())
 
-    init(id: EngineID, displayName: String = "Fake", assignsSessionIDs: Bool = true, assignedIDs: [String] = []) {
+    init(id: EngineID, displayName: String = "Fake", assignsSessionIDs: Bool = true, assignedIDs: [String] = [],
+         bundledCatalog: EngineCatalog = .empty) {
         descriptor = EngineDescriptor(
             id: id, displayName: displayName, cliName: id.rawValue,
             capabilities: EngineCapabilities(acceptsInputMidTurn: false, canInterrupt: false, canStopTasks: false,
@@ -59,7 +71,7 @@ final class AgentsFakeEngine: AgentEngine {
                                              canUndoFiles: false, permissionModes: [], supportsFastMode: true,
                                              attachmentKinds: [], addsFoldersInPlace: false,
                                              assignsSessionIDs: assignsSessionIDs),
-            bundledCatalog: .empty)
+            bundledCatalog: bundledCatalog)
         state.withLock { $0.assignedIDs = assignedIDs }
     }
 
@@ -72,8 +84,43 @@ final class AgentsFakeEngine: AgentEngine {
     func list(_ id: String, title: String = "Listed", in folder: URL) {
         let summary = SessionSummary(id: id, engine: descriptor.id, folder: folder, title: title,
                                      updatedAt: Date(timeIntervalSince1970: 1000))
-        state.withLock { $0.listed[FolderPath.key(folder), default: []].append(summary) }
+        state.withLock { $0.listed[Self.realPath(folder), default: []].append(summary) }
     }
+
+    func unlistAll() { state.withLock { $0.listed = [:] } }
+
+    private static func realPath(_ folder: URL) -> String { FolderPath.key(folder.resolvingSymlinksInPath()) }
+
+    /// The folders of each `sessions(in:)` call.
+    var listingCalls: [[URL]] { state.withLock { $0.listingCalls } }
+    var heldListings: Int { state.withLock { $0.heldListings.count } }
+
+    func failListings(_ fails: Bool) { state.withLock { $0.failsListings = fails } }
+
+    func failListingsAfterDelete() { state.withLock { $0.failsListingsAfterDelete = true } }
+
+    /// Summaries of `folder` name `answer` as their folder.
+    func answer(for folder: URL, with answer: URL) { state.withLock { $0.answers[folder] = answer } }
+
+    /// Each `sessions(in:)` waits for `releaseListings()`, then answers with what is listed by then.
+    func holdListings() { state.withLock { $0.holdsListings = true } }
+
+    func releaseListings() {
+        let held = state.withLock { state in
+            defer { state.heldListings = [] }
+            state.holdsListings = false
+            return state.heldListings
+        }
+        for listing in held { listing.resume() }
+    }
+
+    func setResumeMode(_ mode: String?, beneath: String? = nil) {
+        state.withLock { ($0.resumeMode, $0.resumeModeBeneath) = (mode, beneath) }
+    }
+
+    func setAdvisory(_ advisory: String?) { state.withLock { $0.advisory = advisory } }
+
+    func setHistoryDirectories(_ directories: [URL]) { state.withLock { $0.directories = directories } }
 
     func setHistory(_ entries: [HistoryEntry], of id: String) { state.withLock { $0.history[id] = entries } }
 
@@ -94,8 +141,25 @@ final class AgentsFakeEngine: AgentEngine {
         return session
     }
 
-    func sessions(in folder: URL) async -> [SessionSummary] {
-        state.withLock { $0.listed[FolderPath.key(folder)] ?? [] }
+    func sessions(in folders: [URL]) async throws -> [SessionSummary] {
+        let holds = state.withLock { state in
+            state.listingCalls.append(folders)
+            return state.holdsListings
+        }
+        if holds {
+            await withCheckedContinuation { (waiter: CheckedContinuation<Void, Never>) in
+                state.withLock { $0.heldListings.append(waiter) }
+            }
+        }
+        return try state.withLock { state in
+            if state.failsListings { throw ListingRefused() }
+            return folders.flatMap { folder in
+                (state.listed[Self.realPath(folder)] ?? []).map {
+                    SessionSummary(id: $0.id, engine: $0.engine, folder: state.answers[folder] ?? folder,
+                                   title: $0.title, updatedAt: $0.updatedAt)
+                }
+            }
+        }
     }
 
     func history(of sessionID: String, in folder: URL) async throws -> [HistoryEntry] {
@@ -108,11 +172,22 @@ final class AgentsFakeEngine: AgentEngine {
     func deleteSession(_ sessionID: String, in folder: URL) async throws {
         state.withLock { state in
             state.deletions.append(sessionID)
+            if state.failsListingsAfterDelete { state.failsListings = true }
             for key in state.listed.keys { state.listed[key]?.removeAll { $0.id == sessionID } }
         }
     }
 
-    func historyDirectories(for folder: URL) -> [URL] { [] }
+    func historyDirectories(for folder: URL) -> [URL] { state.withLock { $0.directories } }
+
+    func resumeSettings(of sessionID: String, in folder: URL) async -> ResumeSettings? {
+        state.withLock { state in
+            state.resumeMode.map {
+                ResumeSettings(permissionMode: $0, previousPermissionMode: state.resumeModeBeneath)
+            }
+        }
+    }
+
+    func advisory() async -> String? { state.withLock { $0.advisory } }
 
     func transcript(_ output: TaskOutput) async throws -> [HistoryEntry] { throw CatalogRefused() }
 
@@ -122,6 +197,13 @@ final class AgentsFakeEngine: AgentEngine {
             return state.catalog
         }
         return try result.get()
+    }
+}
+
+extension SessionSwitch {
+    /// The session switched to; nil when refused.
+    var ref: SessionRef? {
+        if case .switched(let ref) = self { ref } else { nil }
     }
 }
 
@@ -305,7 +387,7 @@ final class WorkspaceAgentsTests {
         await controller.setFastMode(true)
         await controller.addExtraFolder(folderB)
 
-        let new = workspace.changeEngine(of: old, to: .otherFake, model: "b-model")
+        let new = try #require(workspace.changeEngine(of: old, to: .otherFake, model: "b-model").ref)
         #expect(new != old)
         #expect(new.engine == .otherFake)
         #expect(new.projectID == project.id)
@@ -326,8 +408,42 @@ final class WorkspaceAgentsTests {
         #expect(makeWorkspace([first, second]).agentSessionID(of: old) == old.sessionID)
 
         await workspace.controller(for: new).send("hi")
-        #expect(workspace.changeEngine(of: new, to: .fake, model: "a-model") == new)
+        #expect(workspace.changeEngine(of: new, to: .fake, model: "a-model") == .refused(Self.hasMessages))
         #expect(workspace.selection == new)
+        workspace.terminateAllNow()
+    }
+
+    private static let hasMessages = "This session already has messages. Start a new session to use another agent."
+
+    @Test func refusedSwitchesSayWhy() async throws {
+        let first = AgentsFakeEngine(id: .fake, displayName: "A")
+        let second = AgentsFakeEngine(id: .otherFake, displayName: "B")
+        first.list("saved", in: folderA)
+        let workspace = makeWorkspace([first, second])
+        let project = workspace.addProject(folderA)
+        await workspace.refresh()
+
+        let saved = SessionRef(engine: .fake, sessionID: "saved", projectID: project.id)
+        #expect(workspace.changeEngine(of: saved, to: .otherFake, model: "m") == .refused(Self.hasMessages))
+        _ = await workspace.controller(for: saved)
+        #expect(workspace.changeEngine(of: saved, to: .otherFake, model: "m") == .refused(Self.hasMessages))
+
+        let ref = workspace.newSession(in: project.id, engine: .fake)
+        workspace.selection = ref
+        #expect(workspace.changeEngine(of: ref, to: .fake, model: "m") == .switched(ref))
+        #expect(workspace.changeEngine(of: ref, to: EngineID(rawValue: "gone"), model: "m")
+            == .refused("That agent is not available."))
+        #expect(workspace.changeFolder(of: ref, to: folderA) == .refused("This session is already in a."))
+
+        let controller = await workspace.controller(for: ref)
+        await waitUntil { first.opened.count == 1 }
+        try #require(first.opened.first).emit(.taskStarted(TaskSnapshot(id: "t1", kind: .command, description: "npm",
+                                                                        toolCallID: nil, startedAt: nil)))
+        await waitUntil { controller.isBusy }
+        #expect(workspace.changeEngine(of: ref, to: .otherFake, model: "m")
+            == .refused("Wait for the session to finish, then switch."))
+        #expect(workspace.selection == ref)
+        #expect(second.requests.isEmpty)
         workspace.terminateAllNow()
     }
 
@@ -394,6 +510,20 @@ final class WorkspaceAgentsTests {
         #expect(second.catalogFolders.map(FolderPath.key) == [folderB, folderA].map(FolderPath.key))
         #expect(workspace.catalogs[.otherFake]?.current.map(\.id) == ["b-model"])
         #expect(makeWorkspace([first, second]).catalogs[.otherFake]?.current.map(\.id) == ["b-model"])
+    }
+
+    @Test func advisoriesAreCollected() async throws {
+        let first = AgentsFakeEngine(id: .fake)
+        let second = AgentsFakeEngine(id: .otherFake)
+        second.setAdvisory("Update B before March.")
+        second.setCatalog(.failure(CatalogRefused()))
+        let workspace = makeWorkspace([first, second])
+        await workspace.refreshCatalogs()
+        #expect(workspace.advisories == [.otherFake: "Update B before March."])
+
+        second.setAdvisory(nil)
+        await workspace.refreshCatalogs()
+        #expect(workspace.advisories.isEmpty)
     }
 
     @Test func reportedPermissionModesPersist() async throws {

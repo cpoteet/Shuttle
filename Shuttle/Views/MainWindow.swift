@@ -10,6 +10,7 @@ struct MainWindow: View {
     /// Owned by the app delegate: a window's `nextResponder` doesn't retain it.
     let pasteFallback: ComposerPasteFallback
 
+    @Environment(\.openSettings) private var openSettings
     @AppStorage(ThreadDensity.storageKey) private var density = ThreadDensity.defaultValue
     @AppStorage(activityPanelKey) private var activityPanelShown = true
     @State private var shown: ShownSession?
@@ -28,7 +29,8 @@ struct MainWindow: View {
 
     var body: some View {
         NavigationSplitView {
-            SidebarView(workspace: workspace, onDeleteFinished: { reload &+= 1 })
+            SidebarView(workspace: workspace, advisories: advisories, onDeleteFinished: { reload &+= 1 },
+                        onSettings: { openSettings() })
                 .navigationSplitViewColumnWidth(min: 200, ideal: 256, max: 400)
         } detail: {
             detail
@@ -67,6 +69,10 @@ struct MainWindow: View {
     private var shownController: SessionController? {
         guard let shown, shown.ref == workspace.selection else { return nil }
         return shown.controller
+    }
+
+    private var advisories: [String] {
+        workspace.engineDescriptors.compactMap { workspace.advisories[$0.id] }
     }
 
     private var title: String {
@@ -118,8 +124,6 @@ private struct SessionDetail: View {
     let intake: AttachmentIntake
     let engines: [EngineDescriptor]
 
-    private static let threadMinWidth: CGFloat = 420
-
     @AppStorage(activityPanelKey) private var activityPanelShown = true
     @State private var focusedTaskID: String?
     @State private var openTask: TaskItem?
@@ -136,25 +140,12 @@ private struct SessionDetail: View {
     }
 
     var body: some View {
-        GeometryReader { proxy in
-            let docksPanel = proxy.size.width >= Self.threadMinWidth + ActivityPanel.width
-            HStack(spacing: 0) {
-                VStack(spacing: 0) {
-                    ThreadView(controller: controller, density: density, onShowTask: showTask)
-                        .frame(minHeight: 120)
-                    composer
-                        .layoutPriority(1)
-                }
-                .frame(minWidth: Self.threadMinWidth, maxWidth: .infinity, maxHeight: .infinity)
-                if activityPanelShown && docksPanel {
-                    activityPanel
-                }
-            }
-            .overlay(alignment: .trailing) {
-                if activityPanelShown && !docksPanel {
-                    activityPanel
-                }
-            }
+        SessionLayout(isPanelShown: activityPanelShown) {
+            ThreadView(controller: controller, density: density, onShowTask: showTask)
+        } composer: {
+            composer
+        } panel: {
+            activityPanel
         }
         .focusedSceneValue(\.composerActions, controller.canSend ? ComposerActions(addFiles: addFiles) : nil)
         .sheet(item: $openTask) { task in
@@ -194,18 +185,19 @@ private struct SessionDetail: View {
             ApprovalSlot(controller: controller, keys: approvalKeys)
             MessageBox(controller: controller, catalog: catalog, intake: intake, drafts: drafts, draftKey: draftKey,
                        approvalKeys: approvalKeys, onRoute: route, onExtraFolder: addExtraFolder) {
-                PlusMenu(menu: $openMenu, modes: permissionModes, permissionMode: permissionMode,
+                PlusMenu(menu: $openMenu, modes: permissionModes, permissionMode: controller.permissionMode,
                          commands: catalog.commands, onAddFiles: addFiles, onAddFolder: chooseExtraFolder,
                          onPickCommand: { drafts.draft(for: draftKey).insert($0) }, onPickMode: setPermissionMode)
             } bar: {
                 ComposerBar {
                     FolderMenu(menu: $openMenu, items: folderItems, actions: folderActions,
-                               onChangeFolder: changeFolder, onAddFolder: addExtraFolder)
+                               onChangeFolder: changeFolder, onAddFolder: addExtraFolder,
+                               onRemoveFolder: removeExtraFolder)
                 } mode: {
-                    PermissionModeMenu(menu: $openMenu, modes: permissionModes, permissionMode: permissionMode,
-                                       onPickMode: setPermissionMode)
+                    PermissionModeMenu(menu: $openMenu, modes: permissionModes,
+                                       permissionMode: controller.permissionMode, onPickMode: setPermissionMode)
                 } context: {
-                    ContextMeterPlaceholder()
+                    ContextMeter(menu: $openMenu, usage: model.contextUsage)
                 } model: {
                     ModelChip(menu: $openMenu, workspace: workspace, ref: ref, controller: controller, engines: engines,
                               catalog: catalog, onChangeEngine: changeEngine)
@@ -220,11 +212,7 @@ private struct SessionDetail: View {
     // MARK: - Menus
 
     private var permissionModes: [PermissionModeOption] {
-        catalog.modes(fallback: capabilities?.permissionModes ?? [])
-    }
-
-    private var permissionMode: String? {
-        model.permissionMode ?? controller.request.permissionMode
+        controller.permissionModes(in: catalog)
     }
 
     private var folderItems: FolderMenuItems {
@@ -279,14 +267,26 @@ private struct SessionDetail: View {
         Task { await controller.addExtraFolder(folder) }
     }
 
+    private func removeExtraFolder(_ folder: URL) {
+        Task { await controller.removeExtraFolder(folder) }
+    }
+
     private func changeFolder(to folder: URL) {
-        let new = workspace.changeFolder(of: ref, to: folder)
-        drafts.move(from: draftKey, to: new.sessionID)
+        finish(workspace.changeFolder(of: ref, to: folder))
     }
 
     private func changeEngine(to engine: EngineID, model: String) {
-        let new = workspace.changeEngine(of: ref, to: engine, model: model)
-        drafts.move(from: draftKey, to: new.sessionID)
+        finish(workspace.changeEngine(of: ref, to: engine, model: model))
+    }
+
+    private func finish(_ change: SessionSwitch) {
+        switch change {
+        case .switched(let new):
+            drafts.move(from: draftKey, to: new.sessionID)
+        case .refused(let reason):
+            // A folder panel may outlast this session's time on screen.
+            drafts.draft(for: workspace.selection?.sessionID ?? draftKey).show(reason)
+        }
     }
 }
 
@@ -379,36 +379,5 @@ private struct TasksCount: View {
 
     var body: some View {
         TasksToolbarChip(isOn: $isOn, running: controller?.model.runningTasks.count ?? 0)
-    }
-}
-
-/// Reports the hosting window once, when the view first lands in one.
-private struct WindowReader: NSViewRepresentable {
-    let onWindow: (NSWindow) -> Void
-
-    func makeNSView(context: Context) -> WindowReportingView {
-        WindowReportingView(onWindow: onWindow)
-    }
-
-    func updateNSView(_ view: WindowReportingView, context: Context) {}
-}
-
-private final class WindowReportingView: NSView {
-    private let onWindow: (NSWindow) -> Void
-    private weak var reported: NSWindow?
-
-    init(onWindow: @escaping (NSWindow) -> Void) {
-        self.onWindow = onWindow
-        super.init(frame: .zero)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("not used") }
-
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        guard let window, window !== reported else { return }
-        reported = window
-        onWindow(window)
     }
 }

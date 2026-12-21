@@ -19,7 +19,8 @@ public struct MessageBox<Plus: View, Bar: View>: View {
     private let bar: Bar
     @Bindable private var draft: ComposerDraft
 
-    @State private var selection = 0
+    /// The row the arrow keys moved to; nil until they do.
+    @State private var movedSelection: Int?
     @State private var dismissedText: String?
     @State private var focusRequest = 0
     @State private var isDropTargeted = false
@@ -58,11 +59,11 @@ public struct MessageBox<Plus: View, Bar: View>: View {
         .animation(.easeOut(duration: 0.15), value: draft.notice)
         .onAppear { focusRequest += 1 }
         .onChange(of: draftKey) {
-            selection = 0
+            movedSelection = nil
             dismissedText = nil
             focusRequest += 1
         }
-        .onChange(of: draft.text) { selection = 0 }
+        .onChange(of: draft.text) { movedSelection = nil }
     }
 
     private var box: some View {
@@ -92,8 +93,7 @@ public struct MessageBox<Plus: View, Bar: View>: View {
         .opensAbove(gap: 6) {
             let matches = completions
             if !matches.isEmpty {
-                SlashCompletionList(commands: matches, selection: min(selection, matches.count - 1),
-                                    onPick: accept)
+                SlashCompletionList(commands: matches, selection: selection(in: matches), onPick: accept)
             }
         }
     }
@@ -179,6 +179,10 @@ public struct MessageBox<Plus: View, Bar: View>: View {
         return SlashCompletion.matches(draft.text, in: catalog.commands)
     }
 
+    private func selection(in matches: [SlashCommand]) -> Int {
+        movedSelection.map { min($0, matches.count - 1) } ?? SlashCompletion.firstChoice(matches, for: draft.text)
+    }
+
     private func accept(_ command: SlashCommand) {
         complete(command)
         if command.argumentHint == nil { submit() }
@@ -192,13 +196,13 @@ public struct MessageBox<Plus: View, Bar: View>: View {
     private func handle(_ key: ComposerKey, isRepeat: Bool) -> Bool {
         let matches = completions
         if !matches.isEmpty {
-            let current = min(selection, matches.count - 1)
+            let current = selection(in: matches)
             switch key {
             case .up:
-                selection = (current - 1 + matches.count) % matches.count
+                movedSelection = (current - 1 + matches.count) % matches.count
                 return true
             case .down:
-                selection = (current + 1) % matches.count
+                movedSelection = (current + 1) % matches.count
                 return true
             case .tab, .right:
                 complete(matches[current])

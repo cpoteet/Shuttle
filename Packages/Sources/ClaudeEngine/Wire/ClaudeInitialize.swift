@@ -41,13 +41,21 @@ enum ClaudeInitialize {
                                 argumentHint: hint?.isEmpty == false ? hint : nil,
                                 aliases: (entry["aliases"]?.arrayValue ?? []).compactMap(\.stringValue),
                                 isAvailable: true, action: ClaudeBundledCatalog.action(for: name),
-                                group: entry["builtin"]?.boolValue == true ? .command : group(of: name) ?? .skill)
+                                group: group(of: entry, name: name))
         }
         let reportedNames = Set(commands.map(\.name))
         return commands + ClaudeBundledCatalog.catalog.commands.filter {
             !$0.isAvailable && !reportedNames.contains($0.name)
         }
     }
+
+    private static func group(of entry: JSONValue, name: String) -> CommandGroup {
+        if entry["builtin"]?.boolValue == true { return .command }
+        if isSynced(entry) { return .skill }
+        return group(of: name) ?? .skill
+    }
+
+    private static func isSynced(_ entry: JSONValue) -> Bool { entry["source"]?.stringValue == "synced" }
 
     /// `.plugin` for a qualified `<plugin>:<name>`; nil when the name alone does not say.
     private static func group(of name: String) -> CommandGroup? {
@@ -68,18 +76,30 @@ enum ClaudeInitialize {
         }
     }
 
+    /// The names of the reported entries that are skills synced from the user's account.
+    static func syncedNames(from entries: JSONValue?) -> Set<String> {
+        Set((entries?.arrayValue ?? []).compactMap {
+            isSynced($0) ? $0["name"]?.stringValue : nil
+        })
+    }
+
     /// The init line's names over `commands`. See docs/notes/implementation-notes.md#catalog-from-initialize
-    static func commands(named names: [String], over commands: [SlashCommand]) -> [SlashCommand] {
+    static func commands(named names: [String], over commands: [SlashCommand],
+                         synced: Set<String> = []) -> [SlashCommand] {
+        let known = Set(commands.map(\.name))
         var unclaimed = names
         var merged: [SlashCommand] = []
         for command in commands {
             if let index = unclaimed.firstIndex(of: command.name) {
                 unclaimed.remove(at: index)
                 merged.append(command)
-            } else if let index = unclaimed.firstIndex(where: { $0.hasSuffix(":" + command.name) }) {
+            } else if let index = unclaimed.firstIndex(where: {
+                !known.contains($0) && $0.hasSuffix(":" + command.name)
+            }) {
                 merged.append(SlashCommand(name: unclaimed.remove(at: index), summary: command.summary,
                                            argumentHint: command.argumentHint, aliases: command.aliases,
-                                           isAvailable: command.isAvailable, group: .plugin))
+                                           isAvailable: command.isAvailable,
+                                           group: synced.contains(command.name) ? command.group : .plugin))
             } else if !command.isAvailable {
                 merged.append(command)
             }

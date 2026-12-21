@@ -77,8 +77,13 @@ import Testing
     }
 
     @Test func planPickGoesWithTheFirstTurn() async throws {
-        let harness = try await Harness.open(Self.request { $0.permissionMode = CodexModes.plan; $0.effort = "low" })
-        #expect(await harness.requests("thread/start") == [["cwd": .string(Harness.folder)]])
+        let harness = try await Harness.open(Self.request {
+            $0.permissionMode = CodexModes.plan; $0.previousPermissionMode = CodexModes.readOnly; $0.effort = "low"
+        })
+        #expect(await harness.requests("thread/start") == [[
+            "cwd": .string(Harness.folder), "sandbox": "read-only", "approvalPolicy": "on-request",
+            "approvalsReviewer": "user",
+        ]])
         #expect(await harness.log.wait(for: .permissionModeChanged(CodexModes.plan)))
 
         try await harness.session.send(Self.message("one"))
@@ -109,18 +114,34 @@ import Testing
         #expect(await config.request("turn/start")?["serviceTier"] == .null)
     }
 
-    @Test func customModeIsOfferedAndNeverSent() async throws {
+    @Test func customModeIsOfferedAndSentAtOpen() async throws {
         let custom = "custom:workspaceWrite:never"
         let harness = try await Harness.open(Self.request { $0.permissionMode = custom }, thread: [
             "sandbox": ["type": "workspaceWrite"], "approvalPolicy": "never",
         ])
-        #expect(await harness.requests("thread/start") == [["cwd": .string(Harness.folder)]])
+        #expect(await harness.requests("thread/start") == [[
+            "cwd": .string(Harness.folder), "sandbox": "workspace-write", "approvalPolicy": "never",
+        ]])
         #expect(await harness.log.wait(for: .permissionModeChanged(custom)))
         let catalogs = await harness.log.events.compactMap { if case .catalog(let value) = $0 { value } else { nil } }
         #expect(catalogs.count == 1)
         #expect(catalogs.first?.permissionModes.last == CodexModes.option(forCustom: custom))
         try await harness.session.send(Self.message("one"))
         #expect(await harness.request("turn/start")?.keys == ["threadId", "input", "clientUserMessageId"])
+    }
+
+    @Test(arguments: ["acceptEdits", "custom:externalSandbox:never", "profile:not-listed"])
+    func unknownModeRefusesToOpen(_ mode: String) async throws {
+        for resume in [nil, Harness.threadID] {
+            let transport = ScriptedTransport { _, _ in ["result": [:]] }
+            await #expect(throws: CodexError.rejected(code: 0, message: "this session has no such permission mode")) {
+                _ = try await CodexLiveSession.open(Self.request(resume: resume) { $0.permissionMode = mode },
+                                                    connection: CodexConnection(transport: transport))
+            }
+            let methods = await transport.written.compactMap { $0["method"]?.stringValue }
+            #expect(!methods.contains("thread/start") && !methods.contains("thread/resume"))
+            await #expect(throws: CodexError.closed) { try await transport.write(Data("{}".utf8)) }
+        }
     }
 
     @Test func modelPagesAreAllRead() async throws {
@@ -529,15 +550,227 @@ import Testing
         #expect(updates[2] == ["threadId": .string(Harness.threadID), "serviceTier": .null])
     }
 
-    @Test func idleExtraFoldersGoWithTheNextTurn() async throws {
+    private static func environments(_ extras: String...) -> JSONValue {
+        [["environmentId": "local", "cwd": .string(Harness.folder),
+          "runtimeWorkspaceRoots": .array([.string(Harness.folder)] + extras.map(JSONValue.string))]]
+    }
+
+    private static func workspaceThread(_ extras: String..., roots: [String]? = nil) -> [String: JSONValue] {
+        ["sandbox": ["type": "workspaceWrite", "networkAccess": true,
+                     "writableRoots": .array((roots ?? extras).map(JSONValue.string))],
+         "runtimeWorkspaceRoots": .array([.string(Harness.folder)] + extras.map(JSONValue.string))]
+    }
+
+    private static func folders(_ paths: String...) -> [URL] { paths.map { URL(fileURLWithPath: $0) } }
+
+    @Test func idleFolderChangeIsSentAtOnce() async throws {
         let harness = try await Harness.open()
-        let extra = URL(fileURLWithPath: "/tmp/extra")
-        try await harness.session.perform(.setExtraFolders([extra]))
-        #expect(await harness.log.wait(for: .extraFoldersChanged([extra])))
-        #expect(await harness.requests("thread/settings/update").isEmpty)
+        try await harness.session.perform(.setExtraFolders(Self.folders("/tmp/extra")))
+        // Read only has no writable roots to change.
+        #expect(await harness.requests("thread/settings/update") == [[
+            "threadId": .string(Harness.threadID), "environments": Self.environments("/tmp/extra"),
+        ]])
         try await harness.session.send(Self.message("one"))
-        #expect(await harness.request("turn/start")?["runtimeWorkspaceRoots"]
-            == [.string(Harness.folder), "/tmp/extra"])
+        #expect(await harness.request("turn/start")?.keys == ["threadId", "input", "clientUserMessageId"])
+    }
+
+    @Test func removedFolderLeavesThePolicy() async throws {
+        let harness = try await Harness.open(thread: Self.workspaceThread(
+            "/tmp/a", "/tmp/b", roots: ["/tmp/configured", "/tmp/a", "/tmp/b"]))
+        // Neither is reported between the two, so the second builds on what the first sent.
+        try await harness.session.perform(.setExtraFolders(Self.folders("/tmp/b", "/tmp/c")))
+        try await harness.session.perform(.setExtraFolders([]))
+        #expect(await harness.requests("thread/settings/update") == [
+            ["threadId": .string(Harness.threadID), "environments": Self.environments("/tmp/b", "/tmp/c"),
+             "sandboxPolicy": ["type": "workspaceWrite", "networkAccess": true,
+                               "writableRoots": ["/tmp/configured", "/tmp/b", "/tmp/c"]]],
+            ["threadId": .string(Harness.threadID), "environments": Self.environments(),
+             "sandboxPolicy": ["type": "workspaceWrite", "networkAccess": true, "writableRoots": ["/tmp/configured"]]],
+        ])
+        // The reported policy goes back with a mode of the same sandbox and must not bring them along.
+        try await harness.session.perform(.setPermissionMode(CodexModes.autoReview))
+        #expect(await harness.requests("thread/settings/update").last?["sandboxPolicy"]?["writableRoots"]
+            == ["/tmp/configured"])
+    }
+
+    @Test func aFolderRemovedDuringATurnLeavesThePolicyWithTheNextOne() async throws {
+        for mode in [nil, CodexModes.autoReview] {
+            let harness = try await Harness.open(thread: Self.workspaceThread("/tmp/a", "/tmp/b"))
+            try await harness.session.send(Self.message("one"))
+            await harness.startTurn("turn-1")
+            try await harness.session.perform(.setExtraFolders(Self.folders("/tmp/b")))
+            if let mode { try await harness.session.perform(.setPermissionMode(mode)) }
+            #expect(await harness.requests("thread/settings/update").isEmpty)
+            #expect(await harness.log.wait(for: .extraFoldersChanged(Self.folders("/tmp/b"))))
+            await harness.finishTurn("turn-1")
+            try await harness.session.send(Self.message("two"))
+            let turn = try #require(await harness.request("turn/start", 2))
+            #expect(turn["runtimeWorkspaceRoots"] == [.string(Harness.folder), "/tmp/b"])
+            #expect(turn["sandboxPolicy"] == ["type": "workspaceWrite", "networkAccess": true,
+                                              "writableRoots": ["/tmp/b"]])
+            #expect(turn["environments"] == nil)
+        }
+    }
+
+    /// Plan alone would say nothing of the sandbox picked just before it.
+    @Test func planPickedAfterAnotherModeKeepsThatMode() async throws {
+        let running = try await Harness.open(thread: Self.workspaceThread("/tmp/a"))
+        try await running.session.send(Self.message("one"))
+        await running.startTurn("turn-1")
+        try await running.session.perform(.setPermissionMode(CodexModes.readOnly))
+        try await running.session.perform(.setPermissionMode(CodexModes.plan))
+        #expect(await running.log.wait(for: .permissionModeChanged(CodexModes.plan)))
+        await running.finishTurn("turn-1")
+        try await running.session.send(Self.message("two"))
+        let turn = try #require(await running.request("turn/start", 2))
+        #expect(turn["collaborationMode"]?["mode"] == "plan")
+        #expect(turn["sandboxPolicy"] == ["type": "readOnly"])
+        #expect(turn["approvalPolicy"] == "on-request")
+
+        // Idle, and neither pick is reported yet when the folder goes out.
+        let idle = try await Harness.open(thread: Self.workspaceThread("/tmp/a"))
+        try await idle.session.perform(.setPermissionMode(CodexModes.readOnly))
+        try await idle.session.perform(.setPermissionMode(CodexModes.plan))
+        try await idle.session.perform(.setExtraFolders([]))
+        #expect(await idle.requests("thread/settings/update").map(\.keys).suffix(2)
+            == [["threadId", "collaborationMode"], ["threadId", "environments"]])
+    }
+
+    @Test func aPlanIsImplementedInTheModePickedUnderIt() async throws {
+        let harness = try await Harness.open(thread: Self.workspaceThread("/tmp/a").merging([
+            "collaborationMode": ["mode": "plan"],
+        ]) { $1 })
+        let card = try await Self.showPlan(harness)
+        await harness.finishTurn("turn-1")
+        try await harness.session.perform(.setPermissionMode(CodexModes.readOnly))
+        try await harness.session.perform(.setPermissionMode(CodexModes.plan))
+        try await harness.session.respond(to: card, with: .allowAndSetMode(CodexModes.workspace))
+        let turn = try #require(await harness.request("turn/start", 2))
+        #expect(turn["sandboxPolicy"]?["type"] == "readOnly")
+        #expect(turn["collaborationMode"]?["mode"] == "default")
+    }
+
+    @Test func aPlanIsImplementedInTheReportedModeUnderIt() async throws {
+        let harness = try await Harness.open(thread: Self.workspaceThread("/tmp/a").merging([
+            "collaborationMode": ["mode": "plan"],
+        ]) { $1 })
+        let card = try await Self.showPlan(harness)
+        await harness.finishTurn("turn-1")
+        harness.notify("thread/settings/updated", ["threadSettings": CodexSessionHarness.threadAnswer([
+            "collaborationMode": ["mode": "plan"], "model": "reported",
+        ])])
+        #expect(await harness.log.wait(for: .modelChanged("reported")))
+        try await harness.session.respond(to: card, with: .allowAndSetMode(CodexModes.workspace))
+        #expect(await harness.request("turn/start", 2)?["sandboxPolicy"]?["type"] == "readOnly")
+    }
+
+    // MARK: - Folders removed while the session was closed
+
+    private static func reopen(dropped: [String], extra: [String] = [], thread: [String: JSONValue],
+                               answers: @escaping ScriptedTransport.Answer = { _, _ in nil }) async throws -> Harness {
+        try await Harness.open(request(resume: Harness.threadID) {
+            $0.droppedFolders = dropped.map { URL(fileURLWithPath: $0) }
+            $0.extraFolders = extra.map { URL(fileURLWithPath: $0) }
+        }, thread: thread, answers: answers)
+    }
+
+    /// Only the folders named on a resume last; an empty list without a removal says nothing.
+    @Test func aDroppedFolderIsLeftOutOfTheResume() async throws {
+        for (dropped, extra, roots) in [
+            (["/tmp/b"], ["/tmp/a"], [.string(Harness.folder), "/tmp/a"]),
+            (["/tmp/b"], [], [.string(Harness.folder)]), ([], [], nil),
+        ] as [([String], [String], JSONValue?)] {
+            let harness = try await Self.reopen(dropped: dropped, extra: extra, thread: [:])
+            #expect(await harness.requests("thread/resume").map { $0["runtimeWorkspaceRoots"] } == [roots])
+            #expect(await harness.requests("thread/settings/update").isEmpty)
+        }
+    }
+
+    /// For what the resume leaves behind.
+    @Test func aDroppedFolderTheAnswerStillHasIsTakenOut() async throws {
+        let harness = try await Self.reopen(dropped: ["/tmp/b/"], thread: Self.workspaceThread(
+            "/tmp/a", "/tmp/b", roots: ["/tmp/configured", "/tmp/a", "/tmp/b"]))
+        #expect(await harness.requests("thread/settings/update") == [[
+            "threadId": .string(Harness.threadID), "environments": Self.environments("/tmp/a"),
+            "sandboxPolicy": ["type": "workspaceWrite", "networkAccess": true,
+                              "writableRoots": ["/tmp/configured", "/tmp/a"]],
+        ]])
+        #expect(await harness.log.wait(for: .extraFoldersChanged(Self.folders("/tmp/a"))))
+        #expect(await harness.log.events.compactMap(\.extraFolders).count == 1)
+        // What follows builds on the shorter list.
+        try await harness.session.perform(.setPermissionMode(CodexModes.autoReview))
+        #expect(await harness.requests("thread/settings/update").last?["sandboxPolicy"]?["writableRoots"]
+            == ["/tmp/configured", "/tmp/a"])
+    }
+
+    /// The resume already narrowed the folders to the requested ones; the policy still names the other.
+    @Test func aDroppedFolderLeavesAPinnedPolicyToo() async throws {
+        let harness = try await Self.reopen(dropped: ["/tmp/b"], extra: ["/tmp/a"],
+                                            thread: Self.workspaceThread("/tmp/a", roots: ["/tmp/a", "/tmp/b"]))
+        #expect(await harness.requests("thread/settings/update").map { $0["sandboxPolicy"]?["writableRoots"] }
+            == [["/tmp/a"]])
+        #expect(await harness.requests("thread/settings/update").first?["environments"]
+            == Self.environments("/tmp/a"))
+    }
+
+    @Test func aDroppedFolderTheThreadDoesNotHaveSendsNothing() async throws {
+        for (dropped, extra) in [(["/tmp/b"], [String]()), (["/tmp/a"], ["/tmp/a"])] {
+            let harness = try await Self.reopen(dropped: dropped, extra: extra,
+                                                thread: Self.workspaceThread("/tmp/a"))
+            #expect(await harness.requests("thread/settings/update").isEmpty)
+        }
+    }
+
+    @Test func aDroppedFolderWithoutAWorkspacePolicySendsOnlyTheFolders() async throws {
+        let readOnly: [String: JSONValue] = ["runtimeWorkspaceRoots": [.string(Harness.folder), "/tmp/b"]]
+        let profile = Self.workspaceThread("/tmp/b").merging(["activePermissionProfile": ["id": "reviewers"]]) { $1 }
+        for thread in [readOnly, profile] {
+            let harness = try await Self.reopen(dropped: ["/tmp/b"], thread: thread)
+            #expect(await harness.requests("thread/settings/update") == [[
+                "threadId": .string(Harness.threadID), "environments": Self.environments(),
+            ]])
+        }
+    }
+
+    @Test func aDroppedFolderThatStaysFailsTheOpen() async throws {
+        await #expect(throws: CodexError.rejected(code: -32600, message: "no")) {
+            _ = try await Self.reopen(dropped: ["/tmp/b"], thread: Self.workspaceThread("/tmp/b")) { method, _ in
+                method == "thread/settings/update" ? ["error": ["code": -32600, "message": "no"]] : nil
+            }
+        }
+    }
+
+    /// The reported policy is still Workspace's when the folder goes out.
+    @Test func aFolderChangeNeverUndoesAnUnreportedMode() async throws {
+        let harness = try await Harness.open(thread: Self.workspaceThread("/tmp/a"))
+        try await harness.session.perform(.setPermissionMode(CodexModes.readOnly))
+        try await harness.session.perform(.setExtraFolders([]))
+        #expect(await harness.requests("thread/settings/update").last?.keys == ["threadId", "environments"])
+    }
+
+    /// A sandbox policy would take the place of the user's own profile.
+    @Test func aFolderChangeKeepsTheActiveProfile() async throws {
+        let harness = try await Harness.open(thread: Self.workspaceThread("/tmp/a").merging([
+            "activePermissionProfile": ["id": "reviewers"],
+        ]) { $1 })
+        try await harness.session.perform(.setExtraFolders([]))
+        #expect(await harness.requests("thread/settings/update").last?.keys == ["threadId", "environments"])
+    }
+
+    @Test func reportedEnvironmentsKeepTheirIDs() async throws {
+        let harness = try await Harness.open(thread: ["thread": [
+            "id": .string(Harness.threadID), "environments": [
+                ["environmentId": "box", "cwd": .string(Harness.folder),
+                 "runtimeWorkspaceRoots": [.string(Harness.folder)]],
+                ["environmentId": "second", "cwd": "/srv", "runtimeWorkspaceRoots": ["/srv"]],
+            ],
+        ]])
+        try await harness.session.perform(.setExtraFolders(Self.folders("/tmp/extra")))
+        #expect(await harness.requests("thread/settings/update").first?["environments"] == [
+            ["environmentId": "box", "cwd": .string(Harness.folder),
+             "runtimeWorkspaceRoots": [.string(Harness.folder), "/tmp/extra"]],
+            ["environmentId": "second", "cwd": "/srv", "runtimeWorkspaceRoots": ["/srv"]],
+        ])
     }
 
     @Test func unknownModeIsRefused() async throws {
@@ -558,6 +791,44 @@ import Testing
         try await harness.session.perform(.interrupt)
         #expect(await harness.requests("turn/interrupt")
             == [["threadId": .string(Harness.threadID), "turnId": "turn-1"]])
+    }
+
+    @Test func stopInterruptsRunningChildren() async throws {
+        let harness = try await Harness.open(answers: { method, params in
+            method == "turn/interrupt" && params["threadId"] == "gone"
+                ? ["error": ["code": -32600, "message": "no active turn to interrupt"]] : nil
+        })
+        try await harness.session.send(Self.message("one"))
+        await harness.startTurn("turn-1")
+        for child in ["gone", "kid", "done"] { await CodexSubagentApprovalTests.startChild(child, harness) }
+        harness.notify("turn/completed", ["threadId": "done", "turn": ["id": "done-turn", "status": "completed"]])
+        harness.request(id: 3, "item/commandExecution/requestApproval", ["threadId": "kid", "command": "ls"])
+        _ = await harness.card { $0.id == "3" }
+
+        try await harness.session.perform(.interrupt)
+        let interrupts = await harness.requests("turn/interrupt")
+        #expect(interrupts.first == ["threadId": .string(Harness.threadID), "turnId": "turn-1"])
+        #expect(Set(interrupts.dropFirst()) == [["threadId": "gone", "turnId": "gone-turn"],
+                                                ["threadId": "kid", "turnId": "kid-turn"]])
+        #expect(interrupts.count == 3)
+
+        await harness.finishTurn("turn-1", status: "interrupted")
+        harness.notify("turn/completed", ["threadId": "kid", "turn": ["id": "kid-turn", "status": "interrupted"]])
+        #expect(await harness.log.wait(for: .approvalWithdrawn(id: "3")))
+    }
+
+    @Test func aFailedStopOfTheTurnStillStopsTheChildren() async throws {
+        let harness = try await Harness.open(answers: { method, params in
+            method == "turn/interrupt" && params["threadId"] != "kid"
+                ? ["error": ["code": -32600, "message": "busy"]] : nil
+        })
+        try await harness.session.send(Self.message("one"))
+        await harness.startTurn("turn-1")
+        await CodexSubagentApprovalTests.startChild("kid", harness)
+        await #expect(throws: CodexError.rejected(code: -32600, message: "busy")) {
+            try await harness.session.perform(.interrupt)
+        }
+        #expect(await harness.requests("turn/interrupt").last?["threadId"] == "kid")
     }
 
     @Test func stopTaskTerminatesProcess() async throws {

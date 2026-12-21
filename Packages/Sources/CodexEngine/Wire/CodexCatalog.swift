@@ -16,9 +16,9 @@ enum CodexCatalog {
         command("model", "Choose the model for this session", hint: "[model]", action: .chooseModel),
         command("fast", "Turn fast mode on or off", action: .toggleFast),
         command("permissions", "Choose the permission mode", action: .openPermissionModes),
-        command("new", "Start a new session", action: .newSession),
-        command("add-dir", "Add a folder to work in", hint: "<path>", action: .addFolder),
         command("compact", "Summarize the conversation to free context"),
+        command("new", "Start a new session", aliases: ["clear"], action: .newSession),
+        command("add-dir", "Add a folder to work in", hint: "<path>", action: .addFolder),
         command("review", "Review the current changes", hint: "[instructions]"),
     ]
 
@@ -27,7 +27,7 @@ enum CodexCatalog {
                         collaborationModes: JSONValue? = nil, workspaceDefaults: JSONValue? = nil) -> EngineCatalog {
         let options = modelEntries(models).filter { $0["hidden"]?.boolValue != true }.compactMap(model)
         let newest = newestPerFamily(options.map(\.id))
-        let taken = Set(commandTable.map(\.name))
+        let taken = Set(commandTable.flatMap { [$0.name] + $0.aliases })
         var seen: Set<String> = []
         let skillCommands = self.skills(from: skills).compactMap { skill -> SlashCommand? in
             guard !taken.contains(skill.name), seen.insert(skill.name).inserted else { return nil }
@@ -106,8 +106,8 @@ enum CodexCatalog {
     }
 
     private static func command(_ name: String, _ summary: String, hint: String? = nil,
-                                action: CommandAction? = nil) -> SlashCommand {
-        SlashCommand(name: name, summary: summary, argumentHint: hint, aliases: [], isAvailable: true, action: action,
-                     group: .command)
+                                aliases: [String] = [], action: CommandAction? = nil) -> SlashCommand {
+        SlashCommand(name: name, summary: summary, argumentHint: hint, aliases: aliases, isAvailable: true,
+                     action: action, group: .command)
     }
 }

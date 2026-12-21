@@ -22,11 +22,27 @@ actor CodexUtility {
 
     // MARK: - Calls
 
-    /// Newest first.
-    func threads(in folder: URL) async throws -> [JSONValue] {
-        try await use { connection in
-            try await connection.pages("thread/list", ["cwd": .string(folder.path), "sortKey": "updated_at"])
+    /// Newest first, the threads of every folder in one list.
+    func threads(in folders: [URL]) async throws -> [JSONValue] {
+        guard !folders.isEmpty else { return [] }
+        return try await use { connection in
+            try await connection.pages("thread/list", [
+                "cwd": .array(folders.map { .string($0.path) }), "sortKey": "updated_at", "limit": 100,
+            ])
         }.flatMap(CodexModes.listEntries)
+    }
+
+    /// Reads without loading the thread. See docs/notes/implementation-notes.md#codex-resume-mode
+    func resume(of threadID: String, in folder: URL) async throws -> CodexResume {
+        try await use { connection in
+            async let config = try? connection.request("config/read", ["cwd": .string(folder.path)])
+            let answer = try await connection.request("thread/read", ["threadId": .string(threadID)])
+            let thread = answer["thread"]
+            let path = thread?["path"]?.stringValue
+            return CodexResume(last: path.flatMap { CodexRollout.lastSettings(at: URL(fileURLWithPath: $0)) },
+                               config: await config.flatMap { CodexSettings(config: $0["config"] ?? .null) },
+                               model: thread?["model"]?.stringValue, effort: thread?["reasoningEffort"]?.stringValue)
+        }
     }
 
     /// Oldest first, with every item.
@@ -71,8 +87,7 @@ actor CodexUtility {
             do {
                 try await connection.initialize(clientName: "shuttle", version: CodexLiveSession.clientVersion)
             } catch {
-                await connection.close()
-                throw error
+                throw await CodexLiveSession.failure(error, closing: connection)
             }
             return connection
         }

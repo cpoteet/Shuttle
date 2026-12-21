@@ -94,8 +94,8 @@ public struct ApprovalView: View {
             switch request.kind {
             case .tool(let name, let summary, let detail, let sessionRule, let switchMode):
                 PermissionCard(id: request.id, name: name, summary: summary, detail: detail, sessionRule: sessionRule,
-                               switchMode: switchMode, call: call, agentName: agentName, keys: keys,
-                               respond: respond)
+                               switchMode: switchMode, requester: request.requester, call: call, agentName: agentName,
+                               keys: keys, respond: respond)
             case .questions(let questions):
                 QuestionCard(id: request.id, questions: questions, keys: keys, respond: respond)
             case .plan(let text, let approvals):
@@ -122,7 +122,9 @@ enum ApprovalLook {
     static let input = BlockLimits(floor: 60, cap: 200)
     private static let codeLineHeight = NSLayoutManager()
         .defaultLineHeight(for: .monospacedSystemFont(ofSize: 12, weight: .regular))
-    static let border = Color(nsColor: .separatorColor).opacity(0.6)
+    static let border = ShuttleTheme.hairline
+
+    static func askedBy(_ requester: String) -> String { "Asked by \(requester)" }
 
     static func inlineCode(_ text: String) -> AttributedString {
         var result = AttributedString()

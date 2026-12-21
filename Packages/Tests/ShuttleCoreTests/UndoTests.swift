@@ -29,17 +29,20 @@ private final class UndoSession: LiveSession {
     private let log: CallLog
     private let currentPreview: Mutex<FileUndo>
     private let rewindError: (any Error)?
+    private let performing: @Sendable (SessionControl) async throws -> Void
     private let calls = Mutex<[UndoCall]>([])
     private let sentTexts = Mutex<[String]>([])
     private let holdsRewind = Mutex(false)
     private let heldRewind = Mutex<CheckedContinuation<Void, Never>?>(nil)
 
     init(emitting scripted: [EngineEvent] = [], log: CallLog = CallLog(),
-         preview: FileUndo = FileUndo(canUndo: true, files: [], error: nil), rewindError: (any Error)? = nil) {
+         preview: FileUndo = FileUndo(canUndo: true, files: [], error: nil), rewindError: (any Error)? = nil,
+         performing: @escaping @Sendable (SessionControl) async throws -> Void = { _ in }) {
         (events, continuation) = AsyncStream.makeStream()
         self.log = log
         currentPreview = Mutex(preview)
         self.rewindError = rewindError
+        self.performing = performing
         scripted.forEach { continuation.yield($0) }
     }
 
@@ -77,7 +80,7 @@ private final class UndoSession: LiveSession {
         sentTexts.withLock { $0.append(input.text) }
         log.add("send \(input.text)")
     }
-    func perform(_ control: SessionControl) async throws {}
+    func perform(_ control: SessionControl) async throws { try await performing(control) }
     func respond(to requestID: String, with decision: ApprovalDecision) async throws {}
     func close() async {
         continuation.yield(.ended(exitCode: 0))
@@ -139,7 +142,7 @@ private final class UndoEngine: AgentEngine {
         }
         return session
     }
-    func sessions(in folder: URL) async -> [SessionSummary] { [] }
+    func sessions(in folders: [URL]) async throws -> [SessionSummary] { [] }
     func history(of sessionID: String, in folder: URL) async throws -> [HistoryEntry] { entries }
     func deleteSession(_ sessionID: String, in folder: URL) async throws {}
     func historyDirectories(for folder: URL) -> [URL] { [] }
@@ -661,6 +664,37 @@ struct UndoTests {
         #expect(session.sent.isEmpty)
         #expect(plan.error == "A message is still waiting to be sent. Send again to deliver it, then undo.")
         #expect(session.undoCalls.isEmpty)
+        await controller.close()
+    }
+
+    @Test func previewWaitsOutAMessageBehindAFolderRemoval() async throws {
+        let (gate, release) = AsyncStream<Void>.makeStream()
+        let session = UndoSession(preview: FileUndo(canUndo: true, files: ["/p/a"], error: nil)) { _ in
+            for await _ in gate {}
+            throw RequiresReopen()
+        }
+        let engine = UndoEngine(session: session, entries: Self.history(UUID(), editing: ["/p/a"]))
+        var request = Self.resumed
+        request.extraFolders = [URL(fileURLWithPath: "/b")]
+        let controller = SessionController(engine: engine, request: request)
+        await controller.loadHistory()
+        await controller.start()
+        let removing = Task { await controller.removeExtraFolder(URL(fileURLWithPath: "/b")) }
+        await waitUntil { !controller.canSuspend }
+        let itemCount = controller.model.items.count
+        let sending = Task { await controller.send("rename the files") }
+        await waitUntil { controller.model.items.count > itemCount }
+        let refusal = "Wait for your message to be sent, then undo."
+        try #require(await controller.planUndo(turnID: "turn-1").error == refusal)
+
+        engine.holdOpen()
+        release.finish()
+        await waitUntil { engine.isHoldingOpen }
+        #expect(await controller.planUndo(turnID: "turn-1").error == refusal)
+        #expect(session.undoCalls.isEmpty)
+        engine.releaseOpen()
+        await removing.value
+        await sending.value
         await controller.close()
     }
 

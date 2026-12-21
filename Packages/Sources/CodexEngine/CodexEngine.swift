@@ -22,6 +22,7 @@ public struct CodexEngine: AgentEngine {
     private let executableOverride: URL?
     private let codexHome: URL
     private let utility: CodexUtility
+    private let resumeLimit: Duration
     private let connect: @Sendable (URL) async throws -> CodexConnection
 
     static let userCodexHome = FileManager.default.homeDirectoryForCurrentUser
@@ -39,10 +40,12 @@ public struct CodexEngine: AgentEngine {
 
     /// `transport` makes the server for a working folder in place of the real `codex`.
     init(locator: CLILocator = .shared, executableOverride: URL? = nil, codexHome: URL = defaultCodexHome,
-         idleLimit: Duration = .seconds(60), transport: (@Sendable (URL) throws -> any CodexTransport)?) {
+         idleLimit: Duration = .seconds(60), resumeLimit: Duration = .seconds(3),
+         transport: (@Sendable (URL) throws -> any CodexTransport)?) {
         self.locator = locator
         self.executableOverride = executableOverride
         self.codexHome = codexHome
+        self.resumeLimit = resumeLimit
         let connect: @Sendable (URL) async throws -> CodexConnection = { folder in
             if let transport { return CodexConnection(transport: try transport(folder)) }
             guard let executable = await Self.executable(executableOverride, locator) else {
@@ -80,19 +83,76 @@ public struct CodexEngine: AgentEngine {
     }
 
     public func open(_ request: SessionRequest) async throws -> any LiveSession {
-        try await CodexLiveSession.open(request, connection: try await connect(request.folder))
+        var resume: CodexResume?
+        if let id = request.resumeSessionID, CodexModes.needsLastSettings(request) {
+            do {
+                resume = try await utility.resume(of: id, in: request.folder)
+                resume?.shownSandbox = request.shownPermissionMode.flatMap {
+                    CodexModes.sandboxType(ofMode: $0, beneath: request.previousPermissionMode)
+                }
+            } catch let error as CodexError where [.closed, .timedOut].contains(error) || error.isRejection {
+                // Opened anyway, the thread could come back with more access than was shown.
+                throw CodexError.lastModeUnread(reason: error.localizedDescription)
+            }
+        }
+        return try await CodexLiveSession.open(request, resume: resume, connection: try await connect(request.folder))
     }
+
+    // See docs/notes/implementation-notes.md#codex-resume-mode
+    public func resumeSettings(of sessionID: String, in folder: URL) async -> ResumeSettings? {
+        let (answers, continuation) = AsyncStream.makeStream(of: ResumeSettings?.self)
+        // Not a task group: a request can't be cancelled, and the group would wait for it.
+        Task { [utility] in continuation.yield(try? await utility.resume(of: sessionID, in: folder).shown) }
+        let timer = Task { [resumeLimit] in
+            try? await Task.sleep(for: resumeLimit)
+            continuation.yield(nil)
+        }
+        defer { timer.cancel() }
+        for await answer in answers { return answer }
+        return nil
+    }
+
+    public func modeOption(for id: String) -> PermissionModeOption? { CodexModes.option(for: id) }
 
     // MARK: - History
 
     // See docs/notes/implementation-notes.md#codex-history
-    public func sessions(in folder: URL) async -> [SessionSummary] {
-        let threads = (try? await utility.threads(in: folder)) ?? []
-        return threads.compactMap { thread in
-            guard let id = thread["id"]?.stringValue else { return nil }
-            let updatedAt = thread["updatedAt"]?.numberValue.map(Date.init(timeIntervalSince1970:))
-            return SessionSummary(id: id, engine: .codex, folder: folder, title: Self.title(of: thread),
-                                  updatedAt: updatedAt ?? .distantPast)
+    public func sessions(in folders: [URL]) async throws -> [SessionSummary] {
+        let threads = try await utility.threads(in: folders).compactMap(Listed.init)
+        return folders.flatMap { folder in
+            let place = Place(folder.path)
+            return threads.filter { $0.place.isSame(as: place) }.map { thread in
+                SessionSummary(id: thread.id, engine: .codex, folder: folder, title: thread.title,
+                               updatedAt: thread.updatedAt)
+            }
+        }
+    }
+
+    /// A folder by its path and by what its links lead to.
+    private struct Place {
+        let path: String
+        let resolved: String
+
+        init(_ path: String) {
+            self.path = URL(fileURLWithPath: path).standardizedFileURL.path
+            resolved = CodexModes.resolved(path)
+        }
+
+        func isSame(as other: Place) -> Bool { path == other.path || resolved == other.resolved }
+    }
+
+    private struct Listed {
+        let id: String
+        let place: Place
+        let title: String
+        let updatedAt: Date
+
+        init?(_ thread: JSONValue) {
+            guard let id = thread["id"]?.stringValue, let cwd = thread["cwd"]?.stringValue else { return nil }
+            self.id = id
+            place = Place(cwd)
+            title = CodexEngine.title(of: thread)
+            updatedAt = thread["updatedAt"]?.numberValue.map(Date.init(timeIntervalSince1970:)) ?? .distantPast
         }
     }
 

@@ -31,7 +31,7 @@ public struct ComposerBar<Folder: View, Mode: View, Context: View, Model: View>:
     }
 }
 
-extension ComposerBar where Folder == ComposerChip, Mode == ComposerChip, Context == ContextMeterPlaceholder,
+extension ComposerBar where Folder == ComposerChip, Mode == ComposerChip, Context == ContextMeter,
     Model == ComposerChip {
     public init(folderName: String, modeName: String, modelName: String) {
         self.init {
@@ -39,7 +39,7 @@ extension ComposerBar where Folder == ComposerChip, Mode == ComposerChip, Contex
         } mode: {
             ComposerChip(modeName, systemImage: "shield", tone: .secondary)
         } context: {
-            ContextMeterPlaceholder()
+            ContextMeter(menu: .constant(nil), usage: nil)
         } model: {
             ComposerChip(modelName, showsChevron: true, tone: .primary)
         }
@@ -150,28 +150,9 @@ struct ComposerChipFrame: ViewModifier {
     }
 }
 
-public struct ContextMeterPlaceholder: View {
-    public init() {}
-
-    public var body: some View {
-        HStack(spacing: 6) {
-            Circle()
-                .stroke(ShuttleTheme.hairline, lineWidth: 2)
-                .frame(width: 12, height: 12)
-            Text("Context")
-        }
-        .font(.system(size: 12.5))
-        .foregroundStyle(ShuttleTheme.tertiaryText)
-        .modifier(ComposerChipFrame(background: .clear))
-        .help("Context used")
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("Context used: unknown")
-    }
-}
-
 enum ComposerLook {
     static let hoverFill = Color.primary.opacity(0.06)
-    static let pressedFill = Color.primary.opacity(0.09)
+    static let pressedFill = Color.primary.opacity(0.08)
     static let plusFill = Color.primary.opacity(0.04)
     static let boxShape = RoundedRectangle(cornerRadius: 14, style: .continuous)
     static let menuShape = RoundedRectangle(cornerRadius: 12, style: .continuous)

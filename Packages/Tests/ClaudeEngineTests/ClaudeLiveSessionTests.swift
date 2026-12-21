@@ -383,6 +383,89 @@ func withTempFolder<T>(_ body: (URL) async throws -> T) async throws -> T {
         }
     }
 
+    // MARK: - Extra folders
+
+    /// Answers every control and logs stdin to `stdin.log` in the session's folder.
+    private static let answeringScript = #"""
+        while IFS= read -r line; do
+            printf '%s\n' "$line" >> stdin.log
+            id=$(printf '%s\n' "$line" | sed -n 's/.*"request_id":"\([^"]*\)".*/\1/p')
+            printf '{"type":"control_response","response":{"subtype":"success","request_id":"%s"}}\n' "$id"
+        done
+        """#
+
+    private func withFolderSession(launchedWith launched: [URL], andItsOwn: Bool = false,
+                                   _ body: (ClaudeLiveSession, EventLog, () -> [[String]]) async throws -> Void)
+        async throws {
+        try await withTempFolder { folder in
+            let session = try ClaudeLiveSession(
+                executable: URL(fileURLWithPath: "/bin/sh"), arguments: ["-c", Self.answeringScript],
+                environment: ["PATH": "/usr/bin:/bin"], folder: folder,
+                launchedFolders: andItsOwn ? launched + [folder] : launched)
+            let log = EventLog(session.events)
+            let sentLists = { () -> [[String]] in
+                let text = (try? String(contentsOf: folder.appendingPathComponent("stdin.log"), encoding: .utf8)) ?? ""
+                return text.split(separator: "\n").compactMap { line in
+                    let object = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any]
+                    let settings = (object?["request"] as? [String: Any])?["settings"] as? [String: Any]
+                    return (settings?["permissions"] as? [String: Any])?["additionalDirectories"] as? [String]
+                }
+            }
+            do {
+                try await body(session, log, sentLists)
+            } catch {
+                await session.close()
+                throw error
+            }
+            await session.close()
+        }
+    }
+
+    private static let folderA = URL(fileURLWithPath: "/private/shuttle/a", isDirectory: true)
+    private static let folderB = URL(fileURLWithPath: "/private/shuttle/b", isDirectory: true)
+
+    @Test(.timeLimit(.minutes(1)))
+    func droppingALaunchedFolderNeedsReopen() async throws {
+        try await withFolderSession(launchedWith: [Self.folderA]) { session, log, sentLists in
+            await #expect(throws: RequiresReopen.self) { try await session.perform(.setExtraFolders([])) }
+            // Sent live as well, it still counts as launched.
+            try await session.perform(.setExtraFolders([Self.folderA, Self.folderB]))
+            await #expect(throws: RequiresReopen.self) { try await session.perform(.setExtraFolders([Self.folderB])) }
+            try await session.perform(.setExtraFolders([URL(fileURLWithPath: "/private/shuttle/x/../a")]))
+            #expect(sentLists() == [["/private/shuttle/a", "/private/shuttle/b"], ["/private/shuttle/a"]])
+            #expect(log.events.count == 2, "\(log.events.map(EventLog.summary))")
+            await session.close()
+            await #expect(throws: ClaudeEngineError.sessionNotRunning) {
+                try await session.perform(.setExtraFolders([]))
+            }
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func droppingAFolderAddedLiveIsSent() async throws {
+        // The session's own folder is never listed, so leaving it out drops nothing.
+        try await withFolderSession(launchedWith: [Self.folderA], andItsOwn: true) { session, log, sentLists in
+            try await session.perform(.setExtraFolders([Self.folderA, Self.folderB]))
+            try await session.perform(.setExtraFolders([Self.folderA]))
+            #expect(sentLists() == [["/private/shuttle/a", "/private/shuttle/b"], ["/private/shuttle/a"]])
+            #expect(await log.wait { $0.last == .extraFoldersChanged([Self.folderA]) })
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func engineTellsTheSessionWhichFoldersItLaunchedWith() async throws {
+        try await withTempFolder { folder in
+            let engine = ClaudeEngine(locator: CLILocator(shell: NoLoginShell()),
+                                      executableOverride: try Self.fakeScript(),
+                                      extraEnvironment: ["FAKE_FIXTURE": try Self.fixtureURL().path],
+                                      projectsRoot: folder.appendingPathComponent("projects", isDirectory: true),
+                                      tasksRoot: folder.appendingPathComponent("tasks", isDirectory: true))
+            let session = try await engine.open(SessionRequest(folder: folder, extraFolders: [Self.folderA]))
+            await #expect(throws: RequiresReopen.self) { try await session.perform(.setExtraFolders([])) }
+            await session.close()
+        }
+    }
+
     // MARK: - terminateNow (app quit)
 
     /// Blocks the thread (no suspension point) until every pid is gone or a zombie, or `timeout` passes.

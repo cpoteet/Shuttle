@@ -136,6 +136,42 @@ import Testing
         #expect(merged.map(\.group) == [.command, .plugin, nil, .plugin])
     }
 
+    @Test func syncedSkillKeepsItsGroup() throws {
+        let fixture = "claude-p7-command-kinds"
+        var mapper = ClaudeEventMapper()
+        let reported: JSONValue = ["models": [["value": "opus"]],
+                                   "commands": try #require(try Self.initializePayload(fixture)["commands"])]
+        let before = try #require(mapper.initialized(reported).compactMap {
+            if case let .catalog(catalog) = $0 { catalog } else { nil }
+        }.first)
+        #expect(before.commands.first { $0.name == "example-synced-skill" }?.group == .skill)
+        #expect(before.commands.first { $0.name == "example-synced:example-skill" }?.group == .skill)
+        #expect(before.commands.first { $0.name == "example-plugin:example-skill" }?.group == .plugin)
+
+        // The scrubbed init line lost this skill's name, which the CLI sends qualified.
+        var line = try FixtureLine.object(type: "system", subtype: "init", fixture: fixture)
+        let names = try #require(line["slash_commands"] as? [String])
+        line["slash_commands"] = names + ["example-synced:example-synced-skill"]
+        let after = try #require(mapper.map(line: try FixtureLine.data(line)).compactMap {
+            if case let .catalog(catalog) = $0 { catalog } else { nil }
+        }.first)
+        #expect(after.commands.first { $0.name == "example-synced:example-synced-skill" }?.group == .skill)
+        #expect(after.commands.first { $0.name == "example-synced:example-skill" }?.group == .skill)
+        #expect(after.commands.first { $0.name == "example-plugin:example-skill" }?.group == .plugin)
+        #expect(mapper.map(line: try FixtureLine.data(line)).isEmpty)
+    }
+
+    @Test func aQualifiedNameGoesToItsOwnEntryFirst() {
+        let commands = [("review", CommandGroup.skill), ("tools:review", .plugin)].map {
+            SlashCommand(name: $0.0, summary: $0.0, argumentHint: nil, aliases: [], isAvailable: true, group: $0.1)
+        }
+        let merged = ClaudeInitialize.commands(named: ["tools:review", "cloud:review"], over: commands,
+                                               synced: ["review"])
+        #expect(merged.map(\.name) == ["cloud:review", "tools:review"])
+        #expect(merged.map(\.summary) == ["review", "tools:review"])
+        #expect(merged.map(\.group) == [.skill, .plugin])
+    }
+
     @Test func commandsChangedLineReplacesTheCommands() throws {
         var mapper = ClaudeEventMapper()
         _ = mapper.initialized(try Self.initializePayload("claude-initialize-before-first-message"))
@@ -197,10 +233,10 @@ import Testing
         guard let text = try? String(contentsOf: folder.appendingPathComponent("stdin.log"), encoding: .utf8) else {
             return []
         }
-        // get_usage and get_settings follow a successful initialize reply on their own clock; covered elsewhere.
+        // These follow a successful initialize reply on their own clock; covered elsewhere.
         return text.split(separator: "\n").compactMap {
             try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? NSDictionary
-        }.filter { !["get_usage", "get_settings"].contains(subtype($0)) }
+        }.filter { !["get_usage", "get_settings", "get_context_usage"].contains(subtype($0)) }
     }
 
     private static func waitForStdin(_ folder: URL, until condition: ([NSDictionary]) -> Bool) async -> Bool {

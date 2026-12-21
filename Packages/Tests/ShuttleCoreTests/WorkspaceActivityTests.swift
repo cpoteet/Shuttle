@@ -59,7 +59,9 @@ private final class ActivityFakeEngine: AgentEngine {
         return session
     }
 
-    func sessions(in folder: URL) async -> [SessionSummary] { state.withLock { $0.listed[folder.path] ?? [] } }
+    func sessions(in folders: [URL]) async throws -> [SessionSummary] {
+        state.withLock { state in folders.flatMap { state.listed[$0.path] ?? [] } }
+    }
 
     func history(of sessionID: String, in folder: URL) async throws -> [HistoryEntry] {
         if state.withLock({ $0.holdsHistory }) {
@@ -690,7 +692,7 @@ final class WorkspaceActivityTests {
 
         #expect(received == [
             SessionNoticeEvent(ref: ref, sessionTitle: "New session", agentName: "Fake",
-                               notice: .replyFinished(failed: false)),
+                               notice: .replyFinished(failed: false, followsTask: false)),
             SessionNoticeEvent(ref: ref, sessionTitle: "Release notes", agentName: "Fake",
                                notice: .taskFinished(title: "Build", failed: true)),
         ])

@@ -1,0 +1,2 @@
+{"type":"control_request","request_id":"i1","request":{"subtype":"initialize"}}
+{"type":"control_request","request_id":"ctx-resumed-before-message","request":{"subtype":"get_context_usage"}}

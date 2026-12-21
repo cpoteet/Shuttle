@@ -39,6 +39,15 @@ struct ComposerMenuTests {
         #expect(tall.maxY == 396)
     }
 
+    @Test func aGrowingMenuIsKeptToTheRoomAboveItsAnchor() {
+        let visible = CGRect(x: 0, y: 0, width: 1000, height: 600)
+        let low = CGRect(x: 10, y: 60, width: 40, height: 28)
+        #expect(MenuPlacement.room(anchor: low, gap: 4, visible: visible) == 508)
+        let high = CGRect(x: 10, y: 500, width: 40, height: 28)
+        #expect(MenuPlacement.room(anchor: high, gap: 4, visible: visible) == 496)
+        #expect(MenuPlacement.room(anchor: low, gap: 4, visible: nil) == .infinity)
+    }
+
     // MARK: - Modes
 
     @Test func currentModeIsCheckedAndNamed() {
@@ -108,7 +117,7 @@ struct ComposerMenuTests {
         let folder = FolderMenuItems(folder: URL(fileURLWithPath: "/work/Shuttle", isDirectory: true),
                                      extraFolders: [URL(fileURLWithPath: "/work/dotfiles", isDirectory: true)],
                                      recentFolders: [URL(fileURLWithPath: "/work/Studio", isDirectory: true)])
-        let folderSize = Self.size(FolderMenuContent(items: folder, onAction: { _ in }))
+        let folderSize = Self.size(FolderMenuContent(items: folder, onAction: { _ in }, onRemoveFolder: { _ in }))
         #expect(folderSize.width == 260)
         #expect(folderSize.height > 200)
     }
@@ -331,7 +340,8 @@ struct ComposerMenuTests {
                     FolderMenu(menu: $state.menu,
                                items: FolderMenuItems(folder: URL(fileURLWithPath: "/work/Shuttle", isDirectory: true),
                                                       extraFolders: [], recentFolders: []),
-                               actions: actions, onChangeFolder: { _ in }, onAddFolder: { _ in })
+                               actions: actions, onChangeFolder: { _ in }, onAddFolder: { _ in },
+                               onRemoveFolder: { _ in })
                     Spacer()
                 }
             }
@@ -349,5 +359,68 @@ struct ComposerMenuTests {
         await Self.settle()
         #expect(actions.calls == [.copyPath(URL(fileURLWithPath: "/work/Shuttle", isDirectory: true))])
         window.close()
+    }
+
+    // MARK: - Context
+
+    private struct ContextHost: View {
+        @Bindable var state: MenuState
+        let usage: ContextUsage
+
+        var body: some View {
+            VStack {
+                Spacer()
+                HStack {
+                    Spacer()
+                    ContextMeter(menu: $state.menu, usage: usage)
+                }
+            }
+            .frame(width: 680, height: 420)
+        }
+    }
+
+    @Test func contextMenuIsAMenu() async throws {
+        let state = MenuState()
+        let window = Self.window(ContextHost(state: state, usage: ContextTestData.full))
+        defer { window.close() }
+        await Self.settle()
+        state.menu = .context
+        await Self.settle()
+        let panel = try #require(window.childWindows?.first)
+        #expect(panel.frame.width == 320)
+        #expect(abs(panel.frame.maxX - window.frame.maxX) <= 1)
+        #expect(MenuPanelController.handle(Self.key("\u{1b}", code: 53, window: window)) == true)
+        #expect(state.menu == nil)
+        await Self.settle()
+        #expect(window.childWindows?.isEmpty ?? true)
+    }
+
+    @Test func openingAListKeepsTheMenuAboveItsChip() async throws {
+        let state = MenuState()
+        let window = Self.window(ContextHost(state: state, usage: ContextTestData.full))
+        defer { window.close() }
+        await Self.settle()
+        state.menu = .context
+        await Self.settle()
+        let panel = try #require(window.childWindows?.first)
+        let closed = panel.frame
+        let memoryRow: CGFloat = 65
+        await panel.click(at: NSPoint(x: 100, y: memoryRow + 24))
+        await Self.settle()
+        let open = panel.frame
+        #expect(open.height > closed.height)
+        #expect(open.minY == closed.minY)
+        #expect(open.maxX == closed.maxX)
+        await panel.click(at: NSPoint(x: 100, y: memoryRow))
+        await Self.settle()
+        #expect(panel.frame.height >= open.height)
+        #expect(panel.frame.minY == closed.minY)
+        #expect(panel.frame.maxY <= (window.screen?.visibleFrame.maxY ?? .infinity))
+    }
+
+    @Test func aMenuWithLittleRoomScrolls() {
+        let popover = ContextPopover(usage: ContextTestData.full, openLists: ["mcp", "memory"])
+        #expect(Self.size(popover.environment(\.menuRoom, 400)).height == 400)
+        #expect(Self.size(popover).height > 600)
     }
 }

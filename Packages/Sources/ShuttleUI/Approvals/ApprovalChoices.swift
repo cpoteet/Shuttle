@@ -23,7 +23,8 @@ enum ApprovalChoices {
     static let decline = ApprovalDecision.deny(message: "The user declined to answer.", interrupt: true)
     static let bareDeny = ApprovalDecision.deny(message: nil, interrupt: true)
 
-    static func forTool(name: String, sessionRule: String?, switchMode: ModeSwitch?) -> [ApprovalChoice] {
+    static func forTool(name: String, sessionRule: String?, switchMode: ModeSwitch?,
+                        takesNote: Bool = true) -> [ApprovalChoice] {
         var choices = [ApprovalChoice(id: "allow", title: "Allow", key: nil, decision: .allow, takesNote: false)]
         if let sessionRule {
             choices.append(ApprovalChoice(id: "allowForSession", title: "Allow for this session: \(sessionRule)",
@@ -33,7 +34,8 @@ enum ApprovalChoices {
             choices.append(ApprovalChoice(id: "allowAndSwitchMode", title: switchMode.title, key: nil,
                                           decision: .allowAndSetMode(switchMode.modeID), takesNote: false))
         }
-        choices.append(ApprovalChoice(id: "deny", title: "Deny", key: nil, decision: bareDeny, takesNote: true))
+        choices.append(ApprovalChoice(id: "deny", title: "Deny", key: nil, decision: bareDeny,
+                                      takesNote: takesNote))
         return numbered(choices)
     }
 
@@ -83,7 +85,7 @@ enum ApprovalChoices {
         case .digit(let digit): return choose(digit, in: choices)
         case .confirm: return choices.first?.decision.map(ApprovalKeyOutcome.respond) ?? .ignored
         case .cancel: return .respond(bareDeny)
-        case .tab: return .openNote
+        case .tab: return choices.contains(where: \.takesNote) ? .openNote : .handled
         case .previous, .next: return .ignored
         }
     }

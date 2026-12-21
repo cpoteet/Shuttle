@@ -157,6 +157,31 @@ import Testing
         #expect(childCommand("c", at: 2100).compactMap(\.taskProgress).map(\.activity) == ["ls c"])
     }
 
+    @Test func lastChildActivityIsKept() {
+        var mapper = CodexEventMapper(threadID: "parent")
+        _ = mapper.map(.notification(method: "turn/started", params: ["threadId": "parent", "turn": ["id": "t1"]]))
+        _ = mapper.map(.notification(method: "item/completed", params: [
+            "threadId": "parent", "turnId": "t1",
+            "item": ["type": "subAgentActivity", "id": "c1", "kind": "started", "agentThreadId": "kid",
+                     "agentPath": "/root/worker"],
+        ]))
+        func child(_ method: String, at ms: Double, _ params: [String: JSONValue]) -> [String?] {
+            mapper.map(.notification(method: method, params: .object(params.merging([
+                "threadId": "kid", "turnId": "kt", "emittedAtMs": .number(ms),
+            ]) { $1 }))).compactMap(\.taskProgress).map(\.activity)
+        }
+        func message(_ text: String) -> [String: JSONValue] {
+            ["item": ["type": "agentMessage", "id": "m", "text": .string(text)]]
+        }
+        let turn: [String: JSONValue] = ["turn": ["id": "kt", "rootTurnId": "t1", "status": "completed"]]
+        #expect(child("turn/started", at: 900, turn).isEmpty)
+        #expect(child("item/completed", at: 1000, message("first")) == ["first"])
+        #expect(child("item/completed", at: 1200, message("second")).isEmpty)
+        #expect(child("item/completed", at: 1300, message("last")).isEmpty)
+        #expect(child("turn/completed", at: 1400, turn) == ["last"])
+        #expect(child("turn/completed", at: 1500, turn).isEmpty)
+    }
+
     @Test func otherThreadsNeverReachTheSession() {
         var mapper = CodexEventMapper(threadID: "mine")
         let stranger: [CodexIncoming] = [

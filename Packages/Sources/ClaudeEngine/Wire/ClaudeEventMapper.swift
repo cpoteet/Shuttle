@@ -24,6 +24,7 @@ struct ClaudeEventMapper {
 
     // See docs/notes/implementation-notes.md#opening-a-session
     private var catalog = ClaudeBundledCatalog.catalog
+    private var syncedNames: Set<String> = []
     private var fastMode: EngineEvent?
     private var extraFolders: [URL]?
 
@@ -64,6 +65,11 @@ struct ClaudeEventMapper {
         return [.planUsage(usage)]
     }
 
+    // See docs/notes/implementation-notes.md#context-from-the-cli
+    func contextReplied(_ payload: JSONValue?) -> [EngineEvent] {
+        payload.flatMap(ClaudeContext.usage).map { [.contextUsage($0)] } ?? []
+    }
+
     /// The `initialize` reply's mode, catalog and fast state (both only when it lists a model), and plan name.
     mutating func initialized(_ payload: JSONValue?) -> [EngineEvent] {
         var events: [EngineEvent] = []
@@ -72,6 +78,7 @@ struct ClaudeEventMapper {
         }
         if let reported = ClaudeInitialize.catalog(from: payload) {
             catalog = reported
+            syncedNames = ClaudeInitialize.syncedNames(from: payload?["commands"])
             events.append(.catalog(reported))
             if let state = payload?["fast_mode_state"]?.stringValue {
                 events += fastModeChanged(state: state, reason: payload?["fast_mode_disabled_reason"]?.stringValue)
@@ -132,6 +139,7 @@ struct ClaudeEventMapper {
             return events + sessionState(line)
 
         case let .commandsChanged(entries):
+            syncedNames = ClaudeInitialize.syncedNames(from: entries)
             return replaceCommands(ClaudeInitialize.commands(from: entries))
 
         case let .commandOutput(id, text):
@@ -360,7 +368,8 @@ struct ClaudeEventMapper {
             }
         }
         if let names = line.slash_commands {
-            events += replaceCommands(ClaudeInitialize.commands(named: names, over: catalog.commands))
+            events += replaceCommands(ClaudeInitialize.commands(named: names, over: catalog.commands,
+                                                                synced: syncedNames))
         }
         return events
     }

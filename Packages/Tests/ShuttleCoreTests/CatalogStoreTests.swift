@@ -51,6 +51,20 @@ final class CatalogStoreTests {
         #expect(CatalogStore(storage: storage).load()["codex"]?.models.permissionModes == modes)
     }
 
+    @Test func reportedOnlyModeRoundTrips() throws {
+        let modes = [PermissionModeOption(id: "ro", name: "Read only", summary: "Reads files"),
+                     PermissionModeOption(id: "own", name: "Custom", summary: "From config", isReportedOnly: true)]
+        let store = CatalogStore(storage: storage)
+        store.save(["codex": StoredCatalog(models: EngineCatalog(current: [], more: [], commands: [],
+                                                                  permissionModes: modes))])
+        let loaded = store.load()["codex"]?.models.permissionModes
+        #expect(loaded == modes)
+        #expect(loaded?.map(\.isReportedOnly) == [false, true])
+
+        let savedBefore = Data(#"{"id":"ro","name":"Read only","summary":""}"#.utf8)
+        #expect(try !JSONDecoder().decode(StoredPermissionMode.self, from: savedBefore).mode.isReportedOnly)
+    }
+
     @MainActor
     @Test func unregisteredEngineCatalogSurvivesSave() async throws {
         let modes = [PermissionModeOption(id: "ro", name: "Read only", summary: "Reads files")]

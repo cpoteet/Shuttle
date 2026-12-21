@@ -247,6 +247,20 @@ import Testing
         }
     }
 
+    /// 4096 bytes back from the end is the middle of an "é".
+    @Test(.timeLimit(.minutes(1)))
+    func theStderrTailStartsAtACharacter() async throws {
+        let folder = try Self.scratchFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let script = try Self.script(#"i=0; while [ $i -lt 3000 ]; do printf 'é'; i=$((i+1)); done >&2; printf x >&2"#,
+                                     in: folder)
+        let transport = try ProcessTransport(executable: script, environment: ProcessInfo.processInfo.environment,
+                                             folder: folder)
+        for await _ in transport.lines {}
+        let tail = await transport.exitStatus().stderrTail
+        #expect(tail == String(repeating: "é", count: 2047) + "x")
+    }
+
     // MARK: - Helpers
 
     private static func scratchFolder() throws -> URL {

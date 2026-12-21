@@ -560,6 +560,11 @@ struct InlineMarkdownText: View {
     }
 
     var body: some View {
+        content.tint(ActivityPalette.link)
+    }
+
+    @ViewBuilder
+    private var content: some View {
         if value.runs.contains(where: { $0.inlinePresentationIntent?.contains(.code) == true }) {
             let text = value.runs.reduce(Text(verbatim: "")) { result, run in
                 let fragment = Text(AttributedString(value[run.range]))
@@ -649,7 +654,7 @@ private struct MarkdownTableView: View {
             Divider()
             ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
                 tableRow(row, isHeader: false)
-                if index + 1 < rows.count { Divider().opacity(0.55) }
+                if index + 1 < rows.count { Rectangle().fill(ShuttleTheme.tableRowLine).frame(height: 1) }
             }
         }
         .textSelection(.enabled)

@@ -51,18 +51,25 @@ actor CodexLiveSession: LiveSession {
     // MARK: - Opening
 
     /// Closes the connection when it throws.
-    static func open(_ request: SessionRequest, connection: CodexConnection) async throws -> CodexLiveSession {
+    static func open(_ request: SessionRequest, resume: CodexResume? = nil, connection: CodexConnection)
+        async throws -> CodexLiveSession {
         do {
             try await connection.initialize(clientName: "shuttle", version: clientVersion)
             let lists = await CodexLists.read(for: request.folder, through: connection)
             let method = request.resumeSessionID == nil ? "thread/start" : "thread/resume"
-            let answer = try await connection.request(method, openParams(request, profiles: lists.profiles))
+            let mode = try CodexOpeningMode(request, resume, lists)
+            var answer = try await connection.request(method, openParams(request, mode))
             guard let threadID = answer["thread"]?["id"]?.stringValue else {
                 throw CodexError.rejected(code: 0, message: "the answer names no thread")
             }
+            if let expected = mode.expectedSandbox,
+               CodexModes.isLooser(CodexSettings(answer).sandboxType, than: expected) {
+                throw CodexError.looserSandbox
+            }
+            answer = try await removeDroppedFolders(request, threadID, answer, lists, connection)
             let session = CodexLiveSession(threadID: threadID, request: request, lists: lists,
                                            connection: connection)
-            await session.begin(answer, request)
+            await session.begin(answer, request, modeUnderPlan: mode.underPlan)
             return session
         } catch {
             throw await failure(error, closing: connection)
@@ -88,22 +95,39 @@ actor CodexLiveSession: LiveSession {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
     }
 
-    private static func openParams(_ request: SessionRequest, profiles: JSONValue?) -> JSONValue {
+    private static func openParams(_ request: SessionRequest, _ mode: CodexOpeningMode) -> JSONValue {
         var params: [String: JSONValue] = request.resumeSessionID.map {
             ["threadId": .string($0), "excludeTurns": true]
         } ?? ["cwd": .string(request.folder.path)]
         params["model"] = request.model.map(JSONValue.string)
         if request.fastMode == true { params["serviceTier"] = "priority" }
-        if !request.extraFolders.isEmpty {
+        // See docs/notes/implementation-notes.md#codex-sessions
+        if !request.extraFolders.isEmpty || !request.droppedFolders.isEmpty {
             params["runtimeWorkspaceRoots"] = .array(([request.folder] + request.extraFolders).map { .string($0.path) })
         }
-        if let mode = request.permissionMode {
-            params.merge(CodexModes.openFields(for: mode, profiles: profiles)) { $1 }
-        }
-        return .object(params)
+        return .object(params.merging(mode.fields) { $1 })
     }
 
-    private static func failure(_ error: any Error, closing connection: CodexConnection) async -> any Error {
+    // See docs/notes/implementation-notes.md#codex-sessions
+    private static func removeDroppedFolders(_ request: SessionRequest, _ threadID: String, _ answer: JSONValue,
+                                             _ lists: CodexLists, _ connection: CodexConnection) async throws
+        -> JSONValue {
+        guard request.resumeSessionID != nil,
+              let removal = CodexPendingSettings(removing: request.droppedFolders, keeping: request.extraFolders,
+                                                 from: CodexSettings(answer)),
+              var params = removal.wireFields(current: CodexSettings(answer).json, profiles: lists.profiles,
+                                              workspaceDefaults: lists.workspaceDefaults, forTurn: false) else {
+            return answer
+        }
+        params["threadId"] = .string(threadID)
+        _ = try await connection.request("thread/settings/update", .object(params))
+        return removal.applied(to: answer, profiles: lists.profiles, workspaceDefaults: lists.workspaceDefaults)
+    }
+
+    fileprivate static let noSuchMode = CodexError.rejected(code: 0,
+                                                            message: "this session has no such permission mode")
+
+    static func failure(_ error: any Error, closing connection: CodexConnection) async -> any Error {
         await connection.close()
         guard error as? CodexError == .closed else { return error }
         let reading = Task {
@@ -121,9 +145,10 @@ actor CodexLiveSession: LiveSession {
         return message.isEmpty ? error : CodexError.exited(message: message)
     }
 
-    private func begin(_ answer: JSONValue, _ request: SessionRequest) {
+    private func begin(_ answer: JSONValue, _ request: SessionRequest, modeUnderPlan: String?) {
         let opened = mapper.threadOpened(answer)
-        pending = CodexPendingSettings(request, opened: mapper.settings ?? .null, profiles: lists.profiles)
+        pending = CodexPendingSettings(request, opened: mapper.settings ?? .null, profiles: lists.profiles,
+                                       modeUnderPlan: modeUnderPlan)
         noteCustomMode()
         emitCatalog()
         emit(pending.replacing(in: opened))
@@ -305,20 +330,50 @@ actor CodexLiveSession: LiveSession {
         case .stopTask(let id): try await stopTask(id)
         case .setModel(let model): try await change { $0.model = model }
         case .setEffort(let effort): try await change { $0.effort = effort }
-        case .setPermissionMode(let mode): try await change { $0.mode = mode }
+        case .setPermissionMode(let mode): try await change { $0.pick(mode) }
         case .setFastMode(let on): try await change { $0.isFast = on }
         case .setExtraFolders(let folders): try await change { $0.extraFolders = folders }
         }
     }
 
+    // See docs/notes/implementation-notes.md#codex-sessions
     private func interrupt() async throws {
-        guard let turnID = runningTurnID else { return }
+        var failure: (any Error)?
+        do {
+            if let turnID = runningTurnID { try await interrupt(turnID, of: threadID) }
+        } catch {
+            failure = error
+        }
+        do {
+            try await interruptChildren()
+        } catch {
+            failure = failure ?? error
+        }
+        if let failure { throw failure }
+    }
+
+    private func interruptChildren() async throws {
+        var failure: (any Error)?
+        for (child, turnID) in mapper.openChildTurns {
+            do {
+                try await interrupt(turnID, of: child)
+            } catch {
+                failure = failure ?? error
+            }
+        }
+        if let failure { throw failure }
+    }
+
+    private func interrupt(_ turnID: String, of thread: String) async throws {
         do {
             _ = try await connection.request("turn/interrupt",
-                                             ["threadId": .string(threadID), "turnId": .string(turnID)])
+                                             ["threadId": .string(thread), "turnId": .string(turnID)])
         } catch CodexError.rejected(let code, let message) {
-            let isOver = finishedTurnIDs.contains(turnID) || message.contains("no active turn")
-            guard isOver else { throw CodexError.rejected(code: code, message: message) }
+            let hasEnded = thread == threadID
+                ? finishedTurnIDs.contains(turnID) : mapper.openChildTurns[thread] != turnID
+            guard hasEnded || message.contains("no active turn") else {
+                throw CodexError.rejected(code: code, message: message)
+            }
         }
     }
 
@@ -353,14 +408,13 @@ actor CodexLiveSession: LiveSession {
         emit(pending.events)
     }
 
-    /// Sends what `thread/settings/update` can carry; extra folders stay for the next turn.
     private func sendPendingSettings() async throws {
         guard runningTurnID == nil else { return }
         var params = try wireSettings(pending, forTurn: false)
         guard !params.isEmpty else { return }
         params["threadId"] = .string(threadID)
         let sent = pending
-        pending = CodexPendingSettings(extraFolders: sent.extraFolders)
+        pending = CodexPendingSettings()
         do {
             _ = try await connection.request("thread/settings/update", .object(params))
             unreported.merge(sent)
@@ -371,10 +425,11 @@ actor CodexLiveSession: LiveSession {
     }
 
     private func wireSettings(_ settings: CodexPendingSettings, forTurn: Bool) throws -> [String: JSONValue] {
-        guard let fields = settings.wireFields(current: unreported.applied(to: mapper.settings ?? .null),
-                                               profiles: lists.profiles, workspaceDefaults: lists.workspaceDefaults,
-                                               forTurn: forTurn) else {
-            throw CodexError.rejected(code: 0, message: "this session has no such permission mode")
+        let current = unreported.applied(to: mapper.settings ?? .null, profiles: lists.profiles,
+                                         workspaceDefaults: lists.workspaceDefaults)
+        guard let fields = settings.wireFields(current: current, profiles: lists.profiles,
+                                               workspaceDefaults: lists.workspaceDefaults, forTurn: forTurn) else {
+            throw Self.noSuchMode
         }
         return fields
     }
@@ -385,12 +440,15 @@ actor CodexLiveSession: LiveSession {
     func respond(to requestID: String, with decision: ApprovalDecision) async throws {
         try checkIsRunning()
         guard let request = mapper.pendingRequest(requestID) else { throw ApprovalNotPending() }
+        let decision = mapper.isFromSubagent(requestID) ? Self.forSubagent(decision) : decision
         // Before the reply is written, or a fast `serverRequest/resolved` would withdraw an answered card.
         mapper.noteAnswered(requestID: requestID)
         let card = openCards.removeValue(forKey: requestID)
         switch request {
         case .command(let rpcID), .fileChange(let rpcID):
             try await answer(rpcID, ["decision": .string(Self.wireDecision(decision))], decision)
+            // `cancel` has ended the session's own turn.
+            if case .deny(_, interrupt: true) = decision { try await interruptChildren() }
         case .permissions(let rpcID, let requested):
             try await answer(rpcID, Self.grant(requested, decision), decision)
             if case .deny(_, interrupt: true) = decision { try await interrupt() }
@@ -398,7 +456,7 @@ actor CodexLiveSession: LiveSession {
             startsInFlight += 1
             defer { startEnded() }
             do {
-                if case .plan(let text) = request { try await answerPlan(text, decision) }
+                if case .plan(let text) = request { try await answerPlan(text, decision, card: card) }
                 if case .questions(let questions) = request {
                     try await answerQuestions(questions, requestID: requestID, decision)
                 }
@@ -444,6 +502,11 @@ actor CodexLiveSession: LiveSession {
         sendNoteWhenIdle()
     }
 
+    /// A stop would leave the session's turn waiting for the subagent, and a note would go to the wrong agent.
+    private static func forSubagent(_ decision: ApprovalDecision) -> ApprovalDecision {
+        if case .deny = decision { .deny(message: nil, interrupt: false) } else { decision }
+    }
+
     private static func wireDecision(_ decision: ApprovalDecision) -> String {
         switch decision {
         case .allow, .allowAndSetMode: "accept"
@@ -461,13 +524,15 @@ actor CodexLiveSession: LiveSession {
         }
     }
 
-    private func answerPlan(_ text: String, _ decision: ApprovalDecision) async throws {
+    private func answerPlan(_ text: String, _ decision: ApprovalDecision, card: ApprovalRequest?) async throws {
         let cardMode: String
+        let modeUnderPlan = CodexModes.id(for: mapper.settings ?? .null, ignoringPlan: true)
         switch decision {
         case .allowAndSetMode(let id):
-            cardMode = id
+            // The card offers the mode under Plan of its time.
+            cardMode = card?.offers(mode: id) == true ? modeUnderPlan : id
         case .allow, .allowForSession:
-            cardMode = CodexModes.id(for: mapper.settings ?? .null, ignoringPlan: true)
+            cardMode = modeUnderPlan
         case .deny(let message?, _) where !message.isEmpty:
             return try await deliver([["type": "text", "text": .string(message)]])
         case .deny, .answer:
@@ -477,25 +542,29 @@ actor CodexLiveSession: LiveSession {
         await turnEnd()
         try checkIsRunning()
         var approved = pending
-        approved.mode = implementationMode(cardMode: cardMode)
+        approved.pick(implementationMode(cardMode: cardMode))
         _ = try wireSettings(approved, forTurn: true)
         let prepared = try await connection.request("thread/prepareApprovedPlan",
                                                     ["threadId": .string(threadID), "markdown": .string(text)])
-        let modeBefore = pending.mode
+        let before = pending
         // Read again: the user may have picked a mode while the prompt was prepared.
-        pending.mode = implementationMode(cardMode: cardMode)
+        pending.pick(implementationMode(cardMode: cardMode))
         do {
             try await startTurn(["input": [["type": "text", "text": prepared["prompt"] ?? "Implement the plan."]]],
                                 withSettings: true)
         } catch {
-            pending.mode = modeBefore
+            pending.takeMode(from: before)
             throw error
         }
     }
 
     // See docs/notes/implementation-notes.md#codex-approvals-and-questions
     private func implementationMode(cardMode: String) -> String {
-        if let picked = pending.mode ?? unreported.mode { return picked == CodexModes.plan ? cardMode : picked }
+        for picks in [pending, unreported] {
+            if let picked = picks.mode, picked != CodexModes.plan { return picked }
+            if let under = picks.modeUnderPlan { return under }
+        }
+        guard pending.mode == nil, unreported.mode == nil else { return cardMode }
         guard let settings = mapper.settings, let collaboration = CodexSettings(settings).collaborationMode,
               collaboration != CodexModes.plan else { return cardMode }
         return CodexModes.id(for: settings)
@@ -708,6 +777,39 @@ actor CodexLiveSession: LiveSession {
     }
 }
 
+// MARK: - The mode at open
+
+/// What `thread/start` or `thread/resume` carries of the mode. See docs/notes/implementation-notes.md#codex-resume-mode
+private struct CodexOpeningMode {
+    var fields: [String: JSONValue] = [:]
+    /// The mode a requested Plan runs in, when it was sent; nil leaves the thread's own.
+    var underPlan: String?
+    /// The loosest sandbox the thread may come back with.
+    var expectedSandbox: String?
+
+    init(_ request: SessionRequest, _ resume: CodexResume?, _ lists: CodexLists) throws {
+        let isPlan = request.permissionMode == CodexModes.plan
+        let named = isPlan ? request.previousPermissionMode : request.permissionMode
+        if let named, named != CodexModes.plan {
+            if let fields = CodexModes.openFields(for: named, profiles: lists.profiles) {
+                self.fields = fields
+                underPlan = isPlan ? named : nil
+                return
+            }
+            guard isPlan else { throw CodexLiveSession.noSuchMode }
+        }
+        if isPlan, resume?.last == nil,
+           CodexModes.isLooser((resume?.config ?? lists.config)?.sandboxType, than: "workspaceWrite") {
+            fields = CodexModes.openFields(for: CodexModes.workspace, profiles: nil) ?? [:]
+            underPlan = CodexModes.workspace
+            return
+        }
+        let sandbox = resume?.sandboxToRestore.flatMap(CodexModes.sandboxName(ofType:))
+        fields["sandbox"] = sandbox.map(JSONValue.string)
+        expectedSandbox = resume?.expectedSandbox
+    }
+}
+
 // MARK: - Lists
 
 /// What a connection offers in a folder; nil for a list the server did not give.
@@ -718,15 +820,18 @@ struct CodexLists: Sendable {
     var collaborationModes: JSONValue?
     /// The config's `sandbox_workspace_write` values that Workspace starts from.
     var workspaceDefaults: JSONValue?
+    /// The mode the config decides.
+    var config: CodexSettings?
 
     static func read(for folder: URL, through connection: CodexConnection) async -> CodexLists {
         async let models = try? connection.pages("model/list", [:])
         async let skills = skills(for: folder, through: connection)
         async let profiles = try? connection.request("permissionProfile/list", ["cwd": .string(folder.path)])
         async let modes = try? connection.request("collaborationMode/list", [:])
-        async let defaults = workspaceDefaults(for: folder, through: connection)
+        async let config = try? connection.request("config/read", ["cwd": .string(folder.path)])
         return await CodexLists(models: models, skills: skills, profiles: profiles, collaborationModes: modes,
-                                workspaceDefaults: defaults)
+                                workspaceDefaults: workspaceDefaults(in: config),
+                                config: config?["config"].map(CodexSettings.init(config:)))
     }
 
     static func skills(for folder: URL, through connection: CodexConnection) async -> JSONValue? {
@@ -734,8 +839,7 @@ struct CodexLists: Sendable {
     }
 
     /// Only the two keys a mode change needs; the reply holds the user's whole config.
-    private static func workspaceDefaults(for folder: URL, through connection: CodexConnection) async -> JSONValue? {
-        let reply = try? await connection.request("config/read", ["cwd": .string(folder.path)])
+    private static func workspaceDefaults(in reply: JSONValue?) -> JSONValue? {
         guard let table = reply?["config"]?["sandbox_workspace_write"]?.objectValue else { return nil }
         return .object(table.filter { ["network_access", "writable_roots"].contains($0.key) })
     }
@@ -772,31 +876,62 @@ extension CodexConnection {
 struct CodexPendingSettings: Equatable {
     var model: String?
     var effort: String?
-    var mode: String?
+    private(set) var mode: String?
+    /// Picked before Plan, or in force before it, and not sent either; Plan itself leaves the sandbox alone.
+    private(set) var modeUnderPlan: String?
     var isFast: Bool?
     var extraFolders: [URL]?
+    /// Taken out of the sandbox policy even when they are none of the thread's folders.
+    private var droppedFolders: [String] = []
 
-    init(extraFolders: [URL]? = nil) {
-        self.extraFolders = extraFolders
-    }
+    init() {}
 
     /// What the opened thread does not have yet of the request.
-    init(_ request: SessionRequest, opened: JSONValue, profiles: JSONValue?) {
+    init(_ request: SessionRequest, opened: JSONValue, profiles: JSONValue?, modeUnderPlan: String?) {
         let settings = CodexSettings(opened)
         if let effort = request.effort, effort != settings.effort { self.effort = effort }
         if request.fastMode == false, ["priority", "fast"].contains(settings.serviceTier?.stringValue) { isFast = false }
-        if let mode = request.permissionMode, !CodexModes.isCustom(mode), mode != CodexModes.id(for: settings),
+        if let mode = request.permissionMode, mode != CodexModes.id(for: settings),
            CodexModes.overrides(for: mode, current: opened, profiles: profiles) != nil {
             self.mode = mode
         }
-        let roots = Set((settings.runtimeWorkspaceRoots ?? []).map(Self.resolved))
-        if !request.extraFolders.allSatisfy({ roots.contains(Self.resolved($0.path)) }) {
+        if let modeUnderPlan, modeUnderPlan != CodexModes.id(for: settings, ignoringPlan: true),
+           CodexModes.overrides(for: modeUnderPlan, current: opened, profiles: profiles) != nil {
+            self.mode = CodexModes.plan
+            self.modeUnderPlan = modeUnderPlan
+        }
+        let roots = Set((settings.runtimeWorkspaceRoots ?? []).map(CodexModes.resolved))
+        if !request.extraFolders.allSatisfy({ roots.contains(CodexModes.resolved($0.path)) }) {
             extraFolders = request.extraFolders
         }
     }
 
-    private static func resolved(_ path: String) -> String {
-        URL(fileURLWithPath: path).resolvingSymlinksInPath().path
+    /// nil when the thread has none of the `dropped` folders, neither as a folder nor in its sandbox policy.
+    init?(removing dropped: [URL], keeping requested: [URL], from settings: CodexSettings) {
+        let wanted = Set(requested.map { CodexModes.resolved($0.path) })
+        let gone = Set(dropped.map { CodexModes.resolved($0.path) }).subtracting(wanted)
+        let writable = settings.sandboxPolicy?["writableRoots"]?.arrayValue?.compactMap(\.stringValue) ?? []
+        guard (settings.extraRoots + writable).contains(where: { gone.contains(CodexModes.resolved($0)) }) else {
+            return nil
+        }
+        let kept = settings.extraRoots.filter { !gone.contains(CodexModes.resolved($0)) }
+        let known = Set(kept.map(CodexModes.resolved))
+        extraFolders = kept.map { URL(fileURLWithPath: $0) }
+            + requested.filter { !known.contains(CodexModes.resolved($0.path)) }
+        droppedFolders = dropped.map(\.path)
+    }
+
+    mutating func pick(_ mode: String) {
+        if mode != CodexModes.plan {
+            modeUnderPlan = nil
+        } else if self.mode != CodexModes.plan {
+            modeUnderPlan = self.mode
+        }
+        self.mode = mode
+    }
+
+    mutating func takeMode(from other: CodexPendingSettings) {
+        (mode, modeUnderPlan) = (other.mode, other.modeUnderPlan)
     }
 
     /// `newer` wins.
@@ -809,51 +944,87 @@ struct CodexPendingSettings: Equatable {
     mutating func merge(_ newer: CodexPendingSettings) {
         model = newer.model ?? model
         effort = newer.effort ?? effort
-        mode = newer.mode ?? mode
+        if let mode = newer.mode {
+            pick(mode)
+            modeUnderPlan = newer.modeUnderPlan ?? modeUnderPlan
+        }
         isFast = newer.isFast ?? isFast
         extraFolders = newer.extraFolders ?? extraFolders
     }
 
-    /// nil for a mode Codex does not have. `forTurn`: only `turn/start` takes extra folders.
+    /// nil for a mode Codex does not have. `forTurn`: `turn/start` spells the folders differently.
     func wireFields(current: JSONValue, profiles: JSONValue?, workspaceDefaults: JSONValue?, forTurn: Bool)
         -> [String: JSONValue]? {
-        let current = applied(to: current)
-        var fields: [String: JSONValue] = [:]
-        if let mode {
-            guard let overrides = CodexModes.overrides(for: mode, current: current, profiles: profiles,
-                                                       configDefaults: workspaceDefaults)?.objectValue else {
-                return nil
-            }
-            fields = overrides
-            fields["sandboxPolicy"] = overrides["sandboxPolicy"].map(withExtraFolders)
-        }
+        let current = appliedWithoutMode(to: current)
+        guard var fields = modeOverrides(current, profiles, workspaceDefaults) else { return nil }
         fields["model"] = model.map(JSONValue.string)
         fields["effort"] = effort.map(JSONValue.string)
         if let isFast { fields["serviceTier"] = isFast ? "priority" : .null }
-        if forTurn, extraFolders != nil { fields["runtimeWorkspaceRoots"] = current["runtimeWorkspaceRoots"] }
+        if extraFolders != nil {
+            let settings = CodexSettings(current)
+            let key = forTurn ? "runtimeWorkspaceRoots" : "environments"
+            fields[key] = current[key]
+            // See docs/notes/implementation-notes.md#codex-sessions
+            if fields["sandboxPolicy"] == nil, fields["permissions"] == nil, settings.activeProfile == nil,
+               settings.sandboxType == "workspaceWrite" {
+                fields["sandboxPolicy"] = settings.sandboxPolicy
+            }
+        }
         return fields
     }
 
-    /// `settings` as they will be, for building a mode on top of them.
-    func applied(to settings: JSONValue) -> JSONValue {
+    /// `settings` as they will be, for building the next change on top of them.
+    func applied(to settings: JSONValue, profiles: JSONValue?, workspaceDefaults: JSONValue?) -> JSONValue {
+        let base = appliedWithoutMode(to: settings)
+        guard case .object(var fields) = base,
+              var overrides = modeOverrides(base, profiles, workspaceDefaults) else { return base }
+        if let profile = overrides.removeValue(forKey: "permissions") {
+            // What the profile allows is known only once it is reported.
+            fields["activePermissionProfile"] = ["id": profile]
+            fields["sandboxPolicy"] = nil
+        } else if overrides["sandboxPolicy"] != nil {
+            fields["activePermissionProfile"] = nil
+        }
+        return .object(fields.merging(overrides) { $1 })
+    }
+
+    /// Empty when no mode was picked, nil for one Codex does not have.
+    private func modeOverrides(_ current: JSONValue, _ profiles: JSONValue?, _ workspaceDefaults: JSONValue?)
+        -> [String: JSONValue]? {
+        guard let mode else { return [:] }
+        func overrides(for id: String) -> [String: JSONValue]? {
+            CodexModes.overrides(for: id, current: current, profiles: profiles,
+                                 configDefaults: workspaceDefaults)?.objectValue
+        }
+        guard let own = overrides(for: mode) else { return nil }
+        guard let modeUnderPlan else { return own }
+        return overrides(for: modeUnderPlan)?.merging(own) { $1 }
+    }
+
+    private func appliedWithoutMode(to settings: JSONValue) -> JSONValue {
         var fields = settings.objectValue ?? [:]
         if let model { fields["model"] = .string(model) }
         if let effort { fields["effort"] = .string(effort) }
         if let extraFolders {
-            fields["runtimeWorkspaceRoots"] = .array([fields["cwd"]].compactMap { $0 }
-                + extraFolders.map { .string($0.path) })
+            let paths = extraFolders.map(\.path)
+            let before = CodexSettings(settings)
+            let roots = JSONValue.array([fields["cwd"]].compactMap { $0 } + paths.map(JSONValue.string))
+            fields["runtimeWorkspaceRoots"] = roots
+            fields["environments"] = Self.environments(before, roots: roots)
+            fields["sandboxPolicy"] = CodexModes.replacingFolders(before.extraRoots + droppedFolders,
+                                                                  with: paths, in: before.sandboxPolicy)
         }
         return .object(fields)
     }
 
-    private func withExtraFolders(_ policy: JSONValue) -> JSONValue {
-        guard let extraFolders, case .object(var fields) = policy, fields["type"] == "workspaceWrite" else {
-            return policy
-        }
-        var roots = fields["writableRoots"]?.arrayValue ?? []
-        for folder in extraFolders where !roots.contains(.string(folder.path)) { roots.append(.string(folder.path)) }
-        fields["writableRoots"] = .array(roots)
-        return .object(fields)
+    /// The first environment is the thread's own folder; any other goes back as it was reported.
+    private static func environments(_ settings: CodexSettings, roots: JSONValue) -> JSONValue {
+        var environments = settings.environments ?? []
+        var own = environments.first?.objectValue ?? ["environmentId": "local"]
+        own["cwd"] = own["cwd"] ?? settings.cwd.map(JSONValue.string)
+        own["runtimeWorkspaceRoots"] = roots
+        environments.replaceSubrange(0..<min(1, environments.count), with: [.object(own)])
+        return .array(environments)
     }
 
     var events: [EngineEvent] {
@@ -879,5 +1050,12 @@ struct CodexPendingSettings: Equatable {
             default: event
             }
         }
+    }
+}
+
+extension ApprovalRequest {
+    fileprivate func offers(mode id: String) -> Bool {
+        guard case .plan(_, let approvals) = kind else { return false }
+        return approvals.contains { $0.modeID == id }
     }
 }

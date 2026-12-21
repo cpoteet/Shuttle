@@ -35,6 +35,12 @@ public final class SessionController {
     private var lastReported = ReportedSettings()
     /// The model the loaded history showed; a live report never sets it.
     private var historyModel: String?
+    /// Each shown until the engine reports it; see docs/notes/implementation-notes.md#controls-before-the-first-message
+    private var resumeSettings = ResumeSettings()
+    /// The engine's `resumeSettings(of:in:)`, kept after an open for the sessions copied from this one.
+    private(set) var resumeAnswer: ResumeSettings?
+    /// The last mode shown while the request named none, kept through a failed open.
+    private var shownMode: String?
 
     private struct ReportedSettings {
         var model: String?
@@ -49,7 +55,13 @@ public final class SessionController {
     private var rewindsInFlight = 0
     /// Chained deliveries and setting changes, controls and approval replies still waiting for the session.
     private var workInFlight = 0
+    /// Chained work that has not started; see docs/notes/implementation-notes.md#controls-before-the-first-message
+    private var waitingWork: [WaitingWork] = []
     private var seenApprovalIDs: Set<String> = []
+    /// See docs/notes/implementation-notes.md#session-notices
+    private var taskNoticeSinceUserTurn = false
+    /// The latest turn is the user's, or a message of theirs joined it.
+    private var turnAnswersUser = false
     /// Each new delivery or setting change waits for this one; see docs/notes/implementation-notes.md#send-order
     private var lastDelivery: Task<Void, Never>?
     /// Kept for `terminateNow()` once a `close()` in progress no longer holds it in `phase`.
@@ -106,12 +118,26 @@ public final class SessionController {
 
     public var bundledCatalog: EngineCatalog { engine.descriptor.bundledCatalog }
 
+    public var permissionMode: String? { model.permissionMode ?? request.permissionMode }
+
+    /// The modes to show for this session. See docs/notes/implementation-notes.md#composer-menus
+    public func permissionModes(in catalog: EngineCatalog) -> [PermissionModeOption] {
+        let modes = catalog.modes(fallback: engine.descriptor.capabilities.permissionModes)
+        guard let id = permissionMode, !id.isEmpty, !modes.contains(where: { $0.id == id }) else { return modes }
+        let current = engine.modeOption(for: id)
+            ?? PermissionModeOption(id: id, name: "Other mode", summary: id, isReportedOnly: true)
+        return modes + [current]
+    }
+
     /// `request` with the settings still queued while opening, as the session will have them.
     var requestWithQueuedSettings: SessionRequest {
         var result = request
         result.model = modelToLaunch
-        for setting in settingsWhileOpening {
-            if let control = control(for: setting, in: result) { Self.apply(control, to: &result) }
+        var shownFolders = model.extraFolders
+        for setting in waitingSettings + settingsWhileOpening {
+            guard let control = control(for: setting, in: result, shownFolders: shownFolders) else { continue }
+            apply(control, to: &result, shownMode: model.permissionMode)
+            if case .setExtraFolders(let folders) = control { shownFolders = folders }
         }
         return result
     }
@@ -143,11 +169,17 @@ public final class SessionController {
             request.model = shown
             onRequestChanged?(request)
         }
+        shownMode = model.permissionMode ?? shownMode
         model.seed(request)
+        showResumeSettings()
         lastReported = ReportedSettings()
         let engine = engine
         var opened = request
         opened.undoneMessageIDs = undoneMessageIDs
+        if request.permissionMode == nil, request.resumeSessionID != nil, let shownMode {
+            opened.shownPermissionMode = shownMode
+            opened.previousPermissionMode = modeBeneath(shownMode)
+        }
         let opening = Task { [opened] in try await engine.open(opened) }
         phase = .opening(opening)
         model.canSend = true
@@ -171,7 +203,9 @@ public final class SessionController {
             phase = .idle
             openFailure = Self.describe(error)
             model.apply(.failure(message: Self.describe(error)))
-            keepInRequest(settingsWhileOpening)
+            queuedWhileOpening = waitingMessages + queuedWhileOpening
+            keepInRequest(waitingSettings + settingsWhileOpening)
+            waitingWork = []
             settingsWhileOpening = []
         case .success(let live):
             let queued = queuedWhileOpening
@@ -180,13 +214,12 @@ public final class SessionController {
             settingsWhileOpening = []
             adopt(live)
             phase = .open(live, eventLoop: runEventLoop(live))
+            var opened = request
+            opened.droppedFolders = []
+            changeRequest(to: opened)
             // Same main-actor step as the open, so any later send chains after these.
-            if queued.isEmpty {
-                clearOpenFailure()
-            } else {
-                _ = deliverInOrder(queued)
-            }
-            if !settings.isEmpty { sendAfterQueuedMessages(settings) }
+            if queued.isEmpty { clearOpenFailure() }
+            for work in queued.map(Work.message) + settings.map(Work.setting) { chain(work) }
         }
     }
 
@@ -204,6 +237,31 @@ public final class SessionController {
         } catch {
             guard isIdle else { return }
             model.apply(.failure(message: Self.describe(error)))
+            return
+        }
+        await askResumeSettings(of: sessionID)
+    }
+
+    private func askResumeSettings(of sessionID: String) async {
+        guard request.permissionMode == nil || model.model == nil || model.effort == nil,
+              let answer = await engine.resumeSettings(of: sessionID, in: request.folder) else { return }
+        resumeAnswer = answer
+        guard isIdle else { return }
+        if model.model == nil { resumeSettings.model = answer.model }
+        if model.effort == nil { resumeSettings.effort = answer.effort }
+        if lastReported.permissionMode == nil { resumeSettings.permissionMode = answer.permissionMode }
+        showResumeSettings()
+    }
+
+    /// Never enters the request; see docs/notes/implementation-notes.md#controls-before-the-first-message
+    private func showResumeSettings() {
+        if request.model == nil, let value = resumeSettings.model { model.apply(.modelChanged(value)) }
+        // An open that names a model may not keep the session's effort.
+        if request.effort == nil, modelToLaunch == nil, let effort = resumeSettings.effort {
+            model.apply(.effortChanged(effort))
+        }
+        if request.permissionMode == nil, let mode = resumeSettings.permissionMode {
+            model.apply(.permissionModeChanged(mode))
         }
     }
 
@@ -219,18 +277,20 @@ public final class SessionController {
         }
         if !isClosed { onSend?() }
         switch phase {
-        case .opening:
-            model.recordUserMessage(message, clearsError: openFailure == nil)
-            unanswered.insert(input.id)
-            queuedWhileOpening.append(input)
         case .open where sessionEnded:
             // See docs/notes/implementation-notes.md#sends-after-the-session-ended
             model.recordUserMessage(message, clearsError: false)
             if model.lastError == nil { model.apply(.failure(message: "The session has ended.")) }
-        case .open:
+        case .open,
+             .opening where !waitingWork.isEmpty,
+             .suspending where !waitingWork.isEmpty:
             model.recordUserMessage(message)
             unanswered.insert(input.id)
-            await deliverInOrder([input]).value
+            await chain(.message(input)).value
+        case .opening:
+            model.recordUserMessage(message, clearsError: openFailure == nil)
+            unanswered.insert(input.id)
+            queuedWhileOpening.append(input)
         case .idle, .suspending:
             model.recordUserMessage(message, clearsError: openFailure == nil)
             unanswered.insert(input.id)
@@ -243,9 +303,38 @@ public final class SessionController {
         }
     }
 
-    private func deliverInOrder(_ inputs: [UserInput]) -> Task<Void, Never> {
-        chain { [weak self] in
-            for input in inputs { await self?.deliver(input) }
+    private enum Work {
+        case message(UserInput)
+        case setting(Setting)
+    }
+
+    private struct WaitingWork {
+        let id = UUID()
+        let work: Work
+    }
+
+    private var waitingMessages: [UserInput] {
+        waitingWork.compactMap { if case .message(let input) = $0.work { input } else { nil } }
+    }
+
+    private var waitingSettings: [Setting] {
+        waitingWork.compactMap { if case .setting(let setting) = $0.work { setting } else { nil } }
+    }
+
+    @discardableResult
+    private func chain(_ work: Work) -> Task<Void, Never> {
+        let waiting = WaitingWork(work: work)
+        waitingWork.append(waiting)
+        return chain { [weak self] in await self?.run(waiting) }
+    }
+
+    /// Does nothing once a reopen, a failed open or a close took the work over.
+    private func run(_ waiting: WaitingWork) async {
+        guard let index = waitingWork.firstIndex(where: { $0.id == waiting.id }) else { return }
+        waitingWork.remove(at: index)
+        switch waiting.work {
+        case .message(let input): await deliver(input)
+        case .setting(let setting): await sendSetting(setting)
         }
     }
 
@@ -300,6 +389,9 @@ public final class SessionController {
     /// Does nothing for the main folder or a folder already added.
     public func addExtraFolder(_ folder: URL) async { await change(.extraFolder(folder)) }
 
+    /// May close the process; see docs/notes/implementation-notes.md#controls-before-the-first-message
+    public func removeExtraFolder(_ folder: URL) async { await change(.extraFolderRemoval(folder)) }
+
     /// The row changes only when the engine reports the task's end.
     public func stopTask(id: String) async {
         lastActivityAt = now()
@@ -349,81 +441,149 @@ public final class SessionController {
         case permissionMode(String)
         case fastMode(Bool)
         case extraFolder(URL)
+        case extraFolderRemoval(URL)
     }
 
     // See docs/notes/implementation-notes.md#controls-before-the-first-message
     private func change(_ setting: Setting) async {
         lastActivityAt = now()
         switch phase {
+        case .open where sessionEnded, .closed:
+            return
+        case .open,
+             .opening where !waitingWork.isEmpty,
+             .suspending where !waitingWork.isEmpty:
+            await chain(.setting(setting)).value
         case .idle, .suspending:
             keepInRequest([setting])
         case .opening:
             settingsWhileOpening.append(setting)
-        case .open:
-            guard liveSession != nil else { return }
-            await chain { [weak self] in await self?.sendSetting(setting) }.value
-        case .closed:
-            return
-        }
-    }
-
-    private func sendAfterQueuedMessages(_ settings: [Setting]) {
-        chain { [weak self] in
-            for setting in settings { await self?.sendSetting(setting) }
         }
     }
 
     private func sendSetting(_ setting: Setting) async {
-        guard let session = liveSession, let control = control(for: setting, in: request) else { return }
+        guard let session = liveSession,
+              let control = control(for: setting, in: request, shownFolders: model.extraFolders) else { return }
+        // The engine's report can arrive before `perform` returns.
+        let modeBefore = request.permissionMode ?? model.permissionMode
         do {
             try await session.perform(control)
             var updated = request
-            Self.apply(control, to: &updated)
+            apply(control, to: &updated, shownMode: modeBefore)
+            if case .setPermissionMode(let mode) = control, mode != modeBefore {
+                updated.previousPermissionMode = modeBefore
+            }
+            // See docs/notes/implementation-notes.md#controls-before-the-first-message
+            Self.noteDropped(setting, in: &updated)
             changeRequest(to: updated)
+            // The next folder change builds its list from the shown one, maybe before the engine's report arrives.
+            if case .extraFolderRemoval = setting, let event = Self.event(for: control) { model.apply(event) }
+            clearFolderInUse(after: setting)
         } catch {
-            report(error)
+            if case .extraFolderRemoval = setting, error is RequiresReopen {
+                await reopen(with: setting)
+            } else {
+                report(error)
+            }
         }
+    }
+
+    private struct FolderInUse: LocalizedError {
+        static let text = "Wait for running work to finish, then remove the folder."
+        var errorDescription: String? { Self.text }
+    }
+
+    private func clearFolderInUse(after setting: Setting) {
+        if case .extraFolderRemoval = setting, model.lastError == FolderInUse.text { model.lastError = nil }
+    }
+
+    /// Runs on the chain; see docs/notes/implementation-notes.md#controls-before-the-first-message
+    private func reopen(with setting: Setting) async {
+        flushHeldEvents()
+        let ownWork = 1
+        guard workInFlight == waitingWork.count + ownWork, isSettledExceptWaitingWork else {
+            return report(FolderInUse())
+        }
+        keepInRequest([setting])
+        guard let suspending = beginSuspend() else { return }
+        _ = await suspending.value
+        if case .opening = phase { await openCompletion?.value }
     }
 
     private func keepInRequest(_ settings: [Setting]) {
         var changed = false
         for setting in settings {
-            guard let control = control(for: setting, in: request) else { continue }
-            Self.apply(control, to: &request)
+            guard let control = control(for: setting, in: request, shownFolders: model.extraFolders) else { continue }
+            apply(control, to: &request, shownMode: model.permissionMode)
+            Self.noteDropped(setting, in: &request)
             if let event = Self.event(for: control) { model.apply(event) }
+            if case .model = setting, request.effort == nil, resumeSettings.effort != nil { model.effort = nil }
+            clearFolderInUse(after: setting)
             changed = true
         }
         if changed { onRequestChanged?(request) }
     }
 
+    private static func noteDropped(_ setting: Setting, in request: inout SessionRequest) {
+        switch setting {
+        case .extraFolder(let folder):
+            request.droppedFolders.removeAll { samePath($0, folder) }
+        case .extraFolderRemoval(let folder):
+            request.droppedFolders.removeAll { samePath($0, folder) }
+            request.droppedFolders.append(folder.standardizedFileURL)
+        case .model, .effort, .permissionMode, .fastMode: break
+        }
+    }
+
     /// nil when the setting changes nothing.
-    private func control(for setting: Setting, in request: SessionRequest) -> SessionControl? {
+    private func control(for setting: Setting, in request: SessionRequest, shownFolders: [URL]) -> SessionControl? {
         switch setting {
         case .model(let model): return .setModel(model)
         case .effort(let effort): return .setEffort(effort)
         case .permissionMode(let mode): return .setPermissionMode(mode)
         case .fastMode(let on): return .setFastMode(on)
         case .extraFolder(let folder):
-            let folder = folder.standardizedFileURL
-            var known = [request.folder]
-            for listed in model.extraFolders + request.extraFolders
-            where !known.contains(where: { Self.samePath($0, listed) }) {
-                known.append(listed)
-            }
-            guard !known.contains(where: { Self.samePath($0, folder) }) else { return nil }
-            return .setExtraFolders(known.dropFirst() + [folder])
+            let known = Self.extraFolders(of: request, shown: shownFolders)
+            guard !([request.folder] + known).contains(where: { Self.samePath($0, folder) }) else { return nil }
+            return .setExtraFolders(known + [folder.standardizedFileURL])
+        case .extraFolderRemoval(let folder):
+            let known = Self.extraFolders(of: request, shown: shownFolders)
+            let kept = known.filter { !Self.samePath($0, folder) }
+            return kept.count == known.count ? nil : .setExtraFolders(kept)
         }
     }
 
-    private static func apply(_ control: SessionControl, to request: inout SessionRequest) {
+    /// The shown folders, then the requested ones not shown, without the main folder.
+    private static func extraFolders(of request: SessionRequest, shown: [URL]) -> [URL] {
+        var known = [request.folder]
+        for listed in shown + request.extraFolders where !known.contains(where: { samePath($0, listed) }) {
+            known.append(listed)
+        }
+        return Array(known.dropFirst())
+    }
+
+    /// `shownMode` is in force while the request names no mode.
+    private func apply(_ control: SessionControl, to request: inout SessionRequest, shownMode: String?) {
         switch control {
         case .setModel(let model): request.model = model
         case .setEffort(let effort): request.effort = effort
-        case .setPermissionMode(let mode): request.permissionMode = mode
+        case .setPermissionMode(let mode):
+            let before = request.permissionMode ?? shownMode
+            if before != mode {
+                request.previousPermissionMode = before
+            } else if request.permissionMode == nil {
+                request.previousPermissionMode = modeBeneath(mode)
+            }
+            request.permissionMode = mode
         case .setFastMode(let on): request.fastMode = on
         case .setExtraFolders(let folders): request.extraFolders = folders
         case .interrupt, .stopTask: break
         }
+    }
+
+    /// The mode the engine named beneath `shown`; nil for a mode it did not answer.
+    private func modeBeneath(_ shown: String) -> String? {
+        resumeAnswer?.permissionMode == shown ? resumeAnswer?.previousPermissionMode : nil
     }
 
     private func changeRequest(to updated: SessionRequest) {
@@ -443,8 +603,9 @@ public final class SessionController {
             guard Self.changes(effort, from: &lastReported.effort) else { return nil }
             updated.effort = effort
         case .permissionModeChanged(let mode):
+            let before = lastReported.permissionMode
             guard Self.changes(mode, from: &lastReported.permissionMode) else { return nil }
-            updated.permissionMode = mode
+            apply(.setPermissionMode(mode), to: &updated, shownMode: before)
         case .extraFoldersChanged(let folders):
             guard Self.changes(folders, from: &lastReported.extraFolders) else { return nil }
             updated.extraFolders = folders
@@ -606,6 +767,7 @@ public final class SessionController {
     /// Why an undo the turn allows can't start now.
     private var undoBlocker: String? {
         if rewindsInFlight > 0 { return "Another undo is still restoring files." }
+        if !waitingMessages.isEmpty { return "Wait for your message to be sent, then undo." }
         if !queuedWhileOpening.isEmpty {
             return openFailure == nil ? "Wait for your message to be sent, then undo."
                 : "A message is still waiting to be sent. Send again to deliver it, then undo."
@@ -671,9 +833,11 @@ public final class SessionController {
     var hasUnsentMessages: Bool { !queuedWhileOpening.isEmpty }
 
     // See docs/notes/implementation-notes.md#workspace
-    var isBusy: Bool {
+    var isBusy: Bool { isWorking || (mayHaveProcess && !unanswered.isEmpty) }
+
+    private var isWorking: Bool {
         model.isTurnRunning || model.tasks.contains { $0.status == .running } || !model.pendingApprovals.isEmpty
-            || !model.queuedMessageIDs.isEmpty || (mayHaveProcess && !unanswered.isEmpty) || rewindsInFlight > 0
+            || !model.queuedMessageIDs.isEmpty || rewindsInFlight > 0
     }
 
     var mayHaveProcess: Bool {
@@ -697,6 +861,7 @@ public final class SessionController {
         model.canSend = false
         queuedWhileOpening = []
         settingsWhileOpening = []
+        waitingWork = []
         unanswered = []
         let work: Task<Void, Never>
         switch phase {
@@ -760,8 +925,12 @@ public final class SessionController {
     // MARK: - Idle shutdown
 
     /// See docs/notes/implementation-notes.md#idle-shutdown
-    var canSuspend: Bool {
-        guard case .open = phase, !sessionEnded, !isBusy, workInFlight == 0 else { return false }
+    var canSuspend: Bool { workInFlight == 0 && isSettledExceptWaitingWork }
+
+    /// Open and resumable, and the session has nothing left to answer.
+    private var isSettledExceptWaitingWork: Bool {
+        guard case .open = phase, !sessionEnded, !isWorking,
+              unanswered.isSubset(of: waitingMessages.map(\.id)) else { return false }
         return idToResume != nil || !hasDelivered
     }
 
@@ -775,7 +944,13 @@ public final class SessionController {
     @discardableResult
     func suspend() async -> Bool {
         flushHeldEvents()
-        guard canSuspend, case .open(let live, let eventLoop) = phase else { return false }
+        guard canSuspend, let suspending = beginSuspend() else { return false }
+        return await suspending.value
+    }
+
+    /// Suspending as soon as this returns; the caller has checked that the session can go.
+    private func beginSuspend() -> Task<Bool, Never>? {
+        guard case .open(let live, let eventLoop) = phase else { return nil }
         let resumeID = idToResume
         model.noteSuspending()
         let drainTimeout = drainTimeout
@@ -785,7 +960,7 @@ public final class SessionController {
             return self.finishSuspend(resumeID: resumeID)
         }
         phase = .suspending(work)
-        return await work.value
+        return work
     }
 
     /// Whether the controller went idle.
@@ -806,8 +981,12 @@ public final class SessionController {
             resumed.newSessionID = nil
             changeRequest(to: resumed)
         }
+        while case .setting(let setting)? = waitingWork.first?.work {
+            waitingWork.removeFirst()
+            keepInRequest([setting])
+        }
         // Same main-actor step as the return to idle, so a send made while suspending reopens exactly once.
-        if !queuedWhileOpening.isEmpty { beginStart() }
+        if !queuedWhileOpening.isEmpty || !waitingWork.isEmpty { beginStart() }
         return true
     }
 
@@ -892,6 +1071,9 @@ public final class SessionController {
             case .sessionStarted(let id, _): onSessionStarted?(id)
             case .catalog(let catalog): onCatalog?(catalog)
             case .planUsage(let usage): onPlanUsage?(usage)
+            case .modelChanged: resumeSettings.model = nil
+            case .effortChanged: resumeSettings.effort = nil
+            case .permissionModeChanged: resumeSettings.permissionMode = nil
             default: break
             }
             if let reported = reportedChange(event) { changeRequest(to: reported) }
@@ -918,15 +1100,28 @@ public final class SessionController {
     // See docs/notes/implementation-notes.md#session-notices
     private func notices(after event: EngineEvent, wasRunning: Bool, watched: String?) -> [SessionNotice] {
         switch event {
+        case .turnStarted(.agent):
+            turnAnswersUser = false
+            return []
+        case .turnStarted(.user):
+            turnAnswersUser = true
+            taskNoticeSinceUserTurn = false
+            return []
+        case .userMessage(_, .started) where !turnAnswersUser:
+            turnAnswersUser = true
+            taskNoticeSinceUserTurn = false
+            return []
         case .turnFinished(let usage) where wasRunning:
+            let followsTask = taskNoticeSinceUserTurn && !turnAnswersUser
             switch usage.outcome {
-            case .completed: return [.replyFinished(failed: false)]
-            case .failed: return [.replyFinished(failed: true)]
+            case .completed: return [.replyFinished(failed: false, followsTask: followsTask)]
+            case .failed: return [.replyFinished(failed: true, followsTask: followsTask)]
             case .interrupted: return []
             }
         case .taskUpdated, .taskFinished:
             guard let watched, let row = model.tasks.first(where: { $0.id == watched }),
                   row.status == .completed || row.status == .failed else { return [] }
+            taskNoticeSinceUserTurn = true
             return [.taskFinished(title: row.description, failed: row.status == .failed)]
         case .approvalRequested(let request):
             guard seenApprovalIDs.insert(request.id).inserted else { return [] }

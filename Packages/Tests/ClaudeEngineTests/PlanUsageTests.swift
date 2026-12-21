@@ -194,9 +194,10 @@ import Testing
         guard let text = try? String(contentsOf: folder.appendingPathComponent("stdin.log"), encoding: .utf8) else {
             return []
         }
+        // get_context_usage goes out beside get_usage; ClaudeContextTests covers it.
         return text.split(separator: "\n").compactMap {
             try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? NSDictionary
-        }
+        }.filter { subtype($0) != "get_context_usage" }
     }
 
     private static func subtype(_ object: NSDictionary) -> String? {

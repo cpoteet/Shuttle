@@ -89,6 +89,23 @@ public struct ClaudeEngine: AgentEngine {
         try await launch(request, catalogOnly: false)
     }
 
+    /// The menu leaves `dontAsk` out, but the user's config can start a session in it.
+    public func modeOption(for id: String) -> PermissionModeOption? {
+        if id == "dontAsk" {
+            return PermissionModeOption(id: id, name: "Don’t ask", summary: "Denies anything that would need approval",
+                                        isReportedOnly: true)
+        }
+        return descriptor.capabilities.permissionModes.first { $0.id == id }
+    }
+
+    // See docs/notes/implementation-notes.md#cli-version-warning
+    public func advisory() async -> String? {
+        guard case .installed(let executable) = await availability() else { return nil }
+        let environment = await locator.environment().merging(extraEnvironment) { _, extra in extra }
+        return await ClaudeVersion.output(of: executable, environment: environment)
+            .flatMap(ClaudeVersion.advisory(for:))
+    }
+
     private func launch(_ request: SessionRequest, catalogOnly: Bool) async throws -> ClaudeLiveSession {
         guard case .installed(let executable) = await availability() else { throw ClaudeEngineError.cliMissing }
         var environment = await locator.environment()
@@ -106,12 +123,14 @@ public struct ClaudeEngine: AgentEngine {
                                      catalogOnly: catalogOnly,
                                      projectDirectory: ClaudeProjectDirectory.projectDirectory(for: request.folder,
                                                                                                root: projectsRoot),
-                                     tasksRoot: tasksRoot)
+                                     tasksRoot: tasksRoot, launchedFolders: request.extraFolders)
     }
 
-    public func sessions(in folder: URL) async -> [SessionSummary] {
-        ClaudeHistoryReader.sessions(from: ClaudeProjectDirectory.sessionFiles(for: folder, root: projectsRoot),
-                                     folder: folder)
+    public func sessions(in folders: [URL]) async throws -> [SessionSummary] {
+        folders.flatMap { folder in
+            ClaudeHistoryReader.sessions(from: ClaudeProjectDirectory.sessionFiles(for: folder, root: projectsRoot),
+                                         folder: folder)
+        }
     }
 
     public func history(of sessionID: String, in folder: URL) async throws -> [HistoryEntry] {

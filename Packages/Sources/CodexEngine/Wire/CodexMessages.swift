@@ -10,6 +10,13 @@ enum CodexError: Error, Equatable, LocalizedError {
     case exited(message: String)
     case catalogUnavailable
     case noTranscript
+    // See docs/notes/implementation-notes.md#codex-resume-mode
+    case looserSandbox
+    case lastModeUnread(reason: String)
+
+    var isRejection: Bool { if case .rejected = self { true } else { false } }
+
+    private static let pickAMode = "Choose a permission mode other than Plan, and the session opens in it."
 
     var errorDescription: String? {
         switch self {
@@ -20,6 +27,11 @@ enum CodexError: Error, Equatable, LocalizedError {
         case .exited(let message): "Codex stopped: \(message)"
         case .catalogUnavailable: "Codex did not list its models and commands."
         case .noTranscript: "This task's output is a log, not a transcript."
+        case .looserSandbox:
+            "Codex would have opened this session with more access than Shuttle showed. " + Self.pickAMode
+        case .lastModeUnread(let reason):
+            "Shuttle could not read which permission mode this session last used: "
+                + (reason.hasSuffix(".") ? reason : reason + ".") + " " + Self.pickAMode
         }
     }
 }

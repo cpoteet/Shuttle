@@ -73,10 +73,17 @@ import Testing
             ["name": "on", "description": "On", "path": "/a", "enabled": true],
             ["name": "off", "description": "Off", "path": "/b", "enabled": false],
             ["name": "model", "description": "Shadows a Shuttle command", "path": "/c", "enabled": true],
+            ["name": "clear", "description": "Shadows an alias", "path": "/d", "enabled": true],
         ]]]]
         let names = CodexCatalog.catalog(models: .array([]), skills: skills).commands.map(\.name)
         #expect(names.contains("on") && !names.contains("off"))
-        #expect(names.filter { $0 == "model" }.count == 1)
+        #expect(names.filter { $0 == "model" }.count == 1 && !names.contains("clear"))
+    }
+
+    /// Return takes the first match, and `new` also matches by its alias `clear`.
+    @Test func theFirstCommandMatchingCIsCompact() {
+        let first = CodexCatalog.commandTable.first { ([$0.name] + $0.aliases).contains { $0.hasPrefix("c") } }
+        #expect(first?.name == "compact")
     }
 
     @Test func commandTableMapsShuttleActionsAndMethods() {
@@ -85,6 +92,7 @@ import Testing
         #expect(table["fast"]?.action == .toggleFast)
         #expect(table["permissions"]?.action == .openPermissionModes)
         #expect(table["new"]?.action == .newSession)
+        #expect(table["new"]?.aliases == ["clear"])
         #expect(table["add-dir"]?.action == .addFolder)
         #expect(table["compact"]?.summary == "Summarize the conversation to free context")
         #expect(table["review"]?.summary == "Review the current changes")

@@ -85,10 +85,73 @@ public struct TurnUsage: Sendable, Equatable {
 public struct ContextUsage: Sendable, Equatable, Codable {
     public let usedTokens: Int
     public let windowTokens: Int
+    /// Where the agent compacts on its own; nil when it doesn't or doesn't say.
+    public let autoCompactTokens: Int?
+    /// nil when the agent reports totals only.
+    public let breakdown: ContextBreakdown?
 
-    public init(usedTokens: Int, windowTokens: Int) {
+    public init(usedTokens: Int, windowTokens: Int, autoCompactTokens: Int? = nil,
+                breakdown: ContextBreakdown? = nil) {
         self.usedTokens = usedTokens
         self.windowTokens = windowTokens
+        self.autoCompactTokens = autoCompactTokens
+        self.breakdown = breakdown
+    }
+
+    public var fraction: Double {
+        guard windowTokens > 0 else { return 0 }
+        return min(max(Double(usedTokens) / Double(windowTokens), 0), 1)
+    }
+}
+
+public struct ContextBreakdown: Sendable, Equatable, Codable {
+    public struct Category: Sendable, Equatable, Codable, Identifiable {
+        /// `deferred` is loaded only when needed; `buffer` is held back for compacting.
+        public enum Kind: String, Sendable, Equatable, Codable { case used, deferred, buffer, free }
+
+        public let id: String
+        public let name: String
+        public let tokens: Int
+        public let kind: Kind
+
+        public init(id: String, name: String, tokens: Int, kind: Kind) {
+            self.id = id
+            self.name = name
+            self.tokens = tokens
+            self.kind = kind
+        }
+    }
+
+    public struct ItemList: Sendable, Equatable, Codable, Identifiable {
+        public let id: String
+        public let title: String
+        public let items: [Item]
+
+        public init(id: String, title: String, items: [Item]) {
+            self.id = id
+            self.title = title
+            self.items = items
+        }
+    }
+
+    public struct Item: Sendable, Equatable, Codable {
+        public let name: String
+        public let detail: String?
+        public let tokens: Int
+
+        public init(name: String, detail: String?, tokens: Int) {
+            self.name = name
+            self.detail = detail
+            self.tokens = tokens
+        }
+    }
+
+    public let categories: [Category]
+    public let lists: [ItemList]
+
+    public init(categories: [Category], lists: [ItemList]) {
+        self.categories = categories
+        self.lists = lists
     }
 }
 

@@ -6,6 +6,7 @@ public nonisolated enum ComposerMenu: Hashable, Sendable {
     case permissionModes
     case model
     case folder
+    case context
 
     var isPlus: Bool {
         if case .plus = self { return true }
@@ -145,9 +146,21 @@ nonisolated enum MenuPlacement {
         }
         return CGRect(origin: CGPoint(x: x, y: y), size: size)
     }
+
+    /// The height a menu can grow to and stay above its anchor, or below one with little room above.
+    static func room(anchor: CGRect, gap: CGFloat, visible: CGRect?) -> CGFloat {
+        guard let visible else { return .infinity }
+        let above = visible.maxY - anchor.maxY - gap
+        return above >= 240 ? above : max(above, anchor.minY - gap - visible.minY)
+    }
 }
 
 // MARK: - Panel
+
+extension EnvironmentValues {
+    /// The height a menu may take in its panel.
+    @Entry var menuRoom: CGFloat = .infinity
+}
 
 extension View {
     /// Shows `content` in a panel above this view; `reach` stretches the anchor up and toward the leading side.
@@ -249,13 +262,13 @@ final class MenuPanelController {
             return
         }
         if let hosting {
-            hosting.rootView = root
+            hosting.rootView = sizedRoot
             refit()
             return
         }
         if let other = Self.open, other !== self { other.close() }
 
-        let hosting = MenuHostingView(rootView: root)
+        let hosting = MenuHostingView(rootView: sizedRoot)
         hosting.sizingOptions = [.intrinsicContentSize]
         hosting.onResize = { [weak self] in self?.scheduleRefit() }
         let panel = MenuPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered,
@@ -329,14 +342,25 @@ final class MenuPanelController {
         }
     }
 
-    private func refit() {
-        guard let panel, let hosting, let anchor, let parent = anchor.window else { return }
+    private var sizedRoot: AnyView {
+        let room = place.map { MenuPlacement.room(anchor: $0.anchor, gap: gap, visible: $0.visible) } ?? .infinity
+        return AnyView(root.environment(\.menuRoom, room))
+    }
+
+    /// The anchor on screen, with its reach, and the part of the screen a menu can use.
+    private var place: (anchor: CGRect, visible: CGRect?)? {
+        guard let anchor, let parent = anchor.window else { return nil }
         var rect = parent.convertToScreen(anchor.convert(anchor.bounds, to: nil))
         rect.origin.x -= reach.leading
         rect.size.width += reach.leading
         rect.size.height += reach.top
-        let frame = MenuPlacement.frame(size: hosting.fittingSize, anchor: rect, edge: edge, gap: gap,
-                                        visible: (parent.screen ?? NSScreen.main)?.visibleFrame)
+        return (rect, (parent.screen ?? NSScreen.main)?.visibleFrame)
+    }
+
+    private func refit() {
+        guard let panel, let hosting, let place else { return }
+        let frame = MenuPlacement.frame(size: hosting.fittingSize, anchor: place.anchor, edge: edge, gap: gap,
+                                        visible: place.visible)
         if panel.frame != frame { panel.setFrame(frame, display: true) }
         panel.invalidateShadow()
     }

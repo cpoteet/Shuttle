@@ -21,11 +21,14 @@ public struct PermissionModeOption: Sendable, Equatable {
     public let id: String
     public let name: String
     public let summary: String
+    /// Read back from the agent's config: shown while it is the current mode, not offered as a default.
+    public let isReportedOnly: Bool
 
-    public init(id: String, name: String, summary: String) {
+    public init(id: String, name: String, summary: String, isReportedOnly: Bool = false) {
         self.id = id
         self.name = name
         self.summary = summary
+        self.isReportedOnly = isReportedOnly
     }
 }
 
@@ -104,24 +107,51 @@ public struct SessionRequest: Sendable, Equatable {
     public var model: String?
     public var effort: String?
     public var permissionMode: String?
+    /// The mode beneath `permissionMode`, or beneath the shown one, for a mode that only adds to the one before it.
+    public var previousPermissionMode: String?
+    /// What the user saw while `permissionMode` is nil: the session must not open looser. Set only while opening.
+    public var shownPermissionMode: String?
     /// nil leaves fast mode as the engine has it.
     public var fastMode: Bool?
     public var extraFolders: [URL]
+    /// Removed since the last open that carried this list, for engines whose sessions remember their folders.
+    public var droppedFolders: [URL]
     /// The user messages whose replies were undone, for engines that keep their own undo; set only while opening.
     public var undoneMessageIDs: Set<UUID>
 
     public init(folder: URL, resumeSessionID: String? = nil, newSessionID: String? = nil, model: String? = nil,
-                effort: String? = nil, permissionMode: String? = nil, fastMode: Bool? = nil,
-                extraFolders: [URL] = [], undoneMessageIDs: Set<UUID> = []) {
+                effort: String? = nil, permissionMode: String? = nil, previousPermissionMode: String? = nil,
+                fastMode: Bool? = nil, extraFolders: [URL] = [], droppedFolders: [URL] = [],
+                shownPermissionMode: String? = nil, undoneMessageIDs: Set<UUID> = []) {
         self.folder = folder
         self.resumeSessionID = resumeSessionID
         self.newSessionID = newSessionID
         self.model = model
         self.effort = effort
         self.permissionMode = permissionMode
+        self.previousPermissionMode = previousPermissionMode
+        self.shownPermissionMode = shownPermissionMode
         self.fastMode = fastMode
         self.extraFolders = extraFolders
+        self.droppedFolders = droppedFolders
         self.undoneMessageIDs = undoneMessageIDs
+    }
+}
+
+/// A nil field is one the engine can't say.
+public struct ResumeSettings: Sendable, Equatable {
+    public var model: String?
+    public var effort: String?
+    public var permissionMode: String?
+    /// The mode beneath `permissionMode`, when that only adds to another.
+    public var previousPermissionMode: String?
+
+    public init(model: String? = nil, effort: String? = nil, permissionMode: String? = nil,
+                previousPermissionMode: String? = nil) {
+        self.model = model
+        self.effort = effort
+        self.permissionMode = permissionMode
+        self.previousPermissionMode = previousPermissionMode
     }
 }
 
@@ -151,8 +181,8 @@ public protocol AgentEngine: Sendable {
     var descriptor: EngineDescriptor { get }
     func availability() async -> EngineAvailability
     func open(_ request: SessionRequest) async throws -> any LiveSession
-    /// Newest first.
-    func sessions(in folder: URL) async -> [SessionSummary]
+    /// Newest first in each folder; every summary's `folder` is one of `folders`, as passed.
+    func sessions(in folders: [URL]) async throws -> [SessionSummary]
     func history(of sessionID: String, in folder: URL) async throws -> [HistoryEntry]
     /// Removes the session the way `descriptor.deletedHistoryNote` tells the user.
     func deleteSession(_ sessionID: String, in folder: URL) async throws
@@ -162,6 +192,24 @@ public protocol AgentEngine: Sendable {
     func transcript(_ output: TaskOutput) async throws -> [HistoryEntry]
     /// The engine's models and `folder`'s commands, without a session.
     func catalog(in folder: URL) async throws -> EngineCatalog
+    /// One sentence the user should know about the installed CLI.
+    func advisory() async -> String?
+    /// What a session with saved history opens with where the request names nothing; nil when the engine can't say.
+    func resumeSettings(of sessionID: String, in folder: URL) async -> ResumeSettings?
+    /// How to show a mode id the catalog may not list; nil for an id the engine doesn't know.
+    func modeOption(for id: String) -> PermissionModeOption?
+}
+
+extension AgentEngine {
+    public func sessions(in folder: URL) async throws -> [SessionSummary] { try await sessions(in: [folder]) }
+    public func advisory() async -> String? { nil }
+    public func resumeSettings(of sessionID: String, in folder: URL) async -> ResumeSettings? { nil }
+    public func modeOption(for id: String) -> PermissionModeOption? { nil }
+}
+
+/// Thrown by `LiveSession.perform`: the engine can apply this only in a new process.
+public struct RequiresReopen: Error, Equatable {
+    public init() {}
 }
 
 /// `events` ends with `.ended(exitCode:)` and then finishes.

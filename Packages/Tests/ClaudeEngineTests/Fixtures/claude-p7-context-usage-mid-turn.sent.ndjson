@@ -1,0 +1,6 @@
+{"type":"control_request","request_id":"i1","request":{"subtype":"initialize"}}
+{"type":"control_request","request_id":"ctx-before-message","request":{"subtype":"get_context_usage"}}
+{"type":"user","message":{"role":"user","content":"Do not use tools. Write the numbers 1 to 80 as digits, separated by spaces, nothing else."},"uuid":"d8955d93-eb5a-4638-a5cd-eccfbe412b6d"}
+{"type":"control_request","request_id":"ctx-while-text","request":{"subtype":"get_context_usage"}}
+{"type":"user","message":{"role":"user","content":"Run this Bash command in the foreground: sleep 5; echo slept. Then reply with only: done."},"uuid":"b3098efa-36a3-46bd-8b58-d1daf176de97"}
+{"type":"control_request","request_id":"ctx-while-tool","request":{"subtype":"get_context_usage"}}

@@ -70,4 +70,41 @@ struct EngineContractTests {
                                           capabilities: capabilities, bundledCatalog: .empty)
         #expect(descriptor.deletedHistoryNote == "Its history moves to the Trash.")
     }
+
+    @Test func contextFractionIsClamped() {
+        #expect(ContextUsage(usedTokens: 38_215, windowTokens: 1_000_000).fraction == 0.038215)
+        #expect(ContextUsage(usedTokens: 300, windowTokens: 200).fraction == 1)
+        #expect(ContextUsage(usedTokens: -5, windowTokens: 200).fraction == 0)
+        #expect(ContextUsage(usedTokens: 300, windowTokens: 0).fraction == 0)
+    }
+
+    @Test func contextUsageRoundTrips() throws {
+        let breakdown = ContextBreakdown(
+            categories: [
+                ContextBreakdown.Category(id: "messages", name: "Messages", tokens: 12_000, kind: .used),
+                ContextBreakdown.Category(id: "tools", name: "Tools (deferred)", tokens: 9_000, kind: .deferred),
+                ContextBreakdown.Category(id: "buffer", name: "Buffer", tokens: 33_000, kind: .buffer),
+                ContextBreakdown.Category(id: "free", name: "Free space", tokens: 146_000, kind: .free),
+            ],
+            lists: [ContextBreakdown.ItemList(id: "memory", title: "Memory files", items: [
+                ContextBreakdown.Item(name: "/tmp/NOTES.md", detail: "Project", tokens: 400),
+                ContextBreakdown.Item(name: "/tmp/OTHER.md", detail: nil, tokens: 90),
+            ])])
+        let usage = ContextUsage(usedTokens: 21_000, windowTokens: 200_000, autoCompactTokens: 167_000,
+                                 breakdown: breakdown)
+        #expect(try Self.roundTrip(usage) == usage)
+
+        let totalsOnly = ContextUsage(usedTokens: 1, windowTokens: 2)
+        #expect(totalsOnly.autoCompactTokens == nil)
+        #expect(totalsOnly.breakdown == nil)
+        #expect(try Self.roundTrip(totalsOnly) == totalsOnly)
+    }
+
+    @Test func engineAnswersDefaultToNil() async throws {
+        let engine: any AgentEngine = SuspendFakeEngine()
+        #expect(await engine.advisory() == nil)
+        #expect(await engine.resumeSettings(of: "s1", in: suspendFolder) == nil)
+        #expect(try await engine.sessions(in: suspendFolder).isEmpty)
+        #expect(engine.modeOption(for: "ask") == nil)
+    }
 }

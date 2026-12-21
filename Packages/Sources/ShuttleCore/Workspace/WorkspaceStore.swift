@@ -5,21 +5,28 @@ struct SessionSettings: Codable, Equatable {
     var model: String?
     var effort: String?
     var permissionMode: String?
+    var previousPermissionMode: String?
     var fastMode: Bool?
     var extraFolders: [URL] = []
+    /// See docs/notes/implementation-notes.md#controls-before-the-first-message
+    var droppedFolders: [URL] = []
 
-    init(model: String? = nil, effort: String? = nil, permissionMode: String? = nil, fastMode: Bool? = nil,
-         extraFolders: [URL] = []) {
+    init(model: String? = nil, effort: String? = nil, permissionMode: String? = nil,
+         previousPermissionMode: String? = nil, fastMode: Bool? = nil, extraFolders: [URL] = [],
+         droppedFolders: [URL] = []) {
         self.model = model
         self.effort = effort
         self.permissionMode = permissionMode
+        self.previousPermissionMode = previousPermissionMode
         self.fastMode = fastMode
         self.extraFolders = extraFolders
+        self.droppedFolders = droppedFolders
     }
 
     init(_ request: SessionRequest) {
         self.init(model: request.model, effort: request.effort, permissionMode: request.permissionMode,
-                  fastMode: request.fastMode, extraFolders: request.extraFolders)
+                  previousPermissionMode: request.previousPermissionMode, fastMode: request.fastMode,
+                  extraFolders: request.extraFolders, droppedFolders: request.droppedFolders)
     }
 
     init(from decoder: any Decoder) throws {
@@ -27,13 +34,17 @@ struct SessionSettings: Codable, Equatable {
         model = try container.decodeIfPresent(String.self, forKey: .model)
         effort = try container.decodeIfPresent(String.self, forKey: .effort)
         permissionMode = try container.decodeIfPresent(String.self, forKey: .permissionMode)
+        previousPermissionMode = try? container.decodeIfPresent(String.self, forKey: .previousPermissionMode)
         fastMode = try container.decodeIfPresent(Bool.self, forKey: .fastMode)
         extraFolders = try container.decodeIfPresent([URL].self, forKey: .extraFolders) ?? []
+        droppedFolders = (try? container.decodeIfPresent([URL].self, forKey: .droppedFolders)) ?? []
     }
 
     func request(folder: URL, resumeSessionID: String? = nil, newSessionID: String? = nil) -> SessionRequest {
         SessionRequest(folder: folder, resumeSessionID: resumeSessionID, newSessionID: newSessionID, model: model,
-                       effort: effort, permissionMode: permissionMode, fastMode: fastMode, extraFolders: extraFolders)
+                       effort: effort, permissionMode: permissionMode,
+                       previousPermissionMode: previousPermissionMode, fastMode: fastMode, extraFolders: extraFolders,
+                       droppedFolders: droppedFolders)
     }
 }
 
@@ -51,6 +62,8 @@ struct WorkspaceState: Codable, Equatable {
     /// Shuttle's session id to the id the agent assigned, where they differ.
     var aliases: [String: String] = [:]
     var lastUsedEngine: EngineID?
+    /// By raw engine id.
+    var defaults: [String: SessionDefaults] = [:]
 
     init() {}
 
@@ -64,6 +77,7 @@ struct WorkspaceState: Codable, Equatable {
         recentFolders = try container.decodeIfPresent([URL].self, forKey: .recentFolders) ?? []
         aliases = (try? container.decodeIfPresent([String: String].self, forKey: .aliases)) ?? [:]
         lastUsedEngine = try? container.decodeIfPresent(EngineID.self, forKey: .lastUsedEngine)
+        defaults = (try? container.decodeIfPresent([String: SessionDefaults].self, forKey: .defaults)) ?? [:]
     }
 }
 

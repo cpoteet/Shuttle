@@ -1,0 +1,5 @@
+{"type":"control_request","request_id":"i1","request":{"subtype":"initialize"}}
+{"type":"control_request","request_id":"ctx-at-start","request":{"subtype":"get_context_usage"}}
+{"type":"control_request","request_id":"ctx-before-message","request":{"subtype":"get_context_usage"}}
+{"type":"user","message":{"role":"user","content":"Reply with the word ok."},"uuid":"ba3f3a35-7653-4b20-b254-0ee030a40ce1"}
+{"type":"control_request","request_id":"ctx-after-turn","request":{"subtype":"get_context_usage"}}

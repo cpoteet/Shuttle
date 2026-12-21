@@ -7,6 +7,15 @@ import Testing
 @Suite struct ClaudeDefaultsTests {
     // MARK: - Launch flags
 
+    @Test func aModeOutsideTheMenuHasAName() {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("shuttle-\(UUID().uuidString)")
+        let engine: any AgentEngine = ClaudeEngine(projectsRoot: root, tasksRoot: root)
+        #expect(engine.modeOption(for: "default")?.name == "Manual")
+        #expect(engine.modeOption(for: "dontAsk") == PermissionModeOption(
+            id: "dontAsk", name: "Don’t ask", summary: "Denies anything that would need approval", isReportedOnly: true))
+        #expect(engine.modeOption(for: "nonsense") == nil)
+    }
+
     @Test func launchWithoutChoicesSendsNoDefaults() {
         let args = ClaudeArguments.build(SessionRequest(folder: URL(fileURLWithPath: "/tmp/project")),
                                          newSessionID: "abc", extra: [])
@@ -57,8 +66,10 @@ import Testing
         guard let text = try? String(contentsOf: folder.appendingPathComponent("stdin.log"), encoding: .utf8) else {
             return []
         }
-        // get_usage follows a successful initialize reply on its own clock; PlanUsageTests covers it.
-        return jsonObjects(text.split(separator: "\n").map { Data($0.utf8) }).filter { subtype($0) != "get_usage" }
+        // These follow a successful initialize reply on their own clock; PlanUsageTests and ClaudeContextTests.
+        return jsonObjects(text.split(separator: "\n").map { Data($0.utf8) }).filter {
+            !["get_usage", "get_context_usage"].contains(subtype($0))
+        }
     }
 
     private static func subtype(_ object: NSDictionary) -> String? {

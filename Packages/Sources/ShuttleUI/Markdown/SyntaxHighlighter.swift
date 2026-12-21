@@ -1,4 +1,4 @@
-// Copied from Clarc (https://github.com/ttnear/Clarc), Packages/Sources/ClarcCore/Utilities/SyntaxHighlighter.swift, Apache License 2.0. Changed: optional language, fixed font size, colors as constants, AppKit variant dropped.
+// Copied from Clarc (https://github.com/ttnear/Clarc), Packages/Sources/ClarcCore/Utilities/SyntaxHighlighter.swift, Apache License 2.0. Changed: optional language, fixed font size, colors as constants, some light ones darker, AppKit variant dropped.
 
 import AppKit
 import SwiftUI
@@ -34,11 +34,11 @@ enum SyntaxHighlighter {
     // MARK: - Colors
 
     static let keywordColor = Color(light: .hex(0xAF3A93), dark: .hex(0xFF7AB2))
-    static let stringColor = Color(light: .hex(0xC4442D), dark: .hex(0xFF8170))
-    static let commentColor = Color(light: .hex(0x72962A), dark: .hex(0x7EC856))
+    static let stringColor = Color(light: .hex(0xC1432C), dark: .hex(0xFF8170))
+    static let commentColor = Color(light: .hex(0x5A7721), dark: .hex(0x7EC856))
     static let numberColor = Color(light: .hex(0x1C00CF), dark: .hex(0xD0BF69))
     static let typeColor = Color(light: .hex(0x5B2699), dark: .hex(0xDABAFF))
-    static let attributeColor = Color(light: .hex(0x947100), dark: .hex(0xFFA14F))
+    static let attributeColor = Color(light: .hex(0x896800), dark: .hex(0xFFA14F))
     static let propertyColor = Color(light: .hex(0x3E6D74), dark: .hex(0x78C2B3))
     static let plainColor = Color(light: .hex(0x3C3929), dark: .hex(0xCCC9C0))
 

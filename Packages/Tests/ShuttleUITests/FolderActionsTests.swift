@@ -83,7 +83,14 @@ struct FolderActionsTests {
         let items = FolderMenuItems(folder: Self.folder, extraFolders: [extra], recentFolders: [], home: Self.home)
         #expect(items.name == "Clarc")
         #expect(items.path == "~/Documents/Claude/Clarc")
-        #expect(items.extraPaths == ["~/dotfiles"])
+        #expect(items.extraFolders.map(\.path) == ["~/dotfiles"])
+    }
+
+    @Test func extraFoldersCarryTheirURL() {
+        let urls = ["/Users/someone/dotfiles", "/opt/work"].map { URL(fileURLWithPath: $0, isDirectory: true) }
+        let items = FolderMenuItems(folder: Self.folder, extraFolders: urls, recentFolders: [], home: Self.home)
+        #expect(items.extraFolders == [ExtraFolder(url: urls[0], path: "~/dotfiles"),
+                                       ExtraFolder(url: urls[1], path: "/opt/work")])
     }
 
     @Test func actionsGoToTheFolderActions() async {

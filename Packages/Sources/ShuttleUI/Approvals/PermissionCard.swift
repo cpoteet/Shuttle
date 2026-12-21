@@ -8,6 +8,8 @@ struct PermissionCard: View {
     let detail: String?
     let sessionRule: String?
     let switchMode: ModeSwitch?
+    /// Set when another agent than the session's own asks; a note would not reach it.
+    let requester: String?
     let call: ToolCall?
     let agentName: String
     let keys: ApprovalKeyRouter?
@@ -24,7 +26,8 @@ struct PermissionCard: View {
     @FocusState private var focus: Field?
 
     private var choices: [ApprovalChoice] {
-        ApprovalChoices.forTool(name: name, sessionRule: sessionRule, switchMode: switchMode)
+        ApprovalChoices.forTool(name: name, sessionRule: sessionRule, switchMode: switchMode,
+                                takesNote: requester == nil)
     }
 
     private var isCommand: Bool { call.map { $0.kind == .command } ?? true }
@@ -39,6 +42,11 @@ struct PermissionCard: View {
         VStack(alignment: .leading, spacing: 10) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(verbatim: name).font(ApprovalLook.titleFont)
+                if let requester {
+                    Text(verbatim: ApprovalLook.askedBy(requester))
+                        .font(ApprovalLook.detailFont)
+                        .foregroundStyle(ShuttleTheme.secondaryText)
+                }
                 if let detail, !detail.isEmpty {
                     Text(verbatim: detail)
                         .font(ApprovalLook.detailFont)

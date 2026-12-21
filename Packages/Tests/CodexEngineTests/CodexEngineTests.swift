@@ -24,7 +24,7 @@ import Testing
 
     @Test func sessionsListByFolderNewestFirst() async throws {
         let transport = try Self.capture("codex-thread-list-by-cwd", 22...23)
-        let sessions = await Self.engine(transport).sessions(in: Self.folder)
+        let sessions = try await Self.engine(transport).sessions(in: Self.folder)
 
         #expect(sessions.map(\.id) == ["01a29538-9728-7da2-8a01-98eafdef96c1", "01a29538-783f-7731-a002-7979d7477435"])
         #expect(sessions.map(\.updatedAt) == [1_797_799_845, 1_797_799_843].map(Date.init(timeIntervalSince1970:)))
@@ -32,20 +32,79 @@ import Testing
         #expect(sessions.allSatisfy { $0.engine == .codex && $0.folder == Self.folder })
         let written = await transport.written
         #expect(Self.methods(written) == ["initialize", "initialized", "thread/list"])
-        #expect(written.last?["params"] == ["cwd": .string(Self.folder.path), "sortKey": "updated_at"])
+        #expect(written.last?["params"] == ["cwd": [.string(Self.folder.path)], "sortKey": "updated_at", "limit": 100])
     }
 
     @Test func aNamedThreadShowsItsName() async throws {
         let transport = ScriptedTransport { method, _ in
             guard method == "thread/list" else { return ["result": [:]] }
             return ["result": ["data": [
-                ["id": "a", "name": "My name", "preview": "the message", "updatedAt": 2],
-                ["id": "b", "name": nil, "preview": "first line\nsecond line", "updatedAt": 1],
-                ["id": "c", "name": nil, "preview": "", "updatedAt": 0],
+                ["id": "a", "name": "My name", "preview": "the message", "updatedAt": 2,
+                 "cwd": .string(Self.folder.path)],
+                ["id": "b", "name": nil, "preview": "first line\nsecond line", "updatedAt": 1,
+                 "cwd": .string(Self.folder.path)],
+                ["id": "c", "name": nil, "preview": "", "updatedAt": 0, "cwd": .string(Self.folder.path)],
             ]]]
         }
-        let titles = await Self.engine(transport).sessions(in: Self.folder).map(\.title)
+        let titles = try await Self.engine(transport).sessions(in: Self.folder).map(\.title)
         #expect(titles == ["My name", "first line", "New session"])
+    }
+
+    private static let runs = "/Users/user/Documents/Claude/Shuttle/.superpowers/spikes/runs/p7b-list-"
+
+    @Test func oneListingForManyFolders() async throws {
+        let transport = try Self.capture("codex-p7-thread-list-many-cwds", 4...5)
+        let folders = ["a", "b", "c", "gone"].map { URL(fileURLWithPath: Self.runs + $0) }
+        let sessions = try await Self.engine(transport).sessions(in: folders)
+
+        let written = await transport.written
+        #expect(Self.methods(written) == ["initialize", "initialized", "thread/list"])
+        #expect(written.last?["params"]
+            == ["cwd": .array(folders.map { .string($0.path) }), "sortKey": "updated_at", "limit": 100])
+        let found = Dictionary(grouping: sessions, by: \.folder).mapValues { $0.map { String($0.id.suffix(6)) } }
+        // The capture's seventh thread was started through a link that no longer exists.
+        #expect(found == [folders[0]: ["7bc867", "4bb21b"], folders[1]: ["a3e6f8", "781566"],
+                          folders[2]: ["70efed"], folders[3]: ["f122a8"]])
+    }
+
+    @Test func symlinkedFolderGetsItsThreads() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("codex-list-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (real, link, other) = (root.appendingPathComponent("real"), root.appendingPathComponent("link"),
+                                   root.appendingPathComponent("other"))
+        try FileManager.default.createDirectory(at: real, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: real)
+        let transport = ScriptedTransport { method, _ in
+            guard method == "thread/list" else { return ["result": [:]] }
+            return ["result": ["data": [
+                ["id": "through-link", "updatedAt": 3, "cwd": .string(link.path)],
+                ["id": "through-real", "updatedAt": 2, "cwd": .string(real.path)],
+                ["id": "elsewhere", "updatedAt": 1, "cwd": .string(root.path)],
+                ["id": "nowhere", "updatedAt": 0],
+            ]]]
+        }
+        let slashed = URL(fileURLWithPath: real.path + "/", isDirectory: true)
+        let sessions = try await Self.engine(transport).sessions(in: [slashed, link, other])
+        #expect(sessions.map(\.id) == ["through-link", "through-real", "through-link", "through-real"])
+        #expect(sessions.map(\.folder) == [slashed, slashed, link, link])
+    }
+
+    @Test func failedListingThrows() async throws {
+        let transport = ScriptedTransport { method, params in
+            guard method == "thread/list" else { return ["result": [:]] }
+            return params["cursor"] == nil
+                ? ["result": ["data": [["id": "a", "cwd": .string(Self.folder.path)]], "nextCursor": "2"]]
+                : ["error": ["code": -32600, "message": "no"]]
+        }
+        await #expect(throws: CodexError.rejected(code: -32600, message: "no")) {
+            _ = try await Self.engine(transport).sessions(in: [Self.folder])
+        }
+    }
+
+    @Test func noFoldersNoCall() async throws {
+        let transport = ScriptedTransport { _, _ in ["result": ["data": []]] }
+        #expect(try await Self.engine(transport).sessions(in: [URL]()).isEmpty)
+        #expect(await transport.written.isEmpty)
     }
 
     @Test func historyUsesFullTurns() async throws {
@@ -139,13 +198,15 @@ import Testing
             method.hasPrefix("thread/") ? ["result": ["data": []]] : catalog(method, params)
         }
         let engine = Self.engine(transport)
-        _ = await engine.sessions(in: Self.folder)
+        _ = try await engine.sessions(in: Self.folder)
         _ = try await engine.history(of: "a", in: Self.folder)
         _ = try await engine.transcript(.conversation("b"))
         _ = try await engine.catalog(in: Self.folder)
+        _ = await engine.resumeSettings(of: "a", in: Self.folder)
         try await engine.deleteSession("a", in: Self.folder)
         let used = Self.methods(await transport.written)
         #expect(Set(used) == ["initialize", "initialized", "thread/list", "thread/turns/list", "thread/archive",
+                              "thread/read",
                               "model/list", "skills/list", "permissionProfile/list", "collaborationMode/list",
                               "config/read"])
         #expect(used.filter { $0 == "initialize" }.count == 1)
@@ -260,10 +321,11 @@ import Testing
         func run(_ command: String) async throws -> String { throw CocoaError(.fileNoSuchFile) }
     }
 
-    @Test func aMissingCodexFailsOnlyItsOwnCalls() async {
+    @Test func aMissingCodexFailsOnlyItsOwnCalls() async throws {
         let engine = CodexEngine(locator: CLILocator(shell: NoShell(), candidateFolders: []), codexHome: Self.home)
         #expect(await engine.availability() == .missing(cliName: "codex"))
-        #expect(await engine.sessions(in: Self.folder).isEmpty)
+        #expect(try await engine.sessions(in: [URL]()).isEmpty)
+        await #expect(throws: CodexError.cliMissing) { _ = try await engine.sessions(in: Self.folder) }
         await #expect(throws: CodexError.cliMissing) { _ = try await engine.catalog(in: Self.folder) }
         await #expect(throws: CodexError.cliMissing) { _ = try await engine.open(SessionRequest(folder: Self.folder)) }
     }

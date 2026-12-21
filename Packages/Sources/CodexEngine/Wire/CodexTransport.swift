@@ -91,7 +91,9 @@ final class ProcessTransport: CodexTransport {
             state.withLock { state in
                 state.stderrTail.append(chunk)
                 if state.stderrTail.count > Self.stderrTailLimit {
-                    state.stderrTail = Data(state.stderrTail.suffix(Self.stderrTailLimit))
+                    let tail = state.stderrTail.suffix(Self.stderrTailLimit)
+                    let isContinuation = { (byte: UInt8) in byte & 0xC0 == 0x80 }
+                    state.stderrTail = Data(tail.drop(while: isContinuation))
                 }
             }
         }, eof: { _ in

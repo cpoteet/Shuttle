@@ -7,7 +7,7 @@ import Testing
 @testable import ShuttleUI
 
 @MainActor
-@Suite struct TaskOutputSheetSmokeTests {
+@Suite(.serialized) struct TaskOutputSheetSmokeTests {
     nonisolated private static let start = Date(timeIntervalSince1970: 1_800_000_000)
     private static let transcript = TaskOutput.transcript(URL(fileURLWithPath: "/tmp/agent.jsonl"))
 
@@ -193,6 +193,250 @@ import Testing
                                    isRunning: { true }, loadTranscript: { _ in nil })
         await log.refresh()
         #expect(!log.offersRefresh)
+    }
+
+    // MARK: - Reading along
+
+    /// The sheet in a real window, driven by real wheel events.
+    @MainActor private final class Window {
+        let model = SessionModel(now: { start })
+        let loader: TaskOutputLoader
+        private(set) var loads = 0
+        private let window: NSWindow
+
+        init(output: TaskOutput, kind: TaskKind, transcript: @escaping (Int) -> SessionController? = { _ in nil }) {
+            let model = model
+            model.apply(.taskStarted(TaskSnapshot(id: "t1", kind: kind, description: "swift test", toolCallID: "b1",
+                                                  startedAt: start)))
+            model.apply(.taskProgress(TaskProgress(id: "t1", activity: nil, output: output)))
+            let task = model.tasks[0]
+            let currentTask = { model.tasks.first { $0.id == "t1" } }
+            var count: () -> Int = { 0 }
+            loader = TaskOutputSheet.loader(task: task, currentTask: currentTask,
+                                            loadTranscript: { _ in transcript(count()) },
+                                            logInterval: .milliseconds(20))
+            window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 560), styleMask: [.titled],
+                              backing: .buffered, defer: false)
+            count = { [weak self] in
+                self?.loads += 1
+                return self?.loads ?? 0
+            }
+            window.isReleasedWhenClosed = false
+            window.contentView = NSHostingView(rootView: TaskOutputSheet(task: task, currentTask: currentTask,
+                                                                         loader: loader, onClose: {}))
+            window.orderFront(nil)
+        }
+
+        func close() { window.orderOut(nil) }
+
+        func finish() {
+            model.apply(.taskUpdated(id: "t1", status: .completed, endedAt: start.addingTimeInterval(5)))
+        }
+
+        func report(_ output: TaskOutput) {
+            model.apply(.taskProgress(TaskProgress(id: "t1", activity: nil, output: output)))
+        }
+
+        func wheel(lines: Int32, times: Int) async {
+            for _ in 0..<times {
+                let event = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: lines,
+                                    wheel2: 0, wheel3: 0)!
+                scrollView?.scrollWheel(with: NSEvent(cgEvent: event)!)
+                await settle(0.05)
+            }
+            await settle()
+        }
+
+        var scrollView: NSScrollView? { Self.scrollView(in: window.contentView!) }
+        var offset: CGFloat { scrollView?.contentView.bounds.minY ?? .nan }
+
+        var distanceFromBottom: CGFloat {
+            guard let scrollView, let document = scrollView.documentView else { return .nan }
+            return document.frame.height - scrollView.contentView.bounds.maxY
+        }
+
+        var shownItemCount: Int? {
+            if case .transcript(let shown) = loader.content { shown.model.items.count } else { nil }
+        }
+
+        private static func scrollView(in view: NSView) -> NSScrollView? {
+            if let scroll = view as? NSScrollView { return scroll }
+            return view.subviews.lazy.compactMap(scrollView(in:)).first
+        }
+    }
+
+    private static func settle(_ seconds: Double = 0.4) async {
+        try? await Task.sleep(for: .milliseconds(Int(seconds * 1_000)))
+    }
+
+    private static func lines(_ range: Range<Int>) -> String {
+        range.map { "Compiling file number \($0) of the package\n" }.joined()
+    }
+
+    private static func append(_ text: String, to url: URL) throws {
+        let handle = try FileHandle(forWritingTo: url)
+        defer { try? handle.close() }
+        try handle.seekToEnd()
+        try handle.write(contentsOf: Data(text.utf8))
+    }
+
+    @Test func logFollowsAtTheEnd() async throws {
+        let url = try Self.temporaryLog(Self.lines(0..<200))
+        defer { try? FileManager.default.removeItem(at: url) }
+        let window = Window(output: .log(url), kind: .command)
+        defer { window.close() }
+        await Self.settle()
+        #expect(abs(window.distanceFromBottom) < 1)
+        let first = window.offset
+        for step in 1...3 {
+            try Self.append(Self.lines(step * 200..<(step + 1) * 200), to: url)
+            await Self.settle()
+            #expect(abs(window.distanceFromBottom) < 1)
+        }
+        #expect(window.offset > first + 1_000)
+
+        await window.wheel(lines: 3, times: 10)
+        #expect(window.distanceFromBottom > 150)
+        await window.wheel(lines: -10, times: 10)
+        try Self.append(Self.lines(800..<1_000), to: url)
+        await Self.settle()
+        #expect(abs(window.distanceFromBottom) < 1)
+    }
+
+    /// Past the size the sheet shows, new output pushes the oldest lines out from above the reader.
+    @Test(arguments: [200, 7_000])
+    func logStaysWhenScrolledUp(lineCount: Int) async throws {
+        let url = try Self.temporaryLog(Self.lines(0..<lineCount))
+        defer { try? FileManager.default.removeItem(at: url) }
+        let window = Window(output: .log(url), kind: .command)
+        defer { window.close() }
+        await Self.settle(1)
+        await window.wheel(lines: 3, times: 10)
+        let offset = window.offset
+        #expect(window.distanceFromBottom > 150)
+        guard case .log(let before) = window.loader.content else {
+            Issue.record("\(window.loader.content)")
+            return
+        }
+        try Self.append(Self.lines(lineCount..<lineCount + 100), to: url)
+        await Self.settle(1)
+        window.finish()
+        await Self.settle()
+        #expect(abs(window.offset - offset) < 1)
+        guard case .log(let after) = window.loader.content else {
+            Issue.record("\(window.loader.content)")
+            return
+        }
+        #expect(after.hasPrefix(before))
+
+        await window.wheel(lines: -200, times: 10)
+        await Self.settle(1)
+        #expect(abs(window.distanceFromBottom) < 1)
+        guard case .log(let end) = window.loader.content else {
+            Issue.record("\(window.loader.content)")
+            return
+        }
+        #expect(end.hasSuffix("file number \(lineCount + 99) of the package"))
+    }
+
+    private static func longTranscript(_ load: Int) -> SessionController {
+        readOnly((0..<(40 + load)).map { "Step \($0). " + String(repeating: "Some words that wrap. ", count: 12) })
+    }
+
+    private static let notified = TaskOutput.transcript(URL(fileURLWithPath: "/tmp/tasks/a1.output"))
+
+    @Test func transcriptReloadsWhenItsOutputChanges() async {
+        let window = Window(output: Self.transcript, kind: .subagent, transcript: Self.longTranscript)
+        defer { window.close() }
+        await Self.settle(1)
+        #expect(window.loads == 1)
+        #expect(window.shownItemCount == 41)
+        #expect(abs(window.distanceFromBottom) < 1)
+        window.model.apply(.taskProgress(TaskProgress(id: "t1", activity: "Reading", output: nil)))
+        await Self.settle()
+        #expect(window.loads == 1)
+        window.report(Self.notified)
+        await Self.settle(1)
+        #expect(window.loads == 2)
+        #expect(window.shownItemCount == 42)
+        #expect(window.loader.offersRefresh)
+        #expect(abs(window.distanceFromBottom) < 1)
+    }
+
+    @Test func transcriptReloadsOnceWhenTheTaskEnds() async {
+        let window = Window(output: Self.transcript, kind: .subagent, transcript: Self.longTranscript)
+        defer { window.close() }
+        await Self.settle(1)
+        #expect(window.loader.offersRefresh)
+        window.finish()
+        await Self.settle(1)
+        #expect(window.loads == 2)
+        #expect(window.shownItemCount == 42)
+        #expect(!window.loader.offersRefresh)
+    }
+
+    /// After two quick reloads the thread is away from its end for a moment, until it lands there.
+    @Test func aTaskEndWhileAReloadSettlesIsRead() async {
+        let window = Window(output: Self.transcript, kind: .subagent) { Self.longTranscript($0 * 40) }
+        defer { window.close() }
+        await Self.settle(1)
+        window.report(Self.notified)
+        try? await Task.sleep(for: .milliseconds(20))
+        window.report(.transcript(URL(fileURLWithPath: "/tmp/tasks/a2.output")))
+        for _ in 0..<1_000 where !window.loader.readerIsAway {
+            try? await Task.sleep(for: .milliseconds(1))
+        }
+        #expect(window.loader.readerIsAway)
+        window.finish()
+        await Self.settle(1.5)
+        #expect(window.loads == 4)
+        #expect(window.shownItemCount == 200)
+        #expect(!window.loader.offersRefresh)
+        #expect(abs(window.distanceFromBottom) < 1)
+    }
+
+    @Test func transcriptWaitsWhileTheReaderIsScrolledUp() async {
+        let window = Window(output: Self.transcript, kind: .subagent, transcript: Self.longTranscript)
+        defer { window.close() }
+        await Self.settle(1)
+        await window.wheel(lines: 3, times: 10)
+        let offset = window.offset
+        #expect(window.distanceFromBottom > 150)
+        window.report(Self.notified)
+        await Self.settle()
+        window.finish()
+        await Self.settle()
+        #expect(window.loads == 1)
+        #expect(window.offset == offset)
+        #expect(window.loader.offersRefresh)
+        await window.loader.refresh()
+        await Self.settle(1)
+        #expect(window.loads == 2)
+        #expect(!window.loader.offersRefresh)
+        #expect(abs(window.distanceFromBottom) < 1)
+        #expect(!window.loader.readerIsAway)
+    }
+
+    @Test func aReloadThatFinishesAfterTheReaderScrolledUpIsDropped() async {
+        var loader: TaskOutputLoader?
+        var output = Self.transcript
+        var loads = 0
+        let made = TaskOutputLoader(currentOutput: { output }, isRunning: { true }, loadTranscript: { _ in
+            loads += 1
+            if loads == 2 { loader?.readerIsAway = true }
+            return Self.readOnly(Array(repeating: "step", count: loads))
+        })
+        loader = made
+        await made.run()
+        output = Self.notified
+        await made.run()
+        #expect(loads == 2)
+        guard case .transcript(let shown) = made.content else {
+            Issue.record("\(made.content)")
+            return
+        }
+        #expect(shown.model.items.count == 1)
+        #expect(made.offersRefresh)
     }
 
     // MARK: - Status
