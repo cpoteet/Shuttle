@@ -1,13 +1,17 @@
 import SwiftUI
 
 // See docs/notes/implementation-notes.md#main-window
-public struct TasksToolbarChip: View {
+public struct ActivityToolbarChip: View {
     @Binding private var isOn: Bool
     private let running: Int
 
     public init(isOn: Binding<Bool>, running: Int) {
         _isOn = isOn
         self.running = running
+    }
+
+    public nonisolated static func accessibilityText(running: Int) -> String {
+        running > 0 ? "Activity, \(running) running" : "Activity"
     }
 
     public var body: some View {
@@ -17,7 +21,7 @@ public struct TasksToolbarChip: View {
             HStack(spacing: 6) {
                 Image(systemName: "sidebar.right")
                     .font(.system(size: 13))
-                Text("Tasks")
+                Text("Activity")
                 if running > 0 {
                     Text(verbatim: "\(running)")
                         .font(.system(size: 11, weight: .semibold).monospacedDigit())
@@ -30,14 +34,14 @@ public struct TasksToolbarChip: View {
             .font(.system(size: 12.5))
             .foregroundStyle(ActivityPalette.chipText)
         }
-        .buttonStyle(TasksChipStyle(isOn: isOn))
+        .buttonStyle(ActivityChipStyle(isOn: isOn))
         .help(isOn ? "Hide the Activity panel" : "Show the Activity panel")
-        .accessibilityLabel(running > 0 ? "Tasks, \(running) running" : "Tasks")
+        .accessibilityLabel(Self.accessibilityText(running: running))
         .accessibilityAddTraits(isOn ? .isSelected : [])
     }
 }
 
-private struct TasksChipStyle: ButtonStyle {
+private struct ActivityChipStyle: ButtonStyle {
     let isOn: Bool
 
     func makeBody(configuration: Configuration) -> some View {

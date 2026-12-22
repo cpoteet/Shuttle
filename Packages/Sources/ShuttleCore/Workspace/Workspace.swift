@@ -96,7 +96,10 @@ public final class Workspace {
         let historyLoaded: Task<Void, Never>?
         /// Its engine has listed it since the controller was made.
         var wasListed = false
+        /// The controller's open that may run a CLI older than the installed one.
+        var outdatedOpen: Int?
 
+        var isOutdated: Bool { outdatedOpen == controller.openCount }
         var isLive: Bool { !fromHistory || !controller.isIdle }
         var hasFinished: Bool { !controller.isIdle && !controller.mayHaveProcess }
         var isUnused: Bool { fromHistory && controller.isIdle && !controller.hasUnsentMessages }
@@ -111,8 +114,10 @@ public final class Workspace {
     // See docs/notes/implementation-notes.md#plan-usage
     public private(set) var planUsage: [EngineID: PlanUsage] = [:]
     /// One sentence per agent the user should know about its installed CLI.
-    public private(set) var advisories: [EngineID: String] = [:]
-    public private(set) var installations: [EngineID: EngineInstallation] = [:]
+    public internal(set) var advisories: [EngineID: String] = [:]
+    public internal(set) var installations: [EngineID: EngineInstallation] = [:]
+    /// What each agent uses for a new session where Settings has no choice; no entry when it couldn't be asked.
+    public private(set) var defaultsInEffect: [EngineID: SessionDefaults] = [:]
     public private(set) var driftEntries: [DriftEntry] = []
     private let drift: DriftRecorder?
     @ObservationIgnored public var onNotice: ((SessionNoticeEvent) -> Void)?
@@ -133,8 +138,24 @@ public final class Workspace {
     @ObservationIgnored private var sessionSettings: [String: SessionSettings]
     /// By raw engine id, those of engines this build does not have included.
     private var sessionDefaults: [String: SessionDefaults]
-    @ObservationIgnored private let now: @Sendable () -> Date
-    private var titles: [String: String]
+    @ObservationIgnored private var defaultsReadings: [EngineID: Task<Void, Never>] = [:]
+    @ObservationIgnored var catalogReadings: [EngineID: Task<Void, Never>] = [:]
+    @ObservationIgnored var catalogsAskedAt: [EngineID: Date] = [:]
+    /// By number, so an older reading never replaces a newer one.
+    @ObservationIgnored var installationReadings = (started: 0, shown: 0)
+    /// The last version each CLI gave; nil until the first reading.
+    @ObservationIgnored var cliVersions: [EngineID: CLIVersion]?
+    // See docs/notes/implementation-notes.md#update-notice
+    @ObservationIgnored let releases: HomebrewReleases?
+    /// By Homebrew package name.
+    var latestVersions: [String: String]
+    @ObservationIgnored var updatesCheckedAt: Date?
+    @ObservationIgnored var updateCheck: Task<Void, Never>?
+    @ObservationIgnored let now: @Sendable () -> Date
+    var titles: [String: String]
+    // See docs/notes/implementation-notes.md#session-titles
+    @ObservationIgnored var generatedTitles: [String: String]
+    @ObservationIgnored var titlesGivenUp: Set<String>
     @ObservationIgnored private var undone: [String: Set<UUID>]
     /// No entry until the engine has listed the project; see docs/notes/implementation-notes.md#workspace
     var summaries: [ListingKey: [SessionSummary]] = [:]
@@ -185,8 +206,9 @@ public final class Workspace {
 
     public init(engines: [any AgentEngine], storage: URL, now: @escaping @Sendable () -> Date = Date.init,
                 sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
-                drift: DriftRecorder? = nil) {
+                drift: DriftRecorder? = nil, releases: HomebrewReleases? = nil) {
         self.drift = drift
+        self.releases = releases
         var byID: [EngineID: any AgentEngine] = [:]
         var order: [EngineID] = []
         for engine in engines where byID[engine.descriptor.id] == nil {
@@ -203,6 +225,8 @@ public final class Workspace {
         let state = store.load()
         projects = state.projects
         titles = state.titles
+        generatedTitles = state.generatedTitles
+        titlesGivenUp = state.titlesGivenUp
         undone = state.undone.mapValues(Set.init)
         sessionSettings = state.sessionSettings
         sessionDefaults = state.defaults
@@ -210,6 +234,8 @@ public final class Workspace {
         aliases = state.aliases
         shuttleIDs = Self.reversed(state.aliases)
         lastUsedEngine = state.lastUsedEngine
+        latestVersions = state.latestVersions
+        updatesCheckedAt = state.updatesCheckedAt
         loadCatalogs()
         var usage = activityStore.loadUsage()
         for id in byID.keys { planUsage[id] = usage.removeValue(forKey: id.rawValue) }
@@ -378,6 +404,10 @@ public final class Workspace {
         return model.isTurnRunning || model.tasks.contains { $0.status == .running }
     }
 
+    public func isActive(_ ref: SessionRef) -> Bool {
+        isRunning(ref) || controllers[SessionKey(ref)]?.controller.model.pendingApprovals.isEmpty == false
+    }
+
     public func rename(_ ref: SessionRef, to title: String) {
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
         titles[ref.sessionID] = trimmed.isEmpty ? nil : trimmed
@@ -429,6 +459,8 @@ public final class Workspace {
             throw error
         }
         titles[ref.sessionID] = nil
+        generatedTitles[ref.sessionID] = nil
+        titlesGivenUp.remove(ref.sessionID)
         undone[ref.sessionID] = nil
         sessionSettings[ref.sessionID] = nil
         aliases[ref.sessionID] = nil
@@ -491,60 +523,47 @@ public final class Workspace {
         aliases[ref.sessionID] ?? ref.sessionID
     }
 
-    // See docs/notes/implementation-notes.md#catalog
-    public func refreshCatalogs() async {
-        let selected = selection.flatMap { ref in projects.first { $0.id == ref.projectID } }
-        let folder = selected?.folder ?? projects.first?.folder ?? FileManager.default.homeDirectoryForCurrentUser
-        let asked = engineOrder.compactMap { engines[$0] }
-        async let advisories = Self.advisories(of: asked)
-        async let installations = Self.installations(of: asked)
-        let reported = await withTaskGroup(of: (EngineID, EngineCatalog?).self) { group in
-            for engine in asked {
-                group.addTask { (engine.descriptor.id, try? await engine.catalog(in: folder)) }
-            }
-            var reported: [EngineID: EngineCatalog] = [:]
-            for await (id, catalog) in group { reported[id] = catalog }
-            return reported
-        }
-        for id in engineOrder {
-            guard let catalog = reported[id], !Self.isEmpty(catalog) else { continue }
-            noteCatalog(catalog, engine: id, folder: folder)
-        }
-        self.advisories = await advisories
-        self.installations = await installations
-    }
-
-    /// The CLI readings alone: cheap enough to take whenever Settings is looked at, so an upgrade shows at once.
-    public func refreshInstallations() async {
-        let asked = engineOrder.compactMap { engines[$0] }
-        async let advisories = Self.advisories(of: asked)
-        async let installations = Self.installations(of: asked)
-        self.advisories = await advisories
-        self.installations = await installations
-    }
-
     /// Reads the drift record as it is now; the engines write to it as they go.
     public func refreshDrift() {
         driftEntries = drift?.entries() ?? []
     }
 
-    private nonisolated static func installations(of engines: [any AgentEngine]) async
-        -> [EngineID: EngineInstallation] {
-        await withTaskGroup(of: (EngineID, EngineInstallation?).self) { group in
-            for engine in engines { group.addTask { (engine.descriptor.id, await engine.installation()) } }
-            var installations: [EngineID: EngineInstallation] = [:]
-            for await (id, installation) in group { installations[id] = installation }
-            return installations
-        }
+    /// Returns once read. A caller that is cancelled leaves the reading going.
+    public func refreshDefaultsInEffect(of engine: EngineID? = nil) async {
+        let readings = (engine.map { [$0] } ?? engineOrder).compactMap(readDefaultsInEffect)
+        for reading in readings { await reading.value }
     }
 
-    private nonisolated static func advisories(of engines: [any AgentEngine]) async -> [EngineID: String] {
-        await withTaskGroup(of: (EngineID, String?).self) { group in
-            for engine in engines { group.addTask { (engine.descriptor.id, await engine.advisory()) } }
-            var advisories: [EngineID: String] = [:]
-            for await (id, advisory) in group { advisories[id] = advisory }
-            return advisories
+    // See docs/notes/implementation-notes.md#settings
+    @discardableResult
+    private func readDefaultsInEffect(of id: EngineID) -> Task<Void, Never>? {
+        guard let engine = engines[id] else { return nil }
+        defaultsReadings[id]?.cancel()
+        let model = offeredDefaultModel(for: id, in: catalog(for: id, folder: nil))
+        let reading = Task { [weak self] in
+            let defaults = await Self.defaultsInEffect(of: engine, chosen: model)
+            guard !Task.isCancelled else { return }
+            self?.defaultsInEffect[id] = defaults
         }
+        defaultsReadings[id] = reading
+        return reading
+    }
+
+    /// The agent's own model, mode and speed, with the effort it uses for the chosen model.
+    private nonisolated static func defaultsInEffect(of engine: any AgentEngine, chosen model: String?) async
+        -> SessionDefaults? {
+        async let general = engine.defaultsInEffect(model: nil)
+        guard let model else { return await general }
+        async let own = engine.defaultsInEffect(model: model)
+        guard var defaults = await general else { return nil }
+        defaults.effort = await own?.effort
+        return defaults
+    }
+
+    public func modeOption(for id: String, engine: EngineID) -> PermissionModeOption? {
+        guard let agent = engines[engine] else { return nil }
+        let modes = catalog(for: engine, folder: nil).modes(fallback: agent.descriptor.capabilities.permissionModes)
+        return modes.first { $0.id == id } ?? agent.modeOption(for: id)
     }
 
     // See docs/notes/implementation-notes.md#session-defaults
@@ -554,8 +573,17 @@ public final class Workspace {
 
     public func setDefaults(_ defaults: SessionDefaults, for engine: EngineID) {
         guard defaults != self.defaults(for: engine) else { return }
+        let changesModel = defaults.model != self.defaults(for: engine).model
         sessionDefaults[engine.rawValue] = defaults == SessionDefaults() ? nil : defaults
         save()
+        guard changesModel else { return }
+        defaultsInEffect[engine]?.effort = nil
+        readDefaultsInEffect(of: engine)
+    }
+
+    /// nil when new sessions wouldn't be sent it: the agent no longer lists it.
+    private func offeredDefaultModel(for engine: EngineID, in catalog: EngineCatalog) -> String? {
+        defaults(for: engine).model.flatMap { !catalog.hasModels || catalog.lists(model: $0) ? $0 : nil }
     }
 
     /// `model` is the one the user picked, nil when none was.
@@ -563,8 +591,7 @@ public final class Workspace {
         -> SessionSettings {
         let defaults = defaults(for: engine)
         let catalog = catalog(for: engine, folder: projects.first { $0.id == projectID }?.folder)
-        let offered = defaults.model.flatMap { !catalog.hasModels || catalog.lists(model: $0) ? $0 : nil }
-        let model = picked ?? offered
+        let model = picked ?? offeredDefaultModel(for: engine, in: catalog)
         let effort = defaults.effort.flatMap { catalog.effortLevels(forModel: model).contains($0) ? $0 : nil }
         let lacksFast = catalog.model(matching: model)?.supportsFast == false
         return SessionSettings(model: model, effort: effort, permissionMode: defaults.permissionMode,
@@ -617,11 +644,40 @@ public final class Workspace {
     private func suspendIdleSessions(idleFor limit: Duration) async {
         let now = now()
         let seconds = Double(limit.components.seconds) + Double(limit.components.attoseconds) / 1e18
-        let idle = controllers.filter { _, hosted in
-            hosted.controller.canSuspend && now.timeIntervalSince(hosted.controller.lastActivityAt) >= seconds
+        await suspendSessions {
+            Self.canMoveToInstalledCLI($0, at: now) || now.timeIntervalSince($0.controller.lastActivityAt) >= seconds
         }
-        let suspends = idle.map { key, hosted in
-            saveTasksNow(key, dropping: false)
+    }
+
+    func noteOutdatedSessions(of engine: EngineID) {
+        for (key, hosted) in controllers where key.engine == engine && hosted.controller.mayHaveProcess {
+            controllers[key]?.outdatedOpen = hosted.controller.openCount
+        }
+    }
+
+    func suspendOutdatedSessions() async {
+        let now = now()
+        await suspendSessions { Self.canMoveToInstalledCLI($0, at: now) }
+    }
+
+    // See docs/notes/implementation-notes.md#idle-shutdown
+    private static func canMoveToInstalledCLI(_ hosted: Hosted, at now: Date) -> Bool {
+        guard hosted.isOutdated else { return false }
+        let isQuiet = now.timeIntervalSince(hosted.controller.lastActivityAt) >= followUpWait
+        return isQuiet || !mayGetFollowUp(hosted.controller.model)
+    }
+
+    /// A background task ended since shortly before the user's latest turn, so the agent may still answer it.
+    private static func mayGetFollowUp(_ model: SessionModel) -> Bool {
+        let userTurn = model.turns.last { $0.origin == .user }?.startedAt ?? .distantPast
+        let earliest = userTurn.addingTimeInterval(-followUpWait)
+        return model.tasks.contains { $0.isBackground && $0.endedAt.map { $0 >= earliest } ?? false }
+    }
+
+    private func suspendSessions(where matches: (Hosted) -> Bool) async {
+        let idle = controllers.values.filter { $0.controller.canSuspend && matches($0) }
+        let suspends = idle.map { hosted in
+            saveTasksNow(SessionKey(hosted.ref), dropping: false)
             return Task { await hosted.controller.suspend() }
         }
         for suspend in suspends { _ = await suspend.value }
@@ -699,6 +755,8 @@ public final class Workspace {
         }
         activityStore.removeTasks(of: ref.sessionID)
         titles[ref.sessionID] = nil
+        generatedTitles[ref.sessionID] = nil
+        titlesGivenUp.remove(ref.sessionID)
         undone[ref.sessionID] = nil
         sessionSettings[ref.sessionID] = nil
         aliases[ref.sessionID] = nil
@@ -715,8 +773,13 @@ public final class Workspace {
             undone[sessionID, default: []].formUnion(messageIDs)
             save()
         }
-        controller.onTurnEnded = { [weak self] in
+        controller.onTurnEnded = { [weak self, weak controller] in
             Task { await self?.refresh() }
+            Task { await self?.suspendOutdatedSessions() }
+            if let controller { self?.replyEnded(in: controller, of: ref) }
+        }
+        controller.onReplyStarted = { [weak self, weak controller] in
+            if let controller { self?.replyStarted(in: controller, of: ref) }
         }
         controller.onRequestChanged = { [weak self, weak controller] request in
             guard let self, let controller, hosts(controller, as: ref) else { return }
@@ -754,11 +817,11 @@ public final class Workspace {
     }
 
     private func title(of ref: SessionRef) -> String {
-        sessions[ref.projectID]?.first { $0.ref == ref }?.title ?? titles[ref.sessionID] ?? "New session"
+        sessions[ref.projectID]?.first { $0.ref == ref }?.title ?? name(of: ref.sessionID, listedAs: nil)
     }
 
     /// False once the controller was dropped, so a late change never brings back a forgotten session's settings.
-    private func hosts(_ controller: SessionController, as ref: SessionRef) -> Bool {
+    func hosts(_ controller: SessionController, as ref: SessionRef) -> Bool {
         controllers[SessionKey(ref)]?.controller === controller
     }
 
@@ -878,7 +941,7 @@ public final class Workspace {
         otherEnginesCatalogs = stored
     }
 
-    private func noteCatalog(_ catalog: EngineCatalog, engine: EngineID, folder: URL) {
+    func noteCatalog(_ catalog: EngineCatalog, engine: EngineID, folder: URL) {
         let bundled = engines[engine]?.descriptor.bundledCatalog ?? .empty
         let reported = catalog.filled(from: catalogs[engine] ?? bundled)
         let models = EngineCatalog(current: reported.current, more: reported.more, commands: bundled.commands,
@@ -887,10 +950,20 @@ public final class Workspace {
         guard catalogs[engine] != models || folderCommands[engine]?[key] != catalog.commands else { return }
         catalogs[engine] = models
         folderCommands[engine, default: [:]][key] = catalog.commands
-        for hosted in controllers.values where hosted.ref.engine == engine && hosted.controller.isIdle {
-            hosted.controller.model.catalog = self.catalog(for: engine, folder: hosted.controller.request.folder)
+        for hosted in controllers.values where hosted.ref.engine == engine {
+            showCatalog(of: engine, in: hosted.controller)
         }
         saveCatalogs()
+    }
+
+    /// An open session keeps the commands and modes it reported itself.
+    private func showCatalog(of engine: EngineID, in controller: SessionController) {
+        var shown = catalog(for: engine, folder: controller.request.folder)
+        if !controller.isIdle, let own = controller.model.catalog {
+            shown = EngineCatalog(current: shown.current, more: shown.more, commands: own.commands,
+                                  permissionModes: own.modes(fallback: shown.permissionModes))
+        }
+        if controller.model.catalog != shown { controller.model.catalog = shown }
     }
 
     // See docs/notes/implementation-notes.md#catalog
@@ -903,7 +976,7 @@ public final class Workspace {
                             group: command.group)
     }
 
-    private static func isEmpty(_ catalog: EngineCatalog) -> Bool {
+    static func isEmpty(_ catalog: EngineCatalog) -> Bool {
         !catalog.hasModels && catalog.commands.isEmpty && catalog.permissionModes.isEmpty
     }
 
@@ -965,7 +1038,7 @@ public final class Workspace {
                 for summary in summaries[ListingKey(project: project.id, engine: engine)] ?? [] {
                     let sessionID = shuttleIDs[summary.id] ?? summary.id
                     let ref = SessionRef(engine: engine, sessionID: sessionID, projectID: project.id)
-                    listed[ref] = SidebarSession(ref: ref, title: titles[sessionID] ?? summary.title,
+                    listed[ref] = SidebarSession(ref: ref, title: name(of: sessionID, listedAs: summary),
                                                  updatedAt: summary.updatedAt)
                 }
             }
@@ -974,7 +1047,7 @@ public final class Workspace {
             }
             for hosted in controllers.values
             where hosted.ref.projectID == project.id && hosted.isLive && listed[hosted.ref] == nil {
-                let title = titles[hosted.ref.sessionID] ?? "New session"
+                let title = name(of: hosted.ref.sessionID, listedAs: nil)
                 listed[hosted.ref] = SidebarSession(ref: hosted.ref, title: title, updatedAt: hosted.createdAt)
             }
             rebuilt[project.id] = listed.values.sorted {
@@ -984,10 +1057,12 @@ public final class Workspace {
         if rebuilt != sessions { sessions = rebuilt }
     }
 
-    private func save() {
+    func save() {
         var state = WorkspaceState()
         state.projects = projects
         state.titles = titles
+        state.generatedTitles = generatedTitles
+        state.titlesGivenUp = titlesGivenUp
         state.selection = selection
         state.undone = undone.mapValues { $0.sorted { $0.uuidString < $1.uuidString } }
         state.sessionSettings = sessionSettings
@@ -995,10 +1070,13 @@ public final class Workspace {
         state.recentFolders = recentFolders
         state.aliases = aliases
         state.lastUsedEngine = lastUsedEngine
+        state.latestVersions = latestVersions
+        state.updatesCheckedAt = updatesCheckedAt
         store.save(state)
     }
 
     private static let recentFolderLimit = 8
+    private static let followUpWait: TimeInterval = 60
 
     private static func samePath(_ a: URL, _ b: URL) -> Bool {
         FolderPath.key(a) == FolderPath.key(b)

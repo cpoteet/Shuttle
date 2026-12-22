@@ -4,7 +4,8 @@ import Foundation
 import ShuttleCore
 
 public nonisolated enum ThreadRow: Identifiable, Equatable, Sendable {
-    case user(id: UUID, text: String, attachments: [ThreadAttachment] = [], isCommand: Bool = false, isQueued: Bool)
+    case user(id: UUID, text: String, attachments: [ThreadAttachment] = [], isCommand: Bool = false, isQueued: Bool,
+              sentAt: Date? = nil)
     case item(ThreadItem)
     case work(turnID: String, summary: WorkSummary, items: [ThreadItem], isRunning: Bool, startedAt: Date)
     case changedFiles(turnID: String, files: [FileChange], ranCommands: Bool)
@@ -14,7 +15,7 @@ public nonisolated enum ThreadRow: Identifiable, Equatable, Sendable {
 
     public var id: String {
         switch self {
-        case .user(let id, _, _, _, _): id.uuidString
+        case .user(let id, _, _, _, _, _): id.uuidString
         case .item(let item): item.id
         case .work(let turnID, _, _, _, _): "work-" + turnID
         case .changedFiles(let turnID, _, _): "files-" + turnID
@@ -110,7 +111,7 @@ public enum ThreadRows {
         switch item {
         case .user(let message):
             .user(id: message.id, text: message.text, attachments: message.attachments.map(ThreadAttachment.init),
-                  isCommand: message.isCommand, isQueued: queued.contains(message.id))
+                  isCommand: message.isCommand, isQueued: queued.contains(message.id), sentAt: message.sentAt)
         case .notice(let id, let kind, let text): .notice(id: "notice-" + id, kind: kind, text: text)
         case .commandOutput(_, let text): neverShows(item) ? nil : .commandOutput(id: item.id, text: text)
         case .assistant, .thinking, .tool: neverShows(item) ? nil : .item(item)

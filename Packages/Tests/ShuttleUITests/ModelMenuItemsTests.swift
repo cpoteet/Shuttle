@@ -162,5 +162,6 @@ struct ModelMenuItemsTests {
         #expect(MenuKeyPress(characters: "0", modifiers: []).digit == 0)
         #expect(MenuKeyPress(characters: "a", modifiers: []).digit == nil)
         #expect(MenuKeyPress(characters: "12", modifiers: []).digit == nil)
+        #expect(MenuKeyPress(characters: "3", modifiers: [], isRepeat: true).digit == nil)
     }
 }

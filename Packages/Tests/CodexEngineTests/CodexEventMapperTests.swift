@@ -111,6 +111,44 @@ import Testing
         #expect(messages.last?.text == "$shout-word")
     }
 
+    @Test func historyShowsWhatWasTyped() {
+        func shown(_ text: String, skills: [String]) -> String? {
+            let skillParts: [JSONValue] = skills.map {
+                ["type": "skill", "name": .string($0), "path": .string("/skills/\($0)/SKILL.md")]
+            }
+            let content: [JSONValue] = [["type": "text", "text": .string(text)]] + skillParts
+            return CodexItems.userMessage(["type": "userMessage", "id": "01a29547-0000-7000-8000-000000000003",
+                                           "content": .array(content)])?.text
+        }
+        #expect(shown("fix it with $probe please", skills: ["probe"]) == "fix it with /probe please")
+        #expect(shown("$probe,\nthen $probe-word and $probe.", skills: ["probe", "probe-word"])
+            == "/probe,\nthen /probe-word and /probe.")
+        #expect(shown("echo $HOME with $probe", skills: ["probe"]) == "echo $HOME with /probe")
+        #expect(shown("echo $HOME", skills: []) == "echo $HOME")
+    }
+
+    private static func sentAtMs(_ turns: [JSONValue]) -> [Int?] {
+        CodexEventMapper.historyEntries(turns: turns).compactMap { entry -> UserMessage? in
+            if case .userMessage(let message) = entry { message } else { nil }
+        }.map { $0.sentAt.map { Int(($0.timeIntervalSince1970 * 1_000).rounded()) } }
+    }
+
+    @Test func userMessagesCarryTheirStart() throws {
+        let turns = try #require(MapperHarness.result("codex-thread-read", line: 12)["data"]?.arrayValue)
+        #expect(Self.sentAtMs(turns) == [1_797_799_836_979, 1_797_799_841_431])
+    }
+
+    @Test func aMessageWithoutAStartTakesItsTurns() {
+        func message(_ last: Int) -> JSONValue {
+            ["type": "userMessage", "id": .string("01a29547-0000-7000-8000-00000000000\(last)"),
+             "content": [["type": "text", "text": "Go"]]]
+        }
+        let turn: JSONValue = ["id": "t1", "status": "completed", "durationMs": 10, "startedAt": 1_797_799_841,
+                               "items": [message(1), message(2)]]
+        let without: JSONValue = ["id": "t2", "status": "completed", "durationMs": 10, "items": [message(3)]]
+        #expect(Self.sentAtMs([turn, without]) == [1_797_799_841_000, nil, nil])
+    }
+
     @Test func childThreadEventsOnlyUpdateTheSubagentTask() throws {
         let run = try MapperHarness.run("codex-subagent")
         let child = "01a2953f-7726-71e0-854e-a9caedda59eb"

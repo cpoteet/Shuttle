@@ -11,9 +11,12 @@ import Testing
         let serverNotifications: Set<String>
     }
 
+    private static let named = ProcessInfo.processInfo.environment["SHUTTLE_CODEX_SCHEMA"]
+        .map { URL(fileURLWithPath: $0) }
+    private static let source = named == nil ? "committed summary" : "installed summary"
+
     /// The installed server's summary when the check command names one, else the committed one.
     private static func summary() throws -> Summary {
-        let named = ProcessInfo.processInfo.environment["SHUTTLE_CODEX_SCHEMA"].map { URL(fileURLWithPath: $0) }
         let committed = Bundle.module.url(forResource: "codex-schema-methods", withExtension: "json",
                                           subdirectory: "Fixtures")
         return try JSONDecoder().decode(Summary.self, from: Data(contentsOf: #require(named ?? committed)))
@@ -22,27 +25,34 @@ import Testing
     static let sent: Set<String> = [
         "account/rateLimits/read", "collaborationMode/list", "config/read", "initialize", "model/list",
         "permissionProfile/list", "review/start", "skills/list", "thread/archive",
-        "thread/backgroundTerminals/terminate", "thread/compact/start", "thread/list", "thread/prepareApprovedPlan",
-        "thread/read", "thread/resume", "thread/settings/update", "thread/start", "thread/turns/list",
-        "turn/interrupt", "turn/start", "turn/steer",
+        "thread/backgroundTerminals/terminate", "thread/compact/start", "thread/list", "thread/name/set",
+        "thread/prepareApprovedPlan", "thread/read", "thread/resume", "thread/settings/update", "thread/start",
+        "thread/turns/list", "turn/interrupt", "turn/start", "turn/steer",
     ]
 
     private static let received = CodexWireDrift.handledNotifications.union(CodexWireDrift.ignoredNotifications)
         .union(CodexMessage.droppedNotifications).union(CodexWireDrift.handledRequests)
 
     @Test func everyRequestShuttleSendsIsInTheSchema() throws {
-        #expect(try Self.sent.subtracting(Self.summary().clientRequests).sorted() == [])
+        let summary = try Self.summary()
+        try #require(Self.sent.subtracting(summary.clientRequests).sorted() == [])
+        print("REAL SCHEMA requests, \(Self.source): all \(Self.sent.count) that Shuttle sends are there")
     }
 
     @Test func everyMessageShuttleHandlesIsInTheSchema() throws {
         let summary = try Self.summary()
         let notifications = CodexWireDrift.handledNotifications.union(CodexWireDrift.ignoredNotifications)
             .union(CodexMessage.droppedNotifications)
-        #expect(notifications.subtracting(summary.serverNotifications).sorted() == [])
-        #expect(CodexWireDrift.handledRequests.subtracting(summary.serverRequests).sorted() == [])
+        let goneNotifications = notifications.subtracting(summary.serverNotifications).sorted()
+        let goneRequests = CodexWireDrift.handledRequests.subtracting(summary.serverRequests).sorted()
+        #expect(goneNotifications == [])
+        #expect(goneRequests == [])
         for method in summary.serverRequests.subtracting(CodexWireDrift.handledRequests).sorted() {
             print("UNHANDLED \(method)")
         }
+        guard goneNotifications.isEmpty, goneRequests.isEmpty else { return }
+        print("REAL SCHEMA messages, \(Self.source): all \(notifications.count) notifications and "
+            + "\(CodexWireDrift.handledRequests.count) requests that Shuttle knows are there")
     }
 
     /// Every method-shaped literal in the engine's sources is one Shuttle sends or one it receives.

@@ -5,6 +5,7 @@ import SwiftUI
 
 struct AttachmentThumbnails: View {
     let attachments: [ThreadAttachment]
+    var alignment = HorizontalAlignment.leading
     /// Reads an image's bytes from the model, only when no thumbnail is cached.
     let bytes: (ThreadAttachment) -> Data?
     let onOpen: (ThreadAttachment) -> Void
@@ -13,7 +14,7 @@ struct AttachmentThumbnails: View {
     static let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
 
     var body: some View {
-        WrappingRow(spacing: 8, maxItemWidth: 240) {
+        WrappingRow(spacing: 8, maxItemWidth: 240, alignment: alignment) {
             ForEach(attachments) { attachment in
                 if attachment.kind == .image {
                     ImageThumbnail(attachment: attachment, bytes: { bytes(attachment) }) { onOpen(attachment) }
@@ -179,6 +180,8 @@ nonisolated final class ThumbnailCache: @unchecked Sendable {
 struct WrappingRow: Layout {
     var spacing: CGFloat
     var maxItemWidth: CGFloat
+    /// `.trailing` moves each line to the right edge; anything else keeps the left.
+    var alignment = HorizontalAlignment.leading
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let frames = place(subviews, width: proposal.width ?? .infinity)
@@ -189,8 +192,10 @@ struct WrappingRow: Layout {
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         let frames = place(subviews, width: bounds.width)
+        let lineEnds = Dictionary(frames.map { ($0.minY, $0.maxX) }, uniquingKeysWith: max)
         for (subview, frame) in zip(subviews, frames) {
-            subview.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
+            let shift = alignment == .trailing ? bounds.width - lineEnds[frame.minY, default: bounds.width] : 0
+            subview.place(at: CGPoint(x: bounds.minX + frame.minX + shift, y: bounds.minY + frame.minY),
                           proposal: ProposedViewSize(frame.size))
         }
     }

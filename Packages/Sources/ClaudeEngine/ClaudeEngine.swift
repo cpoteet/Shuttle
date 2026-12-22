@@ -15,7 +15,7 @@ public enum ClaudeEngineError: Error, Equatable, LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .cliMissing:
-            "Claude Code was not found in Homebrew. Run “brew install --cask claude-code”, then try again."
+            "Claude Code was not found in Homebrew. Run “brew install --cask claude-code@latest”, then try again."
         case .sessionNotRunning: "Claude is no longer running in this session."
         case .writeFailed(let detail): "The message could not be sent to Claude: \(detail)"
         case .controlRejected(let detail): "Claude did not accept the request: \(detail)"
@@ -89,7 +89,7 @@ public struct ClaudeEngine: AgentEngine {
     }
 
     public func open(_ request: SessionRequest) async throws -> any LiveSession {
-        try await launch(request, catalogOnly: false)
+        try await launch(request, purpose: .session)
     }
 
     /// The menu leaves `dontAsk` out, but the user's config can start a session in it.
@@ -115,7 +115,8 @@ public struct ClaudeEngine: AgentEngine {
                                   testedVersion: ClaudeTestedVersion.version)
     }
 
-    private func launch(_ request: SessionRequest, catalogOnly: Bool) async throws -> ClaudeLiveSession {
+    private func launch(_ request: SessionRequest, purpose: ClaudeLiveSession.Purpose) async throws
+        -> ClaudeLiveSession {
         guard case .installed(let executable) = await availability() else { throw ClaudeEngineError.cliMissing }
         var environment = await locator.environment()
         // See docs/notes/implementation-notes.md#cli-feature-variables
@@ -129,7 +130,7 @@ public struct ClaudeEngine: AgentEngine {
         let arguments = ClaudeArguments.build(request, newSessionID: newSessionID, extra: extraArguments)
         return try ClaudeLiveSession(executable: executable, arguments: arguments, environment: environment,
                                      folder: request.folder, initializes: true, fastMode: request.fastMode,
-                                     catalogOnly: catalogOnly,
+                                     purpose: purpose,
                                      projectDirectory: ClaudeProjectDirectory.projectDirectory(for: request.folder,
                                                                                                root: projectsRoot),
                                      tasksRoot: tasksRoot, launchedFolders: request.extraFolders, drift: drift)
@@ -178,11 +179,20 @@ public struct ClaudeEngine: AgentEngine {
 
     // See docs/notes/implementation-notes.md#catalog-from-initialize
     public func catalog(in folder: URL) async throws -> EngineCatalog {
-        let session = try await launch(SessionRequest(folder: folder), catalogOnly: true)
+        let session = try await launch(SessionRequest(folder: folder), purpose: .catalog)
         let catalog = await session.reportedCatalog(within: .seconds(30))
         await session.close()
         guard let catalog else { throw ClaudeEngineError.catalogUnavailable }
         return catalog
+    }
+
+    // See docs/notes/implementation-notes.md#starting-from-the-users-settings
+    public func defaultsInEffect(model: String?) async -> SessionDefaults? {
+        let request = SessionRequest(folder: FileManager.default.homeDirectoryForCurrentUser, model: model)
+        guard let session = try? await launch(request, purpose: .defaults) else { return nil }
+        let defaults = await session.reportedDefaults(within: .seconds(30))
+        await session.close()
+        return defaults
     }
 
     /// Every `<id>.jsonl` for the folder; throws when `sessionID` is not a UUID or has no file.

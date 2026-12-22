@@ -107,7 +107,7 @@ public struct CodexEngine: AgentEngine {
             }
         }
         return try await CodexLiveSession.open(request, resume: resume, connection: try await connect(request.folder),
-                                               drift: drift)
+                                               scratch: scratch, drift: drift)
     }
 
     // See docs/notes/implementation-notes.md#codex-resume-mode
@@ -126,6 +126,16 @@ public struct CodexEngine: AgentEngine {
 
     public func modeOption(for id: String) -> PermissionModeOption? { CodexModes.option(for: id) }
 
+    public func defaultsInEffect(model: String?) async -> SessionDefaults? {
+        try? await scratch.defaultsInEffect(model: model)
+    }
+
+    private var scratch: CodexScratchThread {
+        CodexScratchThread { [connect] in try await connect(FileManager.default.homeDirectoryForCurrentUser) }
+    }
+
+    public func cliChanged() async { await utility.cliChanged() }
+
     // MARK: - History
 
     // See docs/notes/implementation-notes.md#codex-history
@@ -135,7 +145,7 @@ public struct CodexEngine: AgentEngine {
             let place = Place(folder.path)
             return threads.filter { $0.place.isSame(as: place) }.map { thread in
                 SessionSummary(id: thread.id, engine: .codex, folder: folder, title: thread.title,
-                               updatedAt: thread.updatedAt)
+                               updatedAt: thread.updatedAt, hasTitle: thread.hasName)
             }
         }
     }
@@ -158,12 +168,14 @@ public struct CodexEngine: AgentEngine {
         let place: Place
         let title: String
         let updatedAt: Date
+        let hasName: Bool
 
         init?(_ thread: JSONValue) {
             guard let id = thread["id"]?.stringValue, let cwd = thread["cwd"]?.stringValue else { return nil }
             self.id = id
             place = Place(cwd)
             title = CodexEngine.title(of: thread)
+            hasName = thread["name"]?.stringValue?.contains { !$0.isWhitespace } ?? false
             updatedAt = thread["updatedAt"]?.numberValue.map(Date.init(timeIntervalSince1970:)) ?? .distantPast
         }
     }

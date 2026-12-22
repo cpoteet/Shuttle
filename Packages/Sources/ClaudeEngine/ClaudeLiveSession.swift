@@ -9,6 +9,9 @@ private let ignoreSIGPIPE: Void = {
 
 // See docs/notes/implementation-notes.md#one-process-per-session
 actor ClaudeLiveSession: LiveSession {
+    /// What the process is started for; only `session` takes messages.
+    enum Purpose { case session, catalog, defaults }
+
     nonisolated let events: AsyncStream<EngineEvent>
     /// For tests.
     nonisolated let launchArguments: [String]
@@ -78,10 +81,13 @@ actor ClaudeLiveSession: LiveSession {
     private var heldLines: [HeldLine] = []
     private let holdLimit: Duration
     private var holdCap: Task<Void, Never>?
-    private enum CatalogAnswer { case pending, answered(EngineCatalog?) }
-    private var catalogAnswer = CatalogAnswer.pending
-    private var catalogWaiters: [UUID: (continuation: CheckedContinuation<EngineCatalog?, Never>,
-                                        timer: Task<Void, Never>)] = [:]
+    private let purpose: Purpose
+    private enum Report { case catalog(EngineCatalog), defaults(SessionDefaults) }
+    private enum ReportAnswer { case pending, answered(Report?) }
+    private var reportAnswer = ReportAnswer.pending
+    private var reportWaiters: [UUID: (continuation: CheckedContinuation<Report?, Never>,
+                                       timer: Task<Void, Never>)] = [:]
+    private var startingMode: String?
     private let tasksRoot: URL?
     private let drift: DriftRecorder?
     private var cliVersion: String?
@@ -94,7 +100,7 @@ actor ClaudeLiveSession: LiveSession {
          closeGrace: Duration = .seconds(5), killGrace: Duration = .seconds(2),
          drainAfterExit: Duration = .seconds(2), controlTimeout: Duration = .seconds(30),
          holdLimit: Duration = .seconds(2), initializes: Bool = false, fastMode: Bool? = nil,
-         catalogOnly: Bool = false, projectDirectory: URL? = nil, tasksRoot: URL? = nil,
+         purpose: Purpose = .session, projectDirectory: URL? = nil, tasksRoot: URL? = nil,
          launchedFolders: [URL] = [], contextTimeout: Duration = .seconds(30),
          contextClock: @escaping @Sendable () -> ContinuousClock.Instant = { .now },
          drift: DriftRecorder? = nil) throws {
@@ -135,17 +141,18 @@ actor ClaudeLiveSession: LiveSession {
         self.drainAfterExit = drainAfterExit
         self.controlTimeout = controlTimeout
         self.awaitingInitialize = initializes
-        self.requestsUsage = initializes && !catalogOnly
-        self.readsSettings = initializes && !catalogOnly
+        self.purpose = purpose
+        self.requestsUsage = initializes && purpose == .session
+        self.readsSettings = initializes && purpose != .catalog
         self.fastModeDecided = fastMode != nil
-        self.holdsUserLines = initializes && !catalogOnly && fastMode == nil
+        self.holdsUserLines = initializes && purpose == .session && fastMode == nil
         self.holdLimit = holdLimit
         self.tasksRoot = tasksRoot
         self.launchedFolders = Set(launchedFolders.map(Self.folderKey)).subtracting([Self.folderKey(folder)])
         self.contextTimeout = contextTimeout
         self.contextClock = contextClock
         self.mapper = ClaudeEventMapper(projectDirectory: projectDirectory)
-        let fastModeLine = initializes && !catalogOnly && fastMode == true
+        let fastModeLine = initializes && purpose == .session && fastMode == true
             ? try? ClaudeControl.requestLine(id: "shuttle-1", .setFastMode(true)) : nil
         if fastModeLine != nil { controlsSent = 1 }
 
@@ -208,6 +215,10 @@ actor ClaudeLiveSession: LiveSession {
             try ClaudeControl.rewindFilesLine(id: $0, userMessageID: messageID, preview: preview)
         }
         return ClaudeControl.fileUndo(from: payload, preview: preview)
+    }
+
+    func makeTitle(for message: String) async throws -> String? {
+        ClaudeTitle.title(from: try await sendControl(nil) { try ClaudeTitle.requestLine(id: $0, message: message) })
     }
 
     /// The reply's `response`. See docs/notes/implementation-notes.md#control-requests
@@ -421,11 +432,12 @@ actor ClaudeLiveSession: LiveSession {
         let held = read == .atOpen ? endHold() : []
         let applied = ClaudeSettings.applied(from: payload)
         emit(mapper.settingsReplied(applied, includingModel: read == .atOpen))
-        if read == .atOpen, !fastModeDecided, applied.fastMode == true {
+        if read == .atOpen, purpose == .session, !fastModeDecided, applied.fastMode == true {
             fastModeDecided = true
             queueUnwaitedControl(.setFastMode(true))
         }
         write(held)
+        answerDefaults(applied)
     }
 
     // MARK: - Lines held for the settings
@@ -462,35 +474,57 @@ actor ClaudeLiveSession: LiveSession {
         for held in lines { stdin.write(held.line, done: held.done) }
     }
 
-    // MARK: - Catalog without a session
+    // MARK: - Reading without a session
 
-    /// The `initialize` reply's catalog; nil when it failed, listed no model, the session ended or `timeout` passed.
+    /// The `initialize` reply's catalog; nil when it lists no model or none came before the end, `timeout` or a cancel.
     func reportedCatalog(within timeout: Duration) async -> EngineCatalog? {
-        if case .answered(let catalog) = catalogAnswer { return catalog }
+        if case .catalog(let catalog) = await report(within: timeout) { catalog } else { nil }
+    }
+
+    /// What `initialize` and `get_settings` say a new session starts with; nil when either gave no answer.
+    func reportedDefaults(within timeout: Duration) async -> SessionDefaults? {
+        if case .defaults(let defaults) = await report(within: timeout) { defaults } else { nil }
+    }
+
+    private func report(within timeout: Duration) async -> Report? {
+        if case .answered(let report) = reportAnswer { return report }
         if hasEnded { return nil }
         let id = UUID()
-        return await withCheckedContinuation { continuation in
-            let timer = Task { [weak self] in
-                try? await Task.sleep(for: timeout)
-                await self?.catalogWaitTimedOut(id)
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                guard !Task.isCancelled else { return continuation.resume(returning: nil) }
+                let timer = Task { [weak self] in
+                    try? await Task.sleep(for: timeout)
+                    await self?.stopWaitingForReport(id)
+                }
+                reportWaiters[id] = (continuation, timer)
             }
-            catalogWaiters[id] = (continuation, timer)
+        } onCancel: {
+            Task { await self.stopWaitingForReport(id) }
         }
     }
 
-    private func catalogWaitTimedOut(_ id: UUID) {
-        catalogWaiters.removeValue(forKey: id)?.continuation.resume(returning: nil)
+    private func stopWaitingForReport(_ id: UUID) {
+        guard let waiter = reportWaiters.removeValue(forKey: id) else { return }
+        waiter.timer.cancel()
+        waiter.continuation.resume(returning: nil)
     }
 
-    private func answerCatalog(_ catalog: EngineCatalog?) {
-        guard case .pending = catalogAnswer else { return }
-        catalogAnswer = .answered(catalog)
-        let waiters = catalogWaiters.values
-        catalogWaiters = [:]
+    private func answerReport(_ report: Report?) {
+        guard case .pending = reportAnswer else { return }
+        reportAnswer = .answered(report)
+        let waiters = reportWaiters.values
+        reportWaiters = [:]
         for waiter in waiters {
             waiter.timer.cancel()
-            waiter.continuation.resume(returning: catalog)
+            waiter.continuation.resume(returning: report)
         }
+    }
+
+    private func answerDefaults(_ applied: ClaudeSettings.Applied) {
+        guard purpose == .defaults else { return }
+        answerReport(.defaults(SessionDefaults(model: applied.model, effort: applied.effort,
+                                               permissionMode: startingMode, fastMode: applied.fastMode == true)))
     }
 
     // MARK: - Plan usage and checklist
@@ -556,13 +590,14 @@ actor ClaudeLiveSession: LiveSession {
             awaitingInitialize = false
             if case .success(let payload) = reply {
                 emit(mapper.initialized(payload))
-                answerCatalog(ClaudeInitialize.catalog(from: payload))
+                startingMode = payload?["current_permission_mode"]?.stringValue
+                if purpose != .defaults { answerReport(ClaudeInitialize.catalog(from: payload).map(Report.catalog)) }
                 requestSettings(.atOpen)
                 if pendingSettingsRequests.isEmpty { releaseHeldLines() }
                 requestUsage()
                 requestContext(after: .growth)
             } else {
-                answerCatalog(nil)
+                answerReport(nil)
                 releaseHeldLines()
             }
             return
@@ -581,7 +616,10 @@ actor ClaudeLiveSession: LiveSession {
         }
         if let read = pendingSettingsRequests.removeValue(forKey: id) {
             if case .success(let payload) = reply { settingsReplied(payload, read: read) }
-            if read == .atOpen { releaseHeldLines() }
+            if read == .atOpen {
+                releaseHeldLines()
+                answerReport(nil)
+            }
             return
         }
         guard let waiter = controlWaiters[id] else { return }
@@ -618,7 +656,7 @@ actor ClaudeLiveSession: LiveSession {
         contextTimer?.cancel()
         flushPartialLine()
         failPendingControls()
-        answerCatalog(nil)
+        answerReport(nil)
         releaseHeldLines()
         // -1: no exit status was ever seen (never the code of a real exit or signal death).
         let code = exitCode ?? -1

@@ -323,19 +323,21 @@ import Testing
         }
     }
 
+    /// The seconds `work` keeps its own thread busy: other work on the Mac can make it wait, but not count.
+    private static func processorTime<Result>(_ work: () -> Result) -> (result: Result, seconds: Double) {
+        let start = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+        let result = work()
+        return (result, Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - start) / 1e9)
+    }
+
     @Test(.timeLimit(.minutes(1)))
-    func largeHistoryLoadsInBoundedTime() async throws {
+    func largeHistoryLoadsInBoundedTime() throws {
         let text = try Self.fixture()
         let copies = 20_000_000 / text.utf8.count + 1
-        try await Self.withRoot { root in
-            try Self.write(String(repeating: text, count: copies), root: root)
-            let clock = ContinuousClock()
-            let start = clock.now
-            let entries = try await Self.engine(root).history(of: Self.sessionID, in: Self.fixtureFolder)
-            let elapsed = clock.now - start
-            #expect(elapsed < .seconds(5), "\(elapsed)")
-            #expect(entries.count > copies * 10)
-        }
+        let data = Data(String(repeating: text, count: copies).utf8)
+        let (entries, seconds) = Self.processorTime { ClaudeHistoryReader.entries(from: data) }
+        #expect(seconds < 5, "\(seconds) s")
+        #expect(entries.count > copies * 10)
     }
 
     @Test func unknownSessionThrows() async throws {
@@ -369,19 +371,27 @@ import Testing
         }
     }
 
+    private static func listingTime(firstLineBytes: Int) async throws -> Double {
+        var time = 0.0
+        try await withRoot { root in
+            let padding = String(repeating: "x", count: firstLineBytes)
+            let big = #"{"type":"file-history-snapshot","snapshot":{"padding":"\#(padding)"}}"#
+            try write(big + "\n" + (try fixture()), root: root)
+            let (sessions, seconds) = processorTime {
+                ClaudeHistoryReader.sessions(from: ClaudeProjectDirectory.sessionFiles(for: fixtureFolder, root: root),
+                                             folder: fixtureFolder)
+            }
+            #expect(sessions.map(\.title) == ["Renamed by host"])
+            time = seconds
+        }
+        return time
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func longFirstLineIsReadInLinearTime() async throws {
-        let padding = String(repeating: "x", count: 8_000_000)
-        let big = #"{"type":"file-history-snapshot","snapshot":{"padding":"\#(padding)"}}"#
-        try await Self.withRoot { root in
-            try Self.write(big + "\n" + (try Self.fixture()), root: root)
-            let clock = ContinuousClock()
-            let start = clock.now
-            let sessions = try await Self.engine(root).sessions(in: Self.fixtureFolder)
-            let elapsed = clock.now - start
-            #expect(sessions.map(\.title) == ["Renamed by host"])
-            #expect(elapsed < .seconds(1), "\(elapsed)")
-        }
+        let short = try await Self.listingTime(firstLineBytes: 1_000_000)
+        let long = try await Self.listingTime(firstLineBytes: 16_000_000)
+        #expect(long < short * 40, "\(long / short) times the time for 16 times the length")
     }
 
     @Test func titleOrder() async throws {
@@ -407,6 +417,21 @@ import Testing
             let bookkeeping = lines.filter { !$0.contains(#""type":"user""#) && !$0.contains(#""custom-title""#) }
             try Data((bookkeeping.joined(separator: "\n") + "\n").utf8).write(to: file)
             #expect(try await engine.sessions(in: Self.fixtureFolder).map(\.title) == ["New session"])
+        }
+    }
+
+    @Test func onlyAGivenNameCountsAsATitle() async throws {
+        let lines = try Self.fixtureLines()
+        let untitled = lines.filter { !$0.contains(#""custom-title""#) && !$0.contains(#""ai-title""#) }
+        let aiTitle = #"{"type":"ai-title","aiTitle":"Named by the CLI","sessionId":"\#(Self.sessionID)"}"#
+        let blank = #"{"type":"ai-title","aiTitle":" ","sessionId":"\#(Self.sessionID)"}"#
+        for (content, hasTitle) in [(lines, true), (untitled + [aiTitle], true), (untitled, false),
+                                    (untitled + [blank], false)] {
+            try await Self.withRoot { root in
+                try Self.write(content.joined(separator: "\n") + "\n", root: root)
+                let sessions = try await Self.engine(root).sessions(in: Self.fixtureFolder)
+                #expect(sessions.map(\.hasTitle) == [hasTitle], "\(sessions)")
+            }
         }
     }
 

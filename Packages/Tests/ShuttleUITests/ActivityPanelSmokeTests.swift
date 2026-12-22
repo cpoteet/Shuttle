@@ -89,6 +89,11 @@ import Testing
         _ = Self.host(SessionModel(), usage: [AgentUsage(id: .claude, agentName: "Claude", usage: kept, pageURL: nil)])
     }
 
+    @Test func toolbarChipIsCalledActivity() {
+        #expect(ActivityToolbarChip.accessibilityText(running: 0) == "Activity")
+        #expect(ActivityToolbarChip.accessibilityText(running: 2) == "Activity, 2 running")
+    }
+
     @Test func fullModelHosts() {
         let model = Self.fullModel()
         _ = Self.host(model, usage: [Self.usage])
@@ -121,6 +126,22 @@ import Testing
         let groups = ActivityTaskGroups(tasks: model.tasks)
         #expect(groups.running.count == 2 && groups.finished.count == 3)
         #expect(TaskSections.emptyMessage(groups, reportsTasks: true) == nil)
+    }
+
+    @Test(arguments: [(TaskStatus.running, "In progress"), (.completed, "Not updated")])
+    func aBackgroundTaskKeepsTheChecklistWorkingAfterTheTurn(task: TaskStatus, state: String) async throws {
+        let model = SessionModel(now: { Self.start })
+        let step = ChecklistItem(id: "1", title: "Build", activeTitle: "Building", status: .active, owner: nil,
+                                 blockedBy: [])
+        model.apply(.turnStarted(.user))
+        model.apply(.checklist(Checklist(items: [step], updatedAt: Self.start)))
+        model.apply(Self.started("t", .command, "make", minutes: 0))
+        model.apply(.turnFinished(TurnUsage(inputTokens: 0, outputTokens: 0, cacheCreationTokens: 0,
+                                            cacheReadTokens: 0, durationMs: nil, outcome: .completed)))
+        if task != .running { model.apply(.taskFinished(id: "t", status: task, outputFile: nil, summary: nil)) }
+        #expect(!model.isTurnRunning)
+        let texts = try await AccessibilityText.read(in: Self.host(model, usage: [])) { $0.contains(state) }
+        #expect(texts.contains(state), "\(texts)")
     }
 
     @Test func noBackgroundTasksLineWhenEngineDoesNotReport() {

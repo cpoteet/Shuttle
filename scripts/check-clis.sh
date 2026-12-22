@@ -182,33 +182,75 @@ failed_suites=$(sed -n -E 's/^✘ Suite ([A-Za-z0-9_]+) failed.*/\1/p' "$results
 suite_failed() { grep -qx "$1" <<< "$failed_suites"; }
 other_failures=$(echo "$failed_suites" | grep -vx -e CodexSchemaTests -e RealHistoryTests -e RealClaudeTests \
     -e RealCodexTests -e '' | tr '\n' ' ')
+# The line each check prints and the test that prints it.
+expected_lines='REAL CLI claude catalog|RealClaudeTests/catalogListsModelsCommandsSkillsAndPlugins
+REAL CLI claude controls|RealClaudeTests/aNewSessionTakesEveryControlBeforeAMessage
+REAL CLI claude readings|RealClaudeTests/usageContextAndSettingsAreReadable
+REAL CLI claude defaults|RealClaudeTests/defaultsInEffectAreReadable
+REAL CLI claude title|RealClaudeTests/theTitleRequestIsAccepted
+REAL CLI codex catalog|RealCodexTests/catalogListsModelsModesAndCommands
+REAL CLI codex thread|RealCodexTests/aNewThreadReportsUsageAndTakesSettings
+REAL CLI codex defaults|RealCodexTests/defaultsInEffectAreReadable
+REAL CLI codex title thread|RealCodexTests/theTitleThreadIsIsolated
+REAL SCHEMA requests, installed summary|CodexSchemaTests/everyRequestShuttleSendsIsInTheSchema
+REAL SCHEMA messages, installed summary|CodexSchemaTests/everyMessageShuttleHandlesIsInTheSchema
+REAL HISTORY claude|RealHistoryTests/newestSessionsOpen
+REAL HISTORY codex|RealHistoryTests/newestThreadsOpen'
+missing_lines() {
+    local line test
+    while IFS='|' read -r line test; do
+        case "$line" in "$1 "*) ;; *) continue ;; esac
+        grep -q "^$line:" "$results" \
+            || echo "        missing: \"${line#"$1 "}\", which $test prints when it passes"
+        grep -qs "func ${test#*/}(" Packages/Tests/*/"${test%/*}.swift" \
+            || echo "        missing: the test $test. Was it renamed?"
+    done <<< "$expected_lines"
+}
+# The tests of a suite that expected_lines leaves out.
+unlisted_tests() {
+    local file test
+    for file in Packages/Tests/*/"$1.swift"; do
+        awk '/^ *@Test/ { marked = 1 }
+             marked && match($0, /func [A-Za-z0-9_]+/) { print substr($0, RSTART + 5, RLENGTH - 5); marked = 0 }' "$file"
+    done | while read -r test; do
+        grep -q "|$1/$test\$" <<< "$expected_lines" \
+            || echo "        not in expected_lines: the test $1/$test. Add it with the line it prints."
+    done
+}
 issues_in() { sed -n -E "s/^✘ Test ([A-Za-z0-9_]+)\(.*\) recorded an issue at $1[^:]*:[0-9:]+ (.*)/        \1: \2/p" "$results"; }
 
 note "$startup_status" "Claude startup" "$out/startup.log"
 sed -n 's/^  /        /p; /^FAIL/s/^/        /p' "$out/startup.log"
 
-if suite_failed CodexSchemaTests; then schema_status=1; fi
+missing=$(missing_lines "REAL SCHEMA")
+if suite_failed CodexSchemaTests || [ -n "$missing" ]; then schema_status=1; fi
 note "$schema_status" "Codex schema" "$out/schema.log"
 sed -n 's/^  \([+-]\)/        \1/p; /^FAIL/s/^/        /p' "$out/schema.log"
 unhandled=$(sed -n 's/^UNHANDLED //p' "$results" | sort -u | paste -sd ',' - | sed 's/,/, /g')
 if [ -n "$unhandled" ]; then echo "        server requests Shuttle doesn't handle: $unhandled"; fi
+sed -n 's/^REAL SCHEMA /        /p' "$results"
+if [ -n "$missing" ]; then echo "$missing"; fi
 issues_in CodexSchemaTests
 
 features_status=0
 for suite in RealClaudeTests RealCodexTests; do
     if suite_failed "$suite"; then features_status=1; fi
 done
-if ! grep -q "^REAL CLI claude catalog" "$results" || ! grep -q "^REAL CLI codex catalog" "$results"; then
-    features_status=1
-fi
+missing=$(missing_lines "REAL CLI"; unlisted_tests RealClaudeTests; unlisted_tests RealCodexTests)
+if [ -n "$missing" ]; then features_status=1; fi
 note "$features_status" "Features that need no reply" "$out/tests.log"
 sed -n 's/^REAL CLI /        /p' "$results"
-issues_in 'Real[A-Za-z]+Tests'
+if [ -n "$missing" ]; then echo "$missing"; fi
+issues_in RealClaudeTests
+issues_in RealCodexTests
 
 history_status=0
-if suite_failed RealHistoryTests || ! grep -q "^REAL HISTORY claude" "$results"; then history_status=1; fi
+missing=$(missing_lines "REAL HISTORY"; unlisted_tests RealHistoryTests)
+if suite_failed RealHistoryTests || [ -n "$missing" ]; then history_status=1; fi
 note "$history_status" "Recent history" "$out/tests.log"
 sed -n 's/^REAL HISTORY /        /p' "$results"
+if [ -n "$missing" ]; then echo "$missing"; fi
+issues_in RealHistoryTests
 
 suite_status=0
 if [ -n "$other_failures" ] || { [ "$tests_status" != 0 ] && [ -z "$failed_suites" ]; }; then suite_status=1; fi

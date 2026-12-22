@@ -302,7 +302,7 @@ import Testing
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("shuttle-title-\(UUID()).jsonl")
         try data.write(to: file)
         defer { try? FileManager.default.removeItem(at: file) }
-        return ClaudeHistoryReader.title(of: file)
+        return ClaudeHistoryReader.title(of: file).text
     }
 
     private static func userLine(_ uuid: String, _ content: Any) -> [String: Any] {
@@ -410,6 +410,30 @@ import Testing
         #expect(message.attachments.first?.name == "round trip.txt")
         #expect(message.attachments.first?.fileURL?.standardizedFileURL.path == file.standardizedFileURL.path)
         #expect(try Self.title(data) == "What is the secret word?")
+    }
+
+    @Test func userMessagesCarryTheirTimestamp() throws {
+        func line(_ uuid: String, _ content: String, at timestamp: String?) -> [String: Any] {
+            var line = Self.userLine(uuid, content)
+            line["timestamp"] = timestamp
+            return line
+        }
+        let data = try Self.lines([
+            line("0a8f2a4e-1111-4222-8333-444455556666", "Plain", at: "2026-12-20T03:00:00.250Z"),
+            line("1b8f2a4e-1111-4222-8333-444455556666", "Read this\n@/abs/a.txt", at: "2026-12-20T03:01:00.000Z"),
+            Self.attachmentLine("/abs/a.txt"),
+            line("2c8f2a4e-1111-4222-8333-444455556666", "<command-name>/echo</command-name>",
+                 at: "2026-12-20T03:02:00.000Z"),
+            ["type": "system", "subtype": "local_command", "uuid": "3d8f2a4e-1111-4222-8333-444455556666",
+             "timestamp": "2026-12-20T03:03:00.000Z", "content": "/help"],
+            line("4e8f2a4e-1111-4222-8333-444455556666", "No time", at: nil),
+        ])
+        let messages = Self.messages(data)
+        #expect(messages.map(\.text) == ["Plain", "Read this", "/echo", "/help", "No time"])
+        #expect(messages.map(\.attachments.count) == [0, 1, 0, 0, 0])
+        let start = 1_797_735_600_000
+        #expect(messages.map { $0.sentAt.map { Int(($0.timeIntervalSince1970 * 1_000).rounded()) } }
+            == [start + 250, start + 60_000, start + 120_000, start + 180_000, nil])
     }
 
     @Test func imageWithoutTextIsAMessage() throws {

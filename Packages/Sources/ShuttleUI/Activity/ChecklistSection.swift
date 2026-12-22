@@ -3,6 +3,7 @@ import SwiftUI
 
 struct ChecklistSection: View {
     let checklist: Checklist
+    let isWorking: Bool
     @Binding var isCollapsed: Bool
 
     nonisolated static func isShown(_ checklist: Checklist?) -> Bool {
@@ -10,20 +11,23 @@ struct ChecklistSection: View {
     }
 
     var body: some View {
+        let list = ChecklistRows(checklist, isWorking: isWorking)
         VStack(alignment: .leading, spacing: 8) {
             ActivitySectionHeader(title: "Checklist", isCollapsed: $isCollapsed) {
-                if let updatedAt = checklist.updatedAt {
-                    TimelineView(.periodic(from: .now, by: 30)) { context in
-                        Text(verbatim: ActivityFormat.updated(updatedAt, now: context.date))
-                            .font(.system(size: 12))
-                            .foregroundStyle(ActivityPalette.secondary)
-                    }
-                }
+                Text(verbatim: list.progress)
+                    .font(.system(size: 12).monospacedDigit())
+                    .foregroundStyle(ActivityPalette.secondary)
             }
             if !isCollapsed {
-                VStack(alignment: .leading, spacing: 6) {
-                    ForEach(checklist.items) { item in
-                        ChecklistRow(item: item)
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(list.rows) { row in
+                        ChecklistRowView(row: row)
+                    }
+                    if let closingLine = list.closingLine {
+                        Text(verbatim: closingLine)
+                            .font(.system(size: 12))
+                            .foregroundStyle(ActivityPalette.secondary)
+                            .padding(.top, 4)
                     }
                 }
                 .padding(.horizontal, 4)
@@ -32,58 +36,60 @@ struct ChecklistSection: View {
     }
 }
 
-struct ChecklistRow: View {
-    let item: ChecklistItem
+private struct ChecklistRowView: View {
+    let row: ChecklistRows.Row
+
+    private static let titleLineHeight: CGFloat = 16
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text(verbatim: glyph)
-                .font(.system(size: 12))
-                .foregroundStyle(glyphColor)
-                .frame(width: 14)
+        HStack(alignment: .top, spacing: 8) {
+            mark
+                .frame(width: 16, height: Self.titleLineHeight)
                 .accessibilityHidden(true)
-            Text(verbatim: shownTitle)
-                .font(.system(size: 13, weight: item.status == .active ? .medium : .regular))
-                .foregroundStyle(item.status == .done ? ActivityPalette.secondary : ActivityPalette.text)
+            Text(verbatim: row.title)
+                .font(.system(size: 13))
+                .foregroundStyle(isFullStrength ? ActivityPalette.text : ActivityPalette.secondary)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            if case .other(let raw) = item.status {
+            if case .other(let raw) = row.mark {
                 Text(verbatim: raw)
                     .font(.system(size: 11))
                     .foregroundStyle(ActivityPalette.secondary)
                     .lineLimit(1)
+                    .frame(height: Self.titleLineHeight)
+                    .accessibilityHidden(true)
             }
         }
+        .padding(.vertical, 6)
         .accessibilityElement(children: .combine)
-        .accessibilityValue(Text(statusDescription))
+        .accessibilityValue(Text(verbatim: row.mark.spoken))
     }
 
-    private var shownTitle: String {
-        item.status == .active ? item.activeTitle ?? item.title : item.title
+    private var isFullStrength: Bool {
+        row.mark == .running || row.mark == .stalled
     }
 
-    private var glyph: String {
-        switch item.status {
-        case .done: "✓"
-        case .active: "◉"
-        case .pending, .other: "○"
+    @ViewBuilder
+    private var mark: some View {
+        switch row.mark {
+        case .done:
+            Image(systemName: "checkmark.circle.fill")
+                .resizable()
+                .frame(width: 12, height: 12)
+                .foregroundStyle(ActivityPalette.secondary)
+        case .running:
+            ActivitySpinner()
+        case .stalled:
+            circle(StrokeStyle(lineWidth: 1.4))
+        case .pending, .other:
+            circle(StrokeStyle(lineWidth: 1.2, dash: [2.4, 1.84]))
         }
     }
 
-    private var glyphColor: Color {
-        switch item.status {
-        case .done: ActivityPalette.secondary
-        case .active: ShuttleTheme.accent
-        case .pending, .other: ActivityPalette.muted
-        }
-    }
-
-    private var statusDescription: String {
-        switch item.status {
-        case .done: "Done"
-        case .active: "In progress"
-        case .pending: "Not started"
-        case .other(let raw): raw
-        }
+    private func circle(_ style: StrokeStyle) -> some View {
+        Circle()
+            .inset(by: style.lineWidth / 2)
+            .stroke(ActivityPalette.secondary, style: style)
+            .frame(width: 12, height: 12)
     }
 }

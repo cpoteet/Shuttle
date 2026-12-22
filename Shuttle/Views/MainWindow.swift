@@ -16,6 +16,7 @@ struct MainWindow: View {
     @State private var shown: ShownSession?
     @State private var reload = 0
     @State private var drafts = ComposerDrafts()
+    @State private var details = PanelDetails()
 
     private struct ShownSession {
         let ref: SessionRef
@@ -37,7 +38,8 @@ struct MainWindow: View {
                 .navigationTitle(title)
                 .navigationSubtitle(projectName)
                 .toolbar {
-                    TasksToolbarItem(isOn: $activityPanelShown, controller: shownController)
+                    ActivityToolbarItem(isActivityOn: $activityPanelShown, details: details,
+                                        controller: shownController)
                 }
         }
         .frame(minWidth: 900, minHeight: 520)
@@ -46,6 +48,7 @@ struct MainWindow: View {
             pasteFallback.target = pasteTarget
         })
         .task { await workspace.refresh() }
+        .onChange(of: workspace.selection) { details.closeAll() }
         .task(id: LoadKey(ref: workspace.selection, reload: reload)) {
             await load(workspace.selection)
         }
@@ -55,7 +58,8 @@ struct MainWindow: View {
     private var detail: some View {
         if let shown, shown.ref == workspace.selection {
             SessionDetail(workspace: workspace, ref: shown.ref, controller: shown.controller, density: density,
-                          drafts: drafts, intake: intake, engines: workspace.engineDescriptors)
+                          drafts: drafts, details: details, intake: intake,
+                          engines: workspace.engineDescriptors)
                 .id(shown.ref)
         } else if workspace.selection == nil {
             Text("Choose a session or press ⌘N.")
@@ -121,12 +125,12 @@ private struct SessionDetail: View {
     let controller: SessionController
     let density: ThreadDensity
     let drafts: ComposerDrafts
+    let details: PanelDetails
     let intake: AttachmentIntake
     let engines: [EngineDescriptor]
 
     @AppStorage(activityPanelKey) private var activityPanelShown = true
     @State private var focusedTaskID: String?
-    @State private var openTask: TaskItem?
     @State private var openMenu: ComposerMenu?
     @State private var approvalKeys = ApprovalKeyRouter()
     private let folderActions = SystemFolderActions()
@@ -140,30 +144,48 @@ private struct SessionDetail: View {
     }
 
     var body: some View {
-        SessionLayout(isPanelShown: activityPanelShown) {
-            ThreadView(controller: controller, density: density, onShowTask: showTask)
+        SessionLayout(content: panelContent) {
+            ThreadView(controller: controller, density: density, skillNames: catalog.mentionableNames,
+                       onShowTask: showTask,
+                       onOpenFile: { details.show(.file($0, folder: controller.request.folder)) })
         } composer: {
             composer
         } panel: {
-            activityPanel
+            if details.current == nil {
+                activityPanel
+            } else {
+                DetailPanel(details: details, currentTask: currentTask, loadTranscript: loadTranscript,
+                            onClose: closePanel)
+            }
         }
+        .panelBack(in: details)
         .focusedSceneValue(\.composerActions, controller.canSend ? ComposerActions(addFiles: addFiles) : nil)
-        .sheet(item: $openTask) { task in
-            TaskOutputSheet(task: task, currentTask: { currentTask(task.id) }, loadTranscript: loadTranscript,
-                            onClose: { openTask = nil })
-        }
     }
 
-    // MARK: - Activity
+    // MARK: - Panel
+
+    private var panelContent: PanelContent {
+        if details.current != nil { return .detail }
+        return activityPanelShown ? .activity : .none
+    }
 
     private var activityPanel: some View {
-        ActivityPanel(model: model, usage: AgentUsage.groups(for: engines, planUsage: workspace.planUsage),
+        ActivityPanel(model: model, usage: usage,
                       reportsBackgroundTasks: capabilities?.reportsBackgroundTasks ?? true,
                       canStop: capabilities?.canStopTasks ?? false, focusedTaskID: $focusedTaskID,
-                      onStop: stopTask, onOpen: { openTask = $0 }, onClose: { activityPanelShown = false })
+                      onStop: stopTask, onOpen: { details.show(.task($0)) }, onClose: closePanel)
+    }
+
+    private var usage: [AgentUsage] {
+        AgentUsage.groups(for: engines.filter { $0.id == ref.engine }, planUsage: workspace.planUsage)
+    }
+
+    private func closePanel() {
+        activityPanelShown = details.close(isActivityOn: activityPanelShown)
     }
 
     private func showTask(_ id: String) {
+        details.closeAll()
         activityPanelShown = true
         focusedTaskID = id
     }
@@ -190,8 +212,8 @@ private struct SessionDetail: View {
                          onPickCommand: { drafts.draft(for: draftKey).insert($0) }, onPickMode: setPermissionMode)
             } bar: {
                 ComposerBar {
-                    FolderMenu(menu: $openMenu, items: folderItems, actions: folderActions,
-                               onChangeFolder: changeFolder, onAddFolder: addExtraFolder,
+                    FolderChip(menu: $openMenu, workspace: workspace, ref: ref, controller: controller,
+                               actions: folderActions, onChangeFolder: changeFolder, onAddFolder: addExtraFolder,
                                onRemoveFolder: removeExtraFolder)
                 } mode: {
                     PermissionModeMenu(menu: $openMenu, modes: permissionModes,
@@ -213,11 +235,6 @@ private struct SessionDetail: View {
 
     private var permissionModes: [PermissionModeOption] {
         controller.permissionModes(in: catalog)
-    }
-
-    private var folderItems: FolderMenuItems {
-        FolderMenuItems(folder: controller.request.folder, extraFolders: model.extraFolders,
-                        recentFolders: workspace.recentFolders)
     }
 
     // MARK: - Actions
@@ -314,6 +331,28 @@ private struct ApprovalSlot: View {
     }
 }
 
+/// Reads the thread's items in its own body, so streaming doesn't rebuild the whole composer.
+private struct FolderChip: View {
+    @Binding var menu: ComposerMenu?
+    let workspace: Workspace
+    let ref: SessionRef
+    let controller: SessionController
+    let actions: any FolderActions
+    let onChangeFolder: (URL) -> Void
+    let onAddFolder: (URL) -> Void
+    let onRemoveFolder: (URL) -> Void
+
+    var body: some View {
+        FolderMenu(menu: $menu, items: items, actions: actions, onChangeFolder: onChangeFolder,
+                   onAddFolder: onAddFolder, onRemoveFolder: onRemoveFolder)
+    }
+
+    private var items: FolderMenuItems {
+        FolderMenuItems(folder: controller.request.folder, extraFolders: controller.model.extraFolders,
+                        recentFolders: workspace.recentFolders, offersRecent: !workspace.hasSavedHistory(ref))
+    }
+}
+
 private struct ModelChip: View {
     @Binding var menu: ComposerMenu?
     let workspace: Workspace
@@ -354,8 +393,9 @@ private struct ModelChip: View {
     }
 }
 
-private struct TasksToolbarItem: ToolbarContent {
-    @Binding var isOn: Bool
+private struct ActivityToolbarItem: ToolbarContent {
+    @Binding var isActivityOn: Bool
+    let details: PanelDetails
     let controller: SessionController?
 
     var body: some ToolbarContent {
@@ -368,16 +408,19 @@ private struct TasksToolbarItem: ToolbarContent {
     }
 
     private var chip: some View {
-        TasksCount(isOn: $isOn, controller: controller)
+        ActivityCount(isActivityOn: $isActivityOn, details: details, controller: controller)
     }
 }
 
-/// Reads the running tasks in its own body, so task events don't rebuild the window.
-private struct TasksCount: View {
-    @Binding var isOn: Bool
+/// Reads the running tasks and the open detail in its own body, so neither rebuilds the window.
+private struct ActivityCount: View {
+    @Binding var isActivityOn: Bool
+    let details: PanelDetails
     let controller: SessionController?
 
     var body: some View {
-        TasksToolbarChip(isOn: $isOn, running: controller?.model.runningTasks.count ?? 0)
+        ActivityToolbarChip(isOn: Binding(get: { isActivityOn && details.current == nil },
+                                          set: { _ in isActivityOn = details.toggleActivity(isShown: isActivityOn) }),
+                            running: controller?.model.runningTasks.count ?? 0)
     }
 }

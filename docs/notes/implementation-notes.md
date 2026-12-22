@@ -163,6 +163,9 @@ back to idle, keeping its thread (see [Idle shutdown](#idle-shutdown)).
   unsent, so an undo never delivers it). `hasUnsentMessages` is true while messages wait in that queue.
 - `onTurnEnded` fires whenever the model's running turn stops running: a turn's end, the session's end, or the
   stream's close-out. The workspace uses it to refresh the session list.
+- `onReplyStarted` fires for the first text, thinking or tool call after a send, whoever's turn it is in. A turn the
+  agent starts on its own, and loaded history, never fire it. The workspace uses it to ask for a title (see [Session
+  titles](#session-titles)).
 - `loadHistory()` acts only on an idle controller with an empty thread and a `resumeSessionID`. It sets the model's
   `sessionID` and loads the engine's history, which starts no process; when a send later resumes the session, its
   `sessionStarted` keeps the loaded items. A failed read shows its message. History that arrives after a send
@@ -233,11 +236,28 @@ suspend there is no process to stop.
 
 **The workspace half.** `Workspace.startIdleShutdown(after:checkEvery:)` runs a loop that sleeps `checkEvery` with the
 workspace's injected `sleep`, then suspends every hosted controller whose `canSuspend` is true and whose
-`lastActivityAt` is at least `after` before the injected `now`. The suspends run together; the next sleep starts once
-they have all returned. Calling it again replaces the loop. `stopIdleShutdown()` cancels it, and a cancelled loop runs
-no further check even when its sleep returns normally. Each session's task list is written before its suspend (see
-[Saved task lists](#saved-task-lists)): a suspended history controller reads as unused, so the selection moving away
-drops it, and its rows then come back only from the saved file.
+`lastActivityAt` is at least `after` before the injected `now`, or that still runs an older CLI (below). The suspends
+run together; the next sleep starts once they have all returned. Calling it again replaces the loop.
+`stopIdleShutdown()` cancels it, and a cancelled loop runs no further check even when its sleep returns normally. Each
+session's task list is written before its suspend (see [Saved task lists](#saved-task-lists)): a suspended history
+controller reads as unused, so the selection moving away drops it, and its rows then come back only from the saved
+file.
+
+**After a CLI update.** Each controller of that engine with a process, one still opening included, is remembered as
+outdated, and suspended as above as soon as `canSuspend` allows, whatever its `lastActivityAt`: at once, else after any
+session's turn ends, else at the next idle check, which also catches one whose approval or background task ended without
+a turn. Its next message then starts the installed CLI. What is remembered is the controller's `openCount`, so one that
+was closed or opened again for another reason is forgotten without being told.
+
+The agent answers a background task's end in a turn of its own, and until that turn starts the session looks idle. It
+can come after the turn the task ended in, however long that went on, and two tasks can bring two such turns. So when a
+background task ended since the user's latest turn began, or in the minute before, an outdated session is suspended only
+once `lastActivityAt` is a minute old. This can't hold a session on the old CLI for good: a minute's
+quiet is enough, and so is a later user turn in which no task ends. The 20-minute limit leaves room for these turns by
+itself.
+
+One small window stays: a session still opening on the old CLI when the models are reread reports the old CLI's models
+once it is open, and they replace the new ones until the next report or reading.
 
 ## Session notices
 
@@ -438,9 +458,15 @@ trailing slash), because a project's own commands and skills differ. `catalog(fo
 models with that folder's commands when a session there has reported them, else the bundled commands. Every
 controller the workspace makes starts with `model.catalog` set to that, so autocomplete and `isCommand` work before
 the first `initialize` reply. A `.catalog` event from any controller replaces the models (a catalog with no models
-keeps the earlier ones) and that folder's commands, refreshes the catalog of idle controllers of that engine, and is
-saved, only when something changed. The session's own `model.catalog` follows the same rule (`EngineCatalog.filled`):
-Claude's `commands_changed` can come before the `initialize` reply, or after a failed one, and names no model.
+keeps the earlier ones) and that folder's commands, and is saved, only when something changed. The session's own
+`model.catalog` follows the same rule (`EngineCatalog.filled`): Claude's `commands_changed` can come before the
+`initialize` reply, or after a failed one, and names no model.
+
+A change reaches every controller of the engine. An idle one gets the whole catalog; one with a session gets the
+models alone, because its commands are its own report, and so are its modes (a Codex session's list holds the custom
+modes it met). Both engines report a session's catalog again whenever its commands change, and Claude does with the
+first message, always with the models the session opened with. `SessionController` therefore drops the models and the
+modes that one open reports a second time unchanged, or each message in an older session would bring old models back.
 
 `CatalogStore` writes `<storage>/catalog.json` (Application Support/Shuttle): by engine id, the models and the
 commands by folder, each command with its `action`. Every field is read if present, and an action Shuttle doesn't
@@ -459,9 +485,16 @@ models keeps the models), so a commands-only report never drops them, and they a
 (each `id`, `name`, `summary`; a missing key reads as none, a missing name as the id). Entries for engines not
 registered this launch are loaded aside and written back unchanged, as `otherEnginesUsage` does for usage.
 
-`refreshCatalogs()` asks every engine's `catalog(in:)` at once, for the selected session's project folder (else the
-first project's, else the home folder), and passes each non-empty answer through the same path as a `.catalog` event;
-an engine that throws keeps its saved catalog. The app starts it once at launch, next to `startWatchingHistory()`.
+**Reading without a session.** `refreshCatalogs(of:)` asks the engines' `catalog(in:)` at once, for the selected
+session's project folder (else the first project's, else the home folder), and reads the installed versions beside them
+(see [CLI in use](#cli-in-use)). Each non-empty answer goes through the same path as a `.catalog` event. An engine that
+throws keeps its catalog, and no thread shows it. The models are read at launch, when an engine's CLI version changes,
+and when the app comes to the front `catalogMaxAge` (an hour) or more after that engine was last asked. The hour counts
+from the question, not the answer, so an engine that fails isn't started again at every activation. An engine never
+asked is not due either: launch asks each one itself, before or after the first activation.
+
+An engine has one reading at a time, a task of its own: a later one cancels it and what it still answers is dropped, and
+a caller that goes away doesn't lose it. Nothing a session does waits for a reading.
 
 ## Engine capabilities
 
@@ -493,7 +526,9 @@ only the levels every current model lists, because any of them may be the one th
 know gives none.
 
 `AgentEngine.catalog(in:)` returns the engine's models and a folder's commands without an open session, so the
-workspace can refresh catalogs at launch. An engine that cannot answer throws, and the saved catalog stays.
+workspace can refresh catalogs by itself. An engine that cannot answer throws, and the saved catalog stays.
+`cliChanged()` tells an engine that its installed CLI is another version, so what it keeps running between calls starts
+anew; it does nothing by default. It is called before the catalog is read again, or the old version would answer.
 
 Engine ids are declared by the engine modules (`EngineID.claude` in ClaudeEngine, `EngineID.codex` in CodexEngine),
 never in ShuttleCore; core tests use their own ids. `JSONValue` and `NDJSONLineBuffer` live in `ShuttleCore/Wire` with
@@ -518,7 +553,8 @@ starts a session in the same project with the same settings, and a mode if the o
 fast mode, each nil for "the agent's own config". They are saved in `workspace.json` under `defaults` by raw engine id,
 so those of an engine not registered this launch stay as they are. Reading them never fails: a missing or wrong-typed
 key, entry or field reads as unset and costs no other one, because losing a saved read-only mode along with a bad model
-could open the next session unrestricted.
+could open the next session unrestricted. The same type carries what an agent says it will use where nothing is
+chosen (see [Settings](#settings)); those values are never saved or sent.
 
 `startingSettings(for:in:model:)` is the only place defaults become a request, for `newSession(in:engine:)` and for the
 new session of `changeEngine`, whose picked model comes first. A session opened from history never gets them, and
@@ -660,8 +696,14 @@ unsaved session (`changeFolder`) cancels its timer and removes the file at once.
 
 `checklist` is the agent's own task checklist, replaced whole by each `.checklist` event; the model never edits it.
 It is nil until an engine reports one. An empty checklist is still a checklist (the agent cleared it), and the view
-hides the section in both cases. `updatedAt` is when the engine last saw it change, for the "Updated 3m ago" line.
+hides the section in both cases. `updatedAt` is when the engine last saw it change; the view doesn't show it.
 `ToolKind.checklist` marks the tool calls that change it.
+
+`ChecklistRows` holds what the section draws. A row is done only when the agent's status is done. An active step
+runs (a turning ring, its `activeTitle`) while the turn or a background task runs; once everything has stopped it is
+stalled (a plain still circle, its plain title, since the active wording claims work that has stopped), and a line
+under the list counts every step that isn't done, one with an unknown status included, as "not updated". Marks are
+12 pt in a 16 pt column as tall as one line of title, so a wrapped title keeps its mark beside the first line.
 
 ## Plan usage
 
@@ -848,6 +890,21 @@ typed; the clock is injectable for tests. A card answers once; a second press or
 it is removed does nothing. Return or Esc in a card's text field can arrive twice (the field's submit and the card's
 key handler), so each card handles a given key event once (`KeyEventGate`).
 
+**One Escape does one thing** (`EscapeOrder`): it closes the command list, else goes back one step in the right panel,
+else answers the approval. Denying stops the agent's work, so with a detail open it takes a second press. The message
+box and the cards ask before they use the key, through `panelBack` from the environment, which goes back and says
+whether there was anything to go back from. It is a closure over `PanelDetails` and not a flag, because the router keeps
+a card's handler from the moment the card appeared and would keep that moment's flag with it. A card asks after
+`KeyEventGate`, or an event that arrives twice would go back and then deny.
+
+With neither of them focused, or a focused view that has no use for Escape, the key reaches the detail's Back button by
+its `.cancelAction` shortcut. The sidebar's search field clears its text first. Open menus and sheets take the key
+before the window sees it.
+
+A held Escape counts once. Its repeats come by three ways: the box passes the flag on, a card's text field runs its exit
+command again for each one, and a focused card leaves them to the Back button. So the cards and the button read the flag
+from the app's current event (`EscapeOrder.isHeldKey`).
+
 A card's text field keeps the caret it is given. AppKit hands the caret to a clicked field before SwiftUI's focus
 state reports it, so the card's own click and key handlers look at the window's first responder (`CardAnchor`):
 while a field editor inside the card holds the caret, a click never moves focus to the card and the card's key
@@ -958,10 +1015,11 @@ session's catalog that an `init` line thinned out, so `/clear` never reaches the
 `clear` carries the aliases `initialize` reports for it (`reset`, `new`), so they route to a new session in a folder
 no session has reported for yet.
 
-`ClaudeEngine.catalog(in:)` launches the CLI in the folder as `open` does (no resume, a fresh session id) with
-`catalogOnly`: only `initialize` is written, no `get_settings`, `get_usage`, `get_context_usage` or fast opt-in. It
-waits at most 30 s for the reply, closes the session on every path, and throws `catalogUnavailable` when the reply
-failed, listed no model, or the CLI ended first. No message is sent, so the CLI saves no session.
+`ClaudeEngine.catalog(in:)` launches the CLI in the folder as `open` does (no resume, a fresh session id) for the
+purpose `.catalog`: only `initialize` is written, no `get_settings`, `get_usage`, `get_context_usage` or fast opt-in. It
+waits at most 30 s for the reply, less when its task is cancelled, closes the session on every path, and throws
+`catalogUnavailable` when the reply failed, listed no model, or the CLI ended first. No message is sent, so the CLI
+saves no session.
 
 ## Fast mode
 
@@ -1015,6 +1073,14 @@ The reply holds the user's whole merged settings (hooks, env, rules, file paths)
 `effective.fastMode`; nothing else is stored, emitted or logged. Until the replies arrive (0.14 to 0.38 s after spawn)
 the session has reported no model, effort or mode. A value the user picked still goes out as a launch flag, and the CLI's
 answer confirms it.
+
+**Without a session.** `ClaudeEngine.defaultsInEffect(model:)`, which Settings shows, asks the same two questions of a
+CLI launched in the home folder for the purpose `.defaults`, with `--model` when a model is given. It takes the mode
+from `initialize`, and model, effort and fast mode from `get_settings`; a missing `effective.fastMode` is off. The
+values are what the CLI says it will use, not what the settings file says: the file can name an effort the CLI replaces
+for the model. It writes those two requests and nothing else, no usage, context or fast opt-in, sends no message, so
+nothing is saved, waits as `catalog(in:)` does and closes the process on every path. An error to either request, an
+early exit or no answer gives nil.
 
 ## Extra folders
 
@@ -1095,21 +1161,63 @@ argument is sent, since the agent answers it; every other action routes on the n
 is `/clear`, which must never reach the CLI (it would reset the conversation under the thread); `/help`,
 `/permissions` and `/add-dir` are unavailable there, so they route but never autocomplete.
 
-Keys: Return sends, Shift-Return inserts a newline at the selection, Esc only closes the completion (it never
-interrupts), and ⌘. stops a running turn (Stop's shortcut, and the text view's `cancelOperation:` with ⌘). While the
-completion shows, ↑/↓ move, Tab or → only complete (`/name ` for a command with an argument hint, else `/name`),
-Return or a click accepts (a command with an argument hint becomes `/name `, any other is submitted through the same
-routing as Return), Esc hides it until the text changes. ↑/↓ run through every match in the shown order, across
-sections, and wrap. With no text and no attachments, digits, Return, Esc and
-Tab go to `ApprovalKeyRouter` first.
+Keys: Return sends, Shift-Return inserts a newline at the selection, Esc closes the completion or goes back in the right
+panel (see [Approval cards](#approval-cards); it never interrupts a turn by itself), and ⌘. stops a running turn (Stop's
+shortcut, and the text view's `cancelOperation:` with ⌘). While the
+completion shows, ↑/↓ move, Tab only completes, and so does → at the end of the text; before that it moves the cursor.
+Return or a click completes too, and submits, through the same routing as Return, only when the word is the whole
+message and the command takes no argument. A name typed in full is highlighted first. After the start of the text Return
+then has nothing to pick and sends; at the start a command that takes an argument gets its space first. Esc closes the
+list for that word. ↑/↓ run through every match in the shown order, across sections, and wrap. With no text and no
+attachments, digits, Return and Tab go to `ApprovalKeyRouter` first, and so does Esc once no detail is open. With a draft
+Esc still goes back in the panel but never reaches a card.
+
+**The command list opens for the "/word" that ends at the cursor** (`SlashToken`), at the start of the text or after a
+space or line break. At the start it lists everything, later only skills and plugin commands
+(`SlashCommand.isMentionable`), the ones that work there, and only by the start of their name or of the part after a
+":". Matching inside a name would let Return turn "check /api" into "check /claude-api". A word nothing matches shows no
+list, so Return sends a message with a path in it. `ComposerDraft.openToken` decides, by three more rules:
+
+- Only typing opens it: a change the text view reports, not one made to the draft (the + menu, a cleared box), even when
+  that leaves the text as it was. A cursor that merely moves closes it, or ↑ through a message with a skill in it
+  would stop at that word, and Return there would pick instead of send. A pick closes it as well, and so does a text
+  view that starts to show the draft, after a switch of sessions.
+- It is open only while the text view has the focus: losing it closes the list, and a change made without it (undo)
+  opens none. So an Escape elsewhere never finds an open list. A click on a row doesn't take the focus.
+- Esc closes it for one word, kept by where its "/" is. An edit elsewhere moves that place along (`TextEdit.moved`),
+  and deleting the "/" or typing over it forgets it. What was typed over is known from the selection before
+  (`TextEdit(typingOver:from:to:)`), since the texts alone make "/re" to "/" look like two letters deleted.
+
+Completing replaces the text from the "/" to the cursor and nothing else. A space follows the name when a letter would
+touch it, and at the end of the text when the command takes an argument or stands after the start: the next word typed
+would otherwise join a skill's name, and the agent would not be told of the skill.
+The + menu puts a skill or plugin command at the
+cursor, in place of a selection or of a word there that the list would have completed to it; any other command goes in
+front. `insert(text:)` is the same for any text.
 
 The completion list hangs from a zero-height anchor at the box's top edge (`opensAbove(gap:)`) at its ideal height,
-so it grows upward from the box and never covers it.
+so it grows upward from the box and never covers it. `SlashListLayout` makes it 420 pt wide with its leading edge at the
+"/", moved left as far as the box's trailing edge needs. The text view reports where the "/" is, from `firstRect`, which
+unlike `layoutManager` doesn't switch it to TextKit 1.
+
+**Text and cursor** live in the draft, in UTF-16 offsets. The text view reports both after every change
+(`typed(_:selection:)`), except while an input method has marked text. Setting `text` from anywhere else puts the cursor
+at the end, and the draft's own insertions put it after what they added. The text view applies such a change as an edit
+of the part that differs, so undo takes a pick back to what was typed; setting its string would leave undo with ranges
+of a text that is gone. That also means ⌘Z after a send brings the text back. The first text of a new text view isn't
+an edit.
+
+**Known skill names are colored** with the link color (see [Colors](#colors)), as a foreground attribute on the text
+storage. `SkillMentions.find` says what a name is, the same function that picks what is sent as a skill. The color is
+set after each change and left alone while text is marked. The view stays a plain-text one: its typing attributes don't
+follow the character before the cursor, so what is typed after a name isn't colored, and a copy carries no color. The
+draft never sees it.
 
 `SlashSections` groups commands by the engine's `group` ("Commands", also for a command without one, then "Plugins",
 then "Skills"); a single section gets no header. `SlashCompletion.matches` returns every match in that order, prefix
 matches first inside each section, so an index into it is a row of the list. The row picked before any arrow key is the
-first prefix match, wherever its section is: "/co" picks a skill "commit" over a command "recount".
+name typed in full, else the first prefix match, wherever its section is: "/co" picks a skill "commit" over a command
+"recount".
 `movedSelection` is nil until an arrow key moves, so a changed text or catalog falls back to that row.
 
 About 100 commands match "/". The list is a plain stack, since a lazy one guesses the heights of rows it hasn't built
@@ -1145,8 +1253,44 @@ the height above its chip (or below, when that is under 240 pt and there is more
 bottom edge then stays where it opened. The panel becomes key so
 its rows hover and click at once, and hands key back to the window when it closes, so typing returns to the box.
 While a menu is open, local event monitors close it on any click outside it (a click on its own chip only closes it),
-on Esc, when the app deactivates, and when the window resizes or closes; the model picker also takes 1–9 with no
-Command, Option or Control. Number keys use a monitor rather than `.onKeyPress`, which fires only for a focused view.
+on Esc, when the app deactivates, and when the window resizes or closes; the + menu and the model picker also take the
+arrow keys and Return, and the picker 1–9, with no Command, Option or Control. Keys use a monitor rather than
+`.onKeyPress`, which fires only for a focused view.
+
+**Submenus open on hover** (`SubmenuHover`, the same for both menus). A row opens its submenu after 80 ms; with one
+open, resting 200 ms on another row switches to that row's submenu, or closes it when the row has none. Both delays are
+defaults of `SubmenuHover.init`. The way to a submenu often crosses other rows, so a move toward it starts the 200 ms
+again: a move counts as toward when the new point lies in the triangle from the last point to the two corners of the
+submenu's near edge, whichever side it is on (the + menu's is on the right, the picker's on the left). Points are
+measured in the menu's own card, which stays put on screen while the panel grows around it, and a submenu on its way out
+still reports its frame, so `MenuWithSubmenu` keeps one frame per submenu. Moves under one point are added up rather than
+judged one by one: a resting hand trembles, and SwiftUI reports the pointer again, up to half a point off, after a
+layout. Leaving the menu, on any side, or reaching the submenu keeps what is open.
+
+A click on a row opens its submenu and never closes it: hover has usually opened it already, so a click that toggled
+would close it under the pointer. After a click, a key or a command (`/help` opens the command list) the pointer has no
+say until it moves, or a pointer that happens to rest on another row would close what was just opened. The window's
+`.plus(side)` and `hover.side` follow each other; when both change in one update the window's wins, and each side
+compares with the other's value of that moment, or the two would swap for good. Closing the menu resets the hover, so a
+late timer can't reopen it.
+
+**Arrow keys** (`MenuKeys`): up and down wrap, right opens a row's submenu and moves in, also where it is drawn on the
+left, left closes it and returns to its row, and Return picks (on a row with a submenu it does what right does). The rows
+come from `PlusMenuItem.rows` and `ModelPickerItem.rows`, which leave out disabled and hidden ones; a submenu's row is
+an index into what it shows, which for the command list is `SlashCommandList.shown`, not the catalog's order. The keys'
+row and the pointer's never show or count at once: keys turn off the pointer's highlight, and moving the pointer forgets
+the keys' row, so Return can't pick a row that no longer looks selected.
+
+The first key acts on the row that looks selected. `MenuPointer` keeps the pointer's place, a row of the menu or of its
+submenu, and the keys start there; between a submenu's rows they start at its first or last. With the pointer elsewhere
+they start at the row whose submenu is open, and with nothing open at the menu's first or last row. A submenu that a
+command opened has the keys inside it from the start, wherever the pointer rests, so Down after `/help` goes to the first
+command. SwiftUI may report a row entered before the last one is left, so leaving only clears the place it names.
+
+A held Return counts once. In a menu it would open "Permission mode" and pick its first mode; after a pick the menu is
+gone and the repeats reach the message box, where they would send the draft, so `MessageBox.handle` drops them too.
+A held digit counts once as well, and the text view types a repeated digit only when that key's press began in it
+and no card used it.
 
 Where the data comes from, all passed in as values and closures (the window wires them; see [Main window](#main-window)):
 
@@ -1157,7 +1301,8 @@ Where the data comes from, all passed in as values and closures (the window wire
   `SessionController.permissionModes(in:)` under the name the engine gives it (`AgentEngine.modeOption(for:)`); one the
   engine doesn't know either reads "Other mode" with its id as the summary. This only names the mode: what is sent is
   unchanged. "Slash commands" lists the
-  catalog's available commands, in the completion's sections. "Add files or photos" and "Add folder" only close the menu and call their closures,
+  catalog's available commands, in the completion's sections. Its row's icon is a plain "/" set in text, since the
+  SF Symbol draws the slash in a box. "Add files or photos" and "Add folder" only close the menu and call their closures,
   which open the panels (`FolderActions.chooseFiles`, `chooseFolder`).
 - **Model picker:** `ModelMenuItems` from one `ModelGroup` per registered engine, in registration order: its id, its
   display name (the section title) and its catalog's `current` and `more` models. An engine with no `current` models
@@ -1172,8 +1317,9 @@ Where the data comes from, all passed in as values and closures (the window wire
   one (the check stays on the session's effort); the Fast row shows only when the current model `supportsFast`, disabled
   with `fastUnavailableReason` as its subtitle when the engine gives one.
 - **Folder menu:** the session's folder (home shown as `~`) and `extraFolders`, the workspace's `recentFolders` without
-  the current one (at most 5). "Copy path" puts the standardized absolute path, with no trailing slash, on the general
-  pasteboard as plain text; ⌥⌘C does the same from the chip while the window is key. "Open in Terminal" opens the
+  the current one (at most 5), listed only while the session has no saved history (`offersRecent`). "Copy path" puts the
+  standardized absolute path, with no trailing slash, on the general pasteboard as plain text; ⌥⌘C does the same from
+  the chip while the window is key. "Open in Terminal" opens the
   folder with the app that opens `.command` files (`com.apple.terminal.shell-script`, Terminal's own type), falling back
   to Terminal; `public.shell-script` is avoided because editors claim it. "Show in Finder" selects the folder in its
   parent. A cancelled folder panel changes nothing. An extra folder's ✕ always shows, in the
@@ -1207,16 +1353,19 @@ is forgotten when the popover closes.
 ## Settings
 
 One page, 520 pt wide, in two groups: "Messages" (a block per agent, then "Show tool activity") and "Notifications".
-`SettingsView` takes one `AgentSettings` per agent (choices, advisory, the line about its CLI, a closure that stores a
-change) and names no agent, model or mode itself. With two agents of four rows each it is about 740 pt high, and about
-845 with an advisory and the blocked-notifications row; given less height, the form scrolls.
+`SettingsView` takes one `AgentSettings` per agent (choices, advisory, [update](#update-notice), the line about its CLI,
+a closure that stores a change) and names no agent, model or mode itself. With two agents of four rows each it is about
+755 pt high, and about 860 with an advisory and the blocked-notifications row; an update adds about 45. With every row
+it is 949 pt. Given less height, the form scrolls.
 
-`AgentDefaultsItems` decides what each picker lists. "Agent’s default" is the nil value and always comes first. It
-follows what a new session would be sent, so the page never offers a choice that would be dropped:
+`AgentDefaultsItems` decides what each picker lists. The first row is always the nil value, so choosing it stores
+nothing. It names the value in effect, "Opus 5.6 (Claude’s current default)", by the model's name in the catalog or
+its id, or reads "Set by Claude" while that value isn't known. The other rows follow what a new session would be sent,
+so the page never offers a choice that would be dropped:
 
 - **Effort** lists the chosen model's levels, by `effortLevels(forModel:)`. With no model chosen, or one the catalog
   doesn't list (it isn't sent either), it lists the levels every current model shares. Choosing a model, or going back
-  to the agent's default, clears a saved effort that isn't in the resulting list.
+  to the first row, clears a saved effort that isn't in the resulting list.
 - **Fast mode** shows when the agent has it, except when the chosen model is known not to. Its saved value is kept
   while hidden.
 - **A saved value that isn't listed** gets a row of its own, because a picker whose selection matches no row draws
@@ -1224,6 +1373,21 @@ follows what a new session would be sent, so the page never offers a choice that
   so the saved value stands plain, and choosing a model clears nothing. The mode list follows the same test: until the
   agent answers it is the engine's built-in one, which lacks the user's own modes.
 - **A model saved by the id the agent reports** selects the listed model it matches, as in the model picker.
+
+**Values in effect.** `Workspace.defaultsInEffect` holds what each agent says a new session in the home folder would
+use. They are the general values: a project's own settings can differ, which the line under the group says.
+`SettingsRoot` asks again each time its window comes to the front, not at launch, because each reading starts a CLI
+process; until it arrives the page shows the last one. With a default model chosen, the engine is asked twice, without
+a model and with it. Model, mode and speed come from the first answer, and effort from the second, because "Effort"
+stands under the chosen model. A saved model that new sessions wouldn't be sent (see
+[Session defaults](#session-defaults)) is not asked about. Changing the model clears the effort at once, since it was
+the old model's, and reads again.
+
+An agent has one reading at a time: a later one cancels it, which ends its process, and what it still answers is
+dropped. The reading is a task of its own, so leaving Settings, which cancels the window's task, neither loses the
+answer nor leaves a process behind. A reading that fails removes the values, so no row names one that may be old.
+`modeOption(for:engine:)` names the mode from the catalog, else from the engine, because the mode in effect can be one
+the page doesn't offer (`isReportedOnly`).
 
 `AgentSettings.all(in:)` builds the page's agents from the workspace, without the modes marked `isReportedOnly`; the
 window calls it in its body, so a catalog, an advisory or a stored default changes the page at once, and each pick is
@@ -1235,6 +1399,9 @@ page its own height, up to what the window's screen has room for, whatever heigh
 that both the minimum and the maximum, so the window can't be resized. When the page grows while open (an advisory
 arrives, a mode's summary shows), SwiftUI keeps the window's top edge and lets the bottom run off the screen, so after
 each resize the window is moved up onto its screen (`WindowFit`).
+
+**In tests.** `ScratchDefaults` names its suite by a path in the temporary folder. A plain name puts a file in
+`~/Library/Preferences` that can't be cleaned up from the test: the system writes a deleted one back seconds later.
 
 ## Local command output
 
@@ -1317,12 +1484,28 @@ turn runs, the work line names the tool still waiting for its result, else the l
 Checklist tool calls (`ToolKind.checklist`) never show in any density, not even when they failed or were denied: the
 Activity panel's Checklist section is where the checklist shows. They join no `.work` row and `WorkSummary` counts them
 nowhere, failures included, so a turn whose only tools are checklist calls has no work row (and a running one shows the
-footer's "Working…" instead). A turn with running background tasks gets a `.taskChips` row (`tasks-<turn id>`) after
+footer's working line instead). A turn with running background tasks gets a `.taskChips` row (`tasks-<turn id>`) after
 its last item and before its card; see [Task chips](#task-chips).
 
 A changed-files card whose availability is nil (a read-only thread, see
-[Output and transcript sheet](#output-and-transcript-sheet)) offers no Undo and shows none of the undo footnotes,
+[Detail panel](#detail-panel)) offers no Undo and shows none of the undo footnotes,
 also not the line about commands.
+
+While a turn runs without a work row, the thread's footer says "Working · 12s", in every density: a model may send
+nothing to show for a long time, as when its thinking arrives whole at the end of a block. `WorkingLabel` draws that
+line and the work row's, from the same text function and the same `startedAt` of the turn, so the time doesn't jump when
+the work row takes over. Without a start time it reads "Working…".
+
+A user row is a bubble at the right (`UserMessageView`), and everything else keeps the full column.
+`TrailingBubbleLayout` offers the bubble 80% of the column and lets it be narrower, so a short message hugs its text.
+Attachments sit above it, each line of them at the right edge. The 20 pt under it are always there: "Queued" while the
+message waits, and on hover the time it was sent and a copy button, with "Queued" kept at the edge so it doesn't move.
+`sentAt` is the controller's clock for a message sent here and the CLI's own time for one from history; without one only
+the copy button shows. The bubble is one accessibility element that starts "You said", with a Copy action, since the
+button exists only on hover: a label set on selectable text itself never reaches VoiceOver. A message with attachments
+only has no bubble, so their group is labeled "You attached". The time is the bubble's
+accessibility value. Known skill names are colored as in the message box; the window passes them in from its catalog,
+since a session from history has none of its own before it starts.
 
 Local command output is its own `.commandOutput` row and shows in every density, as conversation. A user row carries
 `isCommand` and its attachments as `ThreadAttachment` (id, kind, name, media type, file URL) without their bytes, so
@@ -1367,6 +1550,18 @@ that. `ScrollFollow` (a pure type) decides from intent, not from geometry alone:
   stops that, an edge position or `isPositionedByUser` does not. A `ScrollPosition` point is the content offset plus
   the top inset (the toolbar's), so `ScrollMetrics.offset` is measured that way.
 
+Text that changes on its own, without the model, sits in an overlay over a fixed space, and only that overlay reads
+the state behind it: the footer's elapsed time, which redraws each second, and the line under a sent message, which
+changes on hover (`MessageHover`). Laid out in the row, or with the row's own body reading the state, a change makes the
+`LazyVStack` lay out again and estimate the rows out of view, even when the row keeps its height; the document's height
+then moved by up to 130 pt under a reader who had scrolled up (hosted probe). A running work row's own timer is a known
+exception: its `WorkingLabel` sits in the row, not in an overlay.
+
+A docked panel narrows the thread, so its replies wrap again. A reader at the end stays there. For one who scrolled up,
+SwiftUI may shift the text by a few lines, as the rows above them grow or shrink; Shuttle doesn't correct that, since a
+correction that misses moves them further than the shift does. A panel over the thread leaves its width alone and moves
+nothing.
+
 `ScrollTrigger` changes with the row count, the last row, the item count, the running turn's tool results (a second
 file in an existing card, a result in Full) and its total text length (text streaming above a changed-files card), the
 running state, the error and the end. While following, each change and each scroll request above goes through
@@ -1400,8 +1595,13 @@ load or delete another folder's session.
 **Listing.** Only top-level `<uuid>.jsonl` files are sessions (subagent transcripts live in `<id>/subagents/`).
 `updatedAt` is the file's modification date. The title is the last `custom-title` line's `customTitle` (set by
 `rename_session`), else the last `ai-title`'s `aiTitle`, else the first line of the first user message the thread
-would show (80 characters), else "New session". Titles come from the first 400 lines and the last 64 KB only, and are
+would show (80 characters), else "New session". `hasTitle` is true for the first two. Titles come from the first 400 lines and the last 64 KB only, and are
 cached by the file's modification date and size.
+
+**Asking for a title.** `makeTitle(for:)` sends `generate_session_title` with the message as `description` and
+`persist` true: Claude Code writes the name and saves it itself as an `ai-title` line, so it comes back with the
+listing. It is a control request like any other (see [Control requests](#control-requests)): it is taken during a
+reply, and its answer yields no event. `title: null` means there was nothing to name.
 
 **Loading.** Each line is decoded on its own; one that does not parse (a last line still being written, an unknown
 shape) is skipped. Lines marked `isSidechain` or `isMeta` are skipped, except a peer message (below): that covers a
@@ -1422,7 +1622,8 @@ or its text blocks joined (Shuttle sends text blocks, and the CLI may record the
 - `<command-name>/x</command-name>` with optional `<command-args>`, in either tag order and indented or not (a local
   command's tags come name first and indented, a custom command's or skill's `<command-message>` first): a user
   message `/x args` with `isCommand` true.
-- Anything else: `.turnStarted(.user)`, the user message with the line's `uuid` as its id (the id Shuttle sent), and
+- Anything else: `.turnStarted(.user)`, the user message with the line's `uuid` as its id (the id Shuttle sent) and
+  its `timestamp` as `sentAt` (nil without one; commands have it too), and
   `.userMessage(id, .started)`, so the turn records its message as a live one does. An unknown command
   (`/nosuchcommand`) is an ordinary line and so an ordinary message, as live, where Claude answers it.
 - Attachments, in any block order: each `image` or `document` block with a `source.data` becomes an attachment, named
@@ -1536,11 +1737,13 @@ app has made. `<storage>/workspace.json` holds the projects, title overrides by 
 id the user message ids whose replies were undone and the session's settings (see [Session
 settings](#session-settings)), the recent folders, the agent-assigned ids (`aliases`, see [Agent-assigned session
 ids](#agent-assigned-session-ids)), the last-used engine (`lastUsedEngine`, see [One agent per
-session](#one-agent-per-session)) and the defaults (see [Session defaults](#session-defaults)), written atomically
-after each change. A file that cannot be read or decoded is renamed `workspace.json.unreadable` (replacing an older
+session](#one-agent-per-session)), the defaults (see [Session defaults](#session-defaults)) and the generated titles
+with the sessions that got none (see [Session titles](#session-titles)), written atomically after each change. A file
+that cannot be read or decoded is renamed `workspace.json.unreadable` (replacing an older
 one) and the workspace starts empty; a missing file just starts empty. An `aliases` or `lastUsedEngine` or `defaults`
-of another type reads as empty and costs nothing else. A saved selection whose project or engine is gone is dropped on
-load, and removing a project clears a selection in it. A restored selection is checked once more against its own
+or title entry of another type reads as empty and costs nothing else. A saved selection whose project or engine is
+gone is dropped on load, and removing a project clears a selection in it. A restored selection is checked once more
+against its own
 engine's first listing of its project: if the engine does not list it and no live controller holds it (a new session
 that never sent a message before the app quit), the selection is cleared. Until that engine has answered, whatever the
 others say, the selection stays.
@@ -1553,9 +1756,10 @@ project is listed asks about the ref's own engine. A summary belongs to the proj
 `FolderPath.key`, so a trailing slash makes no difference, and a project added through a symlink works because an
 engine answers with the folder it was given. The list is rebuilt from that cache, the overrides and the live
 controllers, so `newSession`, `rename` and `removeProject` show at once without a refresh. A session's title is its
-override, else the engine's title; renaming to an empty or blank title removes the override. A controller the
-workspace started whose session the engine does not list yet appears as "New session" (or its override), dated when it
-was created; once the engine lists it, the engine's entry replaces it. Each project's list is newest first. When any
+override, else the next name in [Session titles](#session-titles); renaming to an empty or blank title removes the
+override. A controller the workspace started whose session the engine does not list yet appears as "New session" (or
+its typed or generated name), dated when it was created; once the engine lists it, the engine's entry replaces it. Each
+project's list is newest first. When any
 hosted controller's turn stops running (`onTurnEnded`), the workspace refreshes, so a session that finished in the
 background gets its saved title and time. Projects are matched by standardized path without a trailing slash
 (`FolderPath.key`), so adding a folder twice, whether picked or dropped, returns the first project. A row's id is its
@@ -1591,7 +1795,9 @@ A ref whose project or engine is gone gets a controller whose open, history and 
 project or agent is not available."
 
 **Running.** `isRunning` (the sidebar's dot) is true while the controller's model has a running turn or a running
-task. A controller is busy while it is running, an approval waits, the CLI holds a queued message, an undo's rewind
+task; `isActive` also while a tool, plan or question card waits, its turn over or not (see [Session
+lists](#session-lists)).
+A controller is busy while it is running, an approval waits, the CLI holds a queued message, an undo's rewind
 is in flight, or a message it sent is still unanswered. A message is unanswered from `send` (also while the session
 opens, or after a failed open) until the model sees a delivery state for its id or any turn start; the session's
 end, its event stream finishing and a close clear them all. Unanswered messages count only while a process may
@@ -1623,8 +1829,9 @@ this launch and now idle can be deleted. While a delete runs, its session id is 
 `controller(for:)` makes no controller that is kept, so a send to a new one opens nothing (it shows "No live session
 to send to."), and the delete checks again for a process (see [Session controller
 lifecycle](#session-controller-lifecycle)) just before the engine call, which names the session by its agent id. Only
-after the engine removed it, or did not list it, are its override, settings and a selection naming it cleared. Its row
-leaves the cached listings in the same step, because the refresh that follows may fail and would then keep it. If the
+after the engine removed it, or did not list it, are its override, title entries, settings and a selection naming it
+cleared. Its row leaves the cached listings in the same step, because the refresh that follows may fail and would then
+keep it. If the
 engine's delete throws, the list is rebuilt, the override and selection stay, and the error is rethrown; the session
 can be loaded again from history.
 
@@ -1642,7 +1849,8 @@ yet" is the test, not "no process". A session from history, or one with messages
 **Activity.** The workspace keeps `planUsage` (see [Plan usage](#plan-usage)) and each session's task list (see
 [Saved task lists](#saved-task-lists)). `runningWorkCount` sums `model.runningWorkCount` over every hosted
 controller, for the quit confirmation and the title-bar count. `onNotice` passes each hosted controller's notices on as
-a `SessionNoticeEvent` with the ref, the session's sidebar title (else its override, else "New session") and the
+a `SessionNoticeEvent` with the ref, the session's sidebar title (else its typed or generated name, else "New
+session") and the
 engine's display name; a dropped controller's notices are ignored. `transcriptController(for:of:)` asks the ref's
 engine for a transcript and returns a read-only controller in the ref's project folder, or nil when the engine
 throws; it is not hosted, so nothing counts, saves or suspends it. The idle check is described under
@@ -1654,6 +1862,51 @@ a delete) no longer has, and one engine's refresh never drops another's answer.
 
 **Search.** Every whitespace-separated term must appear in the title (`localizedStandardContains`, so case and
 diacritics are ignored); projects with no match are left out, and an empty query returns everything.
+
+## Session titles
+
+`Workspace.name(of:listedAs:)` picks a session's name: the one typed in Shuttle (`titles`), else the agent's own (a
+listing with `hasTitle`), else the generated one (`generatedTitles`), else the listing's first words, else "New
+session".
+
+**When.** `TitleAttempts` holds the rule: ask when the first reply starts, and after a failure once more, when the
+failure and that reply's end have both happened, in either order. A session with a typed or generated name, or in
+`titlesGivenUp`, is not asked for, nor is one whose cached listing has a title, and none of these needs a listing; a
+name that came in before the retry ends the attempts the same way. Neither is one asked for whose thread has no message
+with text yet. A session from before titles
+existed has none of these, so its next message asks, naming it after the thread's first message with text.
+
+**Asking afresh.** Claude Code sometimes names a session itself, and a Codex session can be named in Codex's own app, so
+the project is first listed again for that engine. The check reads that listing's own answer, not the cache: a newer
+refresh under way makes the answer stale for the cache, which then still holds the old entry. The names are looked at
+again after the listing, since a rename can come in meanwhile. A listing that fails counts as a failed try, because
+asking anyway could replace a name someone gave. When both tries ended at the listing, the agent was never asked, so
+nothing is remembered and the next message starts the attempts over (`hasReachedAgent`).
+
+**Nothing waits for it.** `makeTitle()` goes to the session beside the delivery chain and is not counted as work, so a
+message goes out at once and the session can be suspended, deleted or moved to a new CLI while a title is pending.
+Every error is nil and reaches neither the thread nor `lastError`; `lastActivityAt` does not move.
+
+**A process that goes** (a close, a suspend, a crash or the quit) cancels the request, which ends Codex's throwaway
+thread at once, and starts the attempts over. A listing under way is not cancelled with it, since it already replaced
+any older one for the sidebar, but nothing is asked after it. A request cut off that way says nothing about whether the
+session can be named, so it is not one of the two failures, and the next message asks again.
+
+**Storing.** A title is stored, and two failures are remembered, only while the controller is still hosted and its
+session is not being deleted. The list is rebuilt from it at once: a Codex name is saved where no watched folder
+changes, so nothing else would announce it. A typed name that came first still shows; the generated one is kept beneath
+it and shows if the typed one is cleared. `generatedTitles` and `titlesGivenUp` are saved in `workspace.json`, and
+deleting or forgetting a session drops both of its entries.
+
+## Session lists
+
+`SidebarSessions` gives a section's first rows up to its limit, plus any kept session further down, in date
+order; the kept ones are the selected session and every active one (`Workspace.isActive`). The limit starts at 3.
+"Show more" adds 5 while something is hidden; "Show fewer" returns it to 3 while the section has more than 3 sessions
+and a raised limit. Limits are view state by project id, held by `SidebarView` so collapsing a section keeps them, and
+not saved. While searching, every match shows and neither row does. Each section's rows are their own view
+(`SectionRows`), which alone reads the sessions' activity, so a session that starts working redraws one section.
+Neither row can be selected, so the arrow keys pass over them.
 
 ## Agent-assigned session ids
 
@@ -2000,9 +2253,9 @@ they take no room until used. Without a total or a window there is no reading.
 
 It is asked for after the `initialize` reply, every `result`, every successful `set_model`, every `compact_boundary`
 (the CLI also compacts on its own in the middle of a turn), and after one of the main agent's tool results when the last
-request is at least 10 s old, so a long turn's number moves. A `catalogOnly` launch never asks. As with `get_usage`, its
-ids (`shuttle-context-<n>`) are its own, it is written straight to stdin, and nobody waits for it: an answer normally
-takes under a second, but one took 20 s.
+request is at least 10 s old, so a long turn's number moves. A `.catalog` or `.defaults` launch never asks. As with
+`get_usage`, its ids (`shuttle-context-<n>`) are its own, it is written straight to stdin, and nobody waits for it: an
+answer normally takes under a second, but one took 20 s.
 
 `ClaudeContextRequests` keeps one request in flight; a trigger meanwhile asks once more after its answer. The answer
 itself is dropped only when the model changed or the context was compacted after it was asked for, because it then
@@ -2023,7 +2276,7 @@ terminal grid and the message breakdown are never decoded, and nothing of the re
 `ClaudeEngine.advisory()` takes the version from `installation()`, which runs `claude --version` (about 10 ms), and
 `ClaudeVersion` compares it part by part, as numbers, with 2.1.345, the oldest version whose auto mode keeps working
 after February 16, 2027. An older one gives the sentence the app shows, ending with the install's own upgrade command
-("Run “brew upgrade --cask claude-code”.") or, for a copy Homebrew didn't install, "Update Claude Code.". A missing CLI,
+("Run “brew upgrade --cask claude-code@latest”.") or, for a copy Homebrew didn't install, "Update Claude Code.". A missing CLI,
 a newer version or unreadable output gives nil. The run is killed after 5 s and then counts as unreadable. It asks the
 CLI rather than a session because the warning also matters when no session is open.
 
@@ -2041,9 +2294,45 @@ and the text before the version (`codex-cli ` for Codex). `CLIVersion` reads `X.
 that begins with anything else counts as unreadable. The tested version is a constant in the engine module
 (`ClaudeTestedVersion`, `CodexTestedVersion`) that `scripts/check-clis.sh --record-tested` rewrites. "Homebrew" and
 the upgrade command come from `HomebrewInstall`; a copy from anywhere else shows its path and gets no command.
-`Workspace.installations` is gathered with the advisories in `refreshCatalogs` at launch, and again by
-`refreshInstallations` each time the Settings window becomes active, so a `brew upgrade` done while Shuttle is open
-shows without a restart. That second reading runs only `--version`, not the catalogs.
+`Workspace.installations` is gathered with the advisories by `refreshInstallations`: at launch, whenever the app comes
+to the front (`appBecameActive`) and each time the Settings window becomes active, so a `brew upgrade` done while
+Shuttle is open shows without a restart. It runs only `--version`.
+
+**A new version.** `refreshInstallations` compares each version with the last one read, whoever called it. For an engine
+whose version differs it moves the open sessions over (see [Idle shutdown](#idle-shutdown)), calls the engine's
+`cliChanged()`, then reads its catalog, in that order. The first reading is no change; a CLI that was missing and
+appears is one. A CLI that is missing or doesn't say its version changes nothing and the last version stays known, so
+neither the moment Homebrew swaps the files nor one slow `--version` counts as two changes. Readings are numbered: one
+that began before the one shown is dropped, and so is one whose caller was cancelled (Settings going to the back), since
+a cancelled `--version` answers nothing.
+
+## Update notice
+
+"Claude Code 2.1.355 is available", with a Copy button for the upgrade command, stands at the top of the sidebar's
+foot and in the agent's Settings section (`UpdateRow`). Shuttle never upgrades anything itself.
+
+**What is asked.** `HomebrewReleases` gets one public page per CLI that Homebrew installed,
+`https://formulae.brew.sh/api/cask/<name>.json` or `/api/formula/<name>.json`, and reads a cask's `version` or a
+formula's `versions.stable`. A copy from anywhere else is never asked about. The request carries nothing about Chris
+or the Mac beyond the package's name: `User-Agent` is "Shuttle" and `Accept-Language` is "en", because the system's own
+values name the macOS version and the user's languages. It has no cookies and no body, and the session keeps no cache,
+so no `ETag` goes back either. As with any request, the site sees the network address. One request may take 10 s in all.
+
+**How often.** `appBecameActive` checks when the last check is `updateCheckInterval` (six hours) old or more, counted
+from the question. The time and the versions are saved in `workspace.json` (`updatesCheckedAt`, and `latestVersions` by
+package name), so a relaunch neither asks again nor loses the notice. A time in the future, after the clock was set
+back, counts as old. One answer from the site is enough to start the six hours, also one Shuttle can't read, such as a
+404. A 429 or 5xx is an outage and counts as no answer. When no package gets an answer, they don't start and the next
+activation asks again. A failed check says nothing and keeps the
+versions last read. The app passes `HomebrewReleases()`; a `Workspace` made without one never asks.
+
+**When.** The check starts once the installations are read, because they name the packages. It is a task of its own
+beside the catalog rereading, so a slow site holds up neither models nor messages, and an activation during a check
+doesn't start another.
+
+**What shows.** `Workspace.updates` is computed from `installations` and `latestVersions` and never stored, so the
+notice goes when the upgraded version is read, without asking the site. The same or an older version, or a CLI whose
+version can't be read, offers nothing.
 
 ## Finding the CLI
 
@@ -2126,15 +2415,18 @@ a closed controller. The session list refreshes itself when any session's turn e
 unless dragged, up to 400) and does not shrink it for the detail, so the detail can be as narrow as 900 − 400 = 500.
 When the detail's content is wider than its column, SwiftUI centres it and the window clips both outer edges (the
 Plan 5 window run: sidebar 256 + thread 420 + panel 312 = 988 in a 934 window, about 27 pt off each side). So the
-detail never asks for more than the thread column's 420: `SessionLayout` docks the Activity panel beside the thread only
-while the detail is at least 420 + 312 = 732 wide (`PanelPlacement`) and otherwise lays it over the thread's trailing
-side at the same 312. 500 ≥ 420, so nothing clips at any window or sidebar width. The overlay covers the thread alone,
+detail never asks for more than the thread column's 420: `SessionLayout` docks the right panel beside the thread only
+while that leaves the thread 420 (`PanelPlacement`) and otherwise lays it over the thread's trailing side at the same
+width. Activity is 312 wide and docks from 732. An open transcript, output or file (see [Detail panel](#detail-panel))
+takes half the space beside the sidebar, between 420 and 720 (`PanelWidth.detail`), and docks from 840. 500 ≥ 420, so
+nothing clips at any window or sidebar width. The panel has one place in the view tree for both placements, so a resize
+across the docking width keeps an open transcript and its scroll position. The overlay covers the thread alone,
 never the approval card, the message box or its bar: those must stay reachable, and the panel would hide the model chip.
 A tall card therefore leaves a short panel, which scrolls.
 
 **Layout.** The session detail is a `VStack` of the thread, then the first pending approval card, the message box and
-its bar, in the 680 pt column with 12/24/18 padding and no divider; the Activity panel (see
-[Activity panel](#activity-panel)) sits on the right, drawing its own hairline. The composer is a sibling below the
+its bar, in the 680 pt column with 12/24/18 padding and no divider; the right panel, [Activity](#activity-panel) or an
+open [detail](#detail-panel), draws its own hairline. The composer is a sibling below the
 thread, never a bottom safe-area inset: a taller box or a card must shrink the scroll view's viewport, which is what
 keeps [following](#following-the-thread) at the bottom. The composer column has `layoutPriority(1)` and the thread a 120
 pt minimum, so a card gets its natural height (a long plan up to 360 pt) and the thread takes the rest; without it the
@@ -2154,7 +2446,9 @@ toggled from the model's value, `setPermissionMode`), open the matching menu, ru
 `addExtraFolder`), or for `/clear` make `newSession(like:)` and select it. "Change folder…" and Recent call
 `Workspace.changeFolder`, which selects the new session itself; the draft moves to the new session with it. A folder
 dropped, pasted or added from a panel becomes an extra folder through `addExtraFolder`. Recent folders are noted by
-the workspace on a session's first send (`onFirstSend`), not by the window. The model chip shows the model the engine
+the workspace on a session's first send (`onFirstSend`), not by the window. The folder chip is its own view,
+`FolderChip`, because whether it offers recent folders comes from `hasSavedHistory`, which reads the thread's items:
+read in the session detail's body, it would rebuild that body with every streamed word. The model chip shows the model the engine
 reported, matched through the catalog; before any report, the request's model; with neither, "Model".
 
 **Agents.** The window reads the engines from `Workspace.engineDescriptors` and never names one. The model chip's
@@ -2165,10 +2459,11 @@ its reason in the notice line under the message box, on the draft of the session
 is locked to the session's engine while `hasSavedHistory` is true, the same test `changeEngine` refuses on, so it
 locks with the first message and never offers a switch the workspace would turn down for that reason.
 
-**Sidebar foot.** `SidebarFooter` sits under the project list, below a divider: one row per engine advisory (a warning
-triangle and at most two lines, with the whole sentence as the tooltip), then "Add project…" and "Settings". It takes
-the texts and two closures; the sidebar opens the folder panel itself and passes Settings on through `onSettings`, which
-the window answers with `openSettings`.
+**Sidebar foot.** `SidebarFooter` sits under the project list, below a divider: one row per CLI with an update (see
+[Update notice](#update-notice)), one per engine advisory (a warning triangle and at most two lines, with the whole
+sentence as the tooltip), then "Add project…" and "Settings". It takes the updates, the texts and two closures;
+the sidebar opens the folder panel itself and passes Settings on through `onSettings`, which the window answers with
+`openSettings`.
 
 **Accent.** The asset catalog's `AccentColor` is the palette's accent, so system controls use the same blue as
 Shuttle's own views, each where macOS wants it: switches, the default button, focus, the selection. It is not a
@@ -2185,25 +2480,33 @@ the draft. The app delegate owns it, since `nextResponder` doesn't retain it and
 
 **Activity panel.** `activityPanelShown` in user defaults (default on) decides whether the session detail shows
 `ActivityPanel`; it is app-wide, so it stays as it was across sessions and launches. The title bar's primary-action
-item "Tasks" is `TasksToolbarChip`, a plain button that toggles that value, drawn as the mockup's chip: sidebar-right
-icon, "Tasks" and a blue count badge of the shown session's `runningTasks` (hidden at 0), 28 pt high, radius 7, with
+item "Activity" is `ActivityToolbarChip`, a plain button that toggles that value, drawn as the mockup's chip: sidebar-right
+icon, "Activity" and a blue count badge of the shown session's `runningTasks` (hidden at 0), 28 pt high, radius 7, with
 the `#EDEDF0` fill (`ActivityPalette.hover`) while the panel shows or the pointer is over it and no fill otherwise. On
 macOS 26 and later its toolbar item hides the shared glass background (`sharedBackgroundVisibility(.hidden)`), which
 otherwise wraps it in a capsule; a button-style toggle drew the open state as a filled blue capsule. The on state is
 exposed as the selected trait. The count is read in its own view, so task progress never rebuilds the window.
-Below 732 pt of detail the panel lies over the thread instead of docking (see Minimum width above). The panel's
-close button turns it off; a task chip in the thread turns it on and sets `focusedTaskID`. The panel gets
-one `AgentUsage` per engine that reports plan usage, from `Workspace.planUsage` with the engine's display name and
-`usagePageURL`, and `reportsBackgroundTasks` and `canStop` from the session's engine descriptor
+Below 732 pt of detail the panel lies over the thread instead of docking (see Minimum width above). Activity's
+close button turns it off, a detail's leaves it as it was;
+a task chip in the thread closes any detail, turns it on and sets `focusedTaskID`. The window
+owns one `PanelDetails` and empties it when the selection changes. With a detail open the item is drawn as off and a
+click shows Activity; the open detail is read in the same small view as the count. The panel gets
+an `AgentUsage` for the open session's engine only, and none if it reports no plan usage, from `Workspace.planUsage`
+with the engine's display name and `usagePageURL`, and `reportsBackgroundTasks` and `canStop` from the session's engine descriptor
 (`capabilities.canStopTasks`); a row offers Stop only when its task's own `canStop` is true too. Stop calls
-`stopTask(id:)`; opening a row presents `TaskOutputSheet` with `.sheet(item:)` keyed by the task, `currentTask`
-reading the live row by id, and transcripts loaded through `Workspace.transcriptController(for:of:)`.
+`stopTask(id:)`; opening a row, or a changed file in the thread, calls `PanelDetails.show`; `DetailPanel` gets `currentTask`,
+reading the live row by id, and transcripts are loaded through `Workspace.transcriptController(for:of:)`.
 
 **At launch.** The delegate starts watching the engines' history folders, asks every engine for its catalog
-(`refreshCatalogs()`, see [Engine capabilities](#engine-capabilities)), removes attachment files older than the launch
+(`refreshCatalogs()`, see [Catalog](#catalog)), removes attachment files older than the launch
 (`removeStoredFiles(olderThan:)`, see [Attachment intake](#attachment-intake)) and starts the idle check (see [Idle
 shutdown](#idle-shutdown)) with a 60 s check and a 1200 s limit, or `ShuttleIdleShutdownSeconds` from user defaults when
 that is above zero.
+
+**Coming to the front.** `applicationDidBecomeActive` runs `Workspace.appBecameActive()`: it reads the installed
+versions, rereads the models that are due (see [Catalog](#catalog)) and checks for updates when that is due (see
+[Update notice](#update-notice)). macOS calls it at launch too, beside the launch reading, which costs one more
+`--version` per CLI and no second check for updates.
 
 ## Notifications
 
@@ -2267,6 +2570,14 @@ The context and folder tests work in `.superpowers/spikes/runs/p7-t3-live-<name>
 `SessionController`, so the removal really closes the process and the next message resumes the session. It then reads a
 second file, because the CLI may answer from what it already read of the first.
 
+`twoSkillsInOneMessage` works in `.superpowers/spikes/runs/p9-live-two-skills` with the Skill tool allowed: Claude gets
+the sentence as typed and calls the tool itself for a skill named after the start.
+
+The title tests work in `p9-t13-live-title` and `p6-t7-title`. Each asks for the title once the reply has begun, and
+the message is an instruction, so a title that is a line of the reply means it was carried out instead of named. The
+Codex one takes the id of the title's own thread from the wire and looks for it in the home folder's list, where that
+thread runs; the session's folder would never show it. If it is listed it is archived and the test fails.
+
 `interruptStopsAForegroundCommand` waits for the `sleep` process, not for a task: the CLI marks a foreground command
 `is_backgrounded: false` and it never becomes a row.
 
@@ -2305,7 +2616,8 @@ The free checks send no message to a model:
   every request Shuttle sends, and every notification and server request in `CodexWireDrift`'s lists, is in the
   schema, and that the list of sent methods matches the method-shaped literals in the engine's sources. They read the
   installed summary when `SHUTTLE_CODEX_SCHEMA` names it, else the committed one, so the same tests guard a normal
-  `swift test`. The full schema is about 6.7 MB and is not committed. Update the summary with `--update` when the
+  `swift test`. The two tests that compare print a `REAL SCHEMA` line that says which summary they read, and the script
+  requires both lines for the installed one. The full schema is about 6.7 MB and is not committed. Update the summary with `--update` when the
   recorded baseline should move.
 - **Features that need no reply** (`RealClaudeTests`, `RealCodexTests`, on with `SHUTTLE_REAL_CLI=1`). Shuttle's own
   code against the real CLIs with no message sent. For Claude: `ClaudeEngine.catalog` must list models with effort
@@ -2313,18 +2625,34 @@ The free checks send no message to a model:
   ships commands or skills (read from the plugin cache: some plugins carry only hooks or a language server); a session opened through the engine must take every `SessionControl` before a message and start
   no turn; and `get_usage`, `get_context_usage` and `get_settings`, written with Shuttle's request builders to a CLI
   started with `ClaudeArguments.build`, must decode through `ClaudeWireEvent.decode` into a plan name, a context
-  window with its breakdown and the model in use. The usage windows are printed but not required: on 2.1.352 the
+  window with its breakdown and the model in use. `defaultsInEffect(model:)` of both engines must name all four values
+  and a model the catalog lists; for Codex the home folder's newest thread in `thread/list` must be the same before and
+  after. That alone doesn't prove `ephemeral` works, since a thread with no turn may leave nothing either way;
+  `CodexScratchThreadTests` pins that it is sent, and the live `liveASessionGetsATitle` runs a turn in such a thread.
+  The title thread's own opening request must be answered as isolated, and refused once its empty `environments` is left out: a server
+  that no longer knew `isolatedDynamicTools` would take both.
+  `generate_session_title` for an empty message must be answered with `title: null`, which asks no model. The usage windows are printed but not required: on 2.1.352 the
   answer sometimes comes without `rate_limits.limits` (seen for a few minutes while many sessions were being
   started; the cause is not known), and Shuttle then keeps the windows it has. For Codex: `CodexEngine.catalog` must list a default model, effort levels, Read only and Workspace, the
   built-in commands and a scratch skill written to the folder's `.codex/skills` (the built-in table alone is always
   there, so it proves nothing about discovery); and a thread opened in Read only must report plan usage and take a mode, effort and model change without a
   turn. A thread with no turn leaves no file behind, so there is nothing to archive. `docs/updating.md` has the table
   of which check covers which feature, and what to add when Shuttle gains one.
+  Each test in the two suites prints one `REAL CLI` line, and the script holds the list of the lines it wants
+  (`expected_lines`, with the two `REAL SCHEMA` lines and the two `REAL HISTORY` lines). A line that is not there fails the check with
+  the name of its test, because a skipped test, or one that ends before its line, leaves a run that otherwise passes. A
+  renamed test still prints its line, so the script also looks for the test's name in its suite's source file: the list
+  then never names a test that is gone. The other way round, every `@Test` function in the `Real…Tests.swift` files must
+  be in the list. A line is printed only after `#require` for what it states.
 - **Recent history** (`RealHistoryTests`, on with `SHUTTLE_REAL_HISTORY=1`). Shuttle's own readers open the five
   newest saved sessions of each agent: Claude's files directly, Codex's through the installed server. A session
-  with messages must not read as empty. They only read, and print counts. Claude's check leaves out the sessions
-  the live tests and recorders made (`.superpowers/spikes/runs` and `shuttle-record-` folders), which would otherwise
-  be the five newest after every live run. Claude's files hold many line types the
+  with messages must not read as empty, and the five together must give at least one message; with no saved session at
+  all the line says there is nothing to check. Every message in Claude's must have its time; in Codex's one is enough, because
+  Codex itself leaves the time out of some messages (30 of 359 in the 60 newest threads on 2026-12-22). They only read,
+  and print counts. Claude's check leaves out the sessions the live tests and recorders made (`.superpowers/spikes/runs`,
+  and `shuttle-test-`, `shuttle-record-` and `shuttle-nofolder-` in the temp folder, matched with the `-T-` before them so
+  that no project of the user's fits), which would otherwise be the five newest after every live
+  run. Codex's live tests archive their threads, so its check has no such list. Claude's files hold many line types the
   reader skips on purpose (the desktop app writes its own), so that count is information, not a failure.
 - **Test suite.** `swift test`, which proves Shuttle's code still handles every recorded session. It says nothing
   about a new CLI by itself, which is why the other three exist.
@@ -2358,6 +2686,13 @@ What Shuttle takes for granted about the two CLIs, where it lives, and what noti
 | Every method Shuttle sends or handles exists | `CodexSchemaTests.sent`, `CodexWireDrift` | Codex schema check |
 | `tools.update_plan.enabled` in the opening `config` turns on Codex's plan tool | `CodexLiveSession.openParams` | Live `liveChecklistAppears` |
 | `initialize` answers with a `userAgent` that carries the server's version | `CodexWireDrift.version(inUserAgent:)` | Fixture `codex-initialize`; without it drift entries only lose their version |
+| `generate_session_title` names a session during a reply and saves the name as an `ai-title` line | `ClaudeTitle`, `ClaudeHistoryReader` | Free `theTitleRequestIsAccepted`; live `aSessionGetsATitle` |
+| A Codex thread started with `ephemeral` is never listed, also after a turn; `outputSchema` shapes its reply; `thread/name/set` works during a turn | `CodexScratchThread`, `CodexLiveSession.makeTitle` | Live `liveASessionGetsATitle`; Codex schema check for the method |
+| `isolatedDynamicTools` leaves a Codex thread without tools, MCP servers and the user's instructions, and is refused when its conditions aren't met | `CodexScratchThread` | The answer to `thread/start`: without its word for it no title is asked for; free `theTitleThreadIsIsolated`; live `liveASessionGetsATitle` (no tool item) |
+| Claude says which values it will use: the mode in `initialize`, model and effort in `get_settings` (`applied`), fast mode in its `effective.fastMode` | `ClaudeLiveSession.reportedDefaults` | Free `defaultsInEffectAreReadable`; not for fast mode, where a missing value reads as off |
+| Codex's answer to `thread/start` names the model, effort, service tier, approval policy and sandbox a new thread gets | `CodexScratchThread.defaultsInEffect` | Free `defaultsInEffectAreReadable`; not for the service tier, where a missing value reads as standard speed |
+| Several skills in one message all run: Claude calls its Skill tool for each `/name` in the sentence, and Codex takes one `skill` item per name in a `turn/start` | `CodexLiveSession.wireInput`; nothing for Claude, which gets the text as typed | Live `twoSkillsInOneMessage`, `liveTwoSkillsInOneMessage` |
+| A saved message has its time: `timestamp` on Claude's line, `startedAtMs` on Codex's item (not in the published schema), else its turn's `startedAt` | `ClaudeHistoryReader`, `CodexItems.userMessage` | Recent history check; live `historyMatchesTheLiveThread`, `liveClientIDSurvivesHistory`. If Codex drops only `startedAtMs`, the turn's time hides it for the first message of a turn |
 | Codex history is listed and read through the server; its files are under `~/.codex/sessions` | `CodexUtility`, `CodexRollout` | Recent history check; live `liveClientIDSurvivesHistory`, `liveListAndArchive` |
 | Homebrew links `bin/<name>` into `Caskroom/<cask>/` or `Cellar/<formula>/` | `HomebrewInstall` | `scripts/check-clis.sh` prints the cask it found, or exits 2 with "not found in Homebrew". In the app a miss leaves the agent without its line in Settings, and opening a session gives the error with the install command |
 | `--bare` is not the default for `-p` | nothing in Shuttle | Claude startup check; see `docs/updating.md` |
@@ -2399,7 +2734,7 @@ already set works.
 Formats: tokens keep one decimal below 100 of a unit and none from 100 up ("1.3K", "812K", "16.6M"), round half up
 in integer math, and roll over to the next unit ("1M", never "1000K"). `resets` replaces the narrow no-break space
 that the system puts before AM/PM with a plain space, to match the copy. `updated` takes the current calendar and
-locale by default; tests pass fixed ones. Clocks: elapsed times tick every second, "Updated …" lines and staleness
+locale by default; tests pass fixed ones. Clocks: elapsed times tick every second, usage's "Updated …" and staleness
 every 30 s. A usage window whose `resetsAt` has passed (`UsageWindowRow.hasReset`) has no reset line and is dimmed
 until the next reading replaces it: its percentage belongs to a window that is over. A reading with no windows (the
 plan name an engine reports before its first limits) reads as no reading: the heading keeps the plan name and the
@@ -2419,14 +2754,31 @@ there are none, the usual case, so the row build costs nothing extra then.
 
 A chip is a 30 pt capsule (the mockup's colors, `ActivityPalette.taskChip*`) with the panel's spinner, the task's
 title as the panel names it, and the elapsed time ticking every second. Clicking it calls `onShowTask(task id)`;
-the app opens the Activity panel focused on that task.
+the app closes any open detail and opens Activity focused on that task.
 
-## Output and transcript sheet
+## Detail panel
 
-`TaskOutputSheet` shows one task's output: its title, a status line, the output and Done. `TaskOutputLoader` does the
-reading so tests can drive it without hosting a window. A log is read once, then again every second while
-`isRunning()` is true, and its last read comes after `isRunning()` turned false, so the final output always shows.
-The sheet derives `isRunning()` from `currentTask()`.
+`PanelDetails` holds what the right panel shows over Activity: a stack of `PanelDetail` (a task, or a file's changes
+with the folder its path is shown from). `show` is for the session's thread and Activity and replaces everything;
+`push` is for a detail that opens another, so Back goes from a file to the transcript it was opened in. With the stack
+empty the panel is Activity again, if that is on. `toggleActivity` is the toolbar button: with a detail open it shows
+Activity, whether or not that was on. `close` is the X: on a detail it empties the stack and leaves the Activity setting
+alone, and with no detail open it turns Activity off.
+Every opened detail is an entry with its own id, and `DetailPanel` keys its views
+by it: a task or path opened again gets a new loader and new diff rows, never those of the one before.
+
+`DetailPanel` draws one header, 52 pt high like Activity's, for the entry on top: Back, the title with one line under
+it, and Close, which closes every detail in the stack.
+A task's line is its status, with "Refresh" beside Close when its loader
+offers it; a file's is its path, "New file" and the line counts. The entries' views lie on each other and stay alive, so
+Back returns to the same place in a transcript. The covered ones are transparent, disabled and hidden from VoiceOver, and
+their loaders go on as when they are in view. The panel keeps one loader per entry (`Loaders`), since the output and the
+header's Refresh both need it, and drops it with its entry.
+
+`TaskOutputPanel` shows one task's output. `TaskOutputLoader` does the reading so tests can drive it without hosting a
+window. A log is read once, then again every second while `isRunning()` is true, and its last read comes after
+`isRunning()` turned false, so the final output always shows. `isRunning()` comes from `currentTask`. The reading runs in
+the view's `.task`, so it ends when the detail closes or the session changes.
 
 - **Log** (`.log`): the last 256 KB through `TaskLogTail`, every line, joined, read off the main actor every second.
   The content changes only when the text did. A missing or unreadable file shows "The output is no longer
@@ -2434,38 +2786,36 @@ The sheet derives `isRunning()` from `currentTask()`.
   [Following the thread](#following-the-thread)): new output scrolls to the end while the reader is there, an upward
   move stops that, and coming back to the end starts it again. Text added below never moves a reader who scrolled up,
   but past 256 KB every read also drops the oldest lines, which would slide the text under them while the offset
-  stays the same. So while the reader is away and the file is longer than the sheet shows, the loader holds back what
+  stays the same. So while the reader is away and the file is longer than the panel shows, the loader holds back what
   it read and reads again when they return to the end.
 - **Transcript** (`.transcript`, a file, or `.conversation`, the agent's own id): `loadTranscript` returns a
   read-only `SessionController` (closed from the start, nothing to undo: no composer, no Undo, no undo footnotes) and
-  the sheet shows it in a `ThreadView` in Full density.
-  It is never read on a timer. It is read when the sheet opens, when the row's output changes and once when the task
+  the panel shows it in a `ThreadView` in Full density, whose changed files are pushed on top of it.
+  It is never read on a timer. It is read when the detail opens, when the row's output changes and once when the task
   ends: `TaskOutputLoader.source` holds the output and whether the task runs, and `.task(id:)` runs the loader again
   when it changes. A reload with new items swaps the controller, and `ThreadView` then starts again at the end, so
   none of these reads happens while the reader is away from the end, and one that finishes after they left it is
   dropped. "Away" is the thread's distance from its end, so an expanded row that pushes the end out of view counts
   too. After two quick reloads the thread itself is away from its end for a few frames (hosted probe), so the loader
   looks again after `ScrollFollow.toggleSettleTime` before it skips or drops a read.
-  While the last read happened with the task running, the footer offers "Refresh", which always reads; it stays until
+  While the last read happened with the task running, the header offers "Refresh", which always reads; it stays until
   a read made after the task ended, so the final lines can always be loaded. A reload keeps the controller already
   shown when the items are equal, and when it returns nil (a passing read failure), which also leaves "Refresh" as it
   was. A first load that returns nil shows the same "no longer available" line.
 
-Of two reads under way only the one that started last shows. The sheet's `task` is the row as it was when it opened;
-the status line reads `currentTask()` every second, so a task that completes, fails or stops while the sheet is open
-shows its status and duration as the panel does. A row that is gone reads as the opened row, or "Ended" if that was
-still running. The loader is created with the sheet and reads the row's output again at every load
-(`currentTask()?.output`, else the opened row's), since a task notification may replace a computed transcript URL
-while the sheet is open (see [Task events](#task-events)). `currentTask` has to read observable state, or a change in
-the row won't reach `source`. Present the sheet with `.sheet(item:)` keyed by task id so another task gets a new
-loader.
+Of two reads under way only the one that started last shows. The entry's task is the row as it was when it opened;
+`TaskStatusLine` reads `currentTask` every second, so a task that completes, fails or stops while its detail is open
+shows its status and duration as Activity does. A row that is gone reads as the opened row, or "Ended" if that was
+still running. The loader reads the row's output again at every load (`currentTask`'s, else the opened row's), since a
+task notification may replace a computed transcript URL while the detail is open (see [Task events](#task-events)).
+`currentTask` has to read observable state, or a change in the row won't reach `source`.
 
 ## Colors
 
 All of Shuttle's own colors are in `ActivityPalette` (`Theme/Palette.swift`), a light and a dark value each;
 `ShuttleTheme` names the ones the thread, the message box and the cards use, so one grey, one green, one red and one
 blue serve the whole window. Fills in the thread (`codeBackground`, `rowBackground`, the hover fills) are the label
-color at a few percent, so they work on the window, on a card and in the transcript sheet.
+color at a few percent, so they work on the window, on a card and in the panel.
 
 `PaletteTests` holds the table of pairs: each color, every surface it sits on and the contrast it needs, measured with
 the WCAG formula in both appearances. A surface is a stack of layers painted on each other, since a tint's real color
@@ -2482,7 +2832,10 @@ and 2:1. A new color or a new surface for an old one belongs in that table.
 - **The dark accent has almost no room.** White on it (the Tasks count) needs 4.5:1 and the accent itself 3:1 on a card
   and a task chip, so a lighter or darker blue breaks one of the two. The pressed fill of a menu row or an open
   chip is 8% for the same reason: at 9% no blue passes both. The accent is for glyphs, bars and arcs, never for text.
-- **Links** in replies are tinted with the panel's link color, not the system's link blue.
+- **The sent-message bubble** (`bubble`) is opaque, so it is the same grey on the window and in the panel. It
+  carries primary text and the link color.
+- **Links** in replies are tinted with the panel's link color, not the system's link blue. Skill names in the message
+  box and the bubble use it too, since the accent is too weak for text.
 - **Code colors** come from Clarc; the light comment, attribute and string colors are darker than there, same hue.
 - `outline` is a little stronger than `hairline` because menus draw it at 60%.
 
@@ -2580,9 +2933,13 @@ the live ones).
   mode the session was in before Plan; the item id for questions).
 - **User messages.** The id is `clientId` when it is a UUID (Shuttle sends its message id there), else the item id (a
   UUIDv7). History gives text, `localImage` parts as image attachments and `skill` parts as `$name` when there is no
-  text. History gives no task events: a subagent keeps its thread row, and the saved task list restores task rows
-  after history loads, as for Claude. History turns carry no tokens, so their usage is unknown. A failed turn in history counts as completed: a
-  failure would become the reopened session's error and stay there.
+  text. In the text, `$name` reads as `/name` again when the message has a `skill` part of that name; any other `$word`,
+  such as `$HOME`, was typed that way and stays. A `$name` typed beside the same skill's `/name` reads as `/name` too:
+  the saved message can't tell them apart. `sentAt` is the item's `startedAtMs`; the published schema leaves that field
+  out, so without it the turn's first message takes the turn's `startedAt` (whole seconds) and a later one has none.
+  History gives no task events: a subagent keeps its thread row, and the saved task list restores task rows
+  after history loads, as for Claude. History turns carry no tokens, so their usage is unknown. A failed turn in
+  history counts as completed: a failure would become the reopened session's error and stay there.
 - **Approvals.** The card id is the JSON-RPC id as a string (`0`). The mapper keeps what the reply needs
   (`pendingRequest`, `noteAnswered`); `serverRequest/resolved` withdraws only a card still pending.
 
@@ -2772,8 +3129,11 @@ it, and a server that ended by itself is named with what it printed (`CodexError
   removal once the open has succeeded.
 - **Running turn.** The mapper's open turn, else the turn the last `turn/start` or `review/start` answer named, unless
   it has already finished: `turn/started` can come well after the answer.
-- **Sending.** `/compact` and `/review [instructions]` call their methods, after sending any kept settings. `/<skill>`
-  becomes `$<skill>` text plus a `skill` item. Images are `localImage` paths; any other attachment is its path on a
+- **Sending.** `/compact` and `/review [instructions]` at the start call their methods, after sending any kept settings.
+  Every `/<skill>` that `SkillMentions.find` sees in the message becomes `$<skill>` in the text, and each skill gets one
+  `skill` item, in the order they first appear. The names are the catalog's `mentionableNames`, so what is sent is what
+  the message box offers, and a skill hidden by a command's name stays plain text. Attached paths are added after that
+  and never searched. Images are `localImage` paths; any other attachment is its path on a
   line of its own. With a turn running a message is `turn/steer`; if that is rejected (the turn ended meanwhile) it
   starts a turn.
 - **Held messages.** With a turn running, Codex accepts `thread/compact/start` and `review/start` and ends that turn as
@@ -2867,10 +3227,13 @@ could be reversed.
 that needs no session through `CodexUtility`, one connection shared by all folders.
 
 - **The utility connection** is started by the first call that needs it (`initialize` only, no thread), in the home
-  folder. Calls that come while it starts wait for the same start. It closes 60 s after the last call ended;
-  a call that finds it ended starts another. At quit nothing stops it, nor a launch catalog probe
-  (`ClaudeEngine.catalog(in:)`) still running: `terminateAllNow()` reaches only sessions. They end because the app's
-  exit closes their stdin. What the server sends unasked is read and dropped, since
+  folder. Calls that come while it starts wait for the same start. It closes 60 s after the last call ended; a call that
+  finds it ended starts another. After a CLI update (`cliChanged()`) the next call starts another too, and the old one
+  closes once the calls it has are done, those that waited for its start included: a call cut off while a session
+  reopens would show an error in its thread. At quit nothing stops it, nor a reading without a session still running
+  (`ClaudeEngine.catalog(in:)`, either engine's `defaultsInEffect(model:)`) or a title being written:
+  `terminateAllNow()` reaches only sessions.
+  They end because the app's exit closes their stdin. What the server sends unasked is read and dropped, since
   `incoming` has no bound. It never calls `thread/resume`, which would load the thread and start every MCP server. A
   server that ends while it starts is named with what it printed, as for a session.
 - **Environment.** The server gets the locator's environment without `CLAUDE*`, `ANTHROPIC*`, `MCP_*`, `CODEX_*` and
@@ -2878,6 +3241,33 @@ that needs no session through `CodexUtility`, one connection shared by all folde
   only when the engine's `codexHome` is not `~/.codex`, so the server and `historyDirectories` name the same folder.
 - **`catalog(in:)`** builds its catalog as a live session does. It throws when the models or the skills can't be read:
   the workspace replaces a folder's saved commands with whatever it returns.
+- **A throwaway thread** (`CodexScratchThread`) answers what only an open thread can say. It is started with
+  `ephemeral: true`, so it is never saved or in `thread/list`, on a connection of its own that is closed on every path:
+  on the utility connection it would stay loaded, with its MCP servers, for as long as that lives. Cancelling closes
+  the connection at once, because a request can't be cancelled.
+- **`defaultsInEffect(model:)`** starts one in the home folder and reads the `thread/start` answer: `model`,
+  `reasoningEffort`, `serviceTier` (`priority` or `fast` is fast mode, no tier is the standard one) and, by the
+  read-back in "Codex modes", the mode. An answer without a sandbox or approval policy names no mode.
+- **`makeTitle(for:)`** has a throwaway thread in the home folder write the title and then sends one `thread/name/set`
+  on the session's own connection, where the thread is loaded. So nothing of it reaches the session's events, and a
+  message sent meanwhile goes out at once. The thread is read-only, never asks, and gets only the message, at most
+  2,000 characters, at effort `low` on the newest `gpt-luna` model, else on the default one. The instruction alone is
+  not enough: the small model carries out a message that is itself an instruction, and the first line of its answer
+  would become the title. `outputSchema`, which leaves room for one `title` field only, makes it name the message
+  (`liveASessionGetsATitle` sends such a message). A reply in any other form gives no title. After 20 s the
+  connection is closed, which ends whatever it waits for, and the call throws. Closing the session doesn't end a title
+  being written: that ends with the title or after the 20 s, and then the call throws without setting a name.
+  Otherwise it always sets the name, so the caller must check for a typed one first, and a name given in Codex's own
+  app during those seconds is overwritten.
+- **The title's thread has no tools.** Every new session's first message goes there, and a rule in `~/.codex/rules`
+  runs its command past a read-only sandbox without asking, so neither the sandbox nor the instruction would keep
+  "commit this" from being done. `isolatedDynamicTools` leaves out the built-in tools, the MCP servers and the user's
+  instructions: the request to the model then lists no tool, where an ordinary thread's lists `exec`, subagents and
+  the servers' tools, and no server is started. Codex takes it only on an `ephemeral` thread with `environments` empty
+  and both `baseInstructions` and `developerInstructions` given, and refuses anything else rather than drop the
+  isolation, so all of them are sent. A version that doesn't know the field would ignore it and give an ordinary
+  thread, so the message is sent only when the `thread/start` answer says `isolatedDynamicTools: true`. The defaults
+  reading keeps an ordinary thread: it runs no turn, and it has to answer what a session would get.
 - **A missing `codex`** makes `sessions(in:)`, `catalog(in:)` and `open(_:)` throw `cliMissing`. Any other failure to
   list throws too, also when only a later page failed: a short list would read as deleted sessions.
 
@@ -2889,7 +3279,8 @@ jumps to a page already read, less time to be missed. Codex matches folders with
 each thread's own `cwd`, so a thread belongs to an asked folder when their standardized paths are equal, or else their
 resolved ones. A thread that matches two asked folders is listed for each. The list holds the threads of every Codex
 client, without archived ones, subagents and threads that never had a turn. The title is the first line of the
-thread's name, else of its first message, at most 80 characters, as for Claude. `updatedAt` is in seconds.
+thread's name, else of its first message, at most 80 characters, as for Claude; `hasTitle` is true when the name is
+not blank, whoever gave it. `updatedAt` is in seconds.
 
 `history(of:in:)` is `thread/turns/list` with full items, oldest first, every page, through the live item mapping
 ("Codex events"). A user message's `clientId` comes back with the id Shuttle sent it with

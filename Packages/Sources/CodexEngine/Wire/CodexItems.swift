@@ -13,7 +13,7 @@ enum CodexItems {
         return item["id"]?.stringValue.flatMap(UUID.init(uuidString:))
     }
 
-    static func userMessage(_ item: JSONValue) -> UserMessage? {
+    static func userMessage(_ item: JSONValue, turnStart: Date? = nil) -> UserMessage? {
         guard let id = messageID(item) else { return nil }
         var texts: [String] = []
         var skills: [String] = []
@@ -33,8 +33,25 @@ enum CodexItems {
                 continue
             }
         }
-        let text = texts.isEmpty ? skills.joined(separator: " ") : texts.joined(separator: "\n")
-        return UserMessage(id: id, text: text, attachments: attachments)
+        let text = texts.isEmpty ? skills.joined(separator: " ") : typed(texts.joined(separator: "\n"), skills: skills)
+        let start = item["startedAtMs"]?.numberValue.map { Date(timeIntervalSince1970: $0 / 1000) }
+        return UserMessage(id: id, text: text, attachments: attachments, sentAt: start ?? turnStart)
+    }
+
+    /// `skills` as `$name`; a `$word` that names none of them was typed that way.
+    private static func typed(_ text: String, skills: [String]) -> String {
+        let names = Set(skills.map { String($0.dropFirst()) })
+        return replacingMarkers(of: SkillMentions.find(in: text, names: names, marker: "$"), in: text, with: "/")
+    }
+
+    static func replacingMarkers(of mentions: [SkillMentions.Mention], in text: String, with marker: String) -> String {
+        var result = ""
+        var end = text.startIndex
+        for mention in mentions {
+            result += text[end..<mention.range.lowerBound] + marker + mention.name
+            end = mention.range.upperBound
+        }
+        return result + text[end...]
     }
 
     // MARK: - Tool rows

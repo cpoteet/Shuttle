@@ -44,10 +44,12 @@ import Testing
                 ["id": "b", "name": nil, "preview": "first line\nsecond line", "updatedAt": 1,
                  "cwd": .string(Self.folder.path)],
                 ["id": "c", "name": nil, "preview": "", "updatedAt": 0, "cwd": .string(Self.folder.path)],
+                ["id": "d", "name": " \n", "preview": "words", "updatedAt": 0, "cwd": .string(Self.folder.path)],
             ]]]
         }
-        let titles = try await Self.engine(transport).sessions(in: Self.folder).map(\.title)
-        #expect(titles == ["My name", "first line", "New session"])
+        let sessions = try await Self.engine(transport).sessions(in: Self.folder)
+        #expect(sessions.map(\.title) == ["My name", "first line", "New session", "words"])
+        #expect(sessions.map(\.hasTitle) == [true, false, false, false])
     }
 
     private static let runs = "/Users/user/Documents/Claude/Shuttle/.superpowers/spikes/runs/p7b-list-"
@@ -261,6 +263,66 @@ import Testing
         #expect(servers.all.count == 2)
     }
 
+    @Test(.timeLimit(.minutes(1)))
+    func afterAChangeTheNextCallOpensANewConnection() async throws {
+        let old = ScriptedTransport { method, _ in method == "initialize" ? ["result": [:]] : nil }
+        let new = ScriptedTransport { _, _ in ["result": ["data": []]] }
+        let unused = Mutex([old, new])
+        let engine = CodexEngine(codexHome: Self.home, idleLimit: .milliseconds(20),
+                                 transport: { _ in unused.withLock { $0.removeFirst() } })
+        let running = Task { try await engine.sessions(in: Self.folder) }
+        #expect(await old.waitForWrites(3) != nil)
+
+        await engine.cliChanged()
+        #expect(try await engine.sessions(in: Self.folder).isEmpty)
+        #expect(Self.methods(await new.written) == ["initialize", "initialized", "thread/list"])
+        #expect(await Self.closes(new))
+
+        try await old.write(Data("{}".utf8))
+        old.send(["id": 2, "result": ["data": [["id": "a", "cwd": .string(Self.folder.path)]]]])
+        #expect(try await running.value.map(\.id) == ["a"])
+        #expect(await Self.closes(old))
+    }
+
+    @Test func aChangeClosesAnUnusedConnectionAtOnce() async throws {
+        let servers = Servers()
+        let engine = CodexEngine(codexHome: Self.home, transport: { _ in servers.next() })
+        await engine.cliChanged()
+        #expect(servers.all.isEmpty)
+        _ = try await engine.history(of: "a", in: Self.folder)
+        await engine.cliChanged()
+        #expect(await Self.closes(servers.all[0]))
+        _ = try await engine.history(of: "a", in: Self.folder)
+        #expect(servers.all.count == 2)
+    }
+
+    /// A call that waits for the old server's start still runs there.
+    @Test(.timeLimit(.minutes(1)))
+    func aChangeWhileTheServerStartsLosesNoCall() async throws {
+        let old = ScriptedTransport { method, _ in method == "initialize" ? nil : ["result": ["data": []]] }
+        let engine = Self.engine(old)
+        let calls = (0..<2).map { _ in Task { try await engine.sessions(in: Self.folder) } }
+        #expect(await old.waitForWrites(1) != nil)
+        try await Task.sleep(for: .milliseconds(50))
+        await engine.cliChanged()
+        old.send(["id": 1, "result": [:]])
+        for call in calls { #expect(try await call.value.isEmpty) }
+        #expect(await Self.closes(old))
+    }
+
+    /// A call that joins an open, unused connection keeps it; the rounds let the change land at any point of the call.
+    @Test(.timeLimit(.minutes(1)))
+    func aChangeNeverCutsOffACallThatIsStarting() async throws {
+        let servers = Servers()
+        let engine = CodexEngine(codexHome: Self.home, transport: { _ in servers.next() })
+        for _ in 0..<300 {
+            _ = try await engine.history(of: "a", in: Self.folder)
+            async let joining = engine.history(of: "a", in: Self.folder)
+            async let change: Void = engine.cliChanged()
+            _ = try await (joining, change)
+        }
+    }
+
     @Test func theConnectionEndsWithTheEngine() async throws {
         let ended = Mutex(false)
         do {
@@ -361,6 +423,32 @@ import Testing
         #expect(session is CodexLiveSession)
         #expect(folder.withLock { $0 } == Self.folder)
         #expect(Self.methods(await transport.written).filter { $0 == "initialize" }.count == 1)
+        await session.close()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aSessionsTitleGetsAServerOfItsOwn() async throws {
+        let answer: ScriptedTransport.Answer = { method, _ in
+            method == "thread/start" ? ["result": CodexSessionHarness.threadAnswer(["isolatedDynamicTools": true])]
+                : ["result": [:]]
+        }
+        let started = Mutex<[(folder: URL, server: ScriptedTransport)]>([])
+        let engine = CodexEngine(codexHome: Self.home, transport: { url in
+            let server = ScriptedTransport(answer: answer)
+            started.withLock { $0.append((url, server)) }
+            return server
+        })
+        let session = try await engine.open(SessionRequest(folder: Self.folder))
+        let title = Task { try await session.makeTitle(for: "hello") }
+        for _ in 0..<500 where started.withLock({ $0.count }) < 2 { try await Task.sleep(for: .milliseconds(10)) }
+        let servers = started.withLock { $0 }
+        #expect(servers.map(\.folder) == [Self.folder, FileManager.default.homeDirectoryForCurrentUser])
+        let server = try #require(servers.last?.server)
+        let written = try #require(await server.waitForWrites(4))
+        #expect(Self.methods(written) == ["initialize", "initialized", "thread/start", "turn/start"])
+        title.cancel()
+        #expect(await Self.closes(server))
+        await #expect(throws: (any Error).self) { _ = try await title.value }
         await session.close()
     }
 

@@ -6,22 +6,26 @@ import SwiftUI
 public struct ThreadView: View {
     private let controller: SessionController
     private let density: ThreadDensity
+    private let skillNames: Set<String>
     private let onShowTask: (String) -> Void
+    private let onOpenFile: (FileChange) -> Void
 
     @State private var scrollPosition = ScrollPosition()
     @State private var follow = ScrollFollow()
     @State private var throttle = ScrollThrottle()
     @State private var rowToggles = RowToggleRelay()
     @State private var undo = UndoFlow()
-    @State private var shownFile: ShownFile?
     @State private var shownImage: ShownImage?
     @State private var viewport = CGSize(width: 680, height: 520)
 
-    public init(controller: SessionController, density: ThreadDensity,
-                onShowTask: @escaping (String) -> Void = { _ in }) {
+    public init(controller: SessionController, density: ThreadDensity, skillNames: Set<String> = [],
+                onShowTask: @escaping (String) -> Void = { _ in },
+                onOpenFile: @escaping (FileChange) -> Void = { _ in }) {
         self.controller = controller
         self.density = density
+        self.skillNames = skillNames
         self.onShowTask = onShowTask
+        self.onOpenFile = onOpenFile
     }
 
     private var model: SessionModel { controller.model }
@@ -41,7 +45,8 @@ public struct ThreadView: View {
                 ForEach(rows) { row in
                     rowView(row, running: running)
                 }
-                footer(showsWorking: model.isTurnRunning && !rows.contains(where: \.isRunningWork))
+                footer(showsWorking: model.isTurnRunning && !rows.contains(where: \.isRunningWork),
+                       startedAt: running.startedAt)
             }
             .frame(maxWidth: 680, alignment: .leading)
             .padding(.horizontal, 24)
@@ -73,14 +78,9 @@ public struct ThreadView: View {
         .onAppear { rowToggles.onToggle = readerToggledRow }
         .onChange(of: ObjectIdentifier(controller)) {
             undo = UndoFlow()
-            shownFile = nil
             shownImage = nil
             scrollPosition = ScrollPosition(edge: .bottom)
             follow = ScrollFollow()
-        }
-        .sheet(item: $shownFile) { shown in
-            FileDiffView(change: shown.change,
-                         displayPath: FilePaths.display(shown.change.path, in: controller.request.folder))
         }
         .sheet(item: $shownImage) { shown in
             ImageViewer(attachment: shown.attachment, source: shown.source,
@@ -97,9 +97,9 @@ public struct ThreadView: View {
     @ViewBuilder
     private func rowView(_ row: ThreadRow, running: RunningTurn) -> some View {
         switch row {
-        case .user(_, let text, let attachments, let isCommand, let isQueued):
+        case .user(_, let text, let attachments, let isCommand, let isQueued, let sentAt):
             UserMessageView(text: text, attachments: attachments, isCommand: isCommand, isQueued: isQueued,
-                            bytes: bytes(of:), onOpenImage: open)
+                            sentAt: sentAt, skillNames: skillNames, bytes: bytes(of:), onOpenImage: open)
         case .item(let item):
             itemView(item, isRunning: running.itemIDs.contains(item.id),
                      isStreaming: running.streamingItemID == item.id)
@@ -114,7 +114,7 @@ public struct ThreadView: View {
                              isUndoing: undo.busyTurnID == turnID, undoLocked: undo.isBusy,
                              error: undo.errors[turnID],
                              onUndo: { undo.start(turnID: turnID, controller: controller) },
-                             onOpen: { shownFile = ShownFile(change: $0) })
+                             onOpen: onOpenFile)
         case .notice(_, let kind, let text):
             NoticeRowView(kind: kind, text: text)
         case .commandOutput(_, let text):
@@ -139,7 +139,7 @@ public struct ThreadView: View {
         case .commandOutput(_, let text):
             CommandOutputView(text: text)
         case .user(let message):
-            UserMessageView(text: message.text, isQueued: false)
+            UserMessageView(text: message.text, isQueued: false, sentAt: message.sentAt, skillNames: skillNames)
         }
     }
 
@@ -158,11 +158,15 @@ public struct ThreadView: View {
     }
 
     @ViewBuilder
-    private func footer(showsWorking: Bool) -> some View {
+    private func footer(showsWorking: Bool, startedAt: Date?) -> some View {
         if showsWorking {
             HStack(spacing: 8) {
                 PulseRingView()
-                Text("Working…")
+                // An overlay, so a tick lays out no row; see docs/notes/implementation-notes.md#following-the-thread
+                Text(verbatim: WorkSummaryView.workingLine(tool: nil, elapsedMs: nil))
+                    .hidden()
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .overlay(alignment: .leading) { WorkingLabel(startedAt: startedAt) }
                     .font(.system(size: 13))
                     .foregroundStyle(ShuttleTheme.secondaryText)
             }
@@ -206,11 +210,6 @@ public struct ThreadView: View {
 
 // MARK: - Rows
 
-private struct ShownFile: Identifiable {
-    let change: FileChange
-    var id: String { change.path }
-}
-
 private struct ShownImage: Identifiable {
     let attachment: ThreadAttachment
     let source: ImageSource
@@ -220,6 +219,7 @@ private struct ShownImage: Identifiable {
 /// The turn that is running now; see docs/notes/implementation-notes.md#turns-in-the-model
 struct RunningTurn {
     let itemIDs: Set<String>
+    let startedAt: Date?
     /// The turn's last item while it is text or thinking still being written.
     let streamingItemID: String?
     /// All text and thinking of the turn, in UTF-8 bytes.
@@ -229,12 +229,14 @@ struct RunningTurn {
     init(model: SessionModel) {
         guard model.isTurnRunning, let turn = model.turns.last, turn.outcome == nil else {
             itemIDs = []
+            startedAt = nil
             streamingItemID = nil
             textLength = 0
             toolResultCount = 0
             return
         }
         itemIDs = Set(turn.itemIDs)
+        startedAt = turn.startedAt
         var length = 0
         var results = 0
         var streaming: String?

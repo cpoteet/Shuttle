@@ -14,6 +14,7 @@ struct PlanCard: View {
     @State private var note = ""
     @State private var isAnswered = false
     @State private var gate = KeyEventGate()
+    @Environment(\.panelBack) private var panelBack
     @FocusState private var focus: Field?
 
     private var choices: [ApprovalChoice] { ApprovalChoices.forPlan(approvals: approvals) }
@@ -70,6 +71,7 @@ struct PlanCard: View {
 
     private func handle(_ key: ApprovalKey, isEditingNote: Bool) -> Bool {
         guard gate.admits() else { return true }
+        if key == .cancel, !EscapeOrder.isForTheCard(panelBack: panelBack) { return true }
         switch ApprovalChoices.planKey(key, choices: choices, note: note, isEditingNote: isEditingNote) {
         case .respond(let decision):
             send(decision)

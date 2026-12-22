@@ -67,14 +67,7 @@ struct WorkSummaryView: View {
     @ViewBuilder
     private var label: some View {
         if isRunning {
-            if let startedAt {
-                TimelineView(.periodic(from: startedAt, by: 1)) { context in
-                    Text(verbatim: Self.workingLine(tool: currentTool, elapsedMs: Self.milliseconds(since: startedAt,
-                                                                                                  now: context.date)))
-                }
-            } else {
-                Text(verbatim: Self.workingLine(tool: currentTool, elapsedMs: nil))
-            }
+            WorkingLabel(tool: currentTool, startedAt: startedAt)
         } else {
             Text(verbatim: summary.headline.isEmpty ? "Work details" : summary.headline)
         }
@@ -98,9 +91,27 @@ struct WorkSummaryView: View {
     }
 
     static func workingLine(tool: String?, elapsedMs: Int?) -> String {
-        (["Working", tool, elapsedMs.map { DurationText.format(milliseconds: $0) }] as [String?])
+        guard tool != nil || elapsedMs != nil else { return "Working…" }
+        return (["Working", tool, elapsedMs.map { DurationText.format(milliseconds: $0) }] as [String?])
             .compactMap { $0 }
             .joined(separator: " · ")
+    }
+}
+
+/// The work row's and the footer's line, with a time that counts up each second.
+struct WorkingLabel: View {
+    var tool: String?
+    let startedAt: Date?
+
+    var body: some View {
+        if let startedAt {
+            TimelineView(.periodic(from: startedAt, by: 1)) { context in
+                Text(verbatim: WorkSummaryView.workingLine(
+                    tool: tool, elapsedMs: Self.milliseconds(since: startedAt, now: context.date)))
+            }
+        } else {
+            Text(verbatim: WorkSummaryView.workingLine(tool: tool, elapsedMs: nil))
+        }
     }
 
     private static func milliseconds(since start: Date, now: Date) -> Int {

@@ -25,13 +25,14 @@ public nonisolated struct FolderMenuItems: Sendable, Equatable {
     public let extraFolders: [ExtraFolder]
     public let recent: [URL]
 
-    public init(folder: URL, extraFolders: [URL], recentFolders: [URL],
+    public init(folder: URL, extraFolders: [URL], recentFolders: [URL], offersRecent: Bool,
                 home: URL = FileManager.default.homeDirectoryForCurrentUser) {
         self.folder = folder
         path = Self.displayPath(folder, home: home)
         self.extraFolders = extraFolders.map { ExtraFolder(url: $0, path: Self.displayPath($0, home: home)) }
         let current = Self.absolutePath(folder)
-        recent = Array(recentFolders.filter { Self.absolutePath($0) != current }.prefix(Self.recentLimit))
+        let others = offersRecent ? recentFolders.filter { Self.absolutePath($0) != current } : []
+        recent = Array(others.prefix(Self.recentLimit))
     }
 
     public var name: String { folder.lastPathComponent }

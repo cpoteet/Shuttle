@@ -86,16 +86,20 @@ import Testing
     static let hover = Surface(name: "panel hover", layers: [ActivityPalette.hover])
     static let logBox = Surface(name: "log box", layers: [ActivityPalette.logBox])
     static let chip = Surface(name: "task chip", layers: [ActivityPalette.taskChip])
+    static let bubble = window.with("sent message bubble", ShuttleTheme.bubble)
     static let hoveredChip = window.with("hovered task chip", ActivityPalette.taskChip.opacity(0.8))
 
-    static let sheetRow = panel.with("transcript sheet row", ShuttleTheme.rowBackground)
-    static let sheetToolText = sheetRow.with("transcript sheet tool text", ShuttleTheme.codeBackground)
-    static let sheetCode = panel.with("transcript sheet code", ShuttleTheme.codeBackground)
-    static let sheetCodeHeader = sheetCode.with("transcript sheet code header",
+    static let panelRow = panel.with("panel transcript row", ShuttleTheme.rowBackground)
+    static let panelToolText = panelRow.with("panel transcript tool text", ShuttleTheme.codeBackground)
+    static let panelBubble = panel.with("panel transcript message bubble", ShuttleTheme.bubble)
+    static let panelCode = panel.with("panel transcript code", ShuttleTheme.codeBackground)
+    static let panelCodeHeader = panelCode.with("panel transcript code header",
                                                 ShuttleTheme.codeHeaderBackground)
+    static let panelAddedLine = panelCode.with("added line in the panel", ShuttleTheme.added.opacity(0.12))
+    static let panelRemovedLine = panelCode.with("removed line in the panel", ShuttleTheme.removed.opacity(0.12))
 
-    static let thread = [window, box, hoveredRow, row, code, toolText, cardCode, panel, sheetRow, sheetToolText]
-    static let codeLines = [codeHeader, sheetCodeHeader, addedLine, removedLine]
+    static let thread = [window, box, hoveredRow, row, code, toolText, cardCode, panel, panelRow, panelToolText]
+    static let codeLines = [codeHeader, panelCodeHeader, addedLine, removedLine, panelAddedLine, panelRemovedLine]
     static let pressedRow = box.with("pressed menu row", ComposerLook.pressedFill)
     static let activity = [panel, card, highlightedCard]
 
@@ -106,17 +110,19 @@ import Testing
     static let hairline = 1.15...2.0
 
     static let pairs: [Pair] = [
-        Pair("primary", .primary, on: thread + codeLines + [openChip, inlineCode], text),
-        Pair("secondaryText", ShuttleTheme.secondaryText, on: thread + [openChip, codeHeader, sheetCodeHeader, badge],
+        Pair("primary", .primary, on: thread + codeLines + [openChip, inlineCode, bubble, panelBubble], text),
+        Pair("secondaryText", ShuttleTheme.secondaryText, on: thread + [openChip, codeHeader, panelCodeHeader, badge],
              text),
         Pair("tertiaryText", ShuttleTheme.tertiaryText, on: thread + codeLines, muted),
-        Pair("added", ShuttleTheme.added, on: [window, box, row, code, panel, sheetRow], text),
-        Pair("removed", ShuttleTheme.removed, on: [window, box, row, code, panel, sheetRow], text),
-        Pair("warning", ShuttleTheme.warning, on: [window, row, panel, sheetRow], text),
-        Pair("error", ShuttleTheme.error, on: [window, box, row, toolText, panel, sheetToolText], text),
+        Pair("added", ShuttleTheme.added, on: [window, box, row, code, panel, panelRow], text),
+        Pair("removed", ShuttleTheme.removed, on: [window, box, row, code, panel, panelRow], text),
+        Pair("warning", ShuttleTheme.warning, on: [window, row, panel, panelRow], text),
+        Pair("error", ShuttleTheme.error, on: [window, box, row, toolText, panel, panelToolText], text),
         Pair("accent", ShuttleTheme.accent, on: thread + activity + [chip, hoveredChip, openChip, pressedRow],
              muted),
-        Pair("reply link", ActivityPalette.link, on: [window, row, panel, sheetRow], text),
+        Pair("reply link", ActivityPalette.link, on: [window, row, panel, panelRow], text),
+        Pair("link in a bubble", ActivityPalette.link, on: [bubble, panelBubble], text),
+        Pair("skill name in the message box", ActivityPalette.link, on: [box], text),
 
         Pair("panel text", ActivityPalette.text, on: activity + [hover, highlightedRow], text),
         Pair("panel secondary", ActivityPalette.secondary, on: activity + [hover, highlightedRow, logBox], text),
@@ -136,7 +142,7 @@ import Testing
         Pair("white glyph", .white, on: [ActivityPalette.completed, ActivityPalette.failed, ActivityPalette.muted]
             .map { Surface(name: "status dot", layers: [$0]) }, muted),
 
-        Pair("hairline", ShuttleTheme.hairline, on: [window, box, row, code, panel, sheetRow],
+        Pair("hairline", ShuttleTheme.hairline, on: [window, box, row, code, panel, panelRow],
              hairline),
         Pair("approval border", ApprovalLook.border, on: [box], hairline),
         Pair("plan block border", ApprovalLook.border.opacity(0.6), on: [box], hairline),
@@ -152,7 +158,7 @@ import Testing
     static let syntax: [Pair] = [
         ("keyword", TokenKind.keyword), ("string", .string), ("comment", .comment), ("number", .number),
         ("type", .builtinType), ("attribute", .attribute), ("property", .property), ("plain", .plain),
-    ].map { Pair("syntax \($0.0)", SyntaxHighlighter.color(for: $0.1), on: [code, sheetCode], text) }
+    ].map { Pair("syntax \($0.0)", SyntaxHighlighter.color(for: $0.1), on: [code, panelCode], text) }
 
     @Test(arguments: [NSAppearance.Name.aqua, .darkAqua])
     func contrast(_ appearance: NSAppearance.Name) {

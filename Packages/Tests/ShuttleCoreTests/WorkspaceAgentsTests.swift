@@ -8,9 +8,11 @@ final class AgentsFakeSession: LiveSession {
     private let continuation: AsyncStream<EngineEvent>.Continuation
     private let inputs = Mutex<[String]>([])
     private let closes = Mutex(0)
+    private let titles: FakeTitles
 
-    init() {
+    init(titles: FakeTitles = FakeTitles()) {
         (events, continuation) = AsyncStream.makeStream()
+        self.titles = titles
     }
 
     var sent: [String] { inputs.withLock { $0 } }
@@ -24,6 +26,7 @@ final class AgentsFakeSession: LiveSession {
     func undoFiles(before messageID: UUID, preview: Bool) async throws -> FileUndo {
         FileUndo(canUndo: false, files: [], error: nil)
     }
+    func makeTitle(for message: String) async throws -> String? { try await titles.title(for: message) }
     func close() async {
         closes.withLock { $0 += 1 }
         continuation.yield(.ended(exitCode: 0))
@@ -34,6 +37,68 @@ final class AgentsFakeSession: LiveSession {
 
 struct CatalogRefused: Error {}
 struct ListingRefused: Error {}
+
+/// Callers of `pass()` wait while it holds, until they are released.
+final class Gate: Sendable {
+    private struct State {
+        var holds = false
+        var waiting: [CheckedContinuation<Void, Never>] = []
+    }
+
+    private let state = Mutex(State())
+
+    var waiting: Int { state.withLock { $0.waiting.count } }
+
+    func hold() { state.withLock { $0.holds = true } }
+
+    func pass() async {
+        await withCheckedContinuation { (waiter: CheckedContinuation<Void, Never>) in
+            let passes = state.withLock { state in
+                if state.holds { state.waiting.append(waiter) }
+                return !state.holds
+            }
+            if passes { waiter.resume() }
+        }
+    }
+
+    /// Lets only the last one through; the others and later ones stay held.
+    func releaseNewest() { state.withLock { $0.waiting.popLast() }?.resume() }
+
+    func release() {
+        let waiting = state.withLock { state in
+            defer { state = State() }
+            return state.waiting
+        }
+        for waiter in waiting { waiter.resume() }
+    }
+}
+
+struct TitleRefused: Error {}
+
+/// One engine's answers to `makeTitle(for:)`, in order; nil once they run out.
+final class FakeTitles: Sendable {
+    private struct State {
+        var answers: [Result<String?, TitleRefused>] = []
+        var asked: [String] = []
+    }
+
+    private let state = Mutex(State())
+    /// Each call takes its answer, then waits here.
+    let gate = Gate()
+
+    var asked: [String] { state.withLock { $0.asked } }
+
+    func answer(_ answers: Result<String?, TitleRefused>...) { state.withLock { $0.answers += answers } }
+
+    func title(for message: String) async throws -> String? {
+        let answer = state.withLock { state in
+            state.asked.append(message)
+            return state.answers.isEmpty ? .success(nil) : state.answers.removeFirst()
+        }
+        await gate.pass()
+        return try answer.get()
+    }
+}
 
 /// Each open reports the next id of `assignedIDs` (else the request's), as an agent that assigns ids does.
 final class AgentsFakeEngine: AgentEngine {
@@ -49,8 +114,13 @@ final class AgentsFakeEngine: AgentEngine {
         var catalogFolders: [URL] = []
         var advisory: String?
         var installation: EngineInstallation?
+        var cliChanges = 0
         var resumeMode: String?
         var resumeModeBeneath: String?
+        var inEffect: [String?: SessionDefaults] = [:]
+        var inEffectModels: [String?] = []
+        var holdsInEffect = false
+        var heldInEffect: [CheckedContinuation<Void, Never>] = []
         var listingCalls: [[URL]] = []
         var failsListings = false
         var holdsListings = false
@@ -62,6 +132,12 @@ final class AgentsFakeEngine: AgentEngine {
 
     let descriptor: EngineDescriptor
     private let state = Mutex(State())
+    /// Each call takes its answer, then waits here.
+    let catalogGate = Gate()
+    let installationGate = Gate()
+    let cliChangeGate = Gate()
+    let openGate = Gate()
+    let titles = FakeTitles()
 
     init(id: EngineID, displayName: String = "Fake", assignsSessionIDs: Bool = true, assignedIDs: [String] = [],
          bundledCatalog: EngineCatalog = .empty) {
@@ -82,11 +158,14 @@ final class AgentsFakeEngine: AgentEngine {
     var historyRequests: [String] { state.withLock { $0.historyRequests } }
     var catalogFolders: [URL] { state.withLock { $0.catalogFolders } }
 
-    func list(_ id: String, title: String = "Listed", in folder: URL) {
+    func list(_ id: String, title: String = "Listed", hasTitle: Bool = false, in folder: URL) {
         let summary = SessionSummary(id: id, engine: descriptor.id, folder: folder, title: title,
-                                     updatedAt: Date(timeIntervalSince1970: 1000))
+                                     updatedAt: Date(timeIntervalSince1970: 1000), hasTitle: hasTitle)
         state.withLock { $0.listed[Self.realPath(folder), default: []].append(summary) }
     }
+
+    /// The ids of the next opens; without any, a session keeps the id it is opened with.
+    func assignIDs(_ ids: [String]) { state.withLock { $0.assignedIDs = ids } }
 
     func unlistAll() { state.withLock { $0.listed = [:] } }
 
@@ -106,6 +185,11 @@ final class AgentsFakeEngine: AgentEngine {
     /// Each `sessions(in:)` waits for `releaseListings()`, then answers with what is listed by then.
     func holdListings() { state.withLock { $0.holdsListings = true } }
 
+    /// Lets only the first held `sessions(in:)` answer; the others stay held.
+    func releaseOldestListing() {
+        state.withLock { $0.heldListings.isEmpty ? nil : $0.heldListings.removeFirst() }?.resume()
+    }
+
     func releaseListings() {
         let held = state.withLock { state in
             defer { state.heldListings = [] }
@@ -117,6 +201,48 @@ final class AgentsFakeEngine: AgentEngine {
 
     func setResumeMode(_ mode: String?, beneath: String? = nil) {
         state.withLock { ($0.resumeMode, $0.resumeModeBeneath) = (mode, beneath) }
+    }
+
+    /// What `defaultsInEffect(model:)` answers, by the model it is asked with; nil for any other.
+    func setInEffect(_ answers: [String?: SessionDefaults]) { state.withLock { $0.inEffect = answers } }
+
+    /// The model of each `defaultsInEffect(model:)` call.
+    var inEffectModels: [String?] { state.withLock { $0.inEffectModels } }
+
+    /// Each `defaultsInEffect(model:)` takes its answer, then waits for `releaseInEffect()`.
+    func holdInEffect() { state.withLock { $0.holdsInEffect = true } }
+
+    var heldInEffect: Int { state.withLock { $0.heldInEffect.count } }
+
+    /// Lets only the last held `defaultsInEffect(model:)` answer; the others stay held.
+    func releaseNewestInEffect() {
+        state.withLock { $0.heldInEffect.popLast() }?.resume()
+    }
+
+    func releaseInEffect() {
+        let held = state.withLock { state in
+            defer { state.heldInEffect = [] }
+            state.holdsInEffect = false
+            return state.heldInEffect
+        }
+        for reading in held { reading.resume() }
+    }
+
+    func defaultsInEffect(model: String?) async -> SessionDefaults? {
+        let (answer, holds) = state.withLock { state in
+            state.inEffectModels.append(model)
+            return (state.inEffect[model], state.holdsInEffect)
+        }
+        if holds {
+            await withCheckedContinuation { (waiter: CheckedContinuation<Void, Never>) in
+                let released = state.withLock { state in
+                    if state.holdsInEffect { state.heldInEffect.append(waiter) }
+                    return !state.holdsInEffect
+                }
+                if released { waiter.resume() }
+            }
+        }
+        return answer
     }
 
     func setAdvisory(_ advisory: String?) { state.withLock { $0.advisory = advisory } }
@@ -132,12 +258,13 @@ final class AgentsFakeEngine: AgentEngine {
     func availability() async -> EngineAvailability { .missing(cliName: descriptor.cliName) }
 
     func open(_ request: SessionRequest) async throws -> any LiveSession {
-        let session = AgentsFakeSession()
+        let session = AgentsFakeSession(titles: titles)
         let id = state.withLock { state in
             state.requests.append(request)
             state.opened.append(session)
             return state.assignedIDs.isEmpty ? nil : state.assignedIDs.removeFirst()
         }
+        await openGate.pass()
         if let id = id ?? request.resumeSessionID ?? request.newSessionID {
             session.emit(.sessionStarted(id: id, model: nil))
         }
@@ -159,7 +286,7 @@ final class AgentsFakeEngine: AgentEngine {
             return folders.flatMap { folder in
                 (state.listed[Self.realPath(folder)] ?? []).map {
                     SessionSummary(id: $0.id, engine: $0.engine, folder: state.answers[folder] ?? folder,
-                                   title: $0.title, updatedAt: $0.updatedAt)
+                                   title: $0.title, updatedAt: $0.updatedAt, hasTitle: $0.hasTitle)
                 }
             }
         }
@@ -192,7 +319,19 @@ final class AgentsFakeEngine: AgentEngine {
 
     func advisory() async -> String? { state.withLock { $0.advisory } }
 
-    func installation() async -> EngineInstallation? { state.withLock { $0.installation } }
+    func installation() async -> EngineInstallation? {
+        let installation = state.withLock { $0.installation }
+        await installationGate.pass()
+        return installation
+    }
+
+    /// The calls of `cliChanged()`, held ones included.
+    var cliChanges: Int { state.withLock { $0.cliChanges } }
+
+    func cliChanged() async {
+        state.withLock { $0.cliChanges += 1 }
+        await cliChangeGate.pass()
+    }
 
     func transcript(_ output: TaskOutput) async throws -> [HistoryEntry] { throw CatalogRefused() }
 
@@ -201,6 +340,7 @@ final class AgentsFakeEngine: AgentEngine {
             state.catalogFolders.append(folder)
             return state.catalog
         }
+        await catalogGate.pass()
         return try result.get()
     }
 }
@@ -559,17 +699,20 @@ final class WorkspaceAgentsTests {
     }
 
     @Test func installationsRefreshWithoutTheCatalogs() async throws {
+        func installation(at path: String) -> EngineInstallation {
+            EngineInstallation(productName: "Agent A", executable: URL(fileURLWithPath: path), versionOutput: "1.2.4",
+                               testedVersion: "1.2.3", homebrewPrefixes: [])
+        }
         let engine = AgentsFakeEngine(id: .fake)
+        engine.setInstallation(installation(at: "/opt/a"))
         let workspace = makeWorkspace([engine])
         await workspace.refreshCatalogs()
         let catalogReads = engine.catalogFolders.count
 
-        let upgraded = EngineInstallation(productName: "Agent A", executable: URL(fileURLWithPath: "/opt/a"),
-                                          versionOutput: "1.2.4", testedVersion: "1.2.3", homebrewPrefixes: [])
-        engine.setInstallation(upgraded)
+        engine.setInstallation(installation(at: "/usr/a"))
         engine.setAdvisory("Update A.")
         await workspace.refreshInstallations()
-        #expect(workspace.installations == [.fake: upgraded])
+        #expect(workspace.installations == [.fake: installation(at: "/usr/a")])
         #expect(workspace.advisories == [.fake: "Update A."])
         #expect(engine.catalogFolders.count == catalogReads)
     }

@@ -1,29 +1,48 @@
 import SwiftUI
 
+public enum PanelContent: Equatable, Sendable { case none, activity, detail }
+
+enum PanelWidth {
+    static let activity: CGFloat = 312
+
+    static func detail(available: CGFloat) -> CGFloat {
+        min(max((available / 2).rounded(.down), 420), 720)
+    }
+
+    static func of(_ content: PanelContent, available: CGFloat) -> CGFloat {
+        switch content {
+        case .none: 0
+        case .activity: activity
+        case .detail: detail(available: available)
+        }
+    }
+}
+
 enum PanelPlacement: Equatable {
     case hidden, docked, overThread
 
     static let threadMinWidth: CGFloat = 420
 
-    init(isShown: Bool, width: CGFloat) {
-        guard isShown else {
+    init(content: PanelContent, available: CGFloat) {
+        guard content != .none else {
             self = .hidden
             return
         }
-        self = width >= Self.threadMinWidth + ActivityPanel.width ? .docked : .overThread
+        let panel = PanelWidth.of(content, available: available)
+        self = available >= Self.threadMinWidth + panel ? .docked : .overThread
     }
 }
 
 // See docs/notes/implementation-notes.md#main-window
 public struct SessionLayout<Thread: View, Composer: View, Panel: View>: View {
-    private let isPanelShown: Bool
+    private let content: PanelContent
     private let thread: Thread
     private let composer: Composer
     private let panel: Panel
 
-    public init(isPanelShown: Bool, @ViewBuilder thread: () -> Thread, @ViewBuilder composer: () -> Composer,
+    public init(content: PanelContent, @ViewBuilder thread: () -> Thread, @ViewBuilder composer: () -> Composer,
                 @ViewBuilder panel: () -> Panel) {
-        self.isPanelShown = isPanelShown
+        self.content = content
         self.thread = thread()
         self.composer = composer()
         self.panel = panel()
@@ -31,26 +50,40 @@ public struct SessionLayout<Thread: View, Composer: View, Panel: View>: View {
 
     public var body: some View {
         GeometryReader { proxy in
-            let placement = PanelPlacement(isShown: isPanelShown, width: proxy.size.width)
-            HStack(spacing: 0) {
-                VStack(spacing: 0) {
-                    thread
-                        .frame(minHeight: 120)
-                        .overlay(alignment: .trailing) {
-                            if placement == .overThread { panelOverThread }
-                        }
-                    composer
-                        .layoutPriority(1)
+            let placement = PanelPlacement(content: content, available: proxy.size.width)
+            let width = PanelWidth.of(content, available: proxy.size.width)
+            VStack(spacing: 0) {
+                thread
+                    .frame(minHeight: 120)
+                    .anchorPreference(key: ThreadBounds.self, value: .bounds) { $0 }
+                composer
+                    .layoutPriority(1)
+            }
+            .frame(minWidth: PanelPlacement.threadMinWidth, maxWidth: .infinity, maxHeight: .infinity)
+            .padding(.trailing, placement == .docked ? width : 0)
+            .overlayPreferenceValue(ThreadBounds.self, alignment: .topTrailing) { thread in
+                // One place for both placements, so a resize doesn't rebuild an open detail.
+                if placement != .hidden {
+                    GeometryReader { proxy in
+                        let height = placement == .docked ? proxy.size.height : thread.map { proxy[$0].height }
+                        panel
+                            .frame(width: width, height: height)
+                            .overlay(alignment: .bottom) {
+                                if placement == .overThread {
+                                    Rectangle().fill(ActivityPalette.hairline).frame(height: 1)
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .trailing)
+                    }
                 }
-                .frame(minWidth: PanelPlacement.threadMinWidth, maxWidth: .infinity, maxHeight: .infinity)
-                if placement == .docked { panel }
             }
         }
     }
+}
 
-    private var panelOverThread: some View {
-        panel.overlay(alignment: .bottom) {
-            Rectangle().fill(ActivityPalette.hairline).frame(height: 1)
-        }
+private struct ThreadBounds: PreferenceKey {
+    static let defaultValue: Anchor<CGRect>? = nil
+    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
+        value = value ?? nextValue()
     }
 }

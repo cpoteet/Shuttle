@@ -9,7 +9,13 @@ struct ClaudeHistoryReader {
     private static let titleLength = 80
     private static let headLines = 400
     private static let tailBytes = 64 * 1024
-    private static let titles = StampedCache<FileStamp, String>()
+    private static let titles = StampedCache<FileStamp, Title>()
+
+    struct Title: Sendable {
+        let text: String
+        /// From a title line, not the first message.
+        let isGiven: Bool
+    }
 
     /// A transcript is a subagent's file: its lines are all sidechain, and it has no compaction, chips or checklist.
     private enum Mode { case session, transcript }
@@ -66,13 +72,13 @@ struct ClaudeHistoryReader {
         for file in files {
             if let known = newest[file.id], known.updatedAt >= file.modified { continue }
             let title = titles.value(for: file.url.path, stamp: file.stamp) { (title(of: file.url), keep: true) }
-            newest[file.id] = SessionSummary(id: file.id, engine: .claude, folder: folder, title: title,
-                                             updatedAt: file.modified)
+            newest[file.id] = SessionSummary(id: file.id, engine: .claude, folder: folder, title: title.text,
+                                             updatedAt: file.modified, hasTitle: title.isGiven)
         }
         return newest.values.sorted { $0.updatedAt != $1.updatedAt ? $0.updatedAt > $1.updatedAt : $0.id < $1.id }
     }
 
-    static func title(of file: URL) -> String {
+    static func title(of file: URL) -> Title {
         var customTitle: String?
         var aiTitle: String?
         var firstMessage: String?
@@ -94,7 +100,8 @@ struct ClaudeHistoryReader {
         }
         JSONLines.forEachLine(of: file, limit: headLines) { visit($0, inHead: true); return true }
         JSONLines.wholeLines(inLast: tailBytes, of: file).forEach { visit($0, inHead: false) }
-        return customTitle ?? aiTitle ?? firstMessage ?? untitled
+        if let given = customTitle ?? aiTitle { return Title(text: given, isGiven: true) }
+        return Title(text: firstMessage ?? untitled, isGiven: false)
     }
 
     // MARK: - Lines
@@ -109,7 +116,7 @@ struct ClaudeHistoryReader {
             case .message(let text, let isCommand):
                 let id = head.uuid.flatMap(UUID.init(uuidString:)) ?? UUID()
                 startUserTurn(UserMessage(id: id, text: text, attachments: Self.attachments(head.media, of: id),
-                                          isCommand: isCommand), at: head.timestamp)
+                                          isCommand: isCommand, sentAt: head.timestamp), at: head.timestamp)
             case .agentTurn:
                 startTurn(.agent, at: head.timestamp)
                 releaseCompaction()
@@ -138,7 +145,8 @@ struct ClaudeHistoryReader {
             let command = content.trimmingCharacters(in: .whitespacesAndNewlines)
             if command.hasPrefix("/") {
                 let id = head.uuid.flatMap(UUID.init(uuidString:)) ?? UUID()
-                startUserTurn(UserMessage(id: id, text: command, isCommand: true), at: head.timestamp)
+                startUserTurn(UserMessage(id: id, text: command, isCommand: true, sentAt: head.timestamp),
+                              at: head.timestamp)
                 return
             }
             guard let output = Self.inner("local-command-stdout", of: content).map(LocalCommandText.stripped),
@@ -158,7 +166,7 @@ struct ClaudeHistoryReader {
                                   name: file.lastPathComponent, mediaType: nil, fileURL: file, data: nil)
             entries[index] = .userMessage(UserMessage(id: message.id, text: text,
                                                       attachments: message.attachments + [chip],
-                                                      isCommand: message.isCommand))
+                                                      isCommand: message.isCommand, sentAt: message.sentAt))
         default:
             break
         }

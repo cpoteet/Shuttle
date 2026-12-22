@@ -33,24 +33,77 @@ import Testing
                            defaults: defaults)
     }
 
+    /// An agent named "Claude" whose `opus` reports as `claude-opus-5-6`.
+    private static func claudeItems(_ defaults: AgentDefaults = AgentDefaults(), inEffect: SessionDefaults?,
+                                    mode: PermissionModeOption? = nil) -> AgentDefaultsItems {
+        let opus = ModelOption(id: "opus", displayName: "Opus 5.6", summary: nil, resolvedID: "claude-opus-5-6",
+                               effortLevels: ["low", "medium"], supportsFast: true, isRecommended: true)
+        return AgentDefaultsItems(name: "Claude", catalog: EngineCatalog(current: [opus], more: [], commands: []),
+                                  modes: modes, supportsFast: true, defaults: defaults, inEffect: inEffect,
+                                  modeInEffect: mode)
+    }
+
     // MARK: - Choices
 
     @Test func unsetComesFirst() {
         let items = Self.items()
-        let unset = Row(value: nil, title: "Agent’s default")
+        let unset = Row(value: nil, title: "Set by Agent One")
         #expect(items.models == [unset, Row(value: "a", title: "Model A"), Row(value: "b", title: "Model B")])
         #expect(items.moreModels == [Row(value: "old", title: "Model OLD")])
         #expect(items.efforts.first == unset)
         #expect(items.permissionModes == [unset, Row(value: "ask", title: "Ask first"),
                                           Row(value: "edit", title: "Edit freely")])
-        #expect(AgentDefaultsItems.fastChoices.map(\.title) == ["Agent’s default", "On", "Off"])
-        #expect(AgentDefaultsItems.fastChoices.map(\.value) == [nil, true, false])
+        #expect(items.fastChoices.map(\.title) == ["Set by Agent One", "On", "Off"])
+        #expect(items.fastChoices.map(\.value) == [nil, true, false])
         #expect(items.selectedModel == nil && items.modeSummary == nil)
+    }
+
+    @Test func unsetRowsNameTheValueInEffect() {
+        let inEffect = SessionDefaults(model: "claude-opus-5-6", effort: "medium", permissionMode: "default",
+                                       fastMode: false)
+        let manual = PermissionModeOption(id: "default", name: "Manual", summary: "Asks before edits")
+        let items = Self.claudeItems(inEffect: inEffect, mode: manual)
+        #expect(items.models.first == Row(value: nil, title: "Opus 5.6 (Claude’s current default)"))
+        #expect(items.efforts.first == Row(value: nil, title: "Medium (Claude’s current default)"))
+        #expect(items.fastChoices.first?.title == "Off (Claude’s current default)")
+        #expect(items.fastChoices.map(\.value) == [nil, true, false])
+        #expect(items.permissionModes.first == Row(value: nil, title: "Manual (Claude’s current default)"))
+
+        let fast = Self.claudeItems(inEffect: SessionDefaults(fastMode: true))
+        #expect(fast.fastChoices.first?.title == "On (Claude’s current default)")
+        #expect(fast.models.first?.title == "Set by Claude")
+        #expect(fast.efforts.first?.title == "Set by Claude")
+        #expect(fast.permissionModes.first?.title == "Set by Claude")
+    }
+
+    @Test func unsetRowsWithoutAReading() {
+        let items = Self.claudeItems(inEffect: nil)
+        #expect(items.models.first == Row(value: nil, title: "Set by Claude"))
+        #expect(items.efforts.first == Row(value: nil, title: "Set by Claude"))
+        #expect(items.fastChoices.map(\.title) == ["Set by Claude", "On", "Off"])
+        #expect(items.permissionModes.first == Row(value: nil, title: "Set by Claude"))
+    }
+
+    @Test func aModelTheCatalogLacksShowsItsID() {
+        let items = Self.claudeItems(inEffect: SessionDefaults(model: "claude-new-1", permissionMode: "new-mode"))
+        #expect(items.models.first == Row(value: nil, title: "claude-new-1 (Claude’s current default)"))
+        #expect(items.permissionModes.first == Row(value: nil, title: "new-mode (Claude’s current default)"))
+    }
+
+    @Test func theValueInEffectIsNotAChoice() {
+        let inEffect = SessionDefaults(model: "claude-opus-5-6", effort: "medium", permissionMode: "ask",
+                                       fastMode: true)
+        let items = Self.claudeItems(inEffect: inEffect, mode: Self.modes[0])
+        #expect(items.selectedModel == nil && items.modeSummary == nil)
+        #expect(items.defaults == AgentDefaults())
+        #expect(items.choosing(model: nil) == AgentDefaults())
+        #expect(items.models.map(\.value) == [nil, "opus"])
+        #expect(items.permissionModes.map(\.value) == [nil, "ask", "edit"])
     }
 
     @Test func effortsFollowTheModel() {
         #expect(Self.items(AgentDefaults(model: "a")).efforts.map(\.title)
-            == ["Agent’s default", "Low", "High", "Extra high"])
+            == ["Set by Agent One", "Low", "High", "Extra high"])
         #expect(Self.items(AgentDefaults(model: "old")).efforts.map(\.value) == [nil, "low"])
     }
 
@@ -76,13 +129,13 @@ import Testing
     @Test func savedValuesReadPlainBeforeTheCatalogArrives() {
         let saved = AgentDefaults(model: "a", effort: "xhigh", permissionMode: "own")
         let items = Self.items(saved, catalog: .empty)
-        #expect(items.models.map(\.title) == ["Agent’s default", "a"])
+        #expect(items.models.map(\.title) == ["Set by Agent One", "a"])
         #expect(items.moreModels.isEmpty)
-        #expect(items.efforts.map(\.title) == ["Agent’s default", "Extra high"])
-        #expect(items.permissionModes.map(\.title) == ["Agent’s default", "Ask first", "Edit freely", "own"])
+        #expect(items.efforts.map(\.title) == ["Set by Agent One", "Extra high"])
+        #expect(items.permissionModes.map(\.title) == ["Set by Agent One", "Ask first", "Edit freely", "own"])
         #expect(Self.items(saved, catalog: .empty, modes: []).permissionModes.map(\.title)
-            == ["Agent’s default", "own"])
-        #expect(Self.items(catalog: .empty, modes: []).models.map(\.title) == ["Agent’s default"])
+            == ["Set by Agent One", "own"])
+        #expect(Self.items(catalog: .empty, modes: []).models.map(\.title) == ["Set by Agent One"])
     }
 
     @Test func aModelSavedByItsReportedIDSelectsItsRow() {
@@ -137,9 +190,9 @@ import Testing
     }
 
     @Test func switchesReadOnWhenUnset() throws {
-        let suite = "ShuttleSettingsTests-\(UUID().uuidString)"
-        let stored = try #require(UserDefaults(suiteName: suite))
-        defer { stored.removePersistentDomain(forName: suite) }
+        let scratch = try ScratchDefaults()
+        defer { scratch.remove() }
+        let stored = scratch.defaults
         #expect(NoticeStorage.choices(in: stored) == NoticeChoices(replies: true, tasks: true))
         stored.set(false, forKey: NoticeStorage.replies)
         #expect(NoticeStorage.choices(in: stored) == NoticeChoices(replies: false, tasks: true))
@@ -197,6 +250,33 @@ import Testing
         #expect(reopened.defaults(for: engines[0].descriptor.id) == SessionDefaults(model: "b", permissionMode: "ask"))
     }
 
+    @Test func pageShowsTheValuesInEffect() async throws {
+        let storage = FileManager.default.temporaryDirectory.appendingPathComponent("shuttle-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: storage) }
+        let own = PermissionModeOption(id: "own", name: "Your own", summary: "From config", isReportedOnly: true)
+        let reported = EngineCatalog(current: Self.catalog.current, more: [], commands: [],
+                                     permissionModes: Self.modes + [own])
+        let engines = [("one", "own"), ("two", "unlisted")].map { id, mode in
+            SettingsFakeEngine(id: id, name: "Agent \(id)", builtInModes: Self.modes, supportsFast: true,
+                               reported: reported, advisory: nil,
+                               inEffect: SessionDefaults(model: "vendor-a-1", effort: "xhigh", permissionMode: mode,
+                                                         fastMode: false))
+        }
+        let workspace = Workspace(engines: engines, storage: storage)
+        await workspace.refreshCatalogs()
+        #expect(AgentSettings.all(in: workspace).map(\.items.models.first?.title)
+            == ["Set by Agent one", "Set by Agent two"])
+
+        await workspace.refreshDefaultsInEffect()
+        let items = AgentSettings.all(in: workspace).map(\.items)
+        #expect(items[0].models.first?.title == "Model A (Agent one’s current default)")
+        #expect(items[0].efforts.first?.title == "Extra high (Agent one’s current default)")
+        #expect(items[0].fastChoices.first?.title == "Off (Agent one’s current default)")
+        #expect(items[0].permissionModes.map(\.title)
+            == ["Your own (Agent one’s current default)", "Ask first", "Edit freely"])
+        #expect(items[1].permissionModes.first?.title == "Named by the engine (Agent two’s current default)")
+    }
+
     @Test func driftShowsForItsOwnAgent() {
         let storage = FileManager.default.temporaryDirectory.appendingPathComponent("shuttle-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: storage) }
@@ -217,6 +297,28 @@ import Testing
         #expect(agents[1].driftReport?.contains("two 1.0.0: unrecognized type:new, seen 1 time, 2027-01-15") == true)
     }
 
+    @Test func anUpdateShowsForItsOwnAgent() async {
+        let storage = FileManager.default.temporaryDirectory.appendingPathComponent("shuttle-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: storage) }
+        let installed = EngineInstallation(
+            productName: "Agent Two", executable: URL(fileURLWithPath: "/opt/shuttle-fake-brew/Caskroom/two/1/agent"),
+            versionOutput: "1.0.0", testedVersion: nil, homebrewPrefixes: ["/opt/shuttle-fake-brew"])
+        let engines = [SettingsFakeEngine(id: "one", name: "Agent One", builtInModes: Self.modes, supportsFast: true,
+                                          reported: nil, advisory: nil),
+                       SettingsFakeEngine(id: "two", name: "Agent Two", builtInModes: Self.modes, supportsFast: true,
+                                          reported: nil, advisory: nil, installed: installed)]
+        let releases = HomebrewReleases { request in
+            (Data(#"{"version": "1.1.0"}"#.utf8), URLResponse(url: request.url!, mimeType: nil,
+                                                              expectedContentLength: 0, textEncodingName: nil))
+        }
+        let workspace = Workspace(engines: engines, storage: storage, releases: releases)
+        let changed = Mutex(false)
+        withObservationTracking { _ = AgentSettings.all(in: workspace) } onChange: { changed.withLock { $0 = true } }
+        await workspace.appBecameActive()
+        #expect(changed.withLock { $0 })
+        #expect(AgentSettings.all(in: workspace).map(\.update?.text) == [nil, "Agent Two 1.1.0 is available"])
+    }
+
     // MARK: - Window
 
     @Test func pageTakesItsOwnHeightUpToTheScreen() {
@@ -227,7 +329,7 @@ import Testing
                 .sizeThatFits(in: CGSize(width: 520, height: offered))
         }
         let natural = size(limit: 2000, offered: 300)
-        #expect(natural.width == 520 && natural.height > 600 && natural.height < 900)
+        #expect(natural.width == 520 && natural.height > 600 && natural.height < 1000)
         #expect(size(limit: 2000, offered: 1800) == natural)
         #expect(size(limit: 500, offered: 1800) == CGSize(width: 520, height: 500))
     }
@@ -246,6 +348,13 @@ import Testing
     private static let advisory = "Agent One 2.1.270 stops working on January 15. Update it with its own updater to "
         + "keep starting sessions from here."
 
+    private static let updates = [
+        CLIUpdate(id: EngineID(rawValue: "one"), text: "Claude Code 2.1.355 is available",
+                  command: "brew upgrade --cask claude-code@latest"),
+        CLIUpdate(id: EngineID(rawValue: "two"), text: "Codex 0.180.0 is available",
+                  command: "brew upgrade --cask codex"),
+    ]
+
     private static let installed = EngineInstallation(productName: "Agent One",
                                                       executable: URL(fileURLWithPath: "/opt/one"),
                                                       versionOutput: "1.2.3", testedVersion: "1.2.3",
@@ -255,7 +364,7 @@ import Testing
                                secondCatalog: EngineCatalog = catalog) -> [AgentSettings] {
         [AgentSettings(id: EngineID(rawValue: "one"), items: items(first), advisory: advisory,
                        installation: "Agent One 2.1.360 · Homebrew · Newer than the last tested version (2.1.352)",
-                       installationPath: "/opt/homebrew/bin/one",
+                       installationPath: "/opt/homebrew/bin/one", update: advisory == nil ? nil : updates[0],
                        drift: advisory == nil ? nil : "2 unrecognized message types", driftReport: "report",
                        set: { _ in }),
          AgentSettings(id: EngineID(rawValue: "two"),
@@ -283,6 +392,18 @@ import Testing
                                                                onOpenSystemSettings: {}))
             .sizeThatFits(in: CGSize(width: 520, height: 500))
         #expect(small == CGSize(width: 520, height: 500))
+        let inEffect = SessionDefaults(model: "vendor-a-1", effort: "xhigh", permissionMode: "own", fastMode: false)
+        let custom = PermissionModeOption(id: "own", name: "Custom (from config)", summary: "", isReportedOnly: true)
+        let named = ["Agent One", "Agent Two"].map { name in
+            AgentSettings(id: EngineID(rawValue: name),
+                          items: AgentDefaultsItems(name: name, catalog: Self.catalog, modes: Self.modes,
+                                                    supportsFast: true, defaults: AgentDefaults(), inEffect: inEffect,
+                                                    modeInEffect: custom),
+                          advisory: nil, set: { _ in })
+        }
+        try await Self.render("settings-in-effect") {
+            SettingsView(agents: named, notificationsBlocked: false, onOpenSystemSettings: {})
+        }
         try await Self.render("settings-unavailable") {
             SettingsView(agents: odd, notificationsBlocked: false, onOpenSystemSettings: {})
         }
@@ -291,6 +412,16 @@ import Testing
         }
         try await Self.render("sidebar-foot-plain") {
             SidebarFooter(advisories: [], onAddProject: {}, onSettings: {}).frame(width: 256)
+        }
+        for width in [200, 256, 400] as [CGFloat] {
+            let withoutUpdates = try await Self.render("sidebar-foot-\(Int(width))") {
+                SidebarFooter(advisories: [Self.advisory], onAddProject: {}, onSettings: {}).frame(width: width)
+            }
+            let withUpdates = try await Self.render("sidebar-foot-updates-\(Int(width))") {
+                SidebarFooter(updates: Self.updates, advisories: [Self.advisory], onAddProject: {}, onSettings: {})
+                    .frame(width: width)
+            }
+            #expect(withUpdates > withoutUpdates)
         }
     }
 
@@ -347,10 +478,12 @@ private struct SettingsFakeEngine: AgentEngine {
     let reported: EngineCatalog?
     let sentence: String?
     let installed: EngineInstallation?
+    let inEffect: SessionDefaults?
 
     init(id: String, name: String, builtInModes: [PermissionModeOption], supportsFast: Bool, reported: EngineCatalog?,
-         advisory: String?, installed: EngineInstallation? = nil) {
+         advisory: String?, installed: EngineInstallation? = nil, inEffect: SessionDefaults? = nil) {
         self.installed = installed
+        self.inEffect = inEffect
         descriptor = EngineDescriptor(
             id: EngineID(rawValue: id), displayName: name, cliName: id,
             capabilities: EngineCapabilities(acceptsInputMidTurn: false, canInterrupt: false, canStopTasks: false,
@@ -376,4 +509,8 @@ private struct SettingsFakeEngine: AgentEngine {
     }
     func advisory() async -> String? { sentence }
     func installation() async -> EngineInstallation? { installed }
+    func defaultsInEffect(model: String?) async -> SessionDefaults? { inEffect }
+    func modeOption(for id: String) -> PermissionModeOption? {
+        PermissionModeOption(id: id, name: "Named by the engine", summary: "", isReportedOnly: true)
+    }
 }

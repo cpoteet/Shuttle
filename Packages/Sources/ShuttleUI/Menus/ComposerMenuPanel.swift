@@ -58,6 +58,7 @@ struct MenuRowStyle: ButtonStyle {
         let verticalPadding: CGFloat
         @State private var isHovered = false
         @Environment(\.isEnabled) private var isEnabled
+        @Environment(\.menuHighlightsPointer) private var highlightsPointer
 
         var body: some View {
             configuration.label
@@ -74,7 +75,7 @@ struct MenuRowStyle: ButtonStyle {
         private var fill: Color {
             guard isEnabled else { return .clear }
             if configuration.isPressed { return ComposerLook.pressedFill }
-            return isHovered || isHighlighted ? ComposerLook.hoverFill : .clear
+            return (isHovered && highlightsPointer) || isHighlighted ? ComposerLook.hoverFill : .clear
         }
     }
 }
@@ -160,6 +161,8 @@ nonisolated enum MenuPlacement {
 extension EnvironmentValues {
     /// The height a menu may take in its panel.
     @Entry var menuRoom: CGFloat = .infinity
+    /// False while the arrow keys mark a row, so a menu shows one highlight.
+    @Entry var menuHighlightsPointer = true
 }
 
 extension View {
@@ -297,7 +300,8 @@ final class MenuPanelController {
             return true
         }
         let press = MenuKeyPress(characters: event.charactersIgnoringModifiers ?? "",
-                                 modifiers: event.modifierFlags.intersection(.deviceIndependentFlagsMask))
+                                 modifiers: event.modifierFlags.intersection(.deviceIndependentFlagsMask),
+                                 isRepeat: event.isARepeat)
         return onKey?(press) ?? false
     }
 

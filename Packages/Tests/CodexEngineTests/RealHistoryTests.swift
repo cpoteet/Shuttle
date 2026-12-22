@@ -36,11 +36,22 @@ struct RealHistoryTests {
         let folders = Self.newestFolders(200)
         let engine = CodexEngine(executableOverride: LiveCodex.executable)
         let newest = try await engine.sessions(in: folders).sorted { $0.updatedAt > $1.updatedAt }.prefix(5)
-        var entryCount = 0
-        for thread in newest {
-            entryCount += try await engine.history(of: thread.id, in: thread.folder).count
+        guard !newest.isEmpty else {
+            print("REAL HISTORY codex: nothing to check, no saved thread found")
+            return
         }
-        #expect(newest.isEmpty || entryCount > 0)
-        print("REAL HISTORY codex: \(newest.count) threads, \(entryCount) entries")
+        var entryCount = 0
+        var messages: [UserMessage] = []
+        for thread in newest {
+            let entries = try await engine.history(of: thread.id, in: thread.folder)
+            entryCount += entries.count
+            messages += entries.compactMap { if case .userMessage(let message) = $0 { message } else { nil } }
+        }
+        let timed = messages.filter { $0.sentAt != nil }.count
+        // Codex leaves the time out of some; see docs/notes/implementation-notes.md#cli-checks
+        try #require(!messages.isEmpty, "\(newest.count) threads and no message read")
+        try #require(timed > 0, "none of \(messages.count) messages has a time")
+        print("REAL HISTORY codex: \(newest.count) threads, \(entryCount) entries, "
+            + "\(timed) of \(messages.count) messages with a time")
     }
 }

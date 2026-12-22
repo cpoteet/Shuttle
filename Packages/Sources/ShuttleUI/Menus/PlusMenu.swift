@@ -21,6 +21,18 @@ public nonisolated struct PermissionModeItems: Sendable, Equatable {
 
 // MARK: - + menu
 
+nonisolated enum PlusMenuItem: Hashable {
+    case addFiles
+    case addFolder
+    case slashCommands
+    case permissionModes
+
+    static func rows(hasModes: Bool) -> [(row: PlusMenuItem, side: PlusMenuSide?)] {
+        [(.addFiles, nil), (.addFolder, nil), (.slashCommands, .slashCommands)]
+            + (hasModes ? [(.permissionModes, .permissionModes)] : [])
+    }
+}
+
 public struct PlusMenu: View {
     @Binding private var menu: ComposerMenu?
     private let modes: PermissionModeItems
@@ -30,6 +42,9 @@ public struct PlusMenu: View {
     private let onPickCommand: (SlashCommand) -> Void
     private let onPickMode: (String) -> Void
     @State private var reach = EdgeInsets()
+    @State private var hover = SubmenuHover<PlusMenuSide>()
+    @State private var keys = MenuKeys<PlusMenuItem, PlusMenuSide>()
+    @State private var pointer = MenuPointer<PlusMenuItem, PlusMenuSide>()
 
     /// Each pick closes the menu, then runs its closure; the two Add closures open their own panels.
     public init(menu: Binding<ComposerMenu?>, modes: [PermissionModeOption], permissionMode: String?,
@@ -51,9 +66,52 @@ public struct PlusMenu: View {
             .onGeometryChange(for: EdgeInsets.self) { proxy in
                 Self.reachToBox(proxy.frame(in: .named(ComposerLook.boxSpace)))
             } action: { reach = $0 }
-            .composerMenu(isPresented: isOpen, edge: .leading, gap: 6, reach: reach, onDismiss: { menu = nil }) {
-                PlusMenuContent(side: menu?.plusSide, modes: modes, commands: commands, actions: actions)
+            .composerMenu(isPresented: isOpen, edge: .leading, gap: 6, reach: reach, onDismiss: { menu = nil },
+                          onKey: key) {
+                PlusMenuContent(side: menu?.plusSide, modes: modes, commands: commands, actions: actions,
+                                hover: hover, keys: keys, pointer: pointer, onPointerMove: { keys = MenuKeys() })
             }
+            .onChange(of: menu, initial: true) { follow() }
+            .onChange(of: hover.side) {
+                if let menu, menu.isPlus, menu.plusSide != hover.side { self.menu = .plus(hover.side) }
+            }
+    }
+
+    private func follow() {
+        guard let menu, menu.isPlus else {
+            hover.reset()
+            pointer.reset()
+            keys = MenuKeys()
+            return
+        }
+        guard hover.side != menu.plusSide else { return }
+        hover.open(menu.plusSide)
+        if let side = menu.plusSide { keys.enter(side, rows: rows) }
+    }
+
+    private var rows: [(row: PlusMenuItem, side: PlusMenuSide?)] {
+        PlusMenuItem.rows(hasModes: !modes.modes.isEmpty)
+    }
+
+    private func key(_ press: MenuKeyPress) -> Bool {
+        guard let key = press.menuKey else { return false }
+        let shown = SlashCommandList.shown(commands)
+        let (result, side) = keys.press(key, rows: rows, openSide: hover.side, pointer: pointer.place) { side in
+            switch side {
+            case .slashCommands: shown.count
+            case .permissionModes: modes.modes.count
+            }
+        }
+        guard result != .ignored else { return false }
+        hover.open(side)
+        switch result {
+        case .pick(.addFiles): actions.addFiles()
+        case .pick(.addFolder): actions.addFolder()
+        case .pickInSubmenu(.slashCommands, let index): actions.pickCommand(shown[index])
+        case .pickInSubmenu(.permissionModes, let index): actions.pickMode(modes.modes[index].id)
+        case .pick(.slashCommands), .pick(.permissionModes), .used, .ignored: break
+        }
+        return true
     }
 
     /// The mockup opens the menu above the whole message box, flush with its leading edge.
@@ -66,7 +124,7 @@ public struct PlusMenu: View {
         PlusMenuContent.Actions(
             addFiles: { close(then: onAddFiles) },
             addFolder: { close(then: onAddFolder) },
-            toggle: { side in menu = .plus(menu?.plusSide == side ? nil : side) },
+            open: { hover.open($0) },
             pickCommand: { command in close { onPickCommand(command) } },
             pickMode: { id in close { onPickMode(id) } })
     }
@@ -81,7 +139,7 @@ struct PlusMenuContent: View {
     struct Actions {
         var addFiles: () -> Void = {}
         var addFolder: () -> Void = {}
-        var toggle: (PlusMenuSide) -> Void = { _ in }
+        var open: (PlusMenuSide) -> Void = { _ in }
         var pickCommand: (SlashCommand) -> Void = { _ in }
         var pickMode: (String) -> Void = { _ in }
     }
@@ -90,63 +148,78 @@ struct PlusMenuContent: View {
     let modes: PermissionModeItems
     let commands: [SlashCommand]
     let actions: Actions
+    var hover = SubmenuHover<PlusMenuSide>()
+    var keys = MenuKeys<PlusMenuItem, PlusMenuSide>()
+    var pointer = MenuPointer<PlusMenuItem, PlusMenuSide>()
+    var onPointerMove: () -> Void = {}
 
     var body: some View {
-        HStack(alignment: .bottom, spacing: 6) {
+        MenuWithSubmenu(hover: hover, pointer: pointer, side: side, submenuEdge: .trailing,
+                        onPointerMove: onPointerMove) {
             ComposerMenuCard(width: 252) {
                 Button(action: actions.addFiles) {
                     PlusMenuRow(title: "Add files or photos", systemImage: "paperclip") {
                         MenuTrailingText(text: "⌘U")
                     }
                 }
-                .buttonStyle(MenuRowStyle())
+                .buttonStyle(MenuRowStyle(isHighlighted: keys.row == .addFiles))
+                .menuRow(.addFiles, opens: nil, hover, pointer)
                 Button(action: actions.addFolder) {
                     PlusMenuRow(title: "Add folder", systemImage: "folder") { EmptyView() }
                 }
-                .buttonStyle(MenuRowStyle())
-                Button { actions.toggle(.slashCommands) } label: {
-                    PlusMenuRow(title: "Slash commands", systemImage: "square.slash") { EmptyView() }
+                .buttonStyle(MenuRowStyle(isHighlighted: keys.row == .addFolder))
+                .menuRow(.addFolder, opens: nil, hover, pointer)
+                Button { actions.open(.slashCommands) } label: {
+                    PlusMenuRow(title: "Slash commands") {
+                        Text(verbatim: "/")
+                            .font(.system(size: 14, weight: .medium))
+                    } trailing: {
+                        EmptyView()
+                    }
                 }
-                .buttonStyle(MenuRowStyle(isHighlighted: side == .slashCommands))
+                .buttonStyle(MenuRowStyle(isHighlighted: side == .slashCommands || keys.row == .slashCommands))
+                .menuRow(.slashCommands, opens: .slashCommands, hover, pointer)
                 if !modes.modes.isEmpty {
                     MenuDivider()
-                    Button { actions.toggle(.permissionModes) } label: {
+                    Button { actions.open(.permissionModes) } label: {
                         PlusMenuRow(title: "Permission mode", systemImage: "shield") {
                             MenuTrailingText(text: modes.currentName)
                             MenuChevron()
                         }
                     }
-                    .buttonStyle(MenuRowStyle(isHighlighted: side == .permissionModes))
+                    .buttonStyle(MenuRowStyle(isHighlighted: side == .permissionModes || keys.row == .permissionModes))
+                    .menuRow(.permissionModes, opens: .permissionModes, hover, pointer)
                     .accessibilityValue(modes.currentName)
                 }
             }
+        } submenu: { side in
             switch side {
             case .permissionModes:
                 ComposerMenuCard(width: 320) {
-                    PermissionModeList(items: modes, onPick: actions.pickMode)
+                    PermissionModeList(items: modes, selection: keys.submenuRow,
+                                       onHover: { pointer.hover($1, at: $0, of: side) }, onPick: actions.pickMode)
                 }
             case .slashCommands:
                 ComposerMenuCard(width: nil, padding: 0) {
-                    SlashCommandList(commands: commands, onPick: actions.pickCommand)
+                    SlashCommandList(commands: commands, selection: keys.submenuRow,
+                                     onHover: { pointer.hover($1, at: $0, of: side) }, onPick: actions.pickCommand)
                 }
-            case nil:
-                EmptyView()
             }
         }
+        .environment(\.menuHighlightsPointer, keys.row == nil)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Add")
     }
 }
 
-private struct PlusMenuRow<Trailing: View>: View {
+private struct PlusMenuRow<Icon: View, Trailing: View>: View {
     let title: String
-    let systemImage: String
+    @ViewBuilder let icon: Icon
     @ViewBuilder let trailing: Trailing
 
     var body: some View {
         HStack(spacing: 10) {
-            Image(systemName: systemImage)
-                .font(.system(size: 13))
+            icon
                 .frame(width: 16)
                 .accessibilityHidden(true)
             Text(title)
@@ -156,14 +229,32 @@ private struct PlusMenuRow<Trailing: View>: View {
     }
 }
 
+private struct PlusMenuSymbol: View {
+    let name: String
+
+    var body: some View {
+        Image(systemName: name)
+            .font(.system(size: 13))
+    }
+}
+
+extension PlusMenuRow where Icon == PlusMenuSymbol {
+    init(title: String, systemImage: String, @ViewBuilder trailing: () -> Trailing) {
+        self.init(title: title, icon: { PlusMenuSymbol(name: systemImage) }, trailing: trailing)
+    }
+}
+
 // MARK: - Modes
 
 struct PermissionModeList: View {
     let items: PermissionModeItems
+    /// The keyboard's row; nil when the pointer picks.
+    var selection: Int?
+    var onHover: (Int, Bool) -> Void = { _, _ in }
     let onPick: (String) -> Void
 
     var body: some View {
-        ForEach(items.modes, id: \.id) { mode in
+        ForEach(Array(items.modes.enumerated()), id: \.element.id) { index, mode in
             let isCurrent = mode.id == items.currentID
             Button { onPick(mode.id) } label: {
                 HStack(alignment: .top, spacing: 10) {
@@ -182,7 +273,8 @@ struct PermissionModeList: View {
                     }
                 }
             }
-            .buttonStyle(MenuRowStyle(verticalPadding: 8))
+            .buttonStyle(MenuRowStyle(isHighlighted: index == selection, verticalPadding: 8))
+            .onHover { onHover(index, $0) }
             .accessibilityAddTraits(isCurrent ? .isSelected : [])
         }
     }

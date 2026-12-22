@@ -16,7 +16,8 @@ struct SlashCompletionTests {
     private static let bundled = ReportedClaudeCatalog.catalog.commands
 
     private static func names(_ text: String, in commands: [SlashCommand] = bundled) -> [String] {
-        SlashCompletion.matches(text, in: commands).map(\.name)
+        SlashToken.at(NSRange(location: text.utf16.count, length: 0), in: text)
+            .map { SlashCompletion.matches(for: $0, in: commands).map(\.name) } ?? []
     }
 
     @Test func slashListsAvailableCommands() {
@@ -90,16 +91,73 @@ struct SlashCompletionTests {
         #expect(Self.names("/co", in: Self.mixed) == ["compact", "recount", "team:code", "commit"])
     }
 
-    @Test func firstChoiceIsThePrefixMatch() {
+    @Test func firstChoiceIsThePrefixMatch() throws {
+        func token(_ marked: String) throws -> SlashToken { try #require(MarkedText(marked).token) }
         let commands = [Self.command("recount", group: .command), Self.command("commit", group: .skill)]
-        let matches = SlashCompletion.matches("/co", in: commands)
+        let matches = SlashCompletion.matches(for: try token("/co|"), in: commands)
         #expect(matches.map(\.name) == ["recount", "commit"])
-        #expect(SlashCompletion.firstChoice(matches, for: "/co") == 1)
-        #expect(SlashCompletion.firstChoice(matches, for: "/oun") == 0)
-        #expect(SlashCompletion.firstChoice(matches, for: "/") == 0)
+        for (marked, choice) in [("/co|", 1), ("/oun|", 0), ("/|", 0)] {
+            let token = try token(marked)
+            #expect(SlashCompletion.firstChoice(matches, for: token) == choice)
+        }
+    }
+
+    // MARK: - Anywhere in the text
+
+    @Test func theStartListsEverything() {
+        #expect(Self.names("/", in: Self.mixed)
+                == ["recount", "compact", "mine", "team:code", "tidy", "commit"])
+    }
+
+    @Test func laterOnlySkillsAndPlugins() {
+        #expect(Self.names("fix this /", in: Self.mixed) == ["team:code", "tidy", "commit"])
+        #expect(Self.names("fix\n/co", in: Self.mixed) == ["team:code", "commit"])
+        #expect(Self.names("fix /compact", in: Self.mixed).isEmpty)
+    }
+
+    @Test func aPathOrAddressNeverOpensTheList() {
+        let commands = Self.mixed + ["claude-api", "transitions-dev", "update-config", "team:apis"]
+            .map { Self.command($0, group: .skill) }
+        let draft = ComposerDraft()
+        func typed(_ text: String) -> [[String]] {
+            draft.text = "look at "
+            return text.map { character in
+                let text = draft.text + String(character)
+                draft.typed(text, selection: NSRange(location: text.utf16.count, length: 0))
+                return draft.openToken.map { SlashCompletion.matches(for: $0, in: commands).map(\.name) } ?? []
+            }
+        }
+        #expect(typed("https://a.com/b").allSatisfy { $0.isEmpty })
+        #expect(typed("a/b/c").allSatisfy { $0.isEmpty })
+        #expect(typed("/Users/chris").dropFirst(2).allSatisfy { $0.isEmpty })
+        #expect(typed("/dev").last == [])
+        #expect(typed("/config").last == [])
+        #expect(typed("/api").last == ["team:apis"])
+    }
+
+    @Test func laterInTheTextOnlyTheStartOfANameMatches() {
+        let commands = [Self.command("claude-api", group: .skill), Self.command("tools:api-check", group: .plugin),
+                        Self.command("api", group: .skill)]
+        #expect(Self.names("check /api", in: commands) == ["tools:api-check", "api"])
+        #expect(Self.names("check /tools:a", in: commands) == ["tools:api-check"])
+        #expect(Self.names("check /check", in: commands).isEmpty)
+        #expect(Self.names("/api", in: commands) == ["tools:api-check", "api", "claude-api"])
+    }
+
+    @Test func aFinishedNameIsTheFirstChoice() throws {
+        let commands = [Self.command("review-helper", group: .skill), Self.command("review", group: .skill)]
+        let token = try #require(MarkedText("fix /review|").token)
+        #expect(SlashCompletion.firstChoice(SlashCompletion.matches(for: token, in: commands), for: token) == 1)
     }
 
     // MARK: - List
+
+    @Test(arguments: [(0, 680, 0, 420), (120, 680, 120, 420), (400, 680, 260, 420), (50, 380, 0, 380)])
+    func theListLinesUpWithTheSlashInsideTheBox(slash: CGFloat, box: CGFloat, leading: CGFloat, width: CGFloat) {
+        let frame = SlashListLayout.frame(slash: slash, boxWidth: box)
+        #expect(frame.leading == leading)
+        #expect(frame.width == width)
+    }
 
     private static let many = (1...100).map { number in
         command("c\(number)", group: number <= 40 ? .command : number <= 70 ? .plugin : .skill)

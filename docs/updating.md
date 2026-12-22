@@ -8,15 +8,19 @@ This page is the routine for each update. Why the checks are built the way they 
 
 - Shuttle runs only what Homebrew installed: `/opt/homebrew/bin/claude` and `/opt/homebrew/bin/codex`. They change
   only when you run `brew upgrade`.
-- Claude Code comes from the stable cask, `claude-code`. It runs about a week behind the latest release and skips
-  releases with major regressions.
-- The Claude desktop app keeps its own, newer copy at `~/.local/bin/claude`. Shuttle never uses it. It is first on
+- Claude Code comes from the cask `claude-code@latest`, which follows each release, so new models arrive sooner and
+  Shuttle meets changes sooner.
+- The Claude desktop app keeps its own copy at `~/.local/bin/claude`. Shuttle never uses it. It is first on
   your shell's `PATH`, so a bare `claude` in a terminal is that copy, not Shuttle's.
 - Settings shows the copy in use under each agent's name, for example "Claude Code 2.1.352 · Homebrew · Tested".
+- When Homebrew has a newer version, the bottom of the sidebar and Settings say so, for example "Claude Code 2.1.355 is
+  available", with a button that copies the upgrade command. Shuttle asks Homebrew's public site at most every 6 hours
+  and never upgrades by itself. The routine below still comes first.
 
 ## The routine for each update
 
-1. **Before upgrading**, try what is coming. The desktop app's copy is usually ahead of the stable cask:
+1. **Before upgrading**, try what is coming. The desktop app's copy may be ahead of Homebrew's; try it only when it
+   is:
 
    ```bash
    scripts/check-clis.sh --claude ~/.local/bin/claude
@@ -25,7 +29,7 @@ This page is the routine for each update. Why the checks are built the way they 
 2. Upgrade:
 
    ```bash
-   brew upgrade --cask claude-code codex
+   brew upgrade --cask claude-code@latest codex
    ```
 
 3. Run the free check. It takes under a minute and sends no message to a model:
@@ -57,9 +61,9 @@ before relying on a new feature.
 | Line | What a failure means |
 |---|---|
 | Claude startup | Claude didn't sign in with your subscription, lists no models, or didn't find the scratch project's skill or command. This is how a change to how `-p` starts shows up. |
-| Codex schema | A method Shuttle sends or handles is gone from the server. Added and removed methods are listed either way. |
-| Features that need no reply | Shuttle's own code, run against the real CLIs without sending a message, can't list models, commands, skills or plugins, can't read context or settings, or a control (model, effort, mode, fast mode, folders, interrupt) was refused. |
-| Recent history | Shuttle's reader can't open one of your newest saved sessions. |
+| Codex schema | A method Shuttle sends or handles is gone from the server, or the comparison didn't use the installed server's own list. Added and removed methods are listed either way. |
+| Features that need no reply | Shuttle's own code, run against the real CLIs without sending a message, can't list models, commands, skills or plugins, can't read context, settings or the values in effect, can't ask Claude for a title or give Codex's title a thread without tools, or a control (model, effort, mode, fast mode, folders, interrupt) was refused. `missing: …`, here and in the lines above and below, names a test that did not run, did not pass or was renamed; `not in expected_lines: …` names one the script was never told about. |
+| Recent history | Shuttle's reader can't open one of your newest saved sessions, reads no message in any of them, or finds messages without their time (Codex: no time on any). "Nothing to check" is not a failure: no saved session was found. |
 | Test suite | Shuttle's own code is broken; not about the CLI. |
 | Drift record | Not a failure. Names of messages the app saw while you worked and didn't know. Settings shows the same list. |
 
@@ -79,10 +83,12 @@ feature is tested on sessions recorded from older versions and nothing looks at 
 | Models and their effort levels | `catalogListsModelsCommandsSkillsAndPlugins` | `catalogArrivesBeforeFirstReply` |
 | Slash menu: commands, skills, plugins listed | `catalogListsModelsCommandsSkillsAndPlugins` | |
 | A skill runs from its command | | `aProjectSkillRunsFromItsCommand` |
+| Several skills in one message | | `twoSkillsInOneMessage` |
 | Model, effort, permission mode, fast mode, extra folders, interrupt | `aNewSessionTakesEveryControlBeforeAMessage` | `modeModelAndEffortChangeInPlace`, `extraFolderInPlace`, `liveRemoveFolder`, `controlsBeforeStart` |
 | Plan usage | `usageContextAndSettingsAreReadable` (reported, not required) | `aProjectSkillRunsFromItsCommand` |
 | Context meter and its breakdown | `usageContextAndSettingsAreReadable` | `liveContextUsage` |
 | Starting from your own settings | `usageContextAndSettingsAreReadable` | |
+| Settings: the value in effect | `defaultsInEffectAreReadable` | |
 | Streaming replies | | `replyStreamsIntoOneRow`, `streamsTextInPieces` |
 | Approvals and questions | | `approveDenyAndAllowForSession`, `questionAcceptsFreeText` |
 | Interrupting, and sending while it works | | `interruptStopsAForegroundCommand`, `sendWhileWorkingQueues` |
@@ -92,8 +98,9 @@ feature is tested on sessions recorded from older versions and nothing looks at 
 | Undoing a reply's file changes | | `undoRestoresAReplysFiles` |
 | Compacting | | `compactKeepsTheSessionGoing` |
 | A local command's output (`/context`) | | `localCommandIsOutput` |
+| A title for the session | `theTitleRequestIsAccepted` | `aSessionGetsATitle` |
 | Attachments: image, file | | `imageIsSeen`, `aFileAttachmentIsRead` |
-| Saved history: list, read, resume | Recent history | `historyMatchesTheLiveThread`, `resumeContinuesHistory` |
+| Saved history: list, read, resume, the time a message was sent | Recent history | `historyMatchesTheLiveThread`, `resumeContinuesHistory` |
 | The project's `CLAUDE.md` | reported by Claude startup | `projectInstructionsAreLoaded` |
 | Message types Shuttle doesn't know | Drift record, as you work | |
 
@@ -107,6 +114,7 @@ servers beyond their count.
 | Every method Shuttle sends or handles exists | Codex schema | |
 | Models, permission modes, commands, skills, plugins listed | `catalogListsModelsModesAndCommands` | `liveListAndArchive` |
 | A thread opens in the chosen mode; plan usage; mode, effort and model changes | `aNewThreadReportsUsageAndTakesSettings` | `liveOpenIsNoLooserThanShown`, `liveResumeKeepsTheStricterMode`, `livePlanOpensRestricted` |
+| Settings: the value in effect | `defaultsInEffectAreReadable` | |
 | Streaming, the end of a turn, context usage | | `liveTurnStreamsAndFinishes` |
 | Interrupting, and background commands | | `liveInterruptLeavesTaskThenStop` |
 | Undo | | `liveUndoRestoresPatch` |
@@ -115,11 +123,13 @@ servers beyond their count.
 | Approvals from a subagent | | `liveSubagentApproval` |
 | Extra folders | | `liveRemoveFolder`, `liveRemovedFolderStaysAway` |
 | Image attachment | | `liveImageIsSeen` |
+| Running skills, several in one message, and the typed `/name` in saved history | | `liveTwoSkillsInOneMessage` |
 | Checklist | | `liveChecklistAppears` |
-| Saved history: list, read, archive | Recent history | `liveClientIDSurvivesHistory`, `liveListAndArchive` |
+| A title for the session, from a throwaway thread | Codex schema (`thread/name/set`), `theTitleThreadIsIsolated` | `liveASessionGetsATitle` |
+| Saved history: list, read, archive, the time a message was sent | Recent history | `liveClientIDSurvivesHistory`, `liveListAndArchive` |
 
 Recorded only: plain command and file approvals (`record_codex.py --scenario approval` re-records them), and
-running a skill or a plugin's command.
+running a plugin's command.
 
 For both agents the interface itself (notifications, the Activity panel, menus) is tested on recorded data only.
 
@@ -140,6 +150,11 @@ break it and the check still says OK.
    | Behavior that only shows in a reply | One live test: one prompt, and an expectation on events or files | `LiveClaudeTests`, `LiveCodexTests` |
    | A new launch flag or environment variable | Nothing new if `ClaudeArguments` builds it: the no-cost suite starts the CLI with those arguments. Mirror it in `scripts/cli/claude_startup.py`, which keeps its own copy | |
    | A file the CLI writes | A read through Shuttle's reader | `RealHistoryTests`, or a live history test |
+
+   A test in `RealClaudeTests` or `RealCodexTests` ends by printing one `REAL CLI <agent> <name>: …` line. Add that
+   line and the test to `expected_lines` in `scripts/check-clis.sh`: a test that is later skipped or renamed then fails
+   the check by name instead of passing quietly, and so does one that was never added to the list. Use `#require` for
+   what the line states, so that a failed test can't print it.
 
 3. **Add the feature to the tables above**, so the gaps stay visible.
 4. **Run it against the real CLI before calling the feature done:** `scripts/check-clis.sh`, and `--live` if you

@@ -13,6 +13,28 @@ import Testing
         var card: ApprovalRequest?
     }
 
+    @MainActor @Observable final class Panel {
+        var content = PanelContent.none
+        @ObservationIgnored var shownWidth: CGFloat = 0
+    }
+
+    private struct PanelHarness: View {
+        let controller: SessionController
+        let panel: Panel
+
+        var body: some View {
+            SessionLayout(content: panel.content) {
+                ThreadView(controller: controller, density: .full)
+            } composer: {
+                Color.gray.frame(height: 60)
+            } panel: {
+                Color.blue
+                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { panel.shownWidth = $0 }
+                    .onDisappear { panel.shownWidth = 0 }
+            }
+        }
+    }
+
     private struct Harness: View {
         let controller: SessionController
         let bottom: BottomArea
@@ -36,10 +58,12 @@ import Testing
     @MainActor final class Thread {
         let controller: SessionController
         let bottom: BottomArea
+        let panel = Panel()
         let window: NSWindow
         private var text = "Start. "
 
-        init(turns: Int, withWork: Bool = false, lastTurn: [EngineEvent] = [], windowHeight: CGFloat = 700) {
+        init(turns: Int, withWork: Bool = false, lastTurn: [EngineEvent] = [], windowHeight: CGFloat = 700,
+             besideAPanelIn width: CGFloat? = nil) {
             bottom = BottomArea()
             controller = SessionController(engine: ClaudeEngine(projectsRoot: URL(fileURLWithPath: "/nonexistent"),
                                                                 tasksRoot: URL(fileURLWithPath: "/nonexistent")),
@@ -61,10 +85,12 @@ import Testing
                 lastTurn.forEach(model.apply)
                 model.apply(.turnFinished(Self.usage))
             }
-            window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: windowHeight), styleMask: [.titled, .fullSizeContentView],
+            window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width ?? 800, height: windowHeight), styleMask: [.titled, .fullSizeContentView],
                               backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
-            let host = NSHostingView(rootView: Harness(controller: controller, bottom: bottom))
+            let host = width == nil
+                ? NSHostingView(rootView: AnyView(Harness(controller: controller, bottom: bottom)))
+                : NSHostingView(rootView: AnyView(PanelHarness(controller: controller, panel: panel)))
             host.sizingOptions = []
             window.contentView = host
             window.orderFront(nil)
@@ -115,6 +141,17 @@ import Testing
             scrollView.documentView!.frame.height - scrollView.contentView.bounds.maxY
         }
 
+        /// Waits for the scroll that follows a layout; other suites' tests can hold up the main actor for long.
+        func reachesTheEnd(viewportHeight: CGFloat? = nil) async -> Bool {
+            await settle()
+            for _ in 0..<150 {
+                let isLaidOut = viewportHeight.map { abs(scrollView.frame.height - $0) < 1 } ?? true
+                if isLaidOut, distanceFromBottom < 1 { return true }
+                await settle(0.02)
+            }
+            return false
+        }
+
         func wheel(lines: Int32) {
             let event = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: lines, wheel2: 0,
                                 wheel3: 0)!
@@ -157,12 +194,30 @@ import Testing
         defer { thread.close() }
         thread.startStreaming()
         await thread.stream(3)
-        await Self.settle()
-        #expect(thread.distanceFromBottom < 1)
+        #expect(await thread.reachesTheEnd(), "\(thread.distanceFromBottom) pt away")
         for _ in 0..<5 {
             thread.wheel(lines: 1)
             await thread.stream(5)
             #expect(thread.distanceFromBottom > 1)
+        }
+    }
+
+    /// Each second's redraw of the elapsed time must not make the lazy stack estimate its rows again.
+    @Test func theElapsedTimeNeverMovesTheThread() async {
+        let thread = Thread(turns: 12)
+        defer { thread.close() }
+        thread.startStreaming()
+        await thread.stream(2)
+        for _ in 0..<10 {
+            thread.wheel(lines: 3)
+            await Self.settle(0.05)
+        }
+        let height = thread.scrollView.documentView!.frame.height
+        let offset = thread.offset
+        for _ in 0..<5 {
+            await Self.settle(0.5)
+            #expect(thread.scrollView.documentView!.frame.height == height)
+            #expect(thread.offset == offset)
         }
     }
 
@@ -177,11 +232,9 @@ import Testing
         await Self.settle()
         #expect(thread.distanceFromBottom > 300)
         thread.startStreaming()
-        await Self.settle(0.6)
-        #expect(thread.distanceFromBottom < 1)
+        #expect(await thread.reachesTheEnd(), "\(thread.distanceFromBottom) pt away")
         await thread.stream(3)
-        await Self.settle()
-        #expect(thread.distanceFromBottom < 1)
+        #expect(await thread.reachesTheEnd(), "\(thread.distanceFromBottom) pt away")
     }
 
     @Test(arguments: [12, 1])
@@ -199,20 +252,16 @@ import Testing
             await Self.settle(0.05)
         }
         await thread.stream(2)
-        await Self.settle()
-        #expect(thread.distanceFromBottom < 1)
+        #expect(await thread.reachesTheEnd(), "\(thread.distanceFromBottom) pt away")
         for height: CGFloat in [300, 60, 400, 60] {
             thread.bottom.height = height
-            await Self.settle()
-            #expect(thread.distanceFromBottom < 1)
+            #expect(await thread.reachesTheEnd(viewportHeight: 700 - height), "\(thread.distanceFromBottom) pt away")
             await thread.stream(3)
-            await Self.settle()
-            #expect(thread.distanceFromBottom < 1)
+            #expect(await thread.reachesTheEnd(), "\(thread.distanceFromBottom) pt away")
         }
         withAnimation(.easeInOut(duration: 0.25)) { thread.bottom.height = 320 }
         await thread.stream(4)
-        await Self.settle()
-        #expect(thread.distanceFromBottom < 1)
+        #expect(await thread.reachesTheEnd(), "\(thread.distanceFromBottom) pt away")
     }
 
     private static let lastTurnWithWork: [EngineEvent] = [
@@ -228,7 +277,7 @@ import Testing
         defer { thread.close() }
         await Self.settle()
         #expect(thread.scrollView.contentInsets.top > 0)
-        #expect(thread.distanceFromBottom < 1)
+        #expect(await thread.reachesTheEnd(), "\(thread.distanceFromBottom) pt away")
         let offset = thread.offset
         _ = try #require(await thread.clickTheFirstRowThatExpands(above: 60))
         await Self.settle(0.8)
@@ -254,8 +303,7 @@ import Testing
         await Self.settle(0.8)
         thread.startAgentTurn()
         await thread.stream(3)
-        await Self.settle()
-        #expect(thread.distanceFromBottom < 1)
+        #expect(await thread.reachesTheEnd(), "\(thread.distanceFromBottom) pt away")
     }
 
     @Test func collapsingAtTheEndAfterAnExpandFollowsAgain() async throws {
@@ -269,8 +317,7 @@ import Testing
         await Self.settle(0.8)
         thread.startAgentTurn()
         await thread.stream(3)
-        await Self.settle()
-        #expect(thread.distanceFromBottom < 1)
+        #expect(await thread.reachesTheEnd(), "\(thread.distanceFromBottom) pt away")
     }
 
     @Test func expandingARowWhileScrolledUpKeepsItsPlace() async throws {
@@ -299,14 +346,12 @@ import Testing
         thread.wheel(lines: 1)
         await Self.settle()
         thread.bottom.height = 40
-        await Self.settle()
-        #expect(thread.distanceFromBottom < 1)
+        #expect(await thread.reachesTheEnd(), "\(thread.distanceFromBottom) pt away")
         thread.wheel(lines: -1)
         await Self.settle()
         thread.startAgentTurn()
         await thread.stream(3)
-        await Self.settle()
-        #expect(thread.distanceFromBottom < 1)
+        #expect(await thread.reachesTheEnd(), "\(thread.distanceFromBottom) pt away")
     }
 
     @Test func aLongPlanCardGetsItsHeightAndTheThreadKeepsFollowing() async throws {
@@ -323,9 +368,51 @@ import Testing
         let block = try #require(thread.otherScrollViews.max { $0.frame.height < $1.frame.height })
         #expect(block.frame.height > 359)
         #expect(thread.scrollView.frame.height >= 120)
-        #expect(thread.distanceFromBottom < 1)
+        #expect(await thread.reachesTheEnd(), "\(thread.distanceFromBottom) pt away")
         await thread.stream(3)
+        #expect(await thread.reachesTheEnd(), "\(thread.distanceFromBottom) pt away")
+    }
+
+    // MARK: - Beside the panel
+
+    /// Shows the panel and waits until it and the thread have their widths.
+    private static func show(_ content: PanelContent, panelWidth: CGFloat, threadWidth: CGFloat,
+                             in thread: Thread) async {
+        thread.panel.content = content
+        for _ in 0..<100 where thread.panel.shownWidth != panelWidth || thread.scrollView.frame.width != threadWidth {
+            await settle(0.02)
+        }
+        #expect(thread.panel.shownWidth == panelWidth)
+        #expect(thread.scrollView.frame.width == threadWidth)
+    }
+
+    @Test func aPanelOverTheThreadNeverMovesIt() async {
+        let thread = Thread(turns: 30, besideAPanelIn: 644)
+        defer { thread.close() }
         await Self.settle()
-        #expect(thread.distanceFromBottom < 1)
+        for _ in 0..<12 {
+            thread.wheel(lines: 10)
+            await Self.settle(0.05)
+        }
+        await Self.settle()
+        let offset = thread.offset
+        #expect(thread.distanceFromBottom > 500)
+        for (content, width) in [(PanelContent.detail, 420.0), (.activity, 312), (.none, 0)] {
+            await Self.show(content, panelWidth: width, threadWidth: 644, in: thread)
+            await Self.settle()
+            #expect(thread.offset == offset)
+        }
+    }
+
+    @Test func aDockedPanelKeepsTheEndInView() async {
+        let thread = Thread(turns: 30, besideAPanelIn: 1244)
+        defer { thread.close() }
+        await Self.settle()
+        for (content, width) in [(PanelContent.detail, 622.0), (.activity, 312), (.detail, 622), (.none, 0)] {
+            await Self.show(content, panelWidth: width, threadWidth: 1244 - width, in: thread)
+            for _ in 0..<100 where abs(thread.distanceFromBottom) >= 1 { await Self.settle(0.02) }
+            await Self.settle()
+            #expect(abs(thread.distanceFromBottom) < 1)
+        }
     }
 }

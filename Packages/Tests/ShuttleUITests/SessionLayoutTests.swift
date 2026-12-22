@@ -25,14 +25,15 @@ import Testing
         }
     }
 
-    private static func frames(width: CGFloat, height: CGFloat = 520, panel: Bool = true) async -> [String: CGRect] {
+    private static func frames(width: CGFloat, height: CGFloat = 520,
+                               content: PanelContent = .activity) async -> [String: CGRect] {
         let seen = Seen()
-        let layout = SessionLayout(isPanelShown: panel) {
+        let layout = SessionLayout(content: content) {
             Part(name: "thread")
         } composer: {
             Part(name: "composer").frame(height: 130)
         } panel: {
-            Part(name: "panel").frame(width: ActivityPanel.width).frame(maxHeight: .infinity)
+            Part(name: "panel")
         }
         .coordinateSpace(.named("window"))
         .onPreferenceChange(Frames.self) { frames in MainActor.assumeIsolated { seen.frames = frames } }
@@ -46,11 +47,20 @@ import Testing
         return seen.frames
     }
 
+    @Test func aDetailTakesHalfWithinItsLimits() {
+        #expect(PanelWidth.detail(available: 700) == 420)
+        #expect(PanelWidth.detail(available: 1000) == 500)
+        #expect(PanelWidth.detail(available: 1600) == 720)
+        #expect(PanelWidth.detail(available: 1001) == 500)
+    }
+
     @Test func placementFollowsTheWidth() {
-        #expect(PanelPlacement(isShown: true, width: 732) == .docked)
-        #expect(PanelPlacement(isShown: true, width: 731) == .overThread)
-        #expect(PanelPlacement(isShown: false, width: 731) == .hidden)
-        #expect(PanelPlacement(isShown: false, width: 1200) == .hidden)
+        #expect(PanelPlacement(content: .activity, available: 732) == .docked)
+        #expect(PanelPlacement(content: .activity, available: 731) == .overThread)
+        #expect(PanelPlacement(content: .detail, available: 840) == .docked)
+        #expect(PanelPlacement(content: .detail, available: 839) == .overThread)
+        #expect(PanelPlacement(content: .none, available: 731) == .hidden)
+        #expect(PanelPlacement(content: .none, available: 1200) == .hidden)
     }
 
     @Test func aDockedPanelSitsBesideTheThreadAndTheComposer() async throws {
@@ -59,19 +69,27 @@ import Testing
         #expect(frames["thread"]?.maxX == 688 && frames["composer"]?.maxX == 688)
     }
 
-    @Test(arguments: [500.0, 731.0]) func aNarrowPanelCoversTheThreadOnly(width: CGFloat) async throws {
-        let frames = await Self.frames(width: width)
+    @Test func aDockedDetailSitsBesideTheThreadAndTheComposer() async throws {
+        let frames = await Self.frames(width: 1000, content: .detail)
+        #expect(frames["panel"] == CGRect(x: 500, y: 0, width: 500, height: 520))
+        #expect(frames["thread"]?.maxX == 500 && frames["composer"]?.maxX == 500)
+    }
+
+    @Test(arguments: [(500.0, PanelContent.activity, 312.0), (731, .activity, 312), (500, .detail, 420),
+                      (700, .detail, 420), (839, .detail, 420)])
+    func aNarrowPanelCoversTheThreadOnly(width: CGFloat, content: PanelContent, panelWidth: CGFloat) async throws {
+        let frames = await Self.frames(width: width, content: content)
         let thread = try #require(frames["thread"])
         let composer = try #require(frames["composer"])
         let panel = try #require(frames["panel"])
-        #expect(panel == CGRect(x: width - 312, y: 0, width: 312, height: thread.height))
+        #expect(panel == CGRect(x: width - panelWidth, y: 0, width: panelWidth, height: thread.height))
         #expect(!panel.intersects(composer))
         #expect(thread.width == width && composer.width == width)
         #expect(composer.maxY == 520)
     }
 
     @Test func aHiddenPanelLeavesTheWholeWidth() async throws {
-        let frames = await Self.frames(width: 500, panel: false)
+        let frames = await Self.frames(width: 500, content: .none)
         #expect(frames["panel"] == nil)
         #expect(frames["thread"]?.width == 500)
     }

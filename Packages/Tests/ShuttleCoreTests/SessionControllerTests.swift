@@ -1144,6 +1144,17 @@ struct SessionControllerTests {
         #expect(controller.model.tasks.first?.endedAt == fixed)
     }
 
+    @Test func aSentMessageCarriesItsTime() async {
+        let fixed = Date(timeIntervalSince1970: 1_797_799_841.431)
+        let fake = FakeLiveSession(emitting: [.sessionStarted(id: "s1", model: nil)], finishing: false)
+        let controller = SessionController(engine: FakeEngine(session: fake), request: request, now: { fixed })
+        await controller.send("hi")
+        await controller.close()
+        let sent = controller.model.items.compactMap { if case .user(let message) = $0 { message } else { nil } }
+        #expect(sent.map(\.text) == ["hi"])
+        #expect(sent.map(\.sentAt) == [fixed])
+    }
+
     // MARK: - terminateNow (app quit)
 
     @Test func terminateNowReachesTheOpenSession() async {

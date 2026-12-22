@@ -10,7 +10,9 @@ public struct ModelPicker: View {
     private let onPickModel: (ModelMenuItems.Row) -> Void
     private let onPickEffort: (String) -> Void
     private let onSetFast: (Bool) -> Void
-    @State private var side: ModelPickerSide?
+    @State private var hover = SubmenuHover<ModelPickerSide>()
+    @State private var keys = MenuKeys<ModelPickerItem, ModelPickerSide>()
+    @State private var pointer = MenuPointer<ModelPickerItem, ModelPickerSide>()
 
     /// A model or effort pick closes the picker before its closure runs; the Fast switch leaves it open.
     public init(menu: Binding<ComposerMenu?>, items: ModelMenuItems, effort: String?, fastMode: Bool?,
@@ -38,9 +40,14 @@ public struct ModelPicker: View {
         .accessibilityValue(title)
         .composerMenu(isPresented: isOpen, edge: .trailing, onDismiss: close, onKey: key) {
             ModelPickerContent(items: items, effort: effort, fastMode: fastMode,
-                               fastUnavailableReason: fastUnavailableReason, side: side, actions: actions)
+                               fastUnavailableReason: fastUnavailableReason, side: hover.side, actions: actions,
+                               hover: hover, keys: keys, pointer: pointer, onPointerMove: { keys = MenuKeys() })
         }
-        .onChange(of: isOpen) { side = nil }
+        .onChange(of: isOpen) {
+            hover.reset()
+            pointer.reset()
+            keys = MenuKeys()
+        }
     }
 
     private var actions: ModelPickerContent.Actions {
@@ -50,13 +57,34 @@ public struct ModelPicker: View {
                 close()
                 onPickEffort(level)
             },
-            toggle: { side = side == $0 ? nil : $0 },
+            open: { hover.open($0) },
             setFast: onSetFast)
     }
 
     private func key(_ press: MenuKeyPress) -> Bool {
-        guard let digit = press.digit, let row = items.row(forKey: digit) else { return false }
-        pick(row)
+        if let digit = press.digit {
+            guard let row = items.row(forKey: digit) else { return false }
+            pick(row)
+            return true
+        }
+        guard let key = press.menuKey else { return false }
+        let levels = items.currentModel?.effortLevels ?? []
+        let rows = ModelPickerItem.rows(items, fastUnavailableReason: fastUnavailableReason)
+        let (result, side) = keys.press(key, rows: rows, openSide: hover.side, pointer: pointer.place) { side in
+            switch side {
+            case .effort: levels.count
+            case .more: items.more.count
+            }
+        }
+        guard result != .ignored else { return false }
+        hover.open(side)
+        switch result {
+        case .pick(.model(let id)): items.rows.first { $0.id == id }.map(pick)
+        case .pick(.fast): onSetFast(fastMode != true)
+        case .pickInSubmenu(.effort, let index): actions.pickEffort(levels[index])
+        case .pickInSubmenu(.more, let index): pick(items.more[index])
+        case .pick(.effort), .pick(.more), .used, .ignored: break
+        }
         return true
     }
 
@@ -70,16 +98,34 @@ public struct ModelPicker: View {
     }
 }
 
-enum ModelPickerSide: Hashable {
+nonisolated enum ModelPickerSide: Hashable {
     case effort
     case more
+}
+
+nonisolated enum ModelPickerItem: Hashable {
+    case model(ModelMenuItems.Row.ID)
+    case effort
+    case more
+    case fast
+
+    static func rows(_ items: ModelMenuItems,
+                     fastUnavailableReason: String?) -> [(row: ModelPickerItem, side: ModelPickerSide?)] {
+        var rows: [(row: ModelPickerItem, side: ModelPickerSide?)] = items.rows.map { (.model($0.id), nil) }
+        if items.currentModel?.effortLevels.isEmpty == false { rows.append((.effort, .effort)) }
+        if !items.more.isEmpty { rows.append((.more, .more)) }
+        if items.currentModel?.supportsFast == true, fastUnavailableReason?.isEmpty ?? true {
+            rows.append((.fast, nil))
+        }
+        return rows
+    }
 }
 
 struct ModelPickerContent: View {
     struct Actions {
         var pickModel: (ModelMenuItems.Row) -> Void = { _ in }
         var pickEffort: (String) -> Void = { _ in }
-        var toggle: (ModelPickerSide) -> Void = { _ in }
+        var open: (ModelPickerSide) -> Void = { _ in }
         var setFast: (Bool) -> Void = { _ in }
     }
 
@@ -89,21 +135,26 @@ struct ModelPickerContent: View {
     let fastUnavailableReason: String?
     let side: ModelPickerSide?
     let actions: Actions
+    var hover = SubmenuHover<ModelPickerSide>()
+    var keys = MenuKeys<ModelPickerItem, ModelPickerSide>()
+    var pointer = MenuPointer<ModelPickerItem, ModelPickerSide>()
+    var onPointerMove: () -> Void = {}
 
     private var levels: [String] { items.currentModel?.effortLevels ?? [] }
 
     var body: some View {
-        HStack(alignment: .bottom, spacing: 6) {
+        MenuWithSubmenu(hover: hover, pointer: pointer, side: side == .effort && levels.isEmpty ? nil : side,
+                        submenuEdge: .leading, onPointerMove: onPointerMove) {
+            ComposerMenuCard(width: 268) { main }
+        } submenu: { side in
             switch side {
-            case .effort where !levels.isEmpty:
+            case .effort:
                 ComposerMenuCard(width: 200) { effortList }
             case .more:
                 ComposerMenuCard(width: 268) { moreList }
-            default:
-                EmptyView()
             }
-            ComposerMenuCard(width: 268) { main }
         }
+        .environment(\.menuHighlightsPointer, keys.row == nil)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Model")
     }
@@ -113,13 +164,14 @@ struct ModelPickerContent: View {
             MenuSectionHeader(title: section.title, top: index == 0 ? 6 : 8)
             ForEach(section.rows) { row in
                 Button { actions.pickModel(row) } label: { ModelRowLabel(row: row) }
-                    .buttonStyle(MenuRowStyle())
+                    .buttonStyle(MenuRowStyle(isHighlighted: keys.row == .model(row.id)))
+                    .menuRow(.model(row.id), opens: nil, hover, pointer)
                     .accessibilityAddTraits(row.isCurrent ? .isSelected : [])
             }
         }
         MenuDivider()
         if !levels.isEmpty {
-            Button { actions.toggle(.effort) } label: {
+            Button { actions.open(.effort) } label: {
                 HStack(spacing: 10) {
                     Text("Effort")
                     Spacer(minLength: 8)
@@ -129,26 +181,30 @@ struct ModelPickerContent: View {
                     MenuChevron()
                 }
             }
-            .buttonStyle(MenuRowStyle(isHighlighted: side == .effort))
+            .buttonStyle(MenuRowStyle(isHighlighted: side == .effort || keys.row == .effort))
+            .menuRow(.effort, opens: .effort, hover, pointer)
         }
-        Button { actions.toggle(.more) } label: {
+        Button { actions.open(.more) } label: {
             HStack(spacing: 10) {
                 Text("More models")
                 Spacer(minLength: 8)
                 MenuChevron()
             }
         }
-        .buttonStyle(MenuRowStyle(isHighlighted: side == .more))
+        .buttonStyle(MenuRowStyle(isHighlighted: side == .more || keys.row == .more))
         .disabled(items.more.isEmpty)
+        .menuRow(.more, opens: items.more.isEmpty ? nil : .more, hover, pointer)
         if items.currentModel?.supportsFast == true {
             MenuDivider()
-            FastModeRow(isOn: fastMode == true, unavailableReason: fastUnavailableReason, setFast: actions.setFast)
+            FastModeRow(isOn: fastMode == true, unavailableReason: fastUnavailableReason,
+                        isHighlighted: keys.row == .fast, setFast: actions.setFast)
+                .menuRow(.fast, opens: nil, hover, pointer)
         }
     }
 
     @ViewBuilder private var effortList: some View {
         MenuSectionHeader(title: "Effort")
-        ForEach(levels, id: \.self) { level in
+        ForEach(Array(levels.enumerated()), id: \.element) { index, level in
             let isCurrent = level == effort
             Button { actions.pickEffort(level) } label: {
                 HStack(spacing: 10) {
@@ -160,14 +216,15 @@ struct ModelPickerContent: View {
                     if isCurrent { MenuCheck() }
                 }
             }
-            .buttonStyle(MenuRowStyle())
+            .buttonStyle(MenuRowStyle(isHighlighted: index == keys.submenuRow))
+            .onHover { pointer.hover($0, at: index, of: .effort) }
             .accessibilityAddTraits(isCurrent ? .isSelected : [])
         }
     }
 
     @ViewBuilder private var moreList: some View {
         MenuSectionHeader(title: "More models")
-        ForEach(items.more) { row in
+        ForEach(Array(items.more.enumerated()), id: \.element.id) { index, row in
             Button { actions.pickModel(row) } label: {
                 HStack(spacing: 10) {
                     Text(row.model.displayName)
@@ -175,7 +232,8 @@ struct ModelPickerContent: View {
                     if row.isCurrent { MenuCheck() }
                 }
             }
-            .buttonStyle(MenuRowStyle())
+            .buttonStyle(MenuRowStyle(isHighlighted: index == keys.submenuRow))
+            .onHover { pointer.hover($0, at: index, of: .more) }
             .help(row.model.summary ?? row.model.displayName)
             .accessibilityAddTraits(row.isCurrent ? .isSelected : [])
         }
@@ -219,6 +277,7 @@ private struct ModelRowLabel: View {
 private struct FastModeRow: View {
     let isOn: Bool
     let unavailableReason: String?
+    let isHighlighted: Bool
     let setFast: (Bool) -> Void
 
     private var reason: String? {
@@ -240,7 +299,7 @@ private struct FastModeRow: View {
                 SwitchTrack(isOn: isOn && reason == nil)
             }
         }
-        .buttonStyle(MenuRowStyle())
+        .buttonStyle(MenuRowStyle(isHighlighted: isHighlighted))
         .disabled(reason != nil)
         .accessibilityLabel("Fast mode")
         .accessibilityValue(isOn ? "On" : "Off")

@@ -23,6 +23,7 @@ public struct SidebarView: View {
 
     @State private var searchText = ""
     @State private var searchFocusRequest = 0
+    @State private var limits: [UUID: Int] = [:]
     @State private var renaming: SidebarSession?
     @State private var renameText = ""
     @State private var deleting: SidebarSession?
@@ -51,7 +52,8 @@ public struct SidebarView: View {
             projectList
 
             Divider()
-            SidebarFooter(advisories: advisories, onAddProject: addProject, onSettings: onSettings)
+            SidebarFooter(updates: workspace.updates, advisories: advisories, onAddProject: addProject,
+                          onSettings: onSettings)
         }
         .focusedSceneValue(\.sidebarActions, SidebarActions(newSession: newSession,
                                                             focusSearch: { searchFocusRequest &+= 1 }))
@@ -108,17 +110,10 @@ public struct SidebarView: View {
             }
             ForEach(visibleProjects) { project in
                 DisclosureGroup(isExpanded: expansionBinding(for: project.id, forced: searching)) {
-                    let sessions = grouped[project.id] ?? []
-                    if sessions.isEmpty {
-                        Text("No sessions yet")
-                            .foregroundStyle(.secondary)
-                            .selectionDisabled()
-                    }
-                    ForEach(sessions) { session in
-                        SessionRow(session: session, workspace: workspace)
-                            .tag(session.ref)
-                            .contextMenu { sessionContextMenu(session) }
-                    }
+                    SectionRows(sessions: grouped[project.id] ?? [], workspace: workspace, searching: searching,
+                                limit: limits[project.id] ?? SidebarSessions.short,
+                                onLimit: { limits[project.id] = $0 },
+                                menu: sessionContextMenu)
                 } label: {
                     ProjectHeader(project: project,
                                   onToggle: { toggleExpanded(project.id) },
@@ -290,6 +285,53 @@ public struct SidebarView: View {
                 setExpanded(id, newValue)
             }
         )
+    }
+}
+
+// MARK: - Section rows
+
+/// Its own view, so a session that starts working redraws only its section.
+private struct SectionRows<RowMenu: View>: View {
+    let sessions: [SidebarSession]
+    let workspace: Workspace
+    let searching: Bool
+    let limit: Int
+    let onLimit: (Int) -> Void
+    let menu: (SidebarSession) -> RowMenu
+
+    var body: some View {
+        let list = SidebarSessions(sessions, limit: limit, isSearching: searching) {
+            $0 == workspace.selection || workspace.isActive($0)
+        }
+
+        if sessions.isEmpty {
+            Text("No sessions yet")
+                .foregroundStyle(.secondary)
+                .selectionDisabled()
+        }
+        ForEach(list.rows) { session in
+            SessionRow(session: session, workspace: workspace)
+                .tag(session.ref)
+                .contextMenu { menu(session) }
+        }
+        if let more = list.moreLimit {
+            lengthRow("Show more") { onLimit(more) }
+        }
+        if let fewer = list.fewerLimit {
+            lengthRow("Show fewer") { onLimit(fewer) }
+        }
+    }
+
+    private func lengthRow(_ title: LocalizedStringKey, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .selectionDisabled()
     }
 }
 

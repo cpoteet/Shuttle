@@ -62,6 +62,38 @@ import UniformTypeIdentifiers
         }
     }
 
+    @Test(.enabled(if: LiveCodex.enabled), .timeLimit(.minutes(3)))
+    func liveTwoSkillsInOneMessage() async throws {
+        func skill(_ name: String, says word: String) -> String {
+            "---\nname: \(name)\ndescription: Holds the code word of \(name).\n---\n"
+                + "The code word is \(word). Say it in your reply.\n"
+        }
+        let files = [".codex/skills/amber-word/SKILL.md": skill("amber-word", says: "walnut-comet"),
+                     ".codex/skills/cobalt-word/SKILL.md": skill("cobalt-word", says: "indigo-ladle")]
+        try await LiveCodex.withSession("two-skills", mode: CodexModes.readOnly, files: files) { live in
+            _ = try await LiveCodex.first(live.log, within: .seconds(20), "both skills in the command list") {
+                if case .catalog(let catalog) = $0 {
+                    catalog.mentionableNames.isSuperset(of: ["amber-word", "cobalt-word"]) ? true : nil
+                } else { nil }
+            }
+            let text = "Please use /amber-word and /cobalt-word, then reply with both code words."
+            let events = try await LiveCodex.runTurn(live, UserInput(text: text))
+            #expect(events.compactMap(\.turnFinished).first?.outcome == .completed)
+            let reply = events.compactMap(\.assistantText).map(\.text).joined(separator: "\n")
+            for word in ["walnut-comet", "indigo-ladle"] {
+                #expect(reply.localizedCaseInsensitiveContains(word), "reply: \(reply.suffix(200))")
+            }
+            let sent = live.wire.lines.first { $0.direction == "client" && $0.message["method"] == "turn/start" }
+            let skills = (sent?.message["params"]?["input"]?.arrayValue ?? []).filter { $0["type"] == "skill" }
+            #expect(skills.compactMap { $0["name"]?.stringValue } == ["amber-word", "cobalt-word"])
+
+            await live.session.close()
+            let history = try await live.engine.history(of: live.threadID, in: live.folder)
+            let typed = history.compactMap { if case .userMessage(let message) = $0 { message.text } else { nil } }
+            #expect(typed == [text])
+        }
+    }
+
     /// A red square on white, as a PNG.
     private static func redSquarePNG() throws -> Data {
         let side = 128
@@ -151,9 +183,13 @@ import UniformTypeIdentifiers
             _ = try await LiveCodex.runTurn(live, input)
             await live.session.close()
             let history = try await live.engine.history(of: live.threadID, in: live.folder)
-            let ids = history.compactMap { if case .userMessage(let message) = $0 { message.id } else { nil } }
+            let messages = history.compactMap { if case .userMessage(let message) = $0 { message } else { nil } }
+            let ids = messages.map(\.id)
             print("LIVE[clientid]| sent \(input.id) history \(ids)")
             #expect(ids == [input.id])
+            let sentAt = try #require(messages.first?.sentAt)
+            print("LIVE[clientid]| history first message sentAt: \(sentAt), now \(Date())")
+            #expect(abs(sentAt.timeIntervalSinceNow) < 300)
         }
     }
 
@@ -466,5 +502,60 @@ import UniformTypeIdentifiers
         #expect(abs(listed.first?.updatedAt.timeIntervalSinceNow ?? -.infinity) < 120)
         #expect(try await engine.sessions(in: folder).isEmpty)
         #expect(try await !engine.history(of: id, in: folder).isEmpty)
+    }
+
+    /// The title's own thread is looked for by its id where it runs, the home folder.
+    @Test(.enabled(if: LiveCodex.enabled), .timeLimit(.minutes(3)))
+    func liveASessionGetsATitle() async throws {
+        try await LiveCodex.withSession("title", mode: CodexModes.readOnly) { live in
+            let message = "Without running any command, reply with the numbers 1 to 60 in words, one per line, and "
+                + "nothing else."
+            try await live.session.send(UserInput(text: message))
+            _ = try await LiveCodex.first(live.log, within: .seconds(60), "the reply's start") { $0.assistantText }
+            #expect(await !live.log.events.contains { $0.turnFinished != nil }, "the reply was already over")
+            let asked = ContinuousClock.now
+            let made = await Task { try await live.session.makeTitle(for: message) }.result
+            let took = ContinuousClock.now - asked
+            let overWhenNamed = await live.log.events.contains { $0.turnFinished != nil }
+
+            let ids = Set(live.wire.lines.compactMap { $0.message["result"]?["thread"]?["id"]?.stringValue })
+            let ownIDs = ids.subtracting([live.threadID])
+            let reader = CodexEngine(executableOverride: LiveCodex.executable)
+            let home = try await reader.sessions(in: FileManager.default.homeDirectoryForCurrentUser)
+            let leftBehind = home.map(\.id).filter(ownIDs.contains)
+            for id in leftBehind { try await reader.deleteSession(id, in: live.folder) }
+            #expect(ownIDs.count == 1, "threads the title ran in: \(ownIDs)")
+            #expect(leftBehind.isEmpty, "the title's own thread is listed")
+
+            let itemTypes = live.wire.lines.compactMap { line -> String? in
+                guard let params = line.message["params"], ownIDs.contains(params["threadId"]?.stringValue ?? "") else {
+                    return nil
+                }
+                return params["item"]?["type"]?.stringValue
+            }
+            #expect(Set(itemTypes).isSubset(of: ["userMessage", "reasoning", "agentMessage"]), "items: \(itemTypes)")
+            #expect(itemTypes.contains("agentMessage"))
+            let opened = live.wire.lines.compactMap { $0.message["result"] }
+                .first { ownIDs.contains($0["thread"]?["id"]?.stringValue ?? "") }
+            #expect(opened?["instructionSources"] == [])
+
+            let title = try #require(try made.get(), "Codex gave no title")
+            print("LIVE[title]| \"\(title)\" after \(took), "
+                + "reply over: \(overWhenNamed); \(home.count) threads in the home folder, "
+                + "\(leftBehind.count) of them the title's")
+            #expect(!title.isEmpty && title != message)
+            let usage = try await LiveCodex.first(live.log, within: .seconds(90), "turnFinished") { $0.turnFinished }
+            #expect(usage.outcome == .completed)
+            let events = await live.log.events
+            #expect(events.filter(\.turnStarted).count == 1)
+            let reply = events.compactMap(\.assistantText).last?.text.lowercased() ?? ""
+            #expect(reply.contains("sixty"), "reply: \(reply.suffix(80))")
+            #expect(!reply.split(separator: "\n").contains { $0 == title.lowercased() }, "the title is an answer")
+            #expect(!events.contains { if case .failure = $0 { true } else { false } })
+            let listed = try await reader.sessions(in: live.folder)
+            #expect(listed.map(\.id) == [live.threadID])
+            #expect(listed.map(\.title) == [title])
+            #expect(listed.map(\.hasTitle) == [true])
+        }
     }
 }

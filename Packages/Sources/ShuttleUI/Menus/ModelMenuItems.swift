@@ -78,16 +78,32 @@ public nonisolated struct ModelMenuItems: Sendable, Equatable {
 public nonisolated struct MenuKeyPress: Sendable, Equatable {
     public let characters: String
     public let modifiers: NSEvent.ModifierFlags
+    public let isRepeat: Bool
 
-    public init(characters: String, modifiers: NSEvent.ModifierFlags) {
+    public init(characters: String, modifiers: NSEvent.ModifierFlags, isRepeat: Bool = false) {
         self.characters = characters
         self.modifiers = modifiers
+        self.isRepeat = isRepeat
     }
 
-    /// The digit typed with no Command, Option or Control held.
+    /// The digit typed with no Command, Option or Control held; a held digit counts once.
     public var digit: Int? {
-        guard modifiers.isDisjoint(with: [.command, .option, .control]), characters.count == 1,
+        guard !isRepeat, modifiers.isDisjoint(with: [.command, .option, .control]), characters.count == 1,
               let value = characters.first?.wholeNumberValue, characters.first?.isASCII == true else { return nil }
         return value
+    }
+
+    /// The arrow or Return pressed with no Command, Option or Control held; a held Return counts once.
+    var menuKey: MenuKey? {
+        guard modifiers.isDisjoint(with: [.command, .option, .control]), characters.unicodeScalars.count == 1,
+              let scalar = characters.unicodeScalars.first else { return nil }
+        switch Int(scalar.value) {
+        case NSUpArrowFunctionKey: return .up
+        case NSDownArrowFunctionKey: return .down
+        case NSLeftArrowFunctionKey: return .left
+        case NSRightArrowFunctionKey: return .right
+        case NSCarriageReturnCharacter, NSEnterCharacter: return isRepeat ? nil : .confirm
+        default: return nil
+        }
     }
 }

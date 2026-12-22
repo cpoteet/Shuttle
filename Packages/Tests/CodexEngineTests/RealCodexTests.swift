@@ -46,7 +46,7 @@ struct RealCodexTests {
             let mode = try await LiveCodex.first(live.log, after: start, within: .seconds(20), "permissionModeChanged") {
                 if case .permissionModeChanged(let mode) = $0 { mode } else { nil }
             }
-            #expect(mode == CodexModes.workspace)
+            try #require(mode == CodexModes.workspace)
             try await live.session.perform(.setEffort("medium"))
             try await live.session.perform(.setModel(LiveCodex.model))
             try await live.session.perform(.interrupt)
@@ -54,5 +54,73 @@ struct RealCodexTests {
                     "a turn started")
             print("REAL CLI codex thread: \(usage.windows.count) usage windows, settings taken")
         }
+    }
+
+    private static let home = FileManager.default.homeDirectoryForCurrentUser
+
+    /// A connection of its own, closed in every path.
+    private static func withConnection<Value: Sendable>(_ body: (CodexConnection) async throws -> Value) async throws
+        -> Value {
+        var executable = LiveCodex.executable
+        if executable == nil { executable = await CLILocator.shared.locate("codex") }
+        let environment = CodexEngine.serverEnvironment(await CLILocator.shared.environment(),
+                                                        codexHome: CodexEngine.defaultCodexHome)
+        let connection = CodexConnection(transport: try ProcessTransport(executable: #require(executable),
+                                                                         environment: environment, folder: home))
+        do {
+            try await connection.initialize(clientName: "shuttle", version: CodexLiveSession.clientVersion)
+            let value = try await body(connection)
+            await connection.close()
+            return value
+        } catch {
+            await connection.close()
+            throw error
+        }
+    }
+
+    /// The id of the home folder's newest saved thread, where a reading's own would be; nil when there is none.
+    private static func newestThread() async throws -> String? {
+        try await withConnection { connection in
+            let page = try await connection.request("thread/list", [
+                "cwd": [.string(home.path)], "sortKey": "created_at", "limit": 1,
+            ])
+            return CodexModes.listEntries(page).first?["id"]?.stringValue
+        }
+    }
+
+    /// A server that ignored the field would take the second request too, and give the thread its tools back.
+    @Test(.timeLimit(.minutes(2)))
+    func theTitleThreadIsIsolated() async throws {
+        let params = CodexScratchThread.titleParams(model: LiveCodex.model)
+        try await Self.withConnection { connection in
+            let answer = try await connection.request("thread/start", .object(params))
+            #expect(answer["thread"]?["ephemeral"] == true)
+            try #require(answer["isolatedDynamicTools"] == true, "the server doesn't say the thread is isolated")
+            try #require(answer["instructionSources"] == [], "the thread reads the user's instructions")
+            let incomplete = params.filter { $0.key != "environments" }
+            let refusal = try await #require(throws: CodexError.self, "isolation is not enforced") {
+                try await connection.request("thread/start", .object(incomplete))
+            }
+            try #require(refusal.isRejection, "\(refusal)")
+        }
+        print("REAL CLI codex title thread: reported as isolated, no instruction files, "
+            + "refused without the empty environments")
+    }
+
+    @Test(.timeLimit(.minutes(2)))
+    func defaultsInEffectAreReadable() async throws {
+        let engine = CodexEngine(executableOverride: LiveCodex.executable)
+        let before = try await Self.newestThread()
+        let defaults = try #require(await engine.defaultsInEffect(model: nil), "Codex did not say its defaults")
+        let after = try await Self.newestThread()
+        try #require(after == before, "the throwaway thread is listed")
+
+        #expect(defaults.model != nil && defaults.effort != nil && defaults.permissionMode != nil
+            && defaults.fastMode != nil, "a value is missing: \(defaults)")
+        let catalog = try await engine.catalog(in: FileManager.default.homeDirectoryForCurrentUser)
+        #expect(catalog.model(matching: defaults.model) != nil, "the catalog doesn't list \(defaults.model ?? "-")")
+        let read = [defaults.model, defaults.effort, defaults.permissionMode, defaults.fastMode.map(String.init)]
+        print("REAL CLI codex defaults: \(read.compactMap(\.self).count) of \(read.count) values read, "
+            + "no thread left behind")
     }
 }

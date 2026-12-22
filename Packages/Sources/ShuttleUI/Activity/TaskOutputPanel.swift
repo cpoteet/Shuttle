@@ -1,28 +1,10 @@
 import ShuttleCore
 import SwiftUI
 
-// See docs/notes/implementation-notes.md#output-and-transcript-sheet
-public struct TaskOutputSheet: View {
-    private let task: TaskItem
-    private let currentTask: () -> TaskItem?
-    private let onClose: () -> Void
-    @State private var loader: TaskOutputLoader
-
-    /// `task` is the row as the sheet opened; `currentTask` reads the same row as it stands, nil once it is gone.
-    public init(task: TaskItem, currentTask: @escaping () -> TaskItem?,
-                loadTranscript: @escaping (TaskOutput) async -> SessionController?, onClose: @escaping () -> Void) {
-        self.init(task: task, currentTask: currentTask,
-                  loader: Self.loader(task: task, currentTask: currentTask, loadTranscript: loadTranscript),
-                  onClose: onClose)
-    }
-
-    init(task: TaskItem, currentTask: @escaping () -> TaskItem?, loader: TaskOutputLoader,
-         onClose: @escaping () -> Void) {
-        self.task = task
-        self.currentTask = currentTask
-        self.onClose = onClose
-        _loader = State(initialValue: loader)
-    }
+// See docs/notes/implementation-notes.md#detail-panel
+struct TaskOutputPanel: View {
+    let loader: TaskOutputLoader
+    let onOpenFile: (FileChange, URL) -> Void
 
     static func loader(task: TaskItem, currentTask: @escaping () -> TaskItem?,
                        loadTranscript: @escaping (TaskOutput) async -> SessionController?,
@@ -32,60 +14,31 @@ public struct TaskOutputSheet: View {
                          logInterval: logInterval)
     }
 
-    public var body: some View {
-        VStack(spacing: 0) {
-            header
-            TaskOutputContentView(content: loader.content) { loader.readerIsAway = $0 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            footer
-        }
-        .frame(width: 720, height: 560)
-        .background(ActivityPalette.background)
-        .foregroundStyle(ActivityPalette.text)
-        .modifier(RunsLoader(loader: loader))
+    var body: some View {
+        TaskOutputContentView(content: loader.content, onReaderAway: { loader.readerIsAway = $0 },
+                              onOpenFile: onOpenFile)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .modifier(RunsLoader(loader: loader))
     }
+}
 
-    private var header: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(verbatim: TaskTitle.of(task))
-                .font(.system(size: 15, weight: .semibold, design: task.kind == .command ? .monospaced : .default))
-                .lineLimit(1)
-                .truncationMode(.middle)
-            TimelineView(.periodic(from: .now, by: 1)) { context in
-                Text(verbatim: statusLine(now: context.date))
-                    .font(.system(size: 12).monospacedDigit())
-                    .foregroundStyle(ActivityPalette.secondary)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 20)
-        .padding(.vertical, 14)
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(ActivityPalette.headerRule).frame(height: 1)
+struct TaskStatusLine: View {
+    /// The row as the detail opened.
+    let task: TaskItem
+    let currentTask: () -> TaskItem?
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            Text(verbatim: text(now: context.date))
+                .monospacedDigit()
         }
     }
 
-    private var footer: some View {
-        HStack {
-            if loader.offersRefresh {
-                Button("Refresh") { Task { await loader.refresh() } }
-            }
-            Spacer()
-            Button("Done", action: onClose)
-                .keyboardShortcut(.defaultAction)
-        }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 12)
-        .overlay(alignment: .top) {
-            Rectangle().fill(ActivityPalette.headerRule).frame(height: 1)
-        }
+    func text(now: Date) -> String {
+        Self.text(of: currentTask() ?? (task.status == .running ? nil : task), now: now)
     }
 
-    func statusLine(now: Date) -> String {
-        Self.statusLine(of: currentTask() ?? (task.status == .running ? nil : task), now: now)
-    }
-
-    nonisolated static func statusLine(of task: TaskItem?, now: Date) -> String {
+    nonisolated static func text(of task: TaskItem?, now: Date) -> String {
         guard let task else { return "Ended" }
         let status: String
         switch task.status {
@@ -102,7 +55,7 @@ public struct TaskOutputSheet: View {
     }
 }
 
-/// Apart from the sheet's body, so a change in the task's row doesn't build the output view again.
+/// Apart from the panel's body, so a change in the task's row doesn't build the output view again.
 private struct RunsLoader: ViewModifier {
     let loader: TaskOutputLoader
 
@@ -116,6 +69,7 @@ struct TaskOutputContentView: View {
 
     let content: TaskOutputLoader.Content
     var onReaderAway: (Bool) -> Void = { _ in }
+    var onOpenFile: (FileChange, URL) -> Void = { _, _ in }
 
     var body: some View {
         switch content {
@@ -126,7 +80,8 @@ struct TaskOutputContentView: View {
         case .log(let text):
             TaskLogView(text: text, onReaderAway: onReaderAway)
         case .transcript(let controller):
-            ThreadView(controller: controller, density: .full)
+            ThreadView(controller: controller, density: .full,
+                       onOpenFile: { onOpenFile($0, controller.request.folder) })
                 .onScrollGeometryChange(for: Bool.self) { ScrollMetrics($0).isAwayFromTheEnd } action: { _, isAway in
                     onReaderAway(isAway)
                 }
@@ -177,7 +132,7 @@ private extension ScrollMetrics {
     var isAwayFromTheEnd: Bool { distanceFromBottom > ScrollFollow.bottomSlack }
 }
 
-// See docs/notes/implementation-notes.md#output-and-transcript-sheet
+// See docs/notes/implementation-notes.md#detail-panel
 @Observable
 final class TaskOutputLoader {
     enum Content: Equatable {
@@ -232,7 +187,7 @@ final class TaskOutputLoader {
     private let loadTranscript: (TaskOutput) async -> SessionController?
     private let logInterval: Duration
 
-    /// `currentOutput` is read at every load, since the engine may replace a row's output while the sheet is open.
+    /// `currentOutput` is read at every load, since the engine may replace a row's output while the detail is open.
     init(currentOutput: @escaping () -> TaskOutput?, isRunning: @escaping () -> Bool,
          loadTranscript: @escaping (TaskOutput) async -> SessionController?, logInterval: Duration = .seconds(1)) {
         self.currentOutput = currentOutput

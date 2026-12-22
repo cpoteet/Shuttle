@@ -21,6 +21,7 @@ struct PermissionCard: View {
     @State private var note = ""
     @State private var isAnswered = false
     @State private var gate = KeyEventGate()
+    @Environment(\.panelBack) private var panelBack
     @State private var showsInput = false
     @State private var focusesNoteWhenShown = false
     @FocusState private var focus: Field?
@@ -145,6 +146,7 @@ struct PermissionCard: View {
 
     private func handle(_ key: ApprovalKey) -> Bool {
         guard gate.admits() else { return true }
+        if key == .cancel, !EscapeOrder.isForTheCard(panelBack: panelBack) { return true }
         switch ApprovalChoices.toolKey(key, choices: choices, note: isNoteOpen ? note : nil) {
         case .respond(let decision):
             send(decision)

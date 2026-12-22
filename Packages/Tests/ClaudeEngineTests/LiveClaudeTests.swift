@@ -291,6 +291,37 @@ import UniformTypeIdentifiers
     }
 
     @Test(.enabled(if: enabled), .timeLimit(.minutes(3)))
+    func twoSkillsInOneMessage() async throws {
+        func skill(_ name: String, says word: String) -> String {
+            "---\nname: \(name)\ndescription: Holds the code word of \(name).\n---\n"
+                + "The code word is \(word). Say it in your reply.\n"
+        }
+        let files = [".claude/skills/amber-word/SKILL.md": skill("amber-word", says: "walnut-comet"),
+                     ".claude/skills/cobalt-word/SKILL.md": skill("cobalt-word", says: "indigo-ladle")]
+        let text = "Please use /amber-word and /cobalt-word, then reply with both code words."
+        var sessionID: String?
+        try await withLiveSession("two-skills", run: "p9-live", mode: "auto",
+                                  extraArguments: ["--allowedTools", "Skill"], files: files) { session, log, _ in
+            let names = try await Self.first(log, after: 0, within: .seconds(60), "both skills in the command list") {
+                if case .catalog(let catalog) = $0,
+                   catalog.mentionableNames.isSuperset(of: ["amber-word", "cobalt-word"]) {
+                    catalog.mentionableNames
+                } else { nil }
+            }
+            #expect(SkillMentions.find(in: text, names: names).map(\.name) == ["amber-word", "cobalt-word"])
+            let turn = try await Self.runTurn(session, log, text, decide: Self.unexpected)
+            #expect(turn.outcome == .completed)
+            for word in ["walnut-comet", "indigo-ladle"] {
+                #expect(turn.reply.localizedCaseInsensitiveContains(word), "reply: \(turn.reply.suffix(200))")
+            }
+            sessionID = log.events.lazy.compactMap { if case .sessionStarted(let id, _) = $0 { id } else { nil } }.first
+        }
+        let entries = try await ClaudeEngine(executableOverride: Self.executable)
+            .history(of: try #require(sessionID), in: Self.scratchFolder(run: "p9-live", "two-skills"))
+        #expect(entries.compactMap { if case .userMessage(let message) = $0 { message.text } else { nil } } == [text])
+    }
+
+    @Test(.enabled(if: enabled), .timeLimit(.minutes(3)))
     func aFileAttachmentIsRead() async throws {
         try await withLiveSession("file", run: "p8-live", mode: "auto",
                                   files: ["notes.txt": "The code word is juniper-kettle.\n"]) { session, log, folder in
@@ -512,6 +543,10 @@ import UniformTypeIdentifiers
         #expect(live.map(\.user) == turns.map(\.input.text))
         #expect(live.contains { $0.fileChanges.contains { $0 != nil } }, "no file change in the live thread")
         #expect(live == history)
+        let sentAt = entries.lazy.compactMap { if case .userMessage(let message) = $0 { message.sentAt } else { nil } }
+            .first
+        print("LIVE| history first message sentAt: \(String(describing: sentAt)), now \(Date())")
+        #expect(abs(try #require(sentAt).timeIntervalSinceNow) < 300)
     }
 
     @Test(.enabled(if: enabled), .timeLimit(.minutes(4)))
@@ -543,6 +578,43 @@ import UniformTypeIdentifiers
         let users = entries.compactMap { if case .userMessage(let message) = $0 { message.text } else { nil } }
         print("LIVE| history user texts after resume: \(users)")
         #expect(users == ["Reply with exactly: first", "Reply with exactly: resumed"])
+    }
+
+    @Test(.enabled(if: enabled), .timeLimit(.minutes(3)))
+    func aSessionGetsATitle() async throws {
+        let message = "Without using any tools, reply with the numbers 1 to 60 in words, one per line, and nothing else."
+        var made: (id: String, title: String)?
+        try await withLiveSession("title", run: "p9-t13-live", mode: "auto") { session, log, _ in
+            try await session.send(UserInput(text: message))
+            _ = try await Self.first(log, after: 0, within: .seconds(90), "the reply's start") {
+                if case .assistantText = $0 { true } else { nil }
+            }
+            #expect(log.events.turnFinishedCount == 0, "the reply was over before the title was asked for")
+            let asked = ContinuousClock.now
+            let title = try #require(try await session.makeTitle(for: message), "Claude gave no title")
+            print("LIVE[title]| \"\(title)\" after \(ContinuousClock.now - asked), "
+                + "reply over: \(log.events.turnFinishedCount > 0)")
+            let outcome = try await Self.first(log, after: 0, within: .seconds(90), "turnFinished") {
+                if case .turnFinished(let usage) = $0 { usage.outcome } else { nil }
+            }
+            #expect(outcome == .completed)
+            #expect(log.events.turnFinishedCount == 1)
+            #expect(!log.events.contains { if case .failure = $0 { true } else { false } })
+            let texts = log.events.compactMap { if case .assistantText(_, let text) = $0 { text } else { nil } }
+            let reply = texts.last?.lowercased() ?? ""
+            #expect(reply.contains("sixty"), "reply: \(reply.suffix(80))")
+            #expect(!reply.split(separator: "\n").contains { $0 == title.lowercased() }, "the title is an answer")
+            let id = try await Self.first(log, after: 0, within: .seconds(5), "sessionStarted") {
+                if case .sessionStarted(let id, _) = $0 { id } else { nil }
+            }
+            made = (id, title)
+        }
+        let (id, title) = try #require(made)
+        #expect(!title.isEmpty && title != message)
+        let listed = try await ClaudeEngine(executableOverride: Self.executable)
+            .sessions(in: Self.scratchFolder(run: "p9-t13-live", "title")).first { $0.id == id }
+        #expect(listed?.hasTitle == true)
+        #expect(listed?.title == title)
     }
 
     // MARK: - Message box

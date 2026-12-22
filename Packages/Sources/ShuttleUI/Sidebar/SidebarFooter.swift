@@ -1,12 +1,17 @@
+import AppKit
+import ShuttleCore
 import SwiftUI
 
 // See docs/notes/implementation-notes.md#main-window
 public struct SidebarFooter: View {
+    private let updates: [CLIUpdate]
     private let advisories: [String]
     private let onAddProject: () -> Void
     private let onSettings: () -> Void
 
-    public init(advisories: [String], onAddProject: @escaping () -> Void, onSettings: @escaping () -> Void) {
+    public init(updates: [CLIUpdate] = [], advisories: [String], onAddProject: @escaping () -> Void,
+                onSettings: @escaping () -> Void) {
+        self.updates = updates
         self.advisories = advisories
         self.onAddProject = onAddProject
         self.onSettings = onSettings
@@ -14,6 +19,14 @@ public struct SidebarFooter: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 2) {
+            ForEach(updates) { update in
+                UpdateRow(update: update)
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(ActivityPalette.link)
+                    .font(.system(size: 12))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 6)
+            }
             ForEach(Array(advisories.enumerated()), id: \.offset) { advisoryRow($0.element) }
             Button(action: onAddProject) { label("Add project…", icon: "plus") }
                 .help("Add a project folder")
@@ -48,6 +61,47 @@ public struct SidebarFooter: View {
                 .frame(width: 16)
             Text(title)
         }
+    }
+}
+
+/// Says a newer CLI is out and copies the command that installs it.
+struct UpdateRow: View {
+    let update: CLIUpdate
+
+    @State private var copies = 0
+    @State private var isCopied = false
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: "arrow.down.circle")
+                .foregroundStyle(ShuttleTheme.secondaryText)
+                .frame(width: 16)
+                .accessibilityHidden(true)
+            Text(verbatim: update.text)
+                .foregroundStyle(ShuttleTheme.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            Button(action: copy) {
+                ZStack {
+                    Text("Copied").opacity(isCopied ? 1 : 0)
+                    Text("Copy").opacity(isCopied ? 0 : 1)
+                }
+            }
+            .help(Text(verbatim: update.command))
+            .accessibilityLabel(isCopied ? "Copied" : "Copy")
+        }
+        .task(id: copies) {
+            guard isCopied else { return }
+            try? await Task.sleep(for: .seconds(2))
+            if !Task.isCancelled { isCopied = false }
+        }
+    }
+
+    private func copy() {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(update.command, forType: .string)
+        isCopied = true
+        copies += 1
     }
 }
 

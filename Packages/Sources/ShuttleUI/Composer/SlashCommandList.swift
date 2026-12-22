@@ -4,11 +4,26 @@ import SwiftUI
 
 public struct SlashCommandList: View {
     private let rows: [SlashListRow]
+    private let selection: Int?
+    private let onHover: (Int, Bool) -> Void
     private let onPick: (SlashCommand) -> Void
 
-    public init(commands: [SlashCommand], onPick: @escaping (SlashCommand) -> Void) {
-        rows = SlashListRow.rows(of: commands.filter(\.isAvailable))
+    /// `selection` is the keyboard's row, nil when the pointer picks; it and `onHover` count rows in `shown(_:)`.
+    public init(commands: [SlashCommand], selection: Int? = nil, onHover: @escaping (Int, Bool) -> Void = { _, _ in },
+                onPick: @escaping (SlashCommand) -> Void) {
+        rows = Self.rows(of: commands)
+        self.selection = selection
+        self.onHover = onHover
         self.onPick = onPick
+    }
+
+    /// The commands in the order of the list's rows.
+    nonisolated static func shown(_ commands: [SlashCommand]) -> [SlashCommand] {
+        rows(of: commands).map(\.command)
+    }
+
+    private nonisolated static func rows(of commands: [SlashCommand]) -> [SlashListRow] {
+        SlashListRow.rows(of: commands.filter(\.isAvailable))
     }
 
     public var body: some View {
@@ -23,12 +38,36 @@ public struct SlashCommandList: View {
                     .foregroundStyle(ShuttleTheme.secondaryText)
                     .padding(16)
             } else {
-                SlashRowList(rows: rows, selection: nil, maxHeight: 372, onPick: onPick)
+                SlashRowList(rows: rows, selection: selection, maxHeight: 372, onHover: onHover, onPick: onPick)
             }
         }
         .frame(width: 320, alignment: .leading)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Slash commands")
+    }
+}
+
+/// Puts the completion list's leading edge at the "/", or as near as the box's trailing edge allows.
+struct SlashListLayout: Layout {
+    nonisolated static let width: CGFloat = 420
+
+    let slash: CGFloat
+
+    nonisolated static func frame(slash: CGFloat, boxWidth: CGFloat) -> (leading: CGFloat, width: CGFloat) {
+        let width = min(width, boxWidth)
+        return (max(0, min(slash, boxWidth - width)), width)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let boxWidth = proposal.width ?? Self.width
+        let list = ProposedViewSize(width: Self.frame(slash: slash, boxWidth: boxWidth).width, height: nil)
+        return CGSize(width: boxWidth, height: subviews.first?.sizeThatFits(list).height ?? 0)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let frame = Self.frame(slash: slash, boxWidth: bounds.width)
+        subviews.first?.place(at: CGPoint(x: bounds.minX + frame.leading, y: bounds.minY),
+                              proposal: ProposedViewSize(width: frame.width, height: nil))
     }
 }
 
@@ -81,17 +120,20 @@ private struct SlashRowList: View {
     /// The keyboard's row; nil when the pointer picks.
     let selection: Int?
     let maxHeight: CGFloat
+    var onHover: (Int, Bool) -> Void = { _, _ in }
     let onPick: (SlashCommand) -> Void
-    @State private var latest = LatestPick()
+    @State private var latest = LatestActions()
 
     var body: some View {
         let _ = latest.pick = onPick
+        let _ = latest.hover = onHover
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
                         SlashListRowView(row: row, isSelected: index == selection,
-                                         highlightsOnHover: selection == nil) { latest.pick(row.command) }
+                                         highlightsOnHover: selection == nil,
+                                         onHover: { latest.hover(index, $0) }) { latest.pick(row.command) }
                             .equatable()
                     }
                 }
@@ -111,18 +153,21 @@ private struct SlashRowList: View {
     }
 }
 
-/// Rows that skip a redraw still reach the action of the latest one.
-private final class LatestPick {
+/// Rows that skip a redraw still reach the actions of the latest one.
+private final class LatestActions {
     var pick: (SlashCommand) -> Void = { _ in }
+    var hover: (Int, Bool) -> Void = { _, _ in }
 }
 
-/// Equal without its action, so an arrow key redraws two rows and not the whole list.
+/// Equal without its actions, so an arrow key redraws two rows and not the whole list.
 private struct SlashListRowView: View, Equatable {
     let row: SlashListRow
     let isSelected: Bool
     let highlightsOnHover: Bool
+    let onHover: (Bool) -> Void
     let action: () -> Void
     @State private var isHovered = false
+    @Environment(\.menuHighlightsPointer) private var highlightsPointer
 
     nonisolated static func == (a: Self, b: Self) -> Bool {
         a.row == b.row && a.isSelected == b.isSelected && a.highlightsOnHover == b.highlightsOnHover
@@ -135,10 +180,14 @@ private struct SlashListRowView: View, Equatable {
                     .frame(height: SlashListRow.headerHeight, alignment: .bottomLeading)
             }
             Button(action: action) {
-                SlashCommandRow(command: row.command, isSelected: isSelected || (highlightsOnHover && isHovered))
+                SlashCommandRow(command: row.command,
+                                isSelected: isSelected || (highlightsOnHover && highlightsPointer && isHovered))
             }
             .buttonStyle(.plain)
-            .onHover { isHovered = $0 }
+            .onHover {
+                isHovered = $0
+                onHover($0)
+            }
             .frame(height: row.commandHeight)
         }
     }

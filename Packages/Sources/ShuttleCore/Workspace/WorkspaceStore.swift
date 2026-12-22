@@ -64,6 +64,13 @@ struct WorkspaceState: Codable, Equatable {
     var lastUsedEngine: EngineID?
     /// By raw engine id.
     var defaults: [String: SessionDefaults] = [:]
+    /// By Homebrew package name.
+    var latestVersions: [String: String] = [:]
+    var updatesCheckedAt: Date?
+    /// By session id.
+    var generatedTitles: [String: String] = [:]
+    /// Session ids that got no title in two tries.
+    var titlesGivenUp: Set<String> = []
 
     init() {}
 
@@ -78,6 +85,10 @@ struct WorkspaceState: Codable, Equatable {
         aliases = (try? container.decodeIfPresent([String: String].self, forKey: .aliases)) ?? [:]
         lastUsedEngine = try? container.decodeIfPresent(EngineID.self, forKey: .lastUsedEngine)
         defaults = (try? container.decodeIfPresent([String: SessionDefaults].self, forKey: .defaults)) ?? [:]
+        latestVersions = (try? container.decodeIfPresent([String: String].self, forKey: .latestVersions)) ?? [:]
+        updatesCheckedAt = try? container.decodeIfPresent(Date.self, forKey: .updatesCheckedAt)
+        generatedTitles = (try? container.decodeIfPresent([String: String].self, forKey: .generatedTitles)) ?? [:]
+        titlesGivenUp = (try? container.decodeIfPresent(Set<String>.self, forKey: .titlesGivenUp)) ?? []
     }
 }
 

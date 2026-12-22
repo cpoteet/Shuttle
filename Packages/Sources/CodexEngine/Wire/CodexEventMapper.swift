@@ -110,8 +110,11 @@ struct CodexEventMapper {
         var mapper = CodexEventMapper(threadID: "")
         for turn in turns {
             entries.append(.event(.turnStarted(.user)))
+            var turnStart = turn["startedAt"]?.numberValue.map { Date(timeIntervalSince1970: $0) }
             for item in turn["items"]?.arrayValue ?? [] {
-                if item["type"]?.stringValue == "userMessage", let message = CodexItems.userMessage(item) {
+                if item["type"]?.stringValue == "userMessage",
+                   let message = CodexItems.userMessage(item, turnStart: turnStart) {
+                    turnStart = nil
                     entries += [.userMessage(message), .event(.userMessage(id: message.id, delivery: .started))]
                     continue
                 }
@@ -546,9 +549,8 @@ struct CodexEventMapper {
         var events: [EngineEvent] = []
         if let model = settings.model { events.append(.modelChanged(model)) }
         if let effort = settings.effort { events.append(.effortChanged(effort)) }
-        if let tier = settings.serviceTier {
-            let name = tier.stringValue
-            events.append(.fastModeChanged(isOn: name == "priority" || name == "fast", unavailableReason: nil))
+        if settings.serviceTier != nil {
+            events.append(.fastModeChanged(isOn: settings.isFast, unavailableReason: nil))
         }
         if settings.sandboxPolicy != nil || settings.collaborationMode != nil || settings.activeProfile != nil {
             events.append(.permissionModeChanged(CodexModes.id(for: settings)))

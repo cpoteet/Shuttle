@@ -12,6 +12,7 @@ nonisolated enum ActivityPalette {
     static let logBox = dynamic(0xF4F4F6, 0x151517)
     static let hover = dynamic(0xEDEDF0, 0x303035)
     static let taskChip = dynamic(0xEEF1FD, 0x232A45)
+    static let bubble = dynamic(0xEFEFF2, 0x2D2D31)
 
     // MARK: - Lines
 

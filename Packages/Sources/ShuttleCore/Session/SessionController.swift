@@ -47,6 +47,7 @@ public final class SessionController {
         var effort: String?
         var permissionMode: String?
         var extraFolders: [URL]?
+        var catalog: EngineCatalog?
     }
     /// The engine took a message, so the session may have saved history to resume.
     private var hasDelivered = false
@@ -69,6 +70,8 @@ public final class SessionController {
     /// `terminateNow()` was called: a session that finishes opening later is stopped at once.
     private var terminateRequested = false
     private var openCompletion: Task<Void, Never>?
+    /// Opens begun, so a caller can tell one process from the next.
+    private(set) var openCount = 0
     // See docs/notes/implementation-notes.md#send-order
     private var openFailure: String?
     private var closeFinished = false
@@ -76,6 +79,9 @@ public final class SessionController {
     private var fileHashes: [String: [String: Task<Data?, Never>]] = [:]
     /// After a successful undo: the user message ids of every turn now undone.
     public var onUndone: (([UUID]) -> Void)?
+    /// The first text, thinking or tool call after a message.
+    var onReplyStarted: (() -> Void)?
+    private var awaitsReply = false
     /// A running turn stopped running.
     var onTurnEnded: (() -> Void)?
     public var onRequestChanged: ((SessionRequest) -> Void)?
@@ -89,6 +95,9 @@ public final class SessionController {
     var onNotice: ((SessionNotice) -> Void)?
     var onPlanUsage: ((PlanUsage) -> Void)?
     var onTasksChanged: (() -> Void)?
+    /// Both start over when the process goes; see docs/notes/implementation-notes.md#session-titles
+    var titleAttempts = TitleAttempts()
+    var titleTask: Task<Void, Never>?
     private let now: @Sendable () -> Date
     /// Creation, then each send, control, approval reply and applied event.
     public private(set) var lastActivityAt: Date
@@ -180,6 +189,7 @@ public final class SessionController {
             opened.shownPermissionMode = shownMode
             opened.previousPermissionMode = modeBeneath(shownMode)
         }
+        openCount += 1
         let opening = Task { [opened] in try await engine.open(opened) }
         phase = .opening(opening)
         model.canSend = true
@@ -267,15 +277,18 @@ public final class SessionController {
 
     public func send(_ text: String, attachments: [Attachment] = []) async {
         let input = UserInput(text: text, attachments: attachments)
-        let message = UserMessage(id: input.id, text: text, attachments: attachments, isCommand: isCommand(text))
+        let sentAt = now()
+        let message = UserMessage(id: input.id, text: text, attachments: attachments, isCommand: isCommand(text),
+                                  sentAt: sentAt)
         // See docs/notes/implementation-notes.md#stream-coalescing
         flushHeldEvents()
-        lastActivityAt = now()
+        lastActivityAt = sentAt
         if !hasSent && !isClosed {
             hasSent = true
             onFirstSend?()
         }
         if !isClosed { onSend?() }
+        awaitsReply = true
         switch phase {
         case .open where sessionEnded:
             // See docs/notes/implementation-notes.md#sends-after-the-session-ended
@@ -431,6 +444,28 @@ public final class SessionController {
         } catch {
             report(error)
         }
+    }
+
+    // MARK: - Title
+
+    /// The thread's first message with text, loaded history included.
+    var firstMessageText: String? {
+        for case .user(let message) in model.items where message.text.contains(where: { !$0.isWhitespace }) {
+            return message.text
+        }
+        return nil
+    }
+
+    /// Off the delivery chain and not counted as work, so nothing waits for it; every error is nil.
+    func makeTitle() async -> String? {
+        guard let session = liveSession, let text = firstMessageText else { return nil }
+        return try? await session.makeTitle(for: text)
+    }
+
+    private func dropTitleRequest() {
+        titleTask?.cancel()
+        titleTask = nil
+        titleAttempts = TitleAttempts()
     }
 
     // MARK: - Settings
@@ -613,6 +648,17 @@ public final class SessionController {
             return nil
         }
         return updated
+    }
+
+    /// Without the models and modes this open reported before: newer ones may be known by now.
+    private func withoutRepeats(_ catalog: EngineCatalog) -> EngineCatalog {
+        let last = lastReported.catalog ?? .empty
+        lastReported.catalog = catalog.filled(from: last)
+        let repeatsModels = catalog.current == last.current && catalog.more == last.more
+        return EngineCatalog(current: repeatsModels ? [] : catalog.current, more: repeatsModels ? [] : catalog.more,
+                             commands: catalog.commands,
+                             permissionModes: catalog.permissionModes == last.permissionModes ? []
+                                 : catalog.permissionModes)
     }
 
     /// False for the first report, which is the baseline.
@@ -863,6 +909,7 @@ public final class SessionController {
         settingsWhileOpening = []
         waitingWork = []
         unanswered = []
+        dropTitleRequest()
         let work: Task<Void, Never>
         switch phase {
         case .idle:
@@ -898,6 +945,7 @@ public final class SessionController {
     // See docs/notes/implementation-notes.md#quitting-the-app
     public func terminateNow() {
         terminateRequested = true
+        dropTitleRequest()
         openedSession?.terminateNow()
     }
 
@@ -908,6 +956,7 @@ public final class SessionController {
 
     private func markSessionEnded() {
         sessionEnded = true
+        dropTitleRequest()
         // A send while suspending waits for the next open.
         guard !isSuspending else { return }
         unanswered = []
@@ -952,6 +1001,7 @@ public final class SessionController {
     private func beginSuspend() -> Task<Bool, Never>? {
         guard case .open(let live, let eventLoop) = phase else { return nil }
         let resumeID = idToResume
+        dropTitleRequest()
         model.noteSuspending()
         let drainTimeout = drainTimeout
         let work = Task {
@@ -1056,7 +1106,8 @@ public final class SessionController {
         guard !events.isEmpty else { return }
         lastActivityAt = now()
         let tasks = model.tasks
-        for event in events {
+        for var event in events {
+            if case .catalog(let catalog) = event { event = .catalog(withoutRepeats(catalog)) }
             let wasRunning = model.isTurnRunning
             let watched = backgroundRowThatMayFinish(on: event)
             model.apply(event)
@@ -1071,6 +1122,7 @@ public final class SessionController {
             case .sessionStarted(let id, _): onSessionStarted?(id)
             case .catalog(let catalog): onCatalog?(catalog)
             case .planUsage(let usage): onPlanUsage?(usage)
+            case .assistantText, .thinking, .toolCall: noteReplyStarted()
             case .modelChanged: resumeSettings.model = nil
             case .effortChanged: resumeSettings.effort = nil
             case .permissionModeChanged: resumeSettings.permissionMode = nil
@@ -1082,6 +1134,12 @@ public final class SessionController {
             }
         }
         if model.tasks != tasks { onTasksChanged?() }
+    }
+
+    private func noteReplyStarted() {
+        guard awaitsReply, !isSuspending else { return }
+        awaitsReply = false
+        onReplyStarted?()
     }
 
     // MARK: - Notices

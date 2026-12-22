@@ -29,12 +29,24 @@ public final class ComposerDrafts {
 
 @MainActor @Observable
 public final class ComposerDraft {
-    public var text = ""
+    /// Setting it puts the cursor at the end; the text view reports what is typed with `typed(_:selection:)`.
+    public var text: String {
+        get { content }
+        set { replaceContent(with: newValue, selection: NSRange(location: newValue.utf16.count, length: 0)) }
+    }
+    /// In UTF-16 offsets, as the text view counts.
+    public private(set) var selection = NSRange(location: 0, length: 0)
     public private(set) var attachments: [Attachment] = []
     /// Why something could not be attached or sent; clears itself.
     public private(set) var notice: String?
     public internal(set) var pendingIntakes = 0
     public internal(set) var isSending = false
+
+    private var content = ""
+    /// Whether the text view changed the text last, and the cursor hasn't moved since.
+    private var isTyping = false
+    /// Where the words start whose command list Escape closed.
+    private var closedSlashes: Set<Int> = []
 
     @ObservationIgnored private let noticeDuration: Duration
     @ObservationIgnored private var noticeGeneration = 0
@@ -47,12 +59,80 @@ public final class ComposerDraft {
         attachments.isEmpty && text.allSatisfy(\.isWhitespace)
     }
 
-    /// Puts `/name ` first, replacing a command already there.
+    // MARK: - Text
+
+    func typed(_ text: String, selection: NSRange) {
+        if text != content {
+            replaceContent(with: text, selection: selection)
+            isTyping = true
+        } else if selection != self.selection {
+            self.selection = selection
+            isTyping = false
+        }
+    }
+
+    private func replaceContent(with text: String, selection: NSRange) {
+        if !closedSlashes.isEmpty {
+            let edit = TextEdit(typingOver: self.selection, from: content, to: text)
+                ?? TextEdit(from: content, to: text)
+            closedSlashes = Set(closedSlashes.compactMap(edit.moved))
+        }
+        content = text
+        self.selection = selection
+        isTyping = false
+    }
+
+    /// The "/word" the command list is for. See docs/notes/implementation-notes.md#composer
+    var openToken: SlashToken? {
+        guard isTyping, let token = SlashToken.at(selection, in: content),
+              !closedSlashes.contains(token.range.location) else { return nil }
+        return token
+    }
+
+    func closeListUntilTyping() {
+        if isTyping { isTyping = false }
+    }
+
+    func closeList(for token: SlashToken) {
+        closedSlashes.insert(token.range.location)
+    }
+
+    func complete(_ token: SlashToken, with command: SlashCommand) {
+        let endsTheText = NSMaxRange(token.range) == content.utf16.count
+        let gap = endsTheText && (command.argumentHint != nil || !token.isAtStart) ? " " : ""
+        replace(token.range, with: "/" + command.name + gap)
+    }
+
+    /// A skill or plugin command goes to the cursor, any other in front, where it replaces a command.
     public func insert(_ command: SlashCommand) {
-        var rest = Substring(text)
-        if rest.hasPrefix("/") { rest = rest.drop { !$0.isWhitespace } }
-        let tail = rest.drop(while: \.isWhitespace)
-        text = "/\(command.name) " + tail
+        guard command.isMentionable else {
+            var rest = Substring(text)
+            if rest.hasPrefix("/") { rest = rest.drop { !$0.isWhitespace } }
+            text = "/\(command.name) " + rest.drop(while: \.isWhitespace)
+            return
+        }
+        if let token = SlashToken.at(selection, in: content),
+           !SlashCompletion.matches(for: token, in: [command]).isEmpty {
+            complete(token, with: command)
+        } else {
+            insert(text: "/" + command.name)
+        }
+        if selection.location == content.utf16.count, content.last?.isWhitespace == false { text += " " }
+    }
+
+    /// At the cursor, spaced from its neighbors.
+    public func insert(text: String) {
+        replace(selection, with: text)
+    }
+
+    private func replace(_ range: NSRange, with text: String) {
+        guard let range = Range(range, in: content) else { return }
+        var text = text
+        if let before = content[..<range.lowerBound].last, !before.isWhitespace { text = " " + text }
+        let cursor = content[..<range.lowerBound].utf16.count + text.utf16.count
+        if let after = content[range.upperBound...].first, !SkillMentions.endsAName(after) { text += " " }
+        replaceContent(with: content.replacingCharacters(in: range, with: text),
+                       selection: NSRange(location: cursor, length: 0))
     }
 
     public func remove(_ id: UUID) {

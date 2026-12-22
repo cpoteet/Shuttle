@@ -1,4 +1,4 @@
-/// What the user chose in Settings for one agent's new sessions; nil leaves it to the agent's own config.
+/// One agent's values for new sessions: the user's choices in Settings, nil when unset, or what the agent says it uses.
 public struct SessionDefaults: Codable, Equatable, Sendable {
     public var model: String?
     public var effort: String?

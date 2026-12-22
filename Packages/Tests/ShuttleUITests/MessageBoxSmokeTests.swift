@@ -104,6 +104,11 @@ struct MessageBoxSmokeTests {
         return view.subviews.lazy.compactMap(textView(in:)).first
     }
 
+    /// As typed in place of the whole text; only typing opens the list.
+    private static func type(_ text: String, over textView: NSTextView) {
+        textView.insertText(text, replacementRange: NSRange(location: 0, length: textView.string.utf16.count))
+    }
+
     private static func press(_ selector: Selector, in textView: NSTextView) async {
         textView.doCommand(by: selector)
         await settle(textView)
@@ -164,11 +169,36 @@ struct MessageBoxSmokeTests {
         window.close()
     }
 
+    @Test func aHeldReturnSendsNothing() async {
+        let drafts = ComposerDrafts()
+        let draft = drafts.draft(for: "a")
+        let log = Log()
+        let controller = Self.controller()
+        let box = MessageBox(controller: controller, catalog: ReportedClaudeCatalog.catalog,
+                             intake: AttachmentIntake(store: FileManager.default.temporaryDirectory),
+                             drafts: drafts, draftKey: "a", onRoute: { log.routes.append($0) },
+                             onExtraFolder: { _ in }) {
+            ComposerBar(folderName: "Shuttle", modeName: "Manual", modelName: "Opus 5.5")
+        }
+        for text in ["half a thought", "/compact ", "/cle"] {
+            draft.typed(text, selection: NSRange(location: text.utf16.count, length: 0))
+            #expect(box.handle(.send, isRepeat: true))
+            #expect(draft.text == text)
+        }
+        #expect(log.routes.isEmpty)
+
+        draft.text = "a whole thought"
+        #expect(box.handle(.send, isRepeat: false))
+        #expect(log.routes == [.send])
+        #expect(draft.text.isEmpty)
+        await controller.close()
+    }
+
     @Test func returnCompletesAHintedCommandWithASpace() async {
         let drafts = ComposerDrafts()
         let log = Log()
         let (window, textView) = await Self.show(Self.box(drafts) { log.routes.append($0) })
-        drafts.draft(for: "a").text = "/compa"
+        Self.type("/compa", over: textView)
         await Self.settle(textView)
         await Self.press(#selector(NSResponder.insertNewline(_:)), in: textView)
         #expect(drafts.draft(for: "a").text == "/compact ")
@@ -180,7 +210,7 @@ struct MessageBoxSmokeTests {
         let drafts = ComposerDrafts()
         let log = Log()
         let (window, textView) = await Self.show(Self.box(drafts) { log.routes.append($0) })
-        drafts.draft(for: "a").text = "/cle"
+        Self.type("/cle", over: textView)
         await Self.settle(textView)
         await Self.press(#selector(NSResponder.insertNewline(_:)), in: textView)
         #expect(log.routes == [.newSession])
@@ -191,15 +221,15 @@ struct MessageBoxSmokeTests {
         let drafts = ComposerDrafts()
         let log = Log()
         let (window, textView) = await Self.show(Self.box(drafts) { log.routes.append($0) })
-        drafts.draft(for: "a").text = "/cle"
+        Self.type("/cle", over: textView)
         await Self.settle(textView)
         await Self.press(#selector(NSResponder.insertTab(_:)), in: textView)
         #expect(drafts.draft(for: "a").text == "/clear")
-        drafts.draft(for: "a").text = "/compa"
+        Self.type("/compa", over: textView)
         await Self.settle(textView)
         await Self.press(#selector(NSResponder.moveRight(_:)), in: textView)
         #expect(drafts.draft(for: "a").text == "/compact ")
-        drafts.draft(for: "a").text = "/us"
+        Self.type("/us", over: textView)
         await Self.settle(textView)
         await Self.press(#selector(NSResponder.moveRight(_:)), in: textView)
         #expect(drafts.draft(for: "a").text == "/usage")
@@ -211,14 +241,14 @@ struct MessageBoxSmokeTests {
         let drafts = ComposerDrafts()
         let log = Log()
         let (window, textView) = await Self.show(Self.box(drafts) { log.routes.append($0) })
-        drafts.draft(for: "a").text = "/co"
+        Self.type("/co", over: textView)
         await Self.settle(textView)
         await Self.press(#selector(NSResponder.moveDown(_:)), in: textView)
         await Self.press(#selector(NSResponder.moveDown(_:)), in: textView)
         await Self.press(#selector(NSResponder.insertTab(_:)), in: textView)
         #expect(drafts.draft(for: "a").text == "/config ")
         #expect(log.routes.isEmpty)
-        drafts.draft(for: "a").text = "/model"
+        Self.type("/model", over: textView)
         await Self.settle(textView)
         await Self.press(#selector(NSResponder.cancelOperation(_:)), in: textView)
         await Self.press(#selector(NSResponder.insertNewline(_:)), in: textView)
@@ -241,7 +271,7 @@ struct MessageBoxSmokeTests {
         let (window, textView) = await Self.show(view.frame(width: 680))
         defer { window.close() }
         for (moves, picked) in [(0, "/commit"), (1, "/recount"), (2, "/commit")] {
-            drafts.draft(for: "a").text = "/co"
+            Self.type("/co", over: textView)
             await Self.settle(textView)
             for _ in 0..<moves { await Self.press(#selector(NSResponder.moveDown(_:)), in: textView) }
             await Self.press(#selector(NSResponder.insertTab(_:)), in: textView)
@@ -271,7 +301,7 @@ struct MessageBoxSmokeTests {
         }
         let (window, textView) = await Self.show(view.frame(width: 680))
         for text in ["/clear", "/model", "/fast"] {
-            drafts.draft(for: "a").text = text
+            Self.type(text, over: textView)
             await Self.settle(textView)
             await Self.press(#selector(NSResponder.cancelOperation(_:)), in: textView)
             await Self.press(#selector(NSResponder.insertNewline(_:)), in: textView)
@@ -297,6 +327,34 @@ struct MessageBoxSmokeTests {
         await Self.press(#selector(NSResponder.insertNewline(_:)), in: textView)
         #expect(log.keys == [.confirm, .cancel])
         #expect(log.routes == [.openCommandList])
+        window.close()
+    }
+
+    @Test func aDigitHeldSinceACardTypesNothing() async {
+        let drafts = ComposerDrafts()
+        let router = ApprovalKeyRouter(settleTime: .zero)
+        let log = Log()
+        router.attach("card") { key in
+            log.keys.append(key)
+            router.detach("card")
+            return true
+        }
+        let (window, textView) = await Self.show(Self.box(drafts, keys: router))
+        func press(isRepeat: Bool = false) {
+            textView.keyDown(with: Self.keyEvent("1", code: 18, in: window, isRepeat: isRepeat))
+        }
+        press()
+        press(isRepeat: true)
+        press(isRepeat: true)
+        #expect(log.keys == [.digit(1)])
+        #expect(drafts.draft(for: "a").text.isEmpty)
+
+        textView.keyUp(with: Self.keyEvent("1", code: 18, in: window, type: .keyUp))
+        press()
+        press(isRepeat: true)
+        press(isRepeat: true)
+        #expect(log.keys == [.digit(1)])
+        #expect(drafts.draft(for: "a").text == "111")
         window.close()
     }
 
@@ -482,11 +540,12 @@ extension MessageBoxSmokeTests {
         return folder
     }
 
-    private static func keyEvent(_ characters: String, code: UInt16, in window: NSWindow) -> NSEvent {
-        NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+    private static func keyEvent(_ characters: String, code: UInt16, in window: NSWindow,
+                                 type: NSEvent.EventType = .keyDown, isRepeat: Bool = false) -> NSEvent {
+        NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [],
                          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
                          context: nil, characters: characters, charactersIgnoringModifiers: characters,
-                         isARepeat: false, keyCode: code)!
+                         isARepeat: isRepeat, keyCode: code)!
     }
 
     private static func userMessages(_ controller: SessionController) -> [UserMessage] {
@@ -601,5 +660,411 @@ extension MessageBoxSmokeTests {
         #expect(draft.attachments.count == 1)
         await controller.close()
         window.close()
+    }
+}
+
+// MARK: - The command list anywhere in the text
+
+extension MessageBoxSmokeTests {
+    private static let skills: EngineCatalog = {
+        func command(_ name: String, _ group: ShuttleCore.CommandGroup, hint: String? = nil,
+                     action: CommandAction? = nil) -> SlashCommand {
+            SlashCommand(name: name, summary: "", argumentHint: hint, aliases: [], isAvailable: true, action: action,
+                         group: group)
+        }
+        return EngineCatalog(current: [], more: [], commands: [
+            command("compact", .command, hint: "[instructions]"), command("clear", .command, action: .newSession),
+            command("tools:lint", .plugin), command("review-helper", .skill), command("tidy", .skill),
+            command("claude-api", .skill), command("transitions-dev", .skill), command("update-config", .skill),
+            command("tidy-up", .skill, hint: "<folder>"),
+        ])
+    }()
+
+    /// The box in a window, driven by key events. Typing reaches the draft at once; what the draft changes takes a
+    /// layout pass to reach the text view.
+    @MainActor private final class Typist {
+        let drafts = ComposerDrafts()
+        let log = Log()
+        let controller = MessageBoxSmokeTests.controller()
+        let window: NSWindow
+        let textView: NSTextView
+
+        var draft: ComposerDraft { drafts.draft(for: "a") }
+
+        /// The messages sent, once there are `count`: a send leaves the box in a task.
+        func sent(_ count: Int = 1) async -> [String] {
+            await MessageBoxSmokeTests.waitUntil { MessageBoxSmokeTests.userMessages(controller).count >= count }
+            return MessageBoxSmokeTests.userMessages(controller).map(\.text)
+        }
+
+        init() {
+            let log = log
+            let view = MessageBox(controller: controller, catalog: MessageBoxSmokeTests.skills,
+                                  intake: AttachmentIntake(store: FileManager.default.temporaryDirectory),
+                                  drafts: drafts, draftKey: "a", onRoute: { log.routes.append($0) },
+                                  onExtraFolder: { _ in }) {
+                ComposerBar(folderName: "Shuttle", modeName: "Manual", modelName: "Opus 5.5")
+            }
+            window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 680, height: 400), styleMask: [.titled],
+                              backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            let host = NSHostingView(rootView: view.frame(width: 680))
+            window.contentView = host
+            host.layoutSubtreeIfNeeded()
+            textView = MessageBoxSmokeTests.textView(in: host)!
+            window.makeFirstResponder(textView)
+        }
+
+        func press(_ characters: String, code: UInt16 = 0) {
+            textView.keyDown(with: MessageBoxSmokeTests.keyEvent(characters, code: code, in: window))
+        }
+
+        func type(_ text: String) {
+            for character in text { press(String(character)) }
+        }
+
+        func enter() { press("\r", code: 36) }
+        func tab() { press("\t", code: 48) }
+        func escape() { press("\u{1B}", code: 53) }
+        func left() { press("\u{F702}", code: 123) }
+        func down() { press("\u{F701}", code: 125) }
+        func right() { press("\u{F703}", code: 124) }
+        func delete() { press("\u{7F}", code: 51) }
+
+        /// Undo groups by pass of the run loop, which separates two key presses.
+        func passRunLoop() { RunLoop.main.run(mode: .default, before: .now) }
+
+        func waitUntil(_ condition: () -> Bool) async {
+            for _ in 0..<200 where !condition() {
+                window.contentView?.layoutSubtreeIfNeeded()
+                try? await Task.sleep(for: .milliseconds(5))
+            }
+        }
+
+        /// The text with "|" at the cursor, once the text view shows what the draft holds.
+        func shown() async -> String {
+            await waitUntil { textView.string == draft.text && textView.selectedRange() == draft.selection }
+            return (textView.string as NSString).replacingCharacters(in: textView.selectedRange(), with: "|")
+        }
+
+        /// The colored stretches of the text view's text.
+        var colored: [String] {
+            guard let storage = textView.textStorage else { return [] }
+            var found: [String] = []
+            storage.enumerateAttribute(.foregroundColor, in: NSRange(location: 0, length: storage.length)) {
+                color, range, _ in
+                if color as? NSColor == ComposerTextView.skillColor {
+                    found.append((storage.string as NSString).substring(with: range))
+                }
+            }
+            return found
+        }
+
+        func close() async {
+            window.close()
+            await controller.close()
+        }
+    }
+
+    @Test func aDigitHeldSinceAMenuTypesNothing() async {
+        let box = Typist()
+        func key(_ type: NSEvent.EventType, code: UInt16 = 18, isRepeat: Bool = false) {
+            let event = Self.keyEvent(code == 18 ? "1" : "2", code: code, in: box.window, type: type,
+                                      isRepeat: isRepeat)
+            if type == .keyUp { box.textView.keyUp(with: event) } else { box.textView.keyDown(with: event) }
+        }
+        key(.keyDown, isRepeat: true)
+        key(.keyDown, isRepeat: true)
+        #expect(await box.shown() == "|")
+
+        key(.keyUp)
+        key(.keyDown)
+        key(.keyDown, isRepeat: true)
+        #expect(await box.shown() == "11|")
+
+        key(.keyDown, code: 19)
+        key(.keyUp)
+        key(.keyDown, code: 19, isRepeat: true)
+        #expect(await box.shown() == "1122|")
+
+        key(.keyUp, code: 19)
+        key(.keyDown, code: 19, isRepeat: true)
+        #expect(await box.shown() == "1122|")
+        await box.close()
+    }
+
+    @Test func returnPicksInMidSentenceWithoutSending() async {
+        let box = Typist()
+        box.type("fix this /rev")
+        box.enter()
+        #expect(await box.shown() == "fix this /review-helper |")
+        #expect(box.draft.openToken == nil)
+        #expect(box.log.routes.isEmpty)
+        box.enter()
+        #expect(await box.sent() == ["fix this /review-helper"])
+        await box.close()
+    }
+
+    @Test func typingOnAfterAPickKeepsTheNameApart() async {
+        let box = Typist()
+        box.type("fix this /rev")
+        box.enter()
+        _ = await box.shown()
+        box.type("please")
+        #expect(await box.shown() == "fix this /review-helper please|")
+        #expect(box.colored == ["/review-helper"])
+        let names = SkillMentions.find(in: box.draft.text, names: Self.skills.mentionableNames).map(\.name)
+        #expect(names == ["review-helper"])
+        box.enter()
+        #expect(await box.sent() == ["fix this /review-helper please"])
+        await box.close()
+    }
+
+    @Test func returnSendsAFinishedName() async {
+        for text in ["fix this /tidy", "run /tools:lint", "fix this /tidy-up"] {
+            let box = Typist()
+            box.type(text)
+            #expect(box.draft.openToken != nil)
+            box.enter()
+            #expect(box.log.routes == [.send])
+            #expect(await box.sent() == [text])
+            await box.close()
+        }
+        let box = Typist()
+        box.type("fix this /tidyx")
+        box.delete()
+        box.enter()
+        #expect(await box.sent() == ["fix this /tidy"])
+        await box.close()
+    }
+
+    @Test func returnAtTheStartGivesAFinishedCommandItsSpaceFirst() async {
+        for text in ["/compact", "/tidy-up"] {
+            let box = Typist()
+            box.type(text)
+            box.enter()
+            #expect(await box.shown() == text + " |")
+            #expect(box.log.routes.isEmpty)
+            box.enter()
+            #expect(await box.sent() == [text])
+            await box.close()
+        }
+    }
+
+    @Test func returnPicksAnotherRowThanTheFinishedName() async {
+        let box = Typist()
+        box.type("fix this /tidy")
+        box.passRunLoop()
+        box.down()
+        box.enter()
+        #expect(await box.shown() == "fix this /tidy-up |")
+        #expect(box.log.routes.isEmpty)
+        await box.close()
+    }
+
+    @Test func aFinishedNameInsideAWordIsStillPicked() async {
+        let box = Typist()
+        box.type("fix this")
+        for _ in 0..<4 { box.left() }
+        box.type("/tidy")
+        box.enter()
+        #expect(await box.shown() == "fix /tidy| this")
+        #expect(box.log.routes.isEmpty)
+        await box.close()
+    }
+
+    @Test func switchingSessionsClosesTheList() async {
+        let drafts = ComposerDrafts()
+        let controller = Self.controller()
+        let host = NSHostingView(rootView: Self.box(drafts, key: "a", controller: controller))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 680, height: 400), styleMask: [.titled],
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        let none = NSRange(location: NSNotFound, length: 0)
+        window.makeFirstResponder(Self.textView(in: host))
+        Self.textView(in: host)?.insertText("/co", replacementRange: none)
+        let draft = drafts.draft(for: "a")
+        #expect(draft.openToken != nil)
+        for key in ["b", "a"] {
+            host.rootView = Self.box(drafts, key: key, controller: controller)
+            host.layoutSubtreeIfNeeded()
+        }
+        #expect(Self.textView(in: host)?.string == "/co")
+        #expect(draft.openToken == nil)
+        window.makeFirstResponder(Self.textView(in: host))
+        Self.textView(in: host)?.insertText("m", replacementRange: none)
+        #expect(draft.openToken?.query == "com")
+        window.close()
+        await controller.close()
+    }
+
+    @Test func returnAtTheStartStillSendsACommandWithoutArguments() async {
+        let box = Typist()
+        box.type("/cle")
+        box.enter()
+        #expect(box.log.routes == [.newSession])
+        #expect(await box.shown() == "|")
+
+        box.type(" on tests")
+        box.textView.setSelectedRange(NSRange(location: 0, length: 0))
+        box.type("/tid")
+        box.enter()
+        #expect(await box.shown() == "/tidy| on tests")
+        #expect(box.log.routes == [.newSession])
+        await box.close()
+    }
+
+    @Test func returnSendsWhenNothingMatches() async {
+        for text in ["look at /Users/chris/a and https://x.com/b", "open /Users/chris", "check /api",
+                     "look in /dev", "edit /config"] {
+            let box = Typist()
+            box.type(text)
+            box.enter()
+            #expect(box.log.routes == [.send])
+            #expect(await box.sent() == [text])
+            #expect(await box.shown() == "|")
+            await box.close()
+        }
+    }
+
+    @Test func escapeKeepsTheListClosedForThatWord() async {
+        let box = Typist()
+        box.type("fix /re")
+        #expect(box.draft.openToken?.query == "re")
+        box.escape()
+        #expect(box.draft.openToken == nil)
+        box.type("v")
+        #expect(box.draft.openToken == nil)
+        box.type(" /ti")
+        #expect(box.draft.openToken?.query == "ti")
+        box.tab()
+        #expect(await box.shown() == "fix /rev /tidy |")
+        box.enter()
+        #expect(await box.sent() == ["fix /rev /tidy"])
+        await box.close()
+    }
+
+    @Test func rightArrowMovesTheCursorInMidText() async {
+        let box = Typist()
+        box.type("a  b")
+        box.left()
+        box.left()
+        box.type("/ti")
+        box.right()
+        #expect(await box.shown() == "a /ti |b")
+        box.type("x /ti")
+        box.textView.setSelectedRange(NSRange(location: box.draft.text.utf16.count, length: 0))
+        box.type(" /ti")
+        box.right()
+        #expect(await box.shown() == "a /ti x /tib /tidy |")
+        await box.close()
+    }
+
+    @Test func knownSkillsAreColored() async {
+        let box = Typist()
+        box.type("👩‍💻 use /tid")
+        #expect(box.colored.isEmpty)
+        box.type("y")
+        #expect(box.colored == ["/tidy"])
+        box.type(", then /tools:lint")
+        #expect(box.colored == ["/tidy", "/tools:lint"])
+        box.type("x")
+        #expect(box.colored == ["/tidy"])
+        box.delete()
+        box.type(" /compact")
+        #expect(box.colored == ["/tidy", "/tools:lint"])
+        #expect(box.draft.text == "👩‍💻 use /tidy, then /tools:lint /compact")
+
+        box.textView.setSelectedRange(NSRange(location: 15, length: 0))
+        #expect(box.textView.typingAttributes[.foregroundColor] as? NSColor == .labelColor)
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        box.textView.selectAll(nil)
+        #expect(box.textView.writeSelection(to: board, types: box.textView.writablePasteboardTypes))
+        #expect(board.string(forType: .string) == box.draft.text)
+        #expect(board.data(forType: .rtf) == nil)
+        await box.close()
+    }
+
+    @Test func pastedAndOutsideTextIsColoredAndKeepsTheCursor() async {
+        let box = Typist()
+        box.type("one two")
+        box.textView.setSelectedRange(NSRange(location: 3, length: 0))
+        box.draft.insert(Self.skills.commands[3])
+        #expect(await box.shown() == "one /review-helper| two")
+        #expect(box.colored == ["/review-helper"])
+        box.type(" x")
+        #expect(box.draft.text == "one /review-helper x two")
+        #expect(box.colored == ["/review-helper"])
+
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        board.clearContents()
+        board.setString(" and /tidy", forType: .string)
+        #expect(box.textView.readSelection(from: board, type: .string))
+        #expect(await box.shown() == "one /review-helper x and /tidy| two")
+        #expect(box.colored == ["/review-helper", "/tidy"])
+        await box.close()
+    }
+
+    @Test func undoAfterAPickBringsBackWhatWasTyped() async throws {
+        let box = Typist()
+        box.type("fix /rev")
+        box.passRunLoop()
+        box.tab()
+        #expect(await box.shown() == "fix /review-helper |")
+        #expect(box.colored == ["/review-helper"])
+        let undo = try #require(box.textView.undoManager)
+        undo.undo()
+        #expect(await box.shown() == "fix /rev|")
+        #expect(box.draft.text == "fix /rev")
+        #expect(box.colored.isEmpty)
+        undo.redo()
+        #expect(box.draft.text == "fix /review-helper ")
+        #expect(box.colored == ["/review-helper"])
+        while undo.canUndo { undo.undo() }
+        #expect(box.draft.text.isEmpty)
+        await box.close()
+    }
+
+    @Test func textBeingComposedIsLeftAlone() async {
+        let box = Typist()
+        let none = NSRange(location: NSNotFound, length: 0)
+        box.type("use /tidy")
+        box.textView.setMarkedText("、に /tidy", selectedRange: NSRange(location: 1, length: 0), replacementRange: none)
+        let height = box.window.contentView?.fittingSize.height ?? 0
+        box.draft.show("A notice, so the box is updated.")
+        await box.waitUntil { (box.window.contentView?.fittingSize.height ?? 0) > height }
+        #expect((box.window.contentView?.fittingSize.height ?? 0) > height)
+        #expect(box.textView.hasMarkedText())
+        #expect(box.draft.text == "use /tidy")
+        #expect(box.colored == ["/tidy"])
+        box.textView.insertText(" 日 /tidy", replacementRange: none)
+        #expect(!box.textView.hasMarkedText())
+        #expect(box.draft.text == "use /tidy 日 /tidy")
+        #expect(box.colored == ["/tidy", "/tidy"])
+        await box.close()
+    }
+
+    @Test func theListOpensAtTheSlash() async throws {
+        let box = Typist()
+        func list(in view: NSView) -> NSScrollView? {
+            if let scroll = view as? NSScrollView { return scroll.documentView === box.textView ? nil : scroll }
+            return view.subviews.lazy.compactMap(list(in:)).first
+        }
+        let root = try #require(box.window.contentView)
+        box.type("fix this first, then /")
+        await box.waitUntil { list(in: root) != nil }
+        let shown = try #require(list(in: root))
+        let slash = box.textView.firstRect(forCharacterRange: NSRange(location: 21, length: 1), actualRange: nil)
+        let frame = shown.convert(shown.bounds, to: nil)
+        #expect(abs(frame.minX - box.window.convertFromScreen(slash).minX) < 1)
+        #expect(frame.width == SlashListLayout.width)
+        box.escape()
+        await box.waitUntil { list(in: root) == nil }
+        #expect(list(in: root) == nil)
+        await box.close()
     }
 }

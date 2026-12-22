@@ -1,7 +1,8 @@
 #!/bin/sh
 # Stands in for the claude CLI in ClaudeControlTests, ClaudeUndoTests and the initialize tests.
 #   FAKE_CONTROL     how each control request is answered: ok, error, silent or exit
-#                    (exit still answers initialize, then quits at the next control request)
+#                    (exit still answers initialize, then quits at the next control request;
+#                    refuse-settings answers ok, except an error to get_settings)
 #   FAKE_FIXTURE     if set: NDJSON file printed to stdout after the first stdin line that is not initialize
 #   FAKE_STDIN_LOG   if set: file that receives every stdin line
 #   FAKE_USAGE       silent: get_usage is never answered (other controls still follow FAKE_CONTROL)
@@ -39,6 +40,9 @@ while IFS= read -r line; do
     fi
     if [ "$is_initialize" = 1 ] && [ "$mode" = exit ]; then
         mode=ok
+    fi
+    if [ "$mode" = refuse-settings ]; then
+        if [ "$subtype" = get_settings ]; then mode=error; else mode=ok; fi
     fi
     replayed=
     if [ "$mode" = ok ] && [ -n "$FAKE_REPLIES" ] && [ -f "$FAKE_REPLIES/$subtype" ]; then

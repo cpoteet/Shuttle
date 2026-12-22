@@ -74,13 +74,24 @@ struct FolderActionsTests {
     @Test func recentLeavesOutTheCurrentFolderAndKeepsFive() {
         let recent = [Self.folder] + (1...7).map { URL(fileURLWithPath: "/work/p\($0)", isDirectory: true) }
         let same = URL(fileURLWithPath: "/Users/someone/Documents/Claude/Clarc/", isDirectory: false)
-        let items = FolderMenuItems(folder: same, extraFolders: [], recentFolders: recent, home: Self.home)
+        let items = FolderMenuItems(folder: same, extraFolders: [], recentFolders: recent, offersRecent: true,
+                                    home: Self.home)
         #expect(items.recent.map(\.lastPathComponent) == ["p1", "p2", "p3", "p4", "p5"])
+    }
+
+    @Test func recentFoldersGoAwayWithTheFirstMessage() {
+        let other = URL(fileURLWithPath: "/work/other", isDirectory: true)
+        let started = FolderMenuItems(folder: Self.folder, extraFolders: [], recentFolders: [other],
+                                      offersRecent: false)
+        #expect(started.recent == [])
+        let unsent = FolderMenuItems(folder: Self.folder, extraFolders: [], recentFolders: [other], offersRecent: true)
+        #expect(unsent.recent == [other])
     }
 
     @Test func extraFoldersAreListedUnderThePath() {
         let extra = URL(fileURLWithPath: "/Users/someone/dotfiles", isDirectory: true)
-        let items = FolderMenuItems(folder: Self.folder, extraFolders: [extra], recentFolders: [], home: Self.home)
+        let items = FolderMenuItems(folder: Self.folder, extraFolders: [extra], recentFolders: [], offersRecent: true,
+                                    home: Self.home)
         #expect(items.name == "Clarc")
         #expect(items.path == "~/Documents/Claude/Clarc")
         #expect(items.extraFolders.map(\.path) == ["~/dotfiles"])
@@ -88,14 +99,16 @@ struct FolderActionsTests {
 
     @Test func extraFoldersCarryTheirURL() {
         let urls = ["/Users/someone/dotfiles", "/opt/work"].map { URL(fileURLWithPath: $0, isDirectory: true) }
-        let items = FolderMenuItems(folder: Self.folder, extraFolders: urls, recentFolders: [], home: Self.home)
+        let items = FolderMenuItems(folder: Self.folder, extraFolders: urls, recentFolders: [], offersRecent: true,
+                                    home: Self.home)
         #expect(items.extraFolders == [ExtraFolder(url: urls[0], path: "~/dotfiles"),
                                        ExtraFolder(url: urls[1], path: "/opt/work")])
     }
 
     @Test func actionsGoToTheFolderActions() async {
         let fake = FakeFolderActions()
-        let items = FolderMenuItems(folder: Self.folder, extraFolders: [], recentFolders: [], home: Self.home)
+        let items = FolderMenuItems(folder: Self.folder, extraFolders: [], recentFolders: [], offersRecent: true,
+                                    home: Self.home)
         var changed: [URL] = []
         var added: [URL] = []
         for action: FolderMenuItems.Action in [.reveal, .copyPath, .openInTerminal] {
@@ -108,7 +121,8 @@ struct FolderActionsTests {
 
     @Test func chosenFoldersChangeOrAdd() async {
         let fake = FakeFolderActions()
-        let items = FolderMenuItems(folder: Self.folder, extraFolders: [], recentFolders: [], home: Self.home)
+        let items = FolderMenuItems(folder: Self.folder, extraFolders: [], recentFolders: [], offersRecent: true,
+                                    home: Self.home)
         var changed: [URL] = []
         var added: [URL] = []
         let picked = URL(fileURLWithPath: "/work/picked", isDirectory: true)

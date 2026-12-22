@@ -13,22 +13,27 @@ extension Workspace {
         await refresh(projects: ids, engines: engineOrder)
     }
 
-    func refresh(projects ids: Set<UUID>, engines asked: [EngineID]) async {
+    /// What each engine answered, also when a newer refresh made it stale; no entry for one that couldn't list.
+    @discardableResult
+    func refresh(projects ids: Set<UUID>, engines asked: [EngineID]) async -> [EngineID: [SessionSummary]] {
         let targets = projects.filter { ids.contains($0.id) }
-        guard !targets.isEmpty else { return }
+        guard !targets.isEmpty else { return [:] }
         let keys = asked.flatMap { engine in targets.map { ListingKey(project: $0.id, engine: engine) } }
         for key in keys { refreshGenerations[key, default: 0] += 1 }
         let generations = refreshGenerations
         let agents = asked.compactMap { engines[$0] }
         let folders = targets.map(\.folder)
-        await withTaskGroup(of: (EngineID, [SessionSummary]?).self) { group in
+        return await withTaskGroup(of: (EngineID, [SessionSummary]?).self) { group in
             for agent in agents {
                 group.addTask { (agent.descriptor.id, try? await agent.sessions(in: folders)) }
             }
+            var answers: [EngineID: [SessionSummary]] = [:]
             for await (engine, listed) in group {
+                answers[engine] = listed
                 if let listed { publish(listed, of: engine, in: targets, askedAt: generations) }
                 resolveHistoryDirectories(of: ids, engines: [engine])
             }
+            return answers
         }
     }
 

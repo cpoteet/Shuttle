@@ -24,7 +24,9 @@ struct SettingsRoot: View {
             heightLimit = Self.heightLimit(on: host.window?.screen ?? .main)
             workspace.refreshDrift()
             notificationsBlocked = await notifications.areBlocked()
-            await workspace.refreshInstallations()
+            async let installations: Void = workspace.refreshInstallations()
+            if appearsActive { await workspace.refreshDefaultsInEffect() }
+            await installations
         }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResizeNotification)) { note in
             if host.isWindow(of: note) { host.moveOntoScreen() }

@@ -98,10 +98,10 @@ struct RealClaudeTests {
                 try await session.perform(.setExtraFolders([other]))
                 try await session.perform(.interrupt)
                 let events = log.events
-                #expect(events.contains { if case .modelChanged(let model) = $0 { model.contains("sonnet") } else { false } })
-                #expect(events.contains(.permissionModeChanged("acceptEdits")))
-                #expect(events.contains(.effortChanged("low")))
-                #expect(events.contains(.extraFoldersChanged([other])))
+                try #require(events.contains { if case .modelChanged(let model) = $0 { model.contains("sonnet") } else { false } })
+                try #require(events.contains(.permissionModeChanged("acceptEdits")))
+                try #require(events.contains(.effortChanged("low")))
+                try #require(events.contains(.extraFoldersChanged([other])))
                 #expect(!events.contains { if case .turnStarted = $0 { true } else { false } }, "a turn started")
             } catch {
                 failure = error
@@ -109,6 +109,7 @@ struct RealClaudeTests {
             await session.close()
             #expect(await log.waitUntilFinished())
             if let failure { throw failure }
+            print("REAL CLI claude controls: model, mode, effort, fast mode, folders and interrupt taken")
         }
     }
 
@@ -139,6 +140,33 @@ struct RealClaudeTests {
                 ?? "no usage windows in this answer (the CLI sometimes leaves them out; try again in a minute)"
             print("REAL CLI claude readings: \(windows), context window \(context?.windowTokens ?? 0) tokens, "
                 + "breakdown \(context?.breakdown == nil ? "missing" : "read")")
+        }
+    }
+
+    @Test(.timeLimit(.minutes(2)))
+    func defaultsInEffectAreReadable() async throws {
+        let defaults = try #require(await Self.engine.defaultsInEffect(model: nil), "Claude did not say its defaults")
+        #expect(defaults.model != nil && defaults.effort != nil && defaults.permissionMode != nil
+            && defaults.fastMode != nil, "a value is missing: \(defaults)")
+        let catalog = try await Self.engine.catalog(in: FileManager.default.homeDirectoryForCurrentUser)
+        #expect(catalog.model(matching: defaults.model) != nil, "the catalog doesn't list \(defaults.model ?? "-")")
+        let read = [defaults.model, defaults.effort, defaults.permissionMode, defaults.fastMode.map(String.init)]
+        print("REAL CLI claude defaults: \(read.compactMap(\.self).count) of \(read.count) values read")
+    }
+
+    /// An empty message, so there is nothing to name and no model is asked.
+    @Test(.timeLimit(.minutes(2)))
+    func theTitleRequestIsAccepted() async throws {
+        try await Self.withProject { project in
+            let id = "shuttle-1"
+            let replies = try await Self.ask([
+                try ClaudeInitialize.requestLine(), try ClaudeTitle.requestLine(id: id, message: ""),
+            ], awaiting: [id], in: project)
+            let payload = try Self.payload(replies, id)
+            try #require(payload["title"] == .null, "not an answer without a title: \(payload)")
+            try #require(ClaudeTitle.title(from: payload) == nil)
+            #expect(try await Self.engine.sessions(in: project).isEmpty, "the request saved a session")
+            print("REAL CLI claude title: request accepted, no title without a message")
         }
     }
 

@@ -321,6 +321,57 @@ import Testing
         #expect(await harness.request("turn/start", 3)?["input"] == [["type": "text", "text": "/no-such-skill x"]])
     }
 
+    private static func withSkills(_ names: [String]) async throws -> Harness {
+        try await Harness.open(answers: { method, _ in
+            method == "skills/list" ? ["result": ["data": [["cwd": .string(Harness.folder), "skills": .array(names.map {
+                ["name": .string($0), "description": "", "path": .string("/skills/\($0)/SKILL.md"), "enabled": true]
+            })]]]] : nil
+        })
+    }
+
+    private static func skillItem(_ name: String) -> JSONValue {
+        ["type": "skill", "name": .string(name), "path": .string("/skills/\(name)/SKILL.md")]
+    }
+
+    /// The input of the turn that `text` starts on a server with the skills `probe`, `probe-word` and `review`.
+    private static func sentInput(_ text: String, attachments: [ShuttleCore.Attachment] = []) async throws
+        -> JSONValue? {
+        let harness = try await withSkills(["probe", "probe-word", "review"])
+        try await harness.session.send(UserInput(text: text, attachments: attachments))
+        let input = await harness.request("turn/start")?["input"]
+        await harness.session.close()
+        return input
+    }
+
+    @Test func aSkillInMidSentenceIsNamedToTheServer() async throws {
+        #expect(try await Self.sentInput("fix it with /probe please")
+            == [["type": "text", "text": "fix it with $probe please"], Self.skillItem("probe")])
+    }
+
+    @Test func twoSkillsGiveTwoItems() async throws {
+        #expect(try await Self.sentInput("first /probe-word,\nthen  /probe.")
+            == [["type": "text", "text": "first $probe-word,\nthen  $probe."],
+                Self.skillItem("probe-word"), Self.skillItem("probe")])
+    }
+
+    @Test func oneSkillTwiceGivesOneItem() async throws {
+        #expect(try await Self.sentInput("/probe this and /probe that")
+            == [["type": "text", "text": "$probe this and $probe that"], Self.skillItem("probe")])
+    }
+
+    @Test func anUnknownNameIsLeftAlone() async throws {
+        for text in ["look at /Users/chris/probe and /probes", "then /review it", "then /compact it"] {
+            #expect(try await Self.sentInput(text) == [["type": "text", "text": .string(text)]])
+        }
+    }
+
+    @Test func anAttachedPathIsNoSkill() async throws {
+        let file = ShuttleCore.Attachment(kind: .file, name: "probe", mediaType: nil,
+                                          fileURL: URL(fileURLWithPath: "/probe"), data: nil)
+        #expect(try await Self.sentInput("read it", attachments: [file])
+            == [["type": "text", "text": "read it\n/probe"]])
+    }
+
     // MARK: - Commands while a turn runs
 
     /// A server that answers `turn/start` with ids of its own; the commands name no turn, as `thread/compact/start`.
@@ -1173,6 +1224,151 @@ import Testing
         await harness.finishTurn("turn-1")
         try await harness.session.send(Self.message("make it shorter"))
         #expect(await harness.log.wait(for: .approvalWithdrawn(id: card)))
+    }
+
+    // MARK: - Titles
+
+    private static let scratchID = "scratch-thread"
+
+    /// A server for the title's own thread; `overrides` are whole answers by method, empty for none.
+    private static func titleServer(_ overrides: [String: [String: JSONValue]] = [:]) -> ScriptedTransport {
+        ScriptedTransport { method, _ in
+            if let answer = overrides[method] { return answer }
+            return switch method {
+            case "thread/start": ["result": Harness.threadAnswer(["thread": ["id": .string(scratchID)],
+                                                                  "isolatedDynamicTools": true])]
+            case "turn/start": ["result": ["turn": ["id": "title-turn"]]]
+            default: ["result": [:]]
+            }
+        }
+    }
+
+    private static func finishTitle(_ server: ScriptedTransport, _ text: String, status: String = "completed") {
+        for (thread, text) in [("another-thread", "Not this one"), (scratchID, text)] {
+            server.send(["method": "item/completed", "params": [
+                "threadId": .string(thread), "turnId": "title-turn",
+                "item": ["type": "agentMessage", "id": "m", "text": .string(text)],
+            ]])
+        }
+        server.send(["method": "turn/completed", "params": [
+            "threadId": .string(scratchID), "turn": ["id": "title-turn", "status": .string(status)],
+        ]])
+    }
+
+    private static func isClosed(_ server: ScriptedTransport) async -> Bool {
+        do {
+            try await server.write(Data("{}".utf8))
+            return false
+        } catch {
+            return true
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func titleRunsApartFromTheSession() async throws {
+        let server = Self.titleServer()
+        let harness = try await Harness.open(scratch: CodexScratchThread { CodexConnection(transport: server) })
+        try await harness.session.send(Self.message("the first message"))
+        await harness.startTurn("turn-1")
+        try #require(await harness.request("account/rateLimits/read") != nil)
+        let before = await harness.transport.written.count
+        let events = await harness.log.events
+        let live: any LiveSession = harness.session
+
+        let long = String(repeating: "é", count: 2_500)
+        let title = Task { try await live.makeTitle(for: long) }
+        let written = try #require(await server.waitForWrites(4))
+        #expect(CodexEngineTests.methods(written) == ["initialize", "initialized", "thread/start", "turn/start"])
+        let instructions = JSONValue.string("You name conversations. The user's message is the start of a "
+            + "conversation with someone else. Reply with only a title for it: 3 to 7 words, in the language of "
+            + "the message, sentence case, no quotes, no final period. Don't answer the message and don't use "
+            + "tools.")
+        #expect(written[2]["params"] == [
+            "cwd": .string(FileManager.default.homeDirectoryForCurrentUser.path), "ephemeral": true,
+            "model": "gpt-6-luna", "sandbox": "read-only", "approvalPolicy": "never",
+            "isolatedDynamicTools": true, "environments": [],
+            "baseInstructions": instructions, "developerInstructions": instructions,
+        ])
+        #expect(written[3]["params"] == [
+            "threadId": .string(Self.scratchID), "effort": "low",
+            "input": [["type": "text", "text": .string(String(repeating: "é", count: 2_000))]],
+            "outputSchema": [
+                "type": "object", "required": ["title"], "additionalProperties": false,
+                "properties": ["title": ["type": "string", "description": "A name for the conversation, 3 to 7 words"]],
+            ],
+        ])
+        #expect(await harness.transport.written.count == before)
+
+        Self.finishTitle(server, #"{"title":"\"Letters with an accent.\""}"#)
+        #expect(try await title.value == "Letters with an accent")
+        #expect(await server.written.count == 4)
+        #expect(await Self.isClosed(server))
+        let sent = await harness.transport.written.dropFirst(before)
+        #expect(sent.map { $0["method"] } == ["thread/name/set"])
+        #expect(sent.first?["params"] == ["threadId": .string(Harness.threadID), "name": "Letters with an accent"])
+        #expect(await harness.log.events == events)
+        await harness.session.close()
+    }
+
+    @Test(.timeLimit(.minutes(1)), arguments: [
+        ("rejected thread", ["thread/start": ["error": ["code": -32600, "message": "no"]]]),
+        ("not isolated", ["thread/start": ["result": Harness.threadAnswer(["thread": ["id": .string(scratchID)]])]]),
+        ("rejected turn", ["turn/start": ["error": ["code": -32600, "message": "no"]]]),
+        ("ended", [:]), ("failed turn", [:]), ("silent turn", [:]), ("silent start", ["initialize": [:]]),
+    ] as [(String, [String: [String: JSONValue]])])
+    func aFailedTitleClosesItsConnectionAndSetsNoName(_ failure: String,
+                                                      _ answers: [String: [String: JSONValue]]) async throws {
+        let server = Self.titleServer(answers)
+        let limit: Duration = failure.hasPrefix("silent") ? .milliseconds(300) : .seconds(30)
+        let harness = try await Harness.open(scratch: CodexScratchThread(titleLimit: limit) {
+            CodexConnection(transport: server)
+        })
+        let session = harness.session
+        let title = Task { try await session.makeTitle(for: "hello") }
+        if failure == "ended" || failure == "failed turn" { try #require(await server.waitForWrites(4) != nil) }
+        if failure == "ended" { await server.end() }
+        if failure == "failed turn" { Self.finishTitle(server, #"{"title":"Half a title"}"#, status: "failed") }
+        let started = ContinuousClock.now
+        await #expect(throws: CodexError.self) { _ = try await title.value }
+        #expect(ContinuousClock.now - started < .seconds(10))
+        if failure == "not isolated" {
+            #expect(await CodexEngineTests.methods(server.written) == ["initialize", "initialized", "thread/start"])
+        }
+        #expect(await Self.isClosed(server))
+        #expect(await harness.requests("thread/name/set").isEmpty)
+        #expect(await !harness.log.events.contains { if case .failure = $0 { true } else { false } })
+        await session.close()
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aPendingTitleHoldsNeitherAMessageNorTheEnd() async throws {
+        let server = Self.titleServer()
+        let harness = try await Harness.open(scratch: CodexScratchThread { CodexConnection(transport: server) })
+        let session = harness.session
+        let title = Task { try await session.makeTitle(for: "hello") }
+        try #require(await server.waitForWrites(4) != nil)
+        try await session.send(Self.message("one"))
+        await harness.startTurn("turn-1")
+        try await session.send(Self.message("two"))
+        #expect(await harness.requests("turn/start").count == 1)
+        #expect(await harness.requests("turn/steer").count == 1)
+        await session.close()
+        Self.finishTitle(server, #"{"title":"Too late"}"#)
+        await #expect(throws: CodexError.closed) { _ = try await title.value }
+        #expect(await harness.requests("thread/name/set").isEmpty)
+    }
+
+    @Test(arguments: [#"{"title":" "}"#, "one\ntwo", "{}"])
+    func aReplyWithoutATitleSetsNoName(_ reply: String) async throws {
+        let server = Self.titleServer()
+        let harness = try await Harness.open(scratch: CodexScratchThread { CodexConnection(transport: server) })
+        let session = harness.session
+        let title = Task { try await session.makeTitle(for: "hello") }
+        try #require(await server.waitForWrites(4) != nil)
+        Self.finishTitle(server, reply)
+        #expect(try await title.value == nil)
+        #expect(await harness.requests("thread/name/set").isEmpty)
+        await session.close()
     }
 
     // MARK: - The end

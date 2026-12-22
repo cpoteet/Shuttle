@@ -1,0 +1,173 @@
+import ShuttleCore
+import SwiftUI
+
+// See docs/notes/implementation-notes.md#detail-panel
+public struct DetailPanel: View {
+    private let details: PanelDetails
+    private let currentTask: (String) -> TaskItem?
+    private let loadTranscript: (TaskOutput) async -> SessionController?
+    private let onClose: () -> Void
+    @State private var loaders = Loaders()
+
+    /// `currentTask` reads a task's row as it stands, nil once it is gone.
+    public init(details: PanelDetails, currentTask: @escaping (String) -> TaskItem?,
+                loadTranscript: @escaping (TaskOutput) async -> SessionController?, onClose: @escaping () -> Void) {
+        self.details = details
+        self.currentTask = currentTask
+        self.loadTranscript = loadTranscript
+        self.onClose = onClose
+    }
+
+    public var body: some View {
+        let entries = details.entries
+        VStack(spacing: 0) {
+            if let shown = entries.last { header(shown) }
+            ZStack {
+                ForEach(entries) { entry in
+                    let isShown = entry.id == entries.last?.id
+                    content(entry)
+                        .opacity(isShown ? 1 : 0)
+                        .allowsHitTesting(isShown)
+                        .disabled(!isShown)
+                        .accessibilityHidden(!isShown)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .foregroundStyle(ActivityPalette.text)
+        .background(ActivityPalette.background)
+        .overlay(alignment: .leading) {
+            Rectangle().fill(ActivityPalette.hairline).frame(width: 1)
+        }
+        .onChange(of: entries.map(\.id)) { _, ids in loaders.keep(ids) }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Details")
+    }
+
+    @ViewBuilder
+    private func content(_ entry: PanelDetails.Entry) -> some View {
+        switch entry.detail {
+        case .task(let task):
+            TaskOutputPanel(loader: loader(of: task, in: entry)) { change, folder in
+                details.push(.file(change, folder: folder))
+            }
+        case .file(let change, _):
+            FileDiffView(change: change)
+        }
+    }
+
+    // MARK: - Header
+
+    private func header(_ entry: PanelDetails.Entry) -> some View {
+        HStack(spacing: 6) {
+            Button(action: goBack) { glyph("chevron.left") }
+                .buttonStyle(ActivityChipButtonStyle())
+                .keyboardShortcut(.cancelAction)
+                .help("Back")
+                .accessibilityLabel("Back")
+            VStack(alignment: .leading, spacing: 2) {
+                title(of: entry.detail)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                line(of: entry.detail)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(ActivityPalette.secondary)
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if case .task(let task) = entry.detail {
+                RefreshButton(loader: loader(of: task, in: entry))
+            }
+            Button(action: onClose) { glyph("xmark") }
+                .buttonStyle(ActivityChipButtonStyle())
+                .help("Close details")
+                .accessibilityLabel("Close details")
+        }
+        .padding(.leading, 10)
+        .padding(.trailing, 12)
+        .frame(height: 52)
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(ActivityPalette.headerRule).frame(height: 1)
+        }
+    }
+
+    /// Escape comes here only when nothing focused used it, a held one's repeats included.
+    private func goBack() {
+        guard !EscapeOrder.isHeldKey else { return }
+        details.back()
+    }
+
+    private func glyph(_ name: String) -> some View {
+        Image(systemName: name)
+            .font(.system(size: 11, weight: .medium))
+            .frame(width: 28, height: 28)
+    }
+
+    private func title(of detail: PanelDetail) -> Text {
+        switch detail {
+        case .task(let task):
+            Text(verbatim: TaskTitle.of(task))
+                .font(.system(size: 14, weight: .semibold, design: task.kind == .command ? .monospaced : .default))
+        case .file(let change, _):
+            Text(verbatim: URL(fileURLWithPath: change.path).lastPathComponent)
+                .font(.system(size: 14, weight: .semibold))
+        }
+    }
+
+    @ViewBuilder
+    private func line(of detail: PanelDetail) -> some View {
+        switch detail {
+        case .task(let task):
+            TaskStatusLine(task: task, currentTask: { currentTask(task.id) })
+        case .file(let change, let folder):
+            HStack(spacing: 8) {
+                Text(verbatim: FilePaths.display(change.path, in: folder))
+                    .truncationMode(.middle)
+                    .help(change.path)
+                if change.isNewFile {
+                    Text("New file")
+                        .fontWeight(.medium)
+                        .fixedSize()
+                }
+                LineCounts(added: change.added, removed: change.removed)
+                    .fixedSize()
+            }
+        }
+    }
+
+    // MARK: - Loaders
+
+    private func loader(of task: TaskItem, in entry: PanelDetails.Entry) -> TaskOutputLoader {
+        loaders.loader(for: entry.id) {
+            TaskOutputPanel.loader(task: task, currentTask: { currentTask(task.id) }, loadTranscript: loadTranscript)
+        }
+    }
+
+    /// One loader per open task, shared by its output and the header's Refresh.
+    private final class Loaders {
+        private var byEntry: [Int: TaskOutputLoader] = [:]
+
+        func loader(for id: Int, make: () -> TaskOutputLoader) -> TaskOutputLoader {
+            if let loader = byEntry[id] { return loader }
+            let loader = make()
+            byEntry[id] = loader
+            return loader
+        }
+
+        func keep(_ ids: [Int]) {
+            byEntry = byEntry.filter { ids.contains($0.key) }
+        }
+    }
+}
+
+private struct RefreshButton: View {
+    let loader: TaskOutputLoader
+
+    var body: some View {
+        if loader.offersRefresh {
+            Button("Refresh") { Task { await loader.refresh() } }
+                .buttonStyle(ActivityLinkButtonStyle())
+                .padding(.horizontal, 6)
+        }
+    }
+}

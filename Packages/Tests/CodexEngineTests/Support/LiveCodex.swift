@@ -129,7 +129,12 @@ enum LiveCodex {
         try requireCleanEnvironment()
         try #require([CodexModes.readOnly, CodexModes.workspace].contains(mode))
         let folder = try freshFolder(name)
-        for (path, text) in files { try Data(text.utf8).write(to: folder.appendingPathComponent(path)) }
+        for (path, text) in files {
+            let file = folder.appendingPathComponent(path)
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(),
+                                                    withIntermediateDirectories: true)
+            try Data(text.utf8).write(to: file)
+        }
 
         let located = await CLILocator.shared.locate("codex")
         let executable = try #require(Self.executable ?? located)

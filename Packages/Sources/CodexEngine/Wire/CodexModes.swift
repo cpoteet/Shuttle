@@ -41,6 +41,9 @@ struct CodexSettings: Equatable, Sendable {
         self.init(.object(fields))
     }
 
+    /// Off when no tier is named: the server then uses its standard one.
+    var isFast: Bool { ["priority", "fast"].contains(serviceTier?.stringValue) }
+
     var sandboxType: String? { sandboxPolicy?["type"]?.stringValue }
 
     var policyName: String? {

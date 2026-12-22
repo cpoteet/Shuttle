@@ -6,7 +6,7 @@ import SwiftUI
 struct CodeBlockView: View {
     let language: String
     let code: String
-    @State private var isCopied = false
+    @State private var copyMark = CopyMark()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -48,22 +48,19 @@ struct CodeBlockView: View {
     private var copyButton: some View {
         Button(action: copy) {
             HStack(spacing: 4) {
-                Image(systemName: isCopied ? "checkmark" : "doc.on.doc")
-                Text(isCopied ? "Copied" : "Copy")
+                Image(systemName: copyMark.isShown ? "checkmark" : "doc.on.doc")
+                Text(copyMark.isShown ? "Copied" : "Copy")
             }
             .font(.caption2)
-            .foregroundStyle(isCopied ? ShuttleTheme.added : ShuttleTheme.tertiaryText)
+            .foregroundStyle(copyMark.isShown ? ShuttleTheme.added : ShuttleTheme.tertiaryText)
         }
         .buttonStyle(.plain)
+        .hidesCopyMark($copyMark)
     }
 
     private func copy() {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(code, forType: .string)
-        isCopied = true
-        Task {
-            try? await Task.sleep(for: .seconds(2))
-            isCopied = false
-        }
+        copyMark.show()
     }
 }

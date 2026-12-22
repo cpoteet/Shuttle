@@ -7,6 +7,8 @@ actor CodexLiveSession: LiveSession {
     nonisolated let events: AsyncStream<EngineEvent>
 
     private let connection: CodexConnection
+    /// Where titles are written; nil makes none.
+    private let scratch: CodexScratchThread?
     private let drift: DriftRecorder?
     private let cliVersion: String?
     private let continuation: AsyncStream<EngineEvent>.Continuation
@@ -54,7 +56,7 @@ actor CodexLiveSession: LiveSession {
 
     /// Closes the connection when it throws.
     static func open(_ request: SessionRequest, resume: CodexResume? = nil, connection: CodexConnection,
-                     drift: DriftRecorder? = nil) async throws -> CodexLiveSession {
+                     scratch: CodexScratchThread? = nil, drift: DriftRecorder? = nil) async throws -> CodexLiveSession {
         do {
             let cliVersion = try await connection.initialize(clientName: "shuttle", version: clientVersion)
             let lists = await CodexLists.read(for: request.folder, through: connection)
@@ -70,7 +72,8 @@ actor CodexLiveSession: LiveSession {
             }
             answer = try await removeDroppedFolders(request, threadID, answer, lists, connection)
             let session = CodexLiveSession(threadID: threadID, request: request, lists: lists,
-                                           connection: connection, drift: drift, cliVersion: cliVersion)
+                                           connection: connection, scratch: scratch, drift: drift,
+                                           cliVersion: cliVersion)
             await session.begin(answer, request, modeUnderPlan: mode.underPlan)
             return session
         } catch {
@@ -79,9 +82,10 @@ actor CodexLiveSession: LiveSession {
     }
 
     private init(threadID: String, request: SessionRequest, lists: CodexLists, connection: CodexConnection,
-                 drift: DriftRecorder?, cliVersion: String?) {
+                 scratch: CodexScratchThread?, drift: DriftRecorder?, cliVersion: String?) {
         (events, continuation) = AsyncStream.makeStream(of: EngineEvent.self)
         self.connection = connection
+        self.scratch = scratch
         self.drift = drift
         self.cliVersion = cliVersion
         self.threadID = threadID
@@ -308,12 +312,16 @@ actor CodexLiveSession: LiveSession {
     }
 
     private func wireInput(for input: UserInput) throws -> [JSONValue] {
-        var text = input.text
-        var items: [JSONValue] = []
-        if let (name, rest) = Self.command(in: input.text),
-           let skill = CodexCatalog.skills(from: lists.skills).first(where: { $0.name == name }) {
-            text = rest.isEmpty ? "$" + name : "$\(name) \(rest)"
-            items.append(["type": "skill", "name": .string(name), "path": .string(skill.path)])
+        let skills = CodexCatalog.skills(from: lists.skills)
+        // The names the message box offers: no skill that a command's name hides.
+        let names = CodexCatalog.catalog(models: .array([]), skills: lists.skills).mentionableNames
+        let mentions = SkillMentions.find(in: input.text, names: names)
+        var text = CodexItems.replacingMarkers(of: mentions, in: input.text, with: "$")
+        var seen: Set<String> = []
+        var items: [JSONValue] = mentions.filter { seen.insert($0.name).inserted }.compactMap { mention in
+            skills.first { $0.name == mention.name }.map {
+                ["type": "skill", "name": .string($0.name), "path": .string($0.path)]
+            }
         }
         for attachment in input.attachments {
             guard let path = attachment.fileURL?.path else {
@@ -612,6 +620,19 @@ actor CodexLiveSession: LiveSession {
         return undo.undo(before: messageID, preview: preview, folder: folder.path)
     }
 
+    // MARK: - Titles
+
+    // See docs/notes/implementation-notes.md#codex-engine
+    func makeTitle(for message: String) async throws -> String? {
+        try checkIsRunning()
+        let catalog = lists.catalog()
+        let models = (catalog?.current ?? []) + (catalog?.more ?? [])
+        guard let title = try await scratch?.title(for: message, models: models) else { return nil }
+        try checkIsRunning()
+        _ = try await connection.request("thread/name/set", ["threadId": .string(threadID), "name": .string(title)])
+        return title
+    }
+
     // MARK: - The end
 
     func close() async {
@@ -902,7 +923,7 @@ struct CodexPendingSettings: Equatable {
     init(_ request: SessionRequest, opened: JSONValue, profiles: JSONValue?, modeUnderPlan: String?) {
         let settings = CodexSettings(opened)
         if let effort = request.effort, effort != settings.effort { self.effort = effort }
-        if request.fastMode == false, ["priority", "fast"].contains(settings.serviceTier?.stringValue) { isFast = false }
+        if request.fastMode == false, settings.isFast { isFast = false }
         if let mode = request.permissionMode, mode != CodexModes.id(for: settings),
            CodexModes.overrides(for: mode, current: opened, profiles: profiles) != nil {
             self.mode = mode

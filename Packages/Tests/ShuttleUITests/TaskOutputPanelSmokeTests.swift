@@ -7,7 +7,7 @@ import Testing
 @testable import ShuttleUI
 
 @MainActor
-@Suite(.serialized) struct TaskOutputSheetSmokeTests {
+@Suite(.serialized) struct TaskOutputPanelSmokeTests {
     nonisolated private static let start = Date(timeIntervalSince1970: 1_800_000_000)
     private static let transcript = TaskOutput.transcript(URL(fileURLWithPath: "/tmp/agent.jsonl"))
 
@@ -22,6 +22,13 @@ import Testing
         host.frame = CGRect(x: 0, y: 0, width: 720, height: 560)
         host.layoutSubtreeIfNeeded()
         #expect(host.fittingSize.width > 0)
+    }
+
+    private static func panel(_ task: TaskItem, transcript: SessionController? = nil) -> DetailPanel {
+        let details = PanelDetails()
+        details.show(.task(task))
+        return DetailPanel(details: details, currentTask: { _ in task }, loadTranscript: { _ in transcript },
+                           onClose: {})
     }
 
     private static func temporaryLog(_ text: String) throws -> URL {
@@ -51,8 +58,7 @@ import Testing
         await loader.refresh()
         #expect(loader.content == .log("Building…\nCompiling 2 of 2\nAll tests passed"))
         let running = Self.task(.log(url))
-        Self.host(TaskOutputSheet(task: running, currentTask: { running }, loadTranscript: { _ in nil },
-                                  onClose: {}))
+        Self.host(Self.panel(running))
         Self.host(TaskOutputContentView(content: loader.content))
         Self.host(TaskOutputContentView(content: .log("")))
     }
@@ -81,7 +87,7 @@ import Testing
         #expect(none.content == .unavailable)
         #expect(TaskOutputContentView.unavailableText == "The output is no longer available.")
         let failed = Self.task(.log(missing), status: .failed)
-        Self.host(TaskOutputSheet(task: failed, currentTask: { failed }, loadTranscript: { _ in nil }, onClose: {}))
+        Self.host(Self.panel(failed))
         Self.host(TaskOutputContentView(content: .unavailable))
         Self.host(TaskOutputContentView(content: .loading))
     }
@@ -109,7 +115,7 @@ import Testing
         #expect(asked == Array(repeating: Self.transcript, count: 4))
         #expect(first.isReadOnly && !first.canSend && !first.model.hasEnded && first.model.lastError == nil)
         let agent = Self.task(Self.transcript, kind: .subagent)
-        Self.host(TaskOutputSheet(task: agent, currentTask: { agent }, loadTranscript: { _ in first }, onClose: {}))
+        Self.host(Self.panel(agent, transcript: first))
         Self.host(TaskOutputContentView(content: .transcript(grown)))
     }
 
@@ -152,7 +158,7 @@ import Testing
         model.apply(.taskProgress(TaskProgress(id: "a1", activity: "Reading", output: computed)))
         let opened = try #require(model.tasks.first)
         var asked: [TaskOutput] = []
-        let loader = TaskOutputSheet.loader(task: opened, currentTask: { model.tasks.first { $0.id == "a1" } },
+        let loader = TaskOutputPanel.loader(task: opened, currentTask: { model.tasks.first { $0.id == "a1" } },
                                             loadTranscript: { output in
                                                 asked.append(output)
                                                 return Self.readOnly(["Reading"])
@@ -197,7 +203,7 @@ import Testing
 
     // MARK: - Reading along
 
-    /// The sheet in a real window, driven by real wheel events.
+    /// The output in a real window, driven by real wheel events.
     @MainActor private final class Window {
         let model = SessionModel(now: { start })
         let loader: TaskOutputLoader
@@ -212,7 +218,7 @@ import Testing
             let task = model.tasks[0]
             let currentTask = { model.tasks.first { $0.id == "t1" } }
             var count: () -> Int = { 0 }
-            loader = TaskOutputSheet.loader(task: task, currentTask: currentTask,
+            loader = TaskOutputPanel.loader(task: task, currentTask: currentTask,
                                             loadTranscript: { _ in transcript(count()) },
                                             logInterval: .milliseconds(20))
             window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 560), styleMask: [.titled],
@@ -222,8 +228,7 @@ import Testing
                 return self?.loads ?? 0
             }
             window.isReleasedWhenClosed = false
-            window.contentView = NSHostingView(rootView: TaskOutputSheet(task: task, currentTask: currentTask,
-                                                                         loader: loader, onClose: {}))
+            window.contentView = NSHostingView(rootView: TaskOutputPanel(loader: loader) { _, _ in })
             window.orderFront(nil)
         }
 
@@ -303,7 +308,7 @@ import Testing
         #expect(abs(window.distanceFromBottom) < 1)
     }
 
-    /// Past the size the sheet shows, new output pushes the oldest lines out from above the reader.
+    /// Past the size the panel shows, new output pushes the oldest lines out from above the reader.
     @Test(arguments: [200, 7_000])
     func logStaysWhenScrolledUp(lineCount: Int) async throws {
         let url = try Self.temporaryLog(Self.lines(0..<lineCount))
@@ -439,19 +444,247 @@ import Testing
         #expect(made.offersRefresh)
     }
 
+    // MARK: - Detail panel
+
+    /// The panel beside a thread as the window lays it out, driven by real events.
+    @MainActor private final class PanelWindow {
+        let model = SessionModel(now: { start })
+        let details = PanelDetails()
+        private(set) var loads = 0
+        private(set) var closes = 0
+        /// Each read of a task's output looks its row up, and so does the header while the task is on top.
+        private(set) var lookups = 0
+        private let window: NSWindow
+
+        private struct Content: View {
+            let details: PanelDetails
+            let panel: DetailPanel
+
+            var body: some View {
+                SessionLayout(content: details.current == nil ? .none : .detail) {
+                    Color.gray
+                } composer: {
+                    Color.gray.frame(height: 60)
+                } panel: {
+                    panel
+                }
+            }
+        }
+
+        init(output: TaskOutput, kind: TaskKind, width: CGFloat = 1_000,
+             transcript: SessionController? = nil) {
+            window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: 560), styleMask: [.titled],
+                              backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            let model = model
+            model.apply(.taskStarted(TaskSnapshot(id: "t1", kind: kind, description: "swift test", toolCallID: "b1",
+                                                  startedAt: start)))
+            model.apply(.taskProgress(TaskProgress(id: "t1", activity: nil, output: output)))
+            let details = details
+            let panel = DetailPanel(details: details,
+                                    currentTask: { [weak self] id in
+                                        self?.lookups += 1
+                                        return model.tasks.first { $0.id == id }
+                                    },
+                                    loadTranscript: { [weak self] _ in
+                                        self?.loads += 1
+                                        return transcript
+                                    }, onClose: { [weak self] in
+                                        self?.closes += 1
+                                        details.closeAll()
+                                    })
+            let host = NSHostingView(rootView: Content(details: details, panel: panel))
+            host.sizingOptions = []
+            window.contentView = host
+            window.orderFront(nil)
+        }
+
+        func close() { window.orderOut(nil) }
+        func showTask() { details.show(.task(model.tasks[0])) }
+        func resize(width: CGFloat) { window.setContentSize(NSSize(width: width, height: 560)) }
+        func texts() async throws -> [String] { try await AccessibilityText.read(in: window.contentView!) }
+
+        /// The first scroll view is the lowest detail's.
+        var scrollViews: [NSScrollView] { Self.scrollViews(in: window.contentView!) }
+
+        func wheel(lines: Int32, times: Int) async {
+            for _ in 0..<times {
+                let event = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: lines,
+                                    wheel2: 0, wheel3: 0)!
+                scrollViews.first?.scrollWheel(with: NSEvent(cgEvent: event)!)
+                await settle(0.05)
+            }
+            await settle()
+        }
+
+        /// Clicks the element VoiceOver calls `label`.
+        func click(_ label: String) async throws {
+            let element = try #require(try await AccessibilityText.frames(in: window.contentView!)
+                .first { $0.text == label }, "\(label)")
+            let point = window.convertPoint(fromScreen: NSPoint(x: element.frame.midX, y: element.frame.midY))
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                window.sendEvent(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+                                                    timestamp: ProcessInfo.processInfo.systemUptime,
+                                                    windowNumber: window.windowNumber, context: nil, eventNumber: 0,
+                                                    clickCount: 1, pressure: 1)!)
+            }
+            await settle()
+        }
+
+        private static func scrollViews(in view: NSView) -> [NSScrollView] {
+            if let scroll = view as? NSScrollView { return [scroll] }
+            return view.subviews.flatMap(scrollViews(in:))
+        }
+    }
+
+    private static func file(_ line: String) -> PanelDetail {
+        .file(FileChange(path: "/p/Sources/a.swift", isNewFile: true, hunks: [
+            DiffHunk(oldStart: 0, oldLines: 0, newStart: 1, newLines: 1, lines: [DiffLine(kind: .added, text: line)]),
+        ]), folder: URL(fileURLWithPath: "/p"))
+    }
+
+    @Test func theFileHeaderNamesTheFile() async throws {
+        let window = PanelWindow(output: Self.transcript, kind: .subagent)
+        defer { window.close() }
+        window.details.show(Self.file("let one = 1"))
+        await Self.settle()
+        let texts = try await window.texts()
+        for text in ["Back", "a.swift", "Sources/a.swift", "New file", "1 added, 0 removed", "Close details"] {
+            #expect(texts.contains(text), "\(text) in \(texts)")
+        }
+        #expect(!texts.contains("Refresh"))
+        try await window.click("Close details")
+        #expect(window.closes == 1)
+    }
+
+    /// The same path changed in a later reply has other lines.
+    @Test func theSameFileOpenedAgainShowsItsOwnChange() async throws {
+        let window = PanelWindow(output: Self.transcript, kind: .subagent)
+        defer { window.close() }
+        window.details.show(Self.file("let one = 1"))
+        await Self.settle()
+        #expect(try await window.texts().contains { $0.contains("let one = 1") })
+        window.details.show(Self.file("let two = 2"))
+        await Self.settle()
+        let texts = try await window.texts()
+        #expect(texts.contains { $0.contains("let two = 2") })
+        #expect(!texts.contains { $0.contains("let one = 1") })
+    }
+
+    @Test func backReturnsToTheSamePlaceInATranscript() async throws {
+        let window = PanelWindow(output: Self.transcript, kind: .subagent, transcript: Self.longTranscript(0))
+        defer { window.close() }
+        window.showTask()
+        await Self.settle(1)
+        await window.wheel(lines: 3, times: 10)
+        let transcript = try #require(window.scrollViews.first)
+        let offset = transcript.contentView.bounds.minY
+        #expect(offset > 0)
+        let open = try await window.texts()
+        #expect(open.contains("Refresh") && open.contains { $0.contains("Step 3") }, "\(open)")
+
+        window.details.push(Self.file("let one = 1"))
+        await Self.settle()
+        let covered = try await window.texts()
+        #expect(covered.contains("a.swift") && !covered.contains { $0.contains("Step 3") }, "\(covered)")
+        #expect(!covered.contains("Refresh"))
+
+        try await window.click("Back")
+        #expect(window.details.stack.count == 1)
+        #expect(window.scrollViews.first === transcript)
+        #expect(transcript.contentView.bounds.minY == offset)
+        #expect(window.loads == 1)
+    }
+
+    @Test func aResizeAcrossTheDockingWidthKeepsTheDetail() async throws {
+        let window = PanelWindow(output: Self.transcript, kind: .subagent, transcript: Self.longTranscript(0))
+        defer { window.close() }
+        window.showTask()
+        await Self.settle(1)
+        let transcript = try #require(window.scrollViews.first)
+        for width in [700.0, 1_000] {
+            window.resize(width: width)
+            await Self.settle()
+            #expect(window.scrollViews.first === transcript)
+        }
+        #expect(window.loads == 1)
+    }
+
+    @Test func aChangedFileInATranscriptOpensOnTopOfIt() async throws {
+        let edit = ToolCall(id: "e1", name: "Edit", kind: .edit, summary: "/p/a.swift", filePath: "/p/a.swift")
+        let change = FileChange(path: "/p/a.swift", isNewFile: false, hunks: [
+            DiffHunk(oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: [DiffLine(kind: .added, text: "x")]),
+        ])
+        let entries: [HistoryEntry] = [
+            .event(.turnStarted(.agent)), .event(.toolCall(edit)),
+            .event(.toolResult(ToolResult(toolCallID: "e1", isError: false, text: "ok", fileChange: change))),
+            .event(.turnFinished(TurnUsage(inputTokens: 1, outputTokens: 1, cacheCreationTokens: 0, cacheReadTokens: 0,
+                                           durationMs: 1_000, outcome: .completed))),
+        ]
+        let thread = SessionController.readOnly(engine: ClaudeEngine(projectsRoot: URL(fileURLWithPath: "/nonexistent"),
+                                                                     tasksRoot: URL(fileURLWithPath: "/nonexistent")),
+                                                folder: URL(fileURLWithPath: "/p"), entries: entries)
+        let window = PanelWindow(output: Self.transcript, kind: .subagent, transcript: thread)
+        defer { window.close() }
+        window.showTask()
+        await Self.settle(1)
+        let row = try #require(try await window.texts().first { $0.contains("a.swift") && $0.contains("1 added") })
+        try await window.click(row)
+        #expect(window.details.stack.count == 2)
+        #expect(window.details.current == .file(change, folder: URL(fileURLWithPath: "/p")))
+    }
+
+    @Test func aRunningLogUpdatesWhileItsDetailIsOpen() async throws {
+        let url = try Self.temporaryLog("one\n")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let window = PanelWindow(output: .log(url), kind: .command)
+        defer { window.close() }
+        window.showTask()
+        await Self.settle()
+        try Self.append("two\n", to: url)
+        await Self.settle(1.4)
+        #expect(try await window.texts().contains { $0.contains("two") })
+    }
+
+    enum Leaving: CaseIterable { case close, back, replace }
+
+    @Test(arguments: Leaving.allCases) func aClosedDetailStopsReading(by leaving: Leaving) async throws {
+        let url = try Self.temporaryLog("one\n")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let window = PanelWindow(output: .log(url), kind: .command)
+        defer { window.close() }
+        window.details.show(Self.file("let one = 1"))
+        window.details.push(.task(window.model.tasks[0]))
+        await Self.settle()
+        let opened = window.lookups
+        for _ in 0..<150 where window.lookups < opened + 2 { await Self.settle(0.02) }
+        #expect(window.lookups >= opened + 2)
+
+        switch leaving {
+        case .close: try await window.click("Close details")
+        case .back: try await window.click("Back")
+        case .replace: window.details.show(Self.file("let two = 2"))
+        }
+        await Self.settle()
+        #expect(window.details.stack.count == (leaving == .close ? 0 : 1))
+        let left = window.lookups
+        await Self.settle(2.3)
+        #expect(window.lookups == left)
+    }
+
     // MARK: - Status
 
     @Test func statusLine() {
         let running = Self.task(.log(URL(fileURLWithPath: "/tmp/x")))
-        #expect(TaskOutputSheet.statusLine(of: running, now: Self.start.addingTimeInterval(62)) == "Running · 1:02")
+        #expect(TaskStatusLine.text(of: running, now: Self.start.addingTimeInterval(62)) == "Running · 1:02")
         let completed = Self.task(nil, status: .completed, endedAt: Self.start.addingTimeInterval(134))
-        #expect(TaskOutputSheet.statusLine(of: completed, now: Self.start) == "Completed · 2:14")
-        #expect(TaskOutputSheet.statusLine(of: Self.task(nil, status: .failed), now: Self.start) == "Failed")
-        #expect(TaskOutputSheet.statusLine(of: Self.task(nil, status: .stopped), now: Self.start) == "Stopped")
-        #expect(TaskOutputSheet.statusLine(of: nil, now: Self.start) == "Ended")
+        #expect(TaskStatusLine.text(of: completed, now: Self.start) == "Completed · 2:14")
+        #expect(TaskStatusLine.text(of: Self.task(nil, status: .failed), now: Self.start) == "Failed")
+        #expect(TaskStatusLine.text(of: Self.task(nil, status: .stopped), now: Self.start) == "Stopped")
+        #expect(TaskStatusLine.text(of: nil, now: Self.start) == "Ended")
         var undated = running
         undated.startedAt = nil
-        #expect(TaskOutputSheet.statusLine(of: undated, now: Self.start) == "Running")
+        #expect(TaskStatusLine.text(of: undated, now: Self.start) == "Running")
     }
 
     @Test func statusLineFollowsTheLiveRow() throws {
@@ -459,17 +692,16 @@ import Testing
         model.apply(.taskStarted(TaskSnapshot(id: "t1", kind: .command, description: "swift test", toolCallID: "b1",
                                               startedAt: Self.start)))
         let opened = try #require(model.tasks.first)
-        let sheet = TaskOutputSheet(task: opened, currentTask: { model.tasks.first { $0.id == "t1" } },
-                                    loadTranscript: { _ in nil }, onClose: {})
-        #expect(sheet.statusLine(now: Self.start.addingTimeInterval(10)) == "Running · 0:10")
+        let line = TaskStatusLine(task: opened, currentTask: { model.tasks.first { $0.id == "t1" } })
+        #expect(line.text(now: Self.start.addingTimeInterval(10)) == "Running · 0:10")
 
         model.apply(.taskUpdated(id: "t1", status: .completed, endedAt: Self.start.addingTimeInterval(25)))
-        #expect(sheet.statusLine(now: Self.start.addingTimeInterval(40)) == "Completed · 0:25")
+        #expect(line.text(now: Self.start.addingTimeInterval(40)) == "Completed · 0:25")
 
-        let gone = TaskOutputSheet(task: opened, currentTask: { nil }, loadTranscript: { _ in nil }, onClose: {})
-        #expect(gone.statusLine(now: Self.start) == "Ended")
+        let gone = TaskStatusLine(task: opened, currentTask: { nil })
+        #expect(gone.text(now: Self.start) == "Ended")
         let finished = Self.task(nil, status: .failed, endedAt: Self.start.addingTimeInterval(5))
-        let removed = TaskOutputSheet(task: finished, currentTask: { nil }, loadTranscript: { _ in nil }, onClose: {})
-        #expect(removed.statusLine(now: Self.start) == "Failed · 0:05")
+        let removed = TaskStatusLine(task: finished, currentTask: { nil })
+        #expect(removed.text(now: Self.start) == "Failed · 0:05")
     }
 }

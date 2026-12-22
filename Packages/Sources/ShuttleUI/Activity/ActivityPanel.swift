@@ -39,8 +39,6 @@ public struct ActivityPanel: View {
     @AppStorage("activity.usage.collapsed") private var usageCollapsed = false
     @State private var highlightedTaskID: String?
 
-    public static let width: CGFloat = 312
-
     public init(model: SessionModel, usage: [AgentUsage], reportsBackgroundTasks: Bool, canStop: Bool,
                 focusedTaskID: Binding<String?>, onStop: @escaping (String) -> Void,
                 onOpen: @escaping (TaskItem) -> Void, onClose: @escaping () -> Void) {
@@ -61,7 +59,9 @@ public struct ActivityPanel: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 8) {
                         if ChecklistSection.isShown(model.checklist), let checklist = model.checklist {
-                            ChecklistSection(checklist: checklist, isCollapsed: $checklistCollapsed)
+                            ChecklistSection(checklist: checklist,
+                                             isWorking: model.isTurnRunning || !model.runningTasks.isEmpty,
+                                             isCollapsed: $checklistCollapsed)
                             ActivitySectionDivider()
                         }
                         TaskSections(groups: ActivityTaskGroups(tasks: model.tasks),
@@ -77,7 +77,7 @@ public struct ActivityPanel: View {
                 .task(id: focusedTaskID) { await focus(using: proxy) }
             }
         }
-        .frame(width: Self.width)
+        .frame(width: PanelWidth.activity)
         .frame(maxHeight: .infinity)
         .foregroundStyle(ActivityPalette.text)
         .background(ActivityPalette.background)

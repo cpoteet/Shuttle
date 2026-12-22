@@ -14,7 +14,7 @@ struct AgentDefaultsForm: View {
         }
         Picker("Effort", selection: binding(\.effort)) { rows(items.efforts) }
         if items.showsFast {
-            Picker("Fast mode", selection: binding(\.fastMode)) { rows(AgentDefaultsItems.fastChoices) }
+            Picker("Fast mode", selection: binding(\.fastMode)) { rows(items.fastChoices) }
         }
         Picker(selection: binding(\.permissionMode)) {
             rows(items.permissionModes)

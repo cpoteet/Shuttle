@@ -13,6 +13,7 @@ struct QuestionCard: View {
     @State private var focusesOtherWhenShown = false
     @State private var isAnswered = false
     @State private var gate = KeyEventGate()
+    @Environment(\.panelBack) private var panelBack
     @FocusState private var focus: Field?
 
     init(id: String, questions: [AgentQuestion], keys: ApprovalKeyRouter?,
@@ -206,6 +207,7 @@ struct QuestionCard: View {
 
     private func handle(_ key: ApprovalKey, editingOther: Bool) -> Bool {
         guard gate.admits() else { return true }
+        if key == .cancel, !EscapeOrder.isForTheCard(panelBack: panelBack) { return true }
         switch flow.key(key, editingOther: editingOther) {
         case .respond(let decision):
             send(decision)

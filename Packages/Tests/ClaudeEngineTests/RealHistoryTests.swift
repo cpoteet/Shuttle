@@ -12,7 +12,7 @@ struct RealHistoryTests {
     private static func newestSessionFiles(_ count: Int) -> [URL] {
         let root = ClaudeEngine.defaultProjectsRoot
         // The live tests and the recorders leave one-turn sessions behind; they are not the user's work.
-        let scratch = ["-superpowers-spikes-runs-", "shuttle-record-"]
+        let scratch = ["-superpowers-spikes-runs-", "-T-shuttle-record-", "-T-shuttle-test-", "-T-shuttle-nofolder-"]
         let projects = ((try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? [])
             .filter { project in !scratch.contains { project.lastPathComponent.contains($0) } }
         let files = projects.flatMap { project in
@@ -28,7 +28,12 @@ struct RealHistoryTests {
     /// Reads only, and prints counts and type names, never content.
     @Test func newestSessionsOpen() throws {
         let files = Self.newestSessionFiles(5)
+        guard !files.isEmpty else {
+            print("REAL HISTORY claude: nothing to check, no saved session found")
+            return
+        }
         var entryCount = 0
+        var messages: [UserMessage] = []
         var otherTypes: Set<String> = []
         for (index, file) in files.enumerated() {
             let data = try Data(contentsOf: file, options: .mappedIfSafe)
@@ -40,12 +45,17 @@ struct RealHistoryTests {
             }
             let entries = ClaudeHistoryReader.entries(from: data)
             entryCount += entries.count
+            messages += entries.compactMap { if case .userMessage(let message) = $0 { message } else { nil } }
             otherTypes.formUnion(types.subtracting(Self.readTypes))
             if types.isSuperset(of: ["user", "assistant"]) {
                 #expect(!entries.isEmpty, "session \(index + 1) of \(files.count) has messages but read as empty")
             }
         }
+        let timed = messages.filter { $0.sentAt != nil }.count
+        try #require(!messages.isEmpty, "\(files.count) sessions and no message read")
+        try #require(timed == messages.count, "\(messages.count - timed) of \(messages.count) messages have no time")
         print("REAL HISTORY claude: \(files.count) sessions, \(entryCount) entries, "
+            + "\(timed) of \(messages.count) messages with a time, "
             + "\(otherTypes.count) line types the reader skips")
     }
 }

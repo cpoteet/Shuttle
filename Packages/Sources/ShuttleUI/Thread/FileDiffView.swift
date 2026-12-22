@@ -1,4 +1,4 @@
-// Copied from Clarc (https://github.com/ttnear/Clarc), Packages/Sources/ClarcChatKit/FileDiffView.swift, Apache License 2.0. Changed: renders DiffHunks with old and new line numbers in a lazy stack with a line cap, no NSTextView, no git fallback, sheet dismissal, Shuttle theme.
+// Copied from Clarc (https://github.com/ttnear/Clarc), Packages/Sources/ClarcChatKit/FileDiffView.swift, Apache License 2.0. Changed: renders DiffHunks with old and new line numbers in a lazy stack with a line cap, no NSTextView, no git fallback, no header or sheet, Shuttle theme.
 
 import ShuttleCore
 import SwiftUI
@@ -48,57 +48,22 @@ nonisolated enum DiffRows {
 
 struct FileDiffView: View {
     let change: FileChange
-    let displayPath: String
 
-    @Environment(\.dismiss) private var dismiss
     @State private var rows: [DiffRow]?
     @State private var showsAll = false
 
-    init(change: FileChange, displayPath: String, rows: [DiffRow]? = nil) {
+    init(change: FileChange, rows: [DiffRow]? = nil) {
         self.change = change
-        self.displayPath = displayPath
         _rows = State(initialValue: rows)
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            header
-            Divider()
-            content
-        }
-        .frame(minWidth: 640, idealWidth: 820, minHeight: 420, idealHeight: 620)
-        .task(id: change.path) {
-            guard rows == nil else { return }
-            let hunks = change.hunks
-            rows = await Task.detached(priority: .userInitiated) { DiffRows.build(hunks) }.value
-        }
-    }
-
-    private var header: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "doc.text")
-                .foregroundStyle(ShuttleTheme.secondaryText)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(verbatim: URL(fileURLWithPath: change.path).lastPathComponent)
-                    .font(.system(size: 13, weight: .semibold))
-                Text(verbatim: displayPath)
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(ShuttleTheme.secondaryText)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+        content
+            .task {
+                guard rows == nil else { return }
+                let hunks = change.hunks
+                rows = await Task.detached(priority: .userInitiated) { DiffRows.build(hunks) }.value
             }
-            Spacer()
-            if change.isNewFile {
-                Text("New file")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(ShuttleTheme.secondaryText)
-            }
-            LineCounts(added: change.added, removed: change.removed)
-            Button("Close") { dismiss() }
-                .keyboardShortcut(.cancelAction)
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
     }
 
     @ViewBuilder
@@ -153,6 +118,7 @@ struct DiffRowView: View {
                 .foregroundStyle(row.kind == .hunk ? ShuttleTheme.tertiaryText : Color.primary)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.leading, 8)
+                .padding(.trailing, 12)
         }
         .font(.system(size: 12, design: .monospaced))
         .padding(.vertical, 0.5)

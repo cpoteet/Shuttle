@@ -7,8 +7,23 @@ import UniformTypeIdentifiers
 
 @MainActor
 struct ComposerDraftTests {
-    private static func command(_ name: String) -> SlashCommand {
-        SlashCommand(name: name, summary: name, argumentHint: nil, aliases: [], isAvailable: true)
+    private static func command(_ name: String, hint: String? = nil,
+                                group: ShuttleCore.CommandGroup? = nil) -> SlashCommand {
+        SlashCommand(name: name, summary: name, argumentHint: hint, aliases: [], isAvailable: true, group: group)
+    }
+
+    private static let skill = command("review-helper", group: .skill)
+
+    private static func draft(_ marked: String) -> ComposerDraft {
+        let draft = ComposerDraft()
+        let marked = MarkedText(marked)
+        draft.typed(marked.text, selection: marked.selection)
+        return draft
+    }
+
+    /// The draft's text with "|" at the cursor.
+    private static func marked(_ draft: ComposerDraft) -> String {
+        (draft.text as NSString).replacingCharacters(in: draft.selection, with: "|")
     }
 
     private static func withFolder(_ body: (URL, AttachmentIntake) async throws -> Void) async throws {
@@ -58,6 +73,131 @@ struct ComposerDraftTests {
         #expect(draft.text == "/compact focus on tests")
     }
 
+    // MARK: - At the cursor
+
+    @Test func settingTheTextPutsTheCursorAtItsEnd() {
+        let draft = Self.draft("one| two")
+        #expect(Self.marked(draft) == "one| two")
+        draft.text = "👩‍💻 three"
+        #expect(Self.marked(draft) == "👩‍💻 three|")
+    }
+
+    @Test(arguments: [
+        ("a /re| b", "a /review-helper| b"),
+        ("a /re|view b", "a /review-helper| view b"),
+        ("a /re|, b", "a /review-helper|, b"),
+        ("a /re|", "a /review-helper |"),
+        ("/re|", "/review-helper|"),
+        ("/re| b", "/review-helper| b"),
+        ("👩‍💻 é\n/re|\nb", "👩‍💻 é\n/review-helper|\nb"),
+    ])
+    func completingLeavesTheRestAlone(before: String, after: String) throws {
+        let draft = Self.draft(before)
+        draft.complete(try #require(draft.openToken), with: Self.skill)
+        #expect(Self.marked(draft) == after)
+        #expect(draft.openToken == nil)
+    }
+
+    @Test func aHintLeavesRoomForItsArgumentAtTheEnd() throws {
+        let hinted = Self.command("compact", hint: "[instructions]")
+        for (before, after) in [("/co|", "/compact |"), ("/co| on tests", "/compact| on tests")] {
+            let draft = Self.draft(before)
+            draft.complete(try #require(draft.openToken), with: hinted)
+            #expect(Self.marked(draft) == after)
+        }
+    }
+
+    @Test(arguments: [
+        ("fix | now", "fix /review-helper| now"),
+        ("fix| now", "fix /review-helper| now"),
+        ("fix |now", "fix /review-helper| now"),
+        ("fix it|", "fix it /review-helper |"),
+        ("|", "/review-helper |"),
+        ("fix /re| now", "fix /review-helper| now"),
+        ("fix /re|", "fix /review-helper |"),
+        ("see /Users/chris|", "see /Users/chris /review-helper |"),
+    ])
+    func plusMenuInsertsASkillAtTheCursor(before: String, after: String) {
+        let draft = Self.draft(before)
+        draft.insert(Self.skill)
+        #expect(Self.marked(draft) == after)
+        #expect(draft.openToken == nil)
+    }
+
+    @Test func plusMenuPutsACommandInFront() {
+        let draft = Self.draft("focus| on tests")
+        draft.insert(Self.command("compact", group: .command))
+        #expect(Self.marked(draft) == "/compact focus on tests|")
+    }
+
+    @Test func insertedTextIsSpacedFromItsNeighbors() {
+        for (before, after) in [("|", "/tmp/a|"), ("see|this", "see /tmp/a| this"), ("see |.", "see /tmp/a|."),
+                                ("see |that| now", "see /tmp/a| now")] {
+            let draft = Self.draft(before)
+            draft.insert(text: "/tmp/a")
+            #expect(Self.marked(draft) == after)
+            #expect(draft.openToken == nil)
+        }
+    }
+
+    // MARK: - When the list is open
+
+    @Test func onlyTypingOpensTheList() {
+        let draft = ComposerDraft()
+        for _ in 0..<2 {
+            draft.text = "fix /re"
+            #expect(draft.openToken == nil)
+        }
+        draft.typed("fix /rev", selection: NSRange(location: 8, length: 0))
+        #expect(draft.openToken?.query == "rev")
+        draft.text = draft.text
+        #expect(draft.openToken == nil)
+    }
+
+    @Test func movingTheCursorIntoAWordOpensNothing() {
+        let draft = Self.draft("use /review-helper on it|")
+        for location in [18, 10, 5] {
+            draft.typed(draft.text, selection: NSRange(location: location, length: 0))
+            #expect(draft.openToken == nil)
+        }
+        draft.typed("use /xreview-helper on it", selection: NSRange(location: 6, length: 0))
+        #expect(draft.openToken?.query == "x")
+    }
+
+    @Test func aClosedWordStaysClosedWhileTheTextMoves() throws {
+        let draft = Self.draft("fix /re|")
+        draft.closeList(for: try #require(draft.openToken))
+        #expect(draft.openToken == nil)
+        draft.typed("so fix /re", selection: NSRange(location: 3, length: 0))
+        draft.typed("so fix /rev", selection: NSRange(location: 11, length: 0))
+        #expect(draft.openToken == nil)
+        draft.typed("so fix /rev /", selection: NSRange(location: 13, length: 0))
+        #expect(draft.openToken?.range.location == 12)
+        draft.typed("so fix ", selection: NSRange(location: 7, length: 0))
+        draft.typed("so fix /", selection: NSRange(location: 8, length: 0))
+        #expect(draft.openToken != nil)
+    }
+
+    @Test func aSlashTypedOverAClosedWordOpensTheList() throws {
+        for (before, selected) in [("/re|", NSRange(location: 0, length: 3)),
+                                   ("👩‍💻 /re|", NSRange(location: 6, length: 3))] {
+            let draft = Self.draft(before)
+            draft.closeList(for: try #require(draft.openToken))
+            draft.typed(draft.text, selection: selected)
+            let text = (draft.text as NSString).replacingCharacters(in: selected, with: "/")
+            draft.typed(text, selection: NSRange(location: text.utf16.count, length: 0))
+            #expect(draft.openToken?.query == "")
+        }
+    }
+
+    @Test func typingOverALetterOfAClosedWordKeepsItClosed() throws {
+        let draft = Self.draft("fix /re|")
+        draft.closeList(for: try #require(draft.openToken))
+        draft.typed(draft.text, selection: NSRange(location: 5, length: 2))
+        draft.typed("fix /t", selection: NSRange(location: 6, length: 0))
+        #expect(draft.openToken == nil)
+    }
+
     @Test func fileBecomesAnAttachment() async throws {
         try await Self.withFolder { root, intake in
             let file = root.appendingPathComponent("notes.txt")
@@ -87,8 +227,7 @@ struct ComposerDraftTests {
             await draft.add(fileURLs: [root.appendingPathComponent("gone.png")], intake: intake) { _ in }
             #expect(draft.notice == "gone.png can't be read.")
             #expect(draft.attachments.isEmpty)
-            let deadline = ContinuousClock.now + .seconds(3)
-            while draft.notice != nil, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
+            for _ in 0..<100 where draft.notice != nil { try await Task.sleep(for: .milliseconds(20)) }
             #expect(draft.notice == nil)
         }
     }

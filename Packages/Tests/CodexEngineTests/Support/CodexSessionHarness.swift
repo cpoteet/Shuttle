@@ -64,7 +64,8 @@ struct CodexSessionHarness {
 
     /// `thread` overrides fields of the `thread/start` and `thread/resume` answer, `answers` whole answers by method.
     static func open(_ request: SessionRequest? = nil, thread: [String: JSONValue] = [:],
-                     exitCode: Int32 = 0, stderrTail: String = "", drift: DriftRecorder? = nil,
+                     exitCode: Int32 = 0, stderrTail: String = "", scratch: CodexScratchThread? = nil,
+                     drift: DriftRecorder? = nil,
                      answers: @escaping ScriptedTransport.Answer = { _, _ in nil }) async throws -> CodexSessionHarness {
         let standard = try standardAnswers(thread: thread)
         let transport = ScriptedTransport(exitCode: exitCode, stderrTail: stderrTail) { method, params in
@@ -73,7 +74,7 @@ struct CodexSessionHarness {
         let session = try await CodexLiveSession.open(request ?? SessionRequest(folder: URL(fileURLWithPath: folder)),
                                                       connection: CodexConnection(transport: transport,
                                                                                   requestTimeout: .seconds(5)),
-                                                      drift: drift)
+                                                      scratch: scratch, drift: drift)
         return CodexSessionHarness(transport: transport, session: session, log: EventLog(session))
     }
 

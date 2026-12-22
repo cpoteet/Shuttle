@@ -411,6 +411,16 @@ struct ThreadRowsTests {
         }
     }
 
+    @Test func aUserRowCarriesItsTime() {
+        let sentAt = Date(timeIntervalSince1970: 1_797_799_841)
+        let model = SessionModel()
+        model.recordUserMessage(UserMessage(id: firstMessage, text: "Go", sentAt: sentAt))
+        for density in ThreadDensity.allCases {
+            #expect(ThreadRows.build(model: model, density: density)
+                == [.user(id: firstMessage, text: "Go", isQueued: false, sentAt: sentAt)])
+        }
+    }
+
     @Test func userRowCarriesAttachments() {
         let image = ShuttleCore.Attachment(kind: .image, name: "Image 1", mediaType: "image/png", fileURL: nil, data: Data([1]))
         let pdf = ShuttleCore.Attachment(kind: .document, name: "spec.pdf", mediaType: "application/pdf",
@@ -425,7 +435,7 @@ struct ThreadRowsTests {
                                     attachments: [ThreadAttachment(image), ThreadAttachment(pdf),
                                                   ThreadAttachment(notes)],
                                     isQueued: false))
-        guard case .user(_, _, let attachments, _, _) = rows.first else {
+        guard case .user(_, _, let attachments, _, _, _) = rows.first else {
             Issue.record("\(rows)")
             return
         }
@@ -763,7 +773,7 @@ struct SentImageTests {
         try Self.png(.systemRed).write(to: file)
 
         let shown = try #require(ThreadRows.build(model: controller.model, density: .full).compactMap { row in
-            if case .user(_, _, let attachments, _, _) = row { attachments.first } else { nil }
+            if case .user(_, _, let attachments, _, _, _) = row { attachments.first } else { nil }
         }.first)
         let bytes = { (attachment: ThreadAttachment) -> Data? in
             controller.model.items.reversed().lazy.compactMap { item -> Data? in

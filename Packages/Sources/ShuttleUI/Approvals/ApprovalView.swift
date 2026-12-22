@@ -45,6 +45,8 @@ public final class ApprovalKeyRouter {
     private var handler: ((ApprovalKey) -> Bool)?
     private var attachedAt: ContinuousClock.Instant?
 
+    var hasCard: Bool { handler != nil }
+
     public init(settleTime: Duration = .milliseconds(300),
                 now: @escaping () -> ContinuousClock.Instant = { ContinuousClock.now }) {
         self.settleTime = settleTime

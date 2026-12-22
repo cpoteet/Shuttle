@@ -510,6 +510,8 @@ final class WorkspaceTests {
         await waitUntil { controller.model.turns.count == 1 && !controller.model.isTurnRunning }
         engine.list(ref.sessionID, title: "Saved", in: folderA)
         await workspace.refresh()
+        // The turn's end lists too, and the later listing is the one that counts.
+        await waitUntil { titles(workspace, project) == ["Saved"] }
         workspace.selection = ref
         #expect(workspace.canDelete(ref))
 

@@ -9,19 +9,21 @@ public struct AgentSettings: Identifiable {
     /// One line about the CLI in use, and where it is.
     public let installation: String?
     public let installationPath: String?
+    public let update: CLIUpdate?
     /// How many message types the agent sent that Shuttle didn't know, and the list to copy.
     public let drift: String?
     public let driftReport: String?
     public let set: (AgentDefaults) -> Void
 
     public init(id: EngineID, items: AgentDefaultsItems, advisory: String?, installation: String? = nil,
-                installationPath: String? = nil, drift: String? = nil, driftReport: String? = nil,
-                set: @escaping (AgentDefaults) -> Void) {
+                installationPath: String? = nil, update: CLIUpdate? = nil, drift: String? = nil,
+                driftReport: String? = nil, set: @escaping (AgentDefaults) -> Void) {
         self.id = id
         self.items = items
         self.advisory = advisory
         self.installation = installation
         self.installationPath = installationPath
+        self.update = update
         self.drift = drift
         self.driftReport = driftReport
         self.set = set
@@ -69,6 +71,7 @@ public struct SettingsView: View {
     @ViewBuilder private var messages: some View {
         ForEach(agents) { agent in
             Section {
+                if let update = agent.update { UpdateRow(update: update) }
                 if let advisory = agent.advisory { AdvisoryRow(text: advisory) }
                 AgentDefaultsForm(items: agent.items, set: agent.set)
                 if let drift = agent.drift { DriftRow(summary: drift, report: agent.driftReport ?? drift) }
@@ -88,7 +91,8 @@ public struct SettingsView: View {
                 }
             } footer: {
                 if agent.id == agents.last?.id {
-                    Text("New sessions start with these. “Agent’s default” uses the agent’s own settings.")
+                    Text("New sessions start with these. The current defaults are the general ones; "
+                        + "a project’s own settings can differ.")
                 }
             }
         }

@@ -74,9 +74,7 @@ struct MarkdownTests {
         window.displayIfNeeded()
         let initialHeight = host.fittingSize.height
         host.rootView = MarkdownView("## Result\n\n- First item\n- Second item", isStreaming: true).frame(width: 320)
-        let clock = ContinuousClock()
-        let deadline = clock.now + .seconds(2)
-        while host.fittingSize.height <= initialHeight + 20 && clock.now < deadline {
+        for _ in 0..<70 where host.fittingSize.height <= initialHeight + 20 {
             try await Task.sleep(for: .milliseconds(30))
         }
         #expect(host.fittingSize.height > initialHeight + 20)

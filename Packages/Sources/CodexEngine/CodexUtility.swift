@@ -12,7 +12,10 @@ actor CodexUtility {
     private let idleLimit: Duration
     private var current: Current?
     private var lastID = 0
-    private var callsInFlight = 0
+    /// Replaced by a newer CLI while calls still ran on them.
+    private var retired: [Int: Current] = [:]
+    /// By connection.
+    private var callsInFlight: [Int: Int] = [:]
     private var idleTimer: Task<Void, Never>?
 
     init(idleLimit: Duration, connect: @escaping @Sendable () async throws -> CodexConnection) {
@@ -65,20 +68,25 @@ actor CodexUtility {
     // MARK: - The connection
 
     private func use<Value: Sendable>(_ body: @Sendable (CodexConnection) async throws -> Value) async throws -> Value {
-        callsInFlight += 1
         idleTimer?.cancel()
-        defer {
-            callsInFlight -= 1
-            if callsInFlight == 0 { startIdleTimer() }
-        }
-        return try await body(try await connection())
+        let (id, connection) = try await connection()
+        defer { callEnded(on: id) }
+        return try await body(connection)
     }
 
-    private func connection() async throws -> CodexConnection {
+    /// Counts the caller's call on the connection from before it opens; `callEnded(on:)` takes it off.
+    private func connection() async throws -> (Int, CodexConnection) {
         while let current {
-            let connection = try await current.opening.value
-            guard await connection.isOver else { return connection }
+            callsInFlight[current.id, default: 0] += 1
+            do {
+                let connection = try await current.opening.value
+                guard await connection.isOver else { return (current.id, connection) }
+            } catch {
+                callEnded(on: current.id)
+                throw error
+            }
             await end(current.id)
+            callEnded(on: current.id)
         }
         lastID += 1
         let id = lastID
@@ -92,14 +100,36 @@ actor CodexUtility {
             return connection
         }
         current = Current(id: id, opening: opening)
+        callsInFlight[id] = 1
         do {
             let connection = try await opening.value
             drain(connection.incoming, of: id)
-            return connection
+            return (id, connection)
         } catch {
             if current?.id == id { current = nil }
+            callEnded(on: id)
             throw error
         }
+    }
+
+    private func callEnded(on id: Int) {
+        callsInFlight[id, default: 1] -= 1
+        guard callsInFlight[id] == 0 else { return }
+        callsInFlight[id] = nil
+        if retired[id] != nil {
+            Task { await end(id) }
+        } else if current?.id == id {
+            startIdleTimer(of: id)
+        }
+    }
+
+    /// The next call starts the installed CLI; calls already made finish on the connection they have.
+    func cliChanged() async {
+        guard let old = current else { return }
+        idleTimer?.cancel()
+        current = nil
+        retired[old.id] = old
+        if callsInFlight[old.id] == nil { await end(old.id) }
     }
 
     /// Nothing the server says unasked matters here, but unread it would pile up.
@@ -111,13 +141,12 @@ actor CodexUtility {
     }
 
     private func end(_ id: Int) async {
-        guard let ending = current, ending.id == id else { return }
-        current = nil
+        guard let ending = current?.id == id ? current : retired.removeValue(forKey: id) else { return }
+        if current?.id == id { current = nil }
         try? await ending.opening.value.close()
     }
 
-    private func startIdleTimer() {
-        guard let id = current?.id else { return }
+    private func startIdleTimer(of id: Int) {
         idleTimer = Task { [weak self, idleLimit] in
             try? await Task.sleep(for: idleLimit)
             guard !Task.isCancelled else { return }
@@ -126,6 +155,6 @@ actor CodexUtility {
     }
 
     private func endIfUnused(_ id: Int) async {
-        if callsInFlight == 0 { await end(id) }
+        if callsInFlight[id] == nil { await end(id) }
     }
 }

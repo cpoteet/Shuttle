@@ -1,5 +1,6 @@
 // Copied from Clarc (https://github.com/ttnear/Clarc), Packages/Sources/ClarcChatKit/IMETextView.swift, Apache License 2.0. Changed: one key callback, paste and drop through the box, digit keys, grows from 1 to 8 lines, Shift-Return at the selection.
 import AppKit
+import ShuttleCore
 import SwiftUI
 
 enum ComposerKey: Equatable {
@@ -15,7 +16,10 @@ enum ComposerKey: Equatable {
 
 /// See docs/notes/implementation-notes.md#composer
 struct ComposerTextView: NSViewRepresentable {
-    @Binding var text: String
+    var draft: ComposerDraft
+    /// The draft's; a value, so SwiftUI measures the view again when it changes.
+    var text: String
+    var skillNames: Set<String>
     var placeholder: String
     /// A new value asks the view to take focus.
     var focusRequest: Int
@@ -23,8 +27,12 @@ struct ComposerTextView: NSViewRepresentable {
     var onKey: (ComposerKey, Bool) -> Bool
     /// true when the pasteboard brought files or an image.
     var onPasteboard: (NSPasteboard, ComposerPasteboard.Use) -> Bool
+    /// The leading edge of the "/" of the word at the cursor, in the view's own points.
+    var onSlash: (CGFloat) -> Void
 
     static let font = NSFont.systemFont(ofSize: 14.5)
+    static let skillColor = NSColor(ActivityPalette.link)
+    static let plainAttributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.labelColor]
     static let maxLines = 8
     static let verticalInset: CGFloat = 7
     static let lineFragmentPadding: CGFloat = 0
@@ -50,7 +58,7 @@ struct ComposerTextView: NSViewRepresentable {
     }
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(text: $text)
+        Coordinator(draft: draft, onSlash: onSlash)
     }
 
     func makeNSView(context: Context) -> NSScrollView {
@@ -77,6 +85,8 @@ struct ComposerTextView: NSViewRepresentable {
         textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         textView.autoresizingMask = [.width]
         textView.setAccessibilityLabel("Message")
+        textView.onFocusLost = { [coordinator = context.coordinator] in coordinator.draft.closeListUntilTyping() }
+        context.coordinator.show(textView)
 
         let scrollView = NSScrollView()
         scrollView.borderType = .noBorder
@@ -92,12 +102,16 @@ struct ComposerTextView: NSViewRepresentable {
 
     func updateNSView(_ scrollView: NSScrollView, context: Context) {
         guard let textView = scrollView.documentView as? ComposerNSTextView else { return }
-        context.coordinator.text = $text
+        let coordinator = context.coordinator
+        coordinator.draft = draft
+        coordinator.onSlash = onSlash
         apply(to: textView, isEnabled: context.environment.isEnabled)
-        if !textView.hasMarkedText(), context.coordinator.lastAppliedText != text {
-            textView.string = text
-            textView.setSelectedRange(NSRange(location: (text as NSString).length, length: 0))
-            context.coordinator.lastAppliedText = text
+        if !textView.hasMarkedText(), coordinator.shownText != draft.text {
+            coordinator.applyDraft(to: textView)
+        }
+        if coordinator.skillNames != skillNames {
+            coordinator.skillNames = skillNames
+            coordinator.colorSkills(in: textView)
         }
         if textView.placeholder != placeholder { textView.placeholder = placeholder }
         if context.coordinator.lastFocusRequest != focusRequest {
@@ -122,19 +136,102 @@ struct ComposerTextView: NSViewRepresentable {
     }
 
     final class Coordinator: NSObject, NSTextViewDelegate {
-        var text: Binding<String>
-        var lastAppliedText = ""
+        var draft: ComposerDraft
+        var onSlash: (CGFloat) -> Void
+        var skillNames: Set<String> = []
+        private(set) var shownText = ""
         var lastFocusRequest: Int?
+        private var isApplying = false
 
-        init(text: Binding<String>) {
-            self.text = text
+        init(draft: ComposerDraft, onSlash: @escaping (CGFloat) -> Void) {
+            self.draft = draft
+            self.onSlash = onSlash
         }
 
+        // MARK: - From the draft
+
+        /// The first text, which undo can't remove.
+        func show(_ textView: NSTextView) {
+            isApplying = true
+            defer { isApplying = false }
+            textView.string = draft.text
+            shownText = draft.text
+            select(draft.selection, in: textView)
+            draft.closeListUntilTyping()
+        }
+
+        /// As an edit of what differs, so undo keeps working across it.
+        func applyDraft(to textView: NSTextView) {
+            isApplying = true
+            defer { isApplying = false }
+            let edit = TextEdit(from: textView.string, to: draft.text)
+            textView.breakUndoCoalescing()
+            _ = textView.shouldChangeText(in: edit.range, replacementString: edit.replacement)
+            textView.textStorage?.replaceCharacters(
+                in: edit.range, with: NSAttributedString(string: edit.replacement,
+                                                         attributes: ComposerTextView.plainAttributes))
+            textView.didChangeText()
+            textView.breakUndoCoalescing()
+            shownText = draft.text
+            select(draft.selection, in: textView)
+            DispatchQueue.main.async { [weak self, weak textView] in
+                if let textView { self?.reportSlash(in: textView) }
+            }
+        }
+
+        private func select(_ selection: NSRange, in textView: NSTextView) {
+            let length = (textView.string as NSString).length
+            let location = min(selection.location, length)
+            textView.setSelectedRange(NSRange(location: location, length: min(selection.length, length - location)))
+        }
+
+        // MARK: - From the text view
+
         func textDidChange(_ notification: Notification) {
-            guard let textView = notification.object as? NSTextView, !textView.hasMarkedText() else { return }
-            let current = textView.string
-            lastAppliedText = current
-            if text.wrappedValue != current { text.wrappedValue = current }
+            guard let textView = notification.object as? NSTextView else { return }
+            report(textView)
+            colorSkills(in: textView)
+        }
+
+        func textViewDidChangeSelection(_ notification: Notification) {
+            guard let textView = notification.object as? NSTextView else { return }
+            report(textView)
+        }
+
+        private func report(_ textView: NSTextView) {
+            guard !isApplying, !textView.hasMarkedText() else { return }
+            shownText = textView.string
+            draft.typed(shownText, selection: textView.selectedRange())
+            if textView.window?.firstResponder !== textView { draft.closeListUntilTyping() }
+            reportSlash(in: textView)
+        }
+
+        private func reportSlash(in textView: NSTextView) {
+            guard let window = textView.window,
+                  let token = SlashToken.at(textView.selectedRange(), in: textView.string) else { return }
+            let slash = NSRange(location: token.range.location, length: 1)
+            let onScreen = textView.firstRect(forCharacterRange: slash, actualRange: nil)
+            onSlash(textView.convert(window.convertFromScreen(onScreen), from: nil).minX)
+        }
+
+        // MARK: - Color
+
+        func colorSkills(in textView: NSTextView) {
+            guard !textView.hasMarkedText(), let storage = textView.textStorage else { return }
+            let text = textView.string
+            let wanted = SkillMentions.find(in: text, names: skillNames).map { NSRange($0.range, in: text) }
+            let whole = NSRange(location: 0, length: storage.length)
+            var colored: [NSRange] = []
+            storage.enumerateAttribute(.foregroundColor, in: whole) { color, range, _ in
+                if color as? NSColor != .labelColor { colored.append(range) }
+            }
+            guard colored != wanted else { return }
+            storage.beginEditing()
+            storage.addAttribute(.foregroundColor, value: NSColor.labelColor, range: whole)
+            for range in wanted {
+                storage.addAttribute(.foregroundColor, value: ComposerTextView.skillColor, range: range)
+            }
+            storage.endEditing()
         }
     }
 }
@@ -142,6 +239,10 @@ struct ComposerTextView: NSViewRepresentable {
 private final class ComposerNSTextView: NSTextView {
     var onKey: (ComposerKey, Bool) -> Bool = { _, _ in false }
     var onPasteboard: (NSPasteboard, ComposerPasteboard.Use) -> Bool = { _, _ in false }
+    var onFocusLost: () -> Void = {}
+
+    /// The key last pressed here and not released; a digit that a menu or a card used is not it.
+    private var heldKey: UInt16?
 
     var placeholder = "" {
         didSet { needsDisplay = true }
@@ -158,7 +259,23 @@ private final class ComposerNSTextView: NSTextView {
         ])
     }
 
+    override func resignFirstResponder() -> Bool {
+        guard super.resignFirstResponder() else { return false }
+        onFocusLost()
+        return true
+    }
+
+    override func keyUp(with event: NSEvent) {
+        if event.keyCode == heldKey { heldKey = nil }
+        super.keyUp(with: event)
+    }
+
     override func keyDown(with event: NSEvent) {
+        if !event.isARepeat {
+            heldKey = event.keyCode
+        } else if event.keyCode != heldKey, event.charactersIgnoringModifiers.flatMap(Int.init) != nil {
+            return
+        }
         let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         let isReturn = event.keyCode == 36 || event.keyCode == 76
         if isReturn, modifiers.contains(.shift) {
@@ -169,6 +286,7 @@ private final class ComposerNSTextView: NSTextView {
         if isEditable, !hasMarkedText(), modifiers.isDisjoint(with: [.command, .control, .option]),
            let characters = event.charactersIgnoringModifiers, characters.count == 1,
            let digit = Int(characters), (1...9).contains(digit), onKey(.digit(digit), event.isARepeat) {
+            heldKey = nil
             return
         }
         super.keyDown(with: event)

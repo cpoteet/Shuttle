@@ -34,6 +34,7 @@ import Testing
         let installation = box.installation("2.1.352 (Claude Code)\n", tested: "2.1.352")
         #expect(installation.summary == "Claude Code 2.1.352 · Homebrew · Tested")
         #expect(installation.source == "Homebrew")
+        #expect(installation.homebrew?.name == "claude-code")
         #expect(installation.updateCommand == "brew upgrade --cask claude-code")
         #expect(installation.version?.description == "2.1.352")
     }
@@ -79,6 +80,7 @@ import Testing
                                               testedVersion: "0.179.0", homebrewPrefixes: [box.prefix.path])
         #expect(installation.summary == "Codex 0.179.0 · \(other.path) · Tested")
         #expect(installation.source == nil)
+        #expect(installation.homebrew == nil)
         #expect(installation.updateCommand == nil)
     }
 

@@ -25,6 +25,11 @@ import Testing
         #expect(ClaudeVersion.advisory(for: CLIVersion(output), updateCommand: nil) == nil)
     }
 
+    @Test func missingClaudeNamesTheLatestCask() {
+        #expect(ClaudeEngineError.cliMissing.errorDescription
+            == "Claude Code was not found in Homebrew. Run “brew install --cask claude-code@latest”, then try again.")
+    }
+
     /// A reminder with a date; see docs/notes/implementation-notes.md#cli-assumptions
     @Test func autoModeDateStillAhead() throws {
         let calendar = Calendar(identifier: .gregorian)

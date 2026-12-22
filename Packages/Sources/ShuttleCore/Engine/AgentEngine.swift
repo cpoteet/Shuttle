@@ -200,6 +200,10 @@ public protocol AgentEngine: Sendable {
     func resumeSettings(of sessionID: String, in folder: URL) async -> ResumeSettings?
     /// How to show a mode id the catalog may not list; nil for an id the engine doesn't know.
     func modeOption(for id: String) -> PermissionModeOption?
+    /// What a new session in the home folder would use, with `model` when given; nil when the agent can't be asked.
+    func defaultsInEffect(model: String?) async -> SessionDefaults?
+    /// The installed CLI is another version: whatever still runs the old one starts anew for its next call.
+    func cliChanged() async
 }
 
 extension AgentEngine {
@@ -208,6 +212,8 @@ extension AgentEngine {
     public func installation() async -> EngineInstallation? { nil }
     public func resumeSettings(of sessionID: String, in folder: URL) async -> ResumeSettings? { nil }
     public func modeOption(for id: String) -> PermissionModeOption? { nil }
+    public func defaultsInEffect(model: String?) async -> SessionDefaults? { nil }
+    public func cliChanged() async {}
 }
 
 /// Thrown by `LiveSession.perform`: the engine can apply this only in a new process.
@@ -223,8 +229,14 @@ public protocol LiveSession: AnyObject, Sendable {
     func respond(to requestID: String, with decision: ApprovalDecision) async throws
     /// Restores files to how they were before the message; `preview` only lists them.
     func undoFiles(before messageID: UUID, preview: Bool) async throws -> FileUndo
+    /// Names the session after `message` where the agent keeps its names; nil when it gave none.
+    func makeTitle(for message: String) async throws -> String?
     // See docs/notes/implementation-notes.md#livesession-close-contract
     func close() async
     // See docs/notes/implementation-notes.md#process-group-on-quit
     func terminateNow()
+}
+
+extension LiveSession {
+    public func makeTitle(for message: String) async throws -> String? { nil }
 }

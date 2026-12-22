@@ -285,6 +285,110 @@ import Testing
         }
     }
 
+    // MARK: - The values in effect, without a session
+
+    /// `defaultsInEffect` on the fake CLI, which runs in the real home folder, so every path it gets is absolute.
+    private static func defaultsInEffect(model: String? = nil, replies: [String: String],
+                                         environment: [String: String] = [:],
+                                         _ body: (SessionDefaults?, [String]) throws -> Void) async throws {
+        try await withTempFolder { root in
+            for (subtype, line) in replies {
+                try (line + "\n").write(to: root.appendingPathComponent(subtype), atomically: true, encoding: .utf8)
+            }
+            let log = root.appendingPathComponent("stdin.log")
+            let engine = ClaudeEngine(locator: CLILocator(shell: NoLoginShell()),
+                                      executableOverride: try controlScript(),
+                                      extraEnvironment: ["FAKE_CONTROL": "ok", "FAKE_STDIN_LOG": log.path,
+                                                         "FAKE_REPLIES": root.path].merging(environment) { $1 },
+                                      projectsRoot: root.appendingPathComponent("projects", isDirectory: true),
+                                      tasksRoot: root.appendingPathComponent("tasks", isDirectory: true))
+            let defaults = await engine.defaultsInEffect(model: model)
+            let written = (try? String(contentsOf: log, encoding: .utf8)) ?? ""
+            try body(defaults, jsonObjects(written.split(separator: "\n").map { Data($0.utf8) }).map {
+                subtype($0) ?? "?"
+            })
+        }
+    }
+
+    private static let initializeReply = #"{"models":[{"value":"opus","resolvedModel":"claude-opus-5-6","displayName":"Opus 5.6"}],"commands":[],"current_permission_mode":"default"}"#
+
+    private static func settingsReply(effective: String = "{}") -> String {
+        #"{"applied":{"model":"claude-opus-5-6","effort":"medium"},"effective":\#(effective)}"#
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func defaultsComeFromInitializeAndSettings() async throws {
+        for effective in ["{}", #"{"fastMode":false}"#] {
+            try await Self.defaultsInEffect(replies: ["initialize": Self.initializeReply,
+                                                      "get_settings": Self.settingsReply(effective: effective)]) {
+                defaults, _ in
+                #expect(defaults == SessionDefaults(model: "claude-opus-5-6", effort: "medium",
+                                                    permissionMode: "default", fastMode: false))
+            }
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aDefaultsSessionChangesNothing() async throws {
+        let replies = ["initialize": Self.initializeReply,
+                       "get_settings": Self.settingsReply(effective: #"{"fastMode":true}"#)]
+        try await Self.defaultsInEffect(replies: replies) { defaults, written in
+            #expect(defaults?.fastMode == true)
+            #expect(written == ["initialize", "get_settings"])
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)), arguments: [["FAKE_CONTROL": "error"], ["FAKE_CONTROL": "exit"]])
+    func aFailedReadingGivesNothing(environment: [String: String]) async throws {
+        try await Self.defaultsInEffect(replies: [:], environment: environment) { defaults, _ in
+            #expect(defaults == nil)
+        }
+    }
+
+    private static func session(_ purpose: ClaudeLiveSession.Purpose, _ environment: [String: String],
+                                in folder: URL) throws -> ClaudeLiveSession {
+        let host = ProcessInfo.processInfo.environment.merging(environment) { $1 }
+        return try ClaudeLiveSession(executable: controlScript(), arguments: [], environment: host, folder: folder,
+                                     initializes: true, purpose: purpose)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aSettingsErrorOrSilenceGivesNoDefaults() async throws {
+        try await withTempFolder { folder in
+            let silent = try Self.session(.defaults, ["FAKE_CONTROL": "ok", "FAKE_SILENT": "get_settings"], in: folder)
+            #expect(await silent.reportedDefaults(within: .milliseconds(300)) == nil)
+            await silent.close()
+            #expect(await silent.hasExited)
+
+            // `initialize` still succeeds, so only the settings request is refused.
+            let refused = try Self.session(.defaults, ["FAKE_CONTROL": "refuse-settings"], in: folder)
+            let asked = ContinuousClock.now
+            #expect(await refused.reportedDefaults(within: .seconds(20)) == nil)
+            #expect(ContinuousClock.now - asked < .seconds(10), "the refusal did not end the wait")
+            await refused.close()
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)), arguments: [ClaudeLiveSession.Purpose.catalog, .defaults])
+    func cancellingEndsTheWait(purpose: ClaudeLiveSession.Purpose) async throws {
+        try await withTempFolder { folder in
+            let session = try Self.session(purpose, ["FAKE_CONTROL": "silent"], in: folder)
+            let waiting = Task {
+                switch purpose {
+                case .defaults: await session.reportedDefaults(within: .seconds(40)) == nil
+                default: await session.reportedCatalog(within: .seconds(40)) == nil
+                }
+            }
+            try await Task.sleep(for: .milliseconds(100))
+            let cancelled = ContinuousClock.now
+            waiting.cancel()
+            #expect(await waiting.value)
+            #expect(ContinuousClock.now - cancelled < .seconds(5))
+            await session.close()
+            #expect(await session.hasExited)
+        }
+    }
+
     // MARK: - What is kept of the reply
 
     private static let leakyReply = #"{"applied":{"model":"claude-haiku-5-5","effort":"low","advisor":"leak-advisor"},"effective":{"fastMode":true,"hooks":{"Stop":[{"command":"leak-hook"}]},"env":{"LEAK_TOKEN":"leak-secret"},"permissions":{"allow":["Bash(leak-rule)"]}},"sources":[{"source":"user","path":"/leak/settings.json"}]}"#

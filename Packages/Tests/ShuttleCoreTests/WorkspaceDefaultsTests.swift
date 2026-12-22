@@ -360,6 +360,109 @@ final class WorkspaceDefaultsTests {
         #expect(workspace.defaults(for: .otherFake) == SessionDefaults(effort: "low"))
     }
 
+    // MARK: - Values in effect
+
+    private static let general = SessionDefaults(model: "agent-big", effort: "high", permissionMode: "ask",
+                                                 fastMode: true)
+
+    @Test func effortFollowsTheChosenModel() async {
+        let forSmall = SessionDefaults(model: "agent-small", effort: "low", permissionMode: "x", fastMode: false)
+        engine.setInEffect([nil: Self.general, "small": forSmall])
+        let workspace = makeWorkspace()
+        #expect(workspace.defaultsInEffect.isEmpty)
+        await workspace.refreshDefaultsInEffect()
+        #expect(workspace.defaultsInEffect == [.fake: Self.general])
+        #expect(engine.inEffectModels == [nil])
+
+        workspace.setDefaults(SessionDefaults(model: "small"), for: .fake)
+        await workspace.refreshDefaultsInEffect(of: .fake)
+        #expect(Set(engine.inEffectModels.dropFirst()) == [nil, "small"])
+        var expected = Self.general
+        expected.effort = "low"
+        #expect(workspace.defaultsInEffect == [.fake: expected])
+        #expect(other.inEffectModels == [nil])
+    }
+
+    @Test func aModelThatIsNotSentIsNotAskedAbout() async {
+        engine.setInEffect([nil: Self.general])
+        let workspace = makeWorkspace()
+        workspace.setDefaults(SessionDefaults(model: "gone"), for: .fake)
+        await workspace.refreshDefaultsInEffect(of: .fake)
+        #expect(Set(engine.inEffectModels) == [nil])
+        #expect(workspace.defaultsInEffect[.fake] == Self.general)
+    }
+
+    @Test func aFailedReadShowsNoValue() async {
+        engine.setInEffect([nil: Self.general, "small": SessionDefaults(effort: "low")])
+        let workspace = makeWorkspace()
+        await workspace.refreshDefaultsInEffect()
+
+        engine.holdInEffect()
+        workspace.setDefaults(SessionDefaults(model: "small"), for: .fake)
+        var withoutEffort = Self.general
+        withoutEffort.effort = nil
+        #expect(workspace.defaultsInEffect[.fake] == withoutEffort)
+        engine.releaseInEffect()
+        await waitUntil { workspace.defaultsInEffect[.fake]?.effort == "low" }
+        #expect(workspace.defaultsInEffect[.fake]?.effort == "low")
+
+        engine.setInEffect([:])
+        await workspace.refreshDefaultsInEffect()
+        #expect(workspace.defaultsInEffect[.fake] == nil)
+    }
+
+    @Test func onlyAModelChangeRereads() async {
+        engine.setInEffect([nil: Self.general])
+        let workspace = makeWorkspace()
+        workspace.setDefaults(SessionDefaults(effort: "low", permissionMode: "ro", fastMode: true), for: .fake)
+        await workspace.refreshDefaultsInEffect(of: .otherFake)
+        #expect(engine.inEffectModels.isEmpty)
+        workspace.setDefaults(SessionDefaults(model: "big"), for: .fake)
+        await waitUntil { engine.inEffectModels.count == 2 }
+        #expect(Set(engine.inEffectModels) == [nil, "big"])
+    }
+
+    @Test func anOlderReadingNeverReplacesANewerOne() async {
+        engine.setInEffect([nil: SessionDefaults(model: "older")])
+        engine.holdInEffect()
+        let workspace = makeWorkspace()
+        let older = Task { await workspace.refreshDefaultsInEffect(of: .fake) }
+        await waitUntil { engine.heldInEffect == 1 }
+        engine.setInEffect([nil: SessionDefaults(model: "newer")])
+        let newer = Task { await workspace.refreshDefaultsInEffect(of: .fake) }
+        await waitUntil { engine.heldInEffect == 2 }
+        engine.releaseNewestInEffect()
+        await newer.value
+        await waitUntil { workspace.defaultsInEffect[.fake]?.model == "newer" }
+        #expect(workspace.defaultsInEffect[.fake]?.model == "newer")
+        #expect(engine.heldInEffect == 1)
+        engine.releaseInEffect()
+        await older.value
+        #expect(workspace.defaultsInEffect[.fake]?.model == "newer")
+    }
+
+    @Test func aReadingArrivesAfterItsCallerIsCancelled() async {
+        engine.setInEffect([nil: Self.general])
+        engine.holdInEffect()
+        let workspace = makeWorkspace()
+        let caller = Task { await workspace.refreshDefaultsInEffect(of: .fake) }
+        await waitUntil { engine.inEffectModels.count == 1 }
+        caller.cancel()
+        engine.releaseInEffect()
+        await waitUntil { workspace.defaultsInEffect[.fake] != nil }
+        #expect(workspace.defaultsInEffect[.fake] == Self.general)
+    }
+
+    @Test func aModeIsNamedByTheCatalogThenTheEngine() {
+        let listed = PermissionModeOption(id: "ws", name: "Workspace", summary: "Edits files")
+        let agent = AgentsFakeEngine(id: .fake, bundledCatalog: EngineCatalog(current: [], more: [], commands: [],
+                                                                              permissionModes: [listed]))
+        let workspace = makeWorkspace([agent])
+        #expect(workspace.modeOption(for: "ws", engine: .fake) == listed)
+        #expect(workspace.modeOption(for: "other", engine: .fake) == nil)
+        #expect(workspace.modeOption(for: "ws", engine: .otherFake) == nil)
+    }
+
     private var file: URL { storage.appending(path: "workspace.json") }
 
     private func storedText() throws -> String { try String(contentsOf: file, encoding: .utf8) }

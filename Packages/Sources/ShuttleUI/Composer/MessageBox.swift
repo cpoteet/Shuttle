@@ -17,13 +17,16 @@ public struct MessageBox<Plus: View, Bar: View>: View {
     private let onExtraFolder: (URL) -> Void
     private let plus: Plus
     private let bar: Bar
-    @Bindable private var draft: ComposerDraft
+    private let draft: ComposerDraft
 
     /// The row the arrow keys moved to; nil until they do.
     @State private var movedSelection: Int?
-    @State private var dismissedText: String?
+    /// The leading edges of the text and of the "/" in it, in the box's space.
+    @State private var textLeading: CGFloat = 0
+    @State private var slashLeading: CGFloat = 0
     @State private var focusRequest = 0
     @State private var isDropTargeted = false
+    @Environment(\.panelBack) private var panelBack
 
     /// `onRoute` hears every Send; on `.send` the message is already going, other routes are the caller's to act on.
     public init(controller: SessionController, catalog: EngineCatalog, intake: AttachmentIntake,
@@ -60,7 +63,6 @@ public struct MessageBox<Plus: View, Bar: View>: View {
         .onAppear { focusRequest += 1 }
         .onChange(of: draftKey) {
             movedSelection = nil
-            dismissedText = nil
             focusRequest += 1
         }
         .onChange(of: draft.text) { movedSelection = nil }
@@ -75,9 +77,13 @@ public struct MessageBox<Plus: View, Bar: View>: View {
                         draft.remove($0)
                     }
                 }
-                ComposerTextView(text: $draft.text, placeholder: Self.placeholder, focusRequest: focusRequest,
-                                 onKey: handle, onPasteboard: paste)
+                ComposerTextView(draft: draft, text: draft.text, skillNames: catalog.mentionableNames,
+                                 placeholder: Self.placeholder, focusRequest: focusRequest, onKey: handle,
+                                 onPasteboard: paste, onSlash: { slashLeading = $0 })
                     .id(draftKey)
+                    .onGeometryChange(for: CGFloat.self) {
+                        $0.frame(in: .named(ComposerLook.boxSpace)).minX
+                    } action: { textLeading = $0 }
             }
             sendButton
         }
@@ -91,9 +97,12 @@ public struct MessageBox<Plus: View, Bar: View>: View {
         .onDrop(of: [.fileURL, .image], isTargeted: $isDropTargeted, perform: drop)
         .coordinateSpace(.named(ComposerLook.boxSpace))
         .opensAbove(gap: 6) {
-            let matches = completions
-            if !matches.isEmpty {
-                SlashCompletionList(commands: matches, selection: selection(in: matches), onPick: accept)
+            if let list = openList {
+                SlashListLayout(slash: textLeading + slashLeading) {
+                    SlashCompletionList(commands: list.matches, selection: selection(in: list)) {
+                        accept($0, for: list.token)
+                    }
+                }
             }
         }
     }
@@ -174,50 +183,68 @@ public struct MessageBox<Plus: View, Bar: View>: View {
 
     // MARK: - Keys and completion
 
-    private var completions: [SlashCommand] {
-        guard dismissedText != draft.text else { return [] }
-        return SlashCompletion.matches(draft.text, in: catalog.commands)
+    private var openList: (token: SlashToken, matches: [SlashCommand])? {
+        guard let token = draft.openToken else { return nil }
+        let matches = SlashCompletion.matches(for: token, in: catalog.commands)
+        return matches.isEmpty ? nil : (token, matches)
     }
 
-    private func selection(in matches: [SlashCommand]) -> Int {
-        movedSelection.map { min($0, matches.count - 1) } ?? SlashCompletion.firstChoice(matches, for: draft.text)
+    private func selection(in list: (token: SlashToken, matches: [SlashCommand])) -> Int {
+        movedSelection.map { min($0, list.matches.count - 1) }
+            ?? SlashCompletion.firstChoice(list.matches, for: list.token)
     }
 
-    private func accept(_ command: SlashCommand) {
-        complete(command)
-        if command.argumentHint == nil { submit() }
+    /// After the start, nothing is left to pick once the name stands there in full, so Return sends.
+    private func isFinished(_ token: SlashToken, as command: SlashCommand) -> Bool {
+        !token.isAtStart && command.name == token.query
+            && textAfter(token).first.map(SkillMentions.endsAName) ?? true
     }
 
-    private func complete(_ command: SlashCommand) {
-        draft.text = command.argumentHint == nil ? "/" + command.name : "/\(command.name) "
+    private func textAfter(_ token: SlashToken) -> String {
+        (draft.text as NSString).substring(from: NSMaxRange(token.range))
+    }
+
+    private func accept(_ command: SlashCommand, for token: SlashToken) {
+        let isWholeMessage = token.isAtStart && textAfter(token).allSatisfy(\.isWhitespace)
+        complete(token, with: command)
+        if isWholeMessage, command.argumentHint == nil { submit() }
+    }
+
+    private func complete(_ token: SlashToken, with command: SlashCommand) {
+        draft.complete(token, with: command)
         focusRequest += 1
     }
 
-    private func handle(_ key: ComposerKey, isRepeat: Bool) -> Bool {
-        let matches = completions
-        if !matches.isEmpty {
-            let current = selection(in: matches)
+    func handle(_ key: ComposerKey, isRepeat: Bool) -> Bool {
+        if key == .send, isRepeat { return true }
+        if key == .escape { return escape(isRepeat: isRepeat) }
+        if let list = openList {
+            let count = list.matches.count
+            let current = selection(in: list)
             switch key {
             case .up:
-                movedSelection = (current - 1 + matches.count) % matches.count
+                movedSelection = (current - 1 + count) % count
                 return true
             case .down:
-                movedSelection = (current + 1) % matches.count
+                movedSelection = (current + 1) % count
                 return true
+            case .right where NSMaxRange(list.token.range) < draft.text.utf16.count:
+                return false
             case .tab, .right:
-                complete(matches[current])
+                complete(list.token, with: list.matches[current])
+                return true
+            case .send where isFinished(list.token, as: list.matches[current]):
+                draft.closeListUntilTyping()
+                submit()
                 return true
             case .send:
-                accept(matches[current])
+                accept(list.matches[current], for: list.token)
                 return true
-            case .escape:
-                dismissedText = draft.text
-                return true
-            case .commandPeriod, .digit:
+            case .escape, .commandPeriod, .digit:
                 break
             }
         }
-        if draft.isEmpty, draft.text.isEmpty, let approvalKey = Self.approvalKey(for: key),
+        if isEmpty, let approvalKey = Self.approvalKey(for: key),
            approvalKeys?.handle(approvalKey, isRepeat: isRepeat) == true {
             return true
         }
@@ -228,20 +255,35 @@ public struct MessageBox<Plus: View, Bar: View>: View {
         case .commandPeriod:
             if controller.model.isTurnRunning { stop() }
             return true
-        case .escape:
-            return true
-        case .up, .down, .right, .tab, .digit:
+        case .escape, .up, .down, .right, .tab, .digit:
             return false
         }
+    }
+
+    /// A card gets the box's keys only while the box is empty.
+    private var isEmpty: Bool { draft.isEmpty && draft.text.isEmpty }
+
+    private func escape(isRepeat: Bool) -> Bool {
+        let list = openList
+        let isApprovalOpen = isEmpty && approvalKeys?.hasCard == true
+        switch EscapeOrder.take(isListOpen: list != nil, isApprovalOpen: isApprovalOpen, isRepeat: isRepeat,
+                                panelBack: panelBack) {
+        case .closeList:
+            if let list { draft.closeList(for: list.token) }
+        case .approval:
+            _ = approvalKeys?.handle(.cancel, isRepeat: isRepeat)
+        case .panelBack, .nothing:
+            break
+        }
+        return true
     }
 
     private static func approvalKey(for key: ComposerKey) -> ApprovalKey? {
         switch key {
         case .send: .confirm
-        case .escape: .cancel
         case .tab: .tab
         case .digit(let digit): .digit(digit)
-        case .up, .down, .right, .commandPeriod: nil
+        case .escape, .up, .down, .right, .commandPeriod: nil
         }
     }
 

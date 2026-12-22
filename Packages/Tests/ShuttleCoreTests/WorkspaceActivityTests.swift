@@ -699,6 +699,37 @@ final class WorkspaceActivityTests {
         workspace.terminateAllNow()
     }
 
+    @Test func aWaitingSessionIsActive() async throws {
+        let workspace = makeWorkspace()
+        let project = workspace.addProject(folder)
+        let (ref, controller, session) = try await liveSession(workspace, in: project)
+        #expect(!workspace.isActive(ref))
+        session.emit(.turnStarted(.user))
+        await waitFor { controller.model.isTurnRunning }
+        #expect(workspace.isActive(ref))
+        session.emit(finished(.completed))
+        await waitFor { !controller.model.isTurnRunning }
+        #expect(!workspace.isActive(ref))
+
+        let cards: [ApprovalRequest.Kind] = [
+            .tool(name: "Bash", summary: "make", detail: nil, sessionRule: nil, switchMode: nil),
+            .questions([]),
+            .plan(text: "Plan", approvals: []),
+        ]
+        for (index, kind) in cards.enumerated() {
+            session.emit(.turnStarted(.user))
+            session.emit(.approvalRequested(ApprovalRequest(id: "c\(index)", toolCallID: nil, kind: kind)))
+            session.emit(finished(.completed))
+            await waitFor { controller.model.pendingApprovals.count == 1 && !controller.model.isTurnRunning }
+            #expect(!workspace.isRunning(ref))
+            #expect(workspace.isActive(ref))
+            session.emit(.approvalWithdrawn(id: "c\(index)"))
+            await waitFor { controller.model.pendingApprovals.isEmpty }
+            #expect(!workspace.isActive(ref))
+        }
+        workspace.terminateAllNow()
+    }
+
     @Test func transcriptControllerLoadsEntries() async {
         let workspace = makeWorkspace()
         let project = workspace.addProject(folder)

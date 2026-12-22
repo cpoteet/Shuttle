@@ -99,7 +99,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .appending(path: "Shuttle", directoryHint: .isDirectory)
         drift = DriftRecorder(file: storage.appending(path: "drift.json"))
         workspace = Workspace(engines: [ClaudeEngine(drift: drift), CodexEngine(drift: drift)], storage: storage,
-                              drift: drift)
+                              drift: drift, releases: HomebrewReleases())
         intake = AttachmentIntake(store: storage.appending(path: "Attachments", directoryHint: .isDirectory))
         super.init()
         workspace.startWatchingHistory()
@@ -117,6 +117,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let configured = UserDefaults.standard.double(forKey: Self.idleShutdownKey)
         let seconds = configured > 0 ? configured : Self.defaultIdleShutdownSeconds
         workspace.startIdleShutdown(after: .seconds(seconds), checkEvery: .seconds(60))
+    }
+
+    func applicationDidBecomeActive(_ notification: Notification) {
+        Task { await workspace.appBecameActive() }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {

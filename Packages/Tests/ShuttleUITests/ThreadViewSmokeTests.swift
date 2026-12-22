@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import ShuttleCore
 import SwiftUI
+import Synchronization
 import Testing
 @testable import ClaudeEngine
 @testable import ShuttleUI
@@ -87,9 +88,12 @@ import Testing
         let running = RunningTurn(model: model)
         for row in ThreadRows.build(model: model, density: density) {
             switch row {
-            case .user(_, let text, let attachments, let isCommand, let isQueued):
-                #expect(render(UserMessageView(text: text, attachments: attachments, isCommand: isCommand,
-                                               isQueued: isQueued)).height > 0)
+            case .user(_, let text, let attachments, let isCommand, let isQueued, let sentAt):
+                for hovered in [false, true] {
+                    #expect(render(UserMessageView(text: text, attachments: attachments, isCommand: isCommand,
+                                                   isQueued: isQueued, sentAt: sentAt,
+                                                   hover: MessageHover(isOver: hovered))).height > 0)
+                }
             case .item(let item):
                 let isRunning = running.itemIDs.contains(item.id)
                 let isStreaming = running.streamingItemID == item.id
@@ -107,8 +111,8 @@ import Testing
                 let availability = controller.undoAvailability(turnID: turnID)
                 #expect(render(card(files, availability, folder: controller.request.folder)).height > 0)
                 for file in files {
-                    #expect(render(FileDiffView(change: file, displayPath: file.path,
-                                                rows: DiffRows.build(file.hunks)), width: 820).height > 0)
+                    #expect(render(FileDiffView(change: file, rows: DiffRows.build(file.hunks)),
+                                   width: 820).height > 0)
                 }
             case .notice(_, let kind, let text):
                 #expect(render(NoticeRowView(kind: kind, text: text)).height > 0)
@@ -310,7 +314,7 @@ import Testing
         #expect(rows.count == 100_001)
         #expect(rows.last?.newNumber == 100_000)
         #expect(DiffRows.lineCap < rows.count)
-        Self.host(FileDiffView(change: file, displayPath: "big.txt", rows: rows))
+        Self.host(FileDiffView(change: file, rows: rows))
     }
 
     // MARK: - Streaming and scrolling
@@ -621,7 +625,53 @@ import Testing
 
     @Test func workingLine() {
         #expect(WorkSummaryView.workingLine(tool: "swift test", elapsedMs: 12_000) == "Working · swift test · 12s")
-        #expect(WorkSummaryView.workingLine(tool: nil, elapsedMs: nil) == "Working")
+        #expect(WorkSummaryView.workingLine(tool: nil, elapsedMs: 12_000) == "Working · 12s")
+        #expect(WorkSummaryView.workingLine(tool: nil, elapsedMs: nil) == "Working…")
+    }
+
+    /// Each reading of the clock is later than the last, so two readings can't pass for one start.
+    @Test func footerAndWorkRowCountFromTheTurnsStart() throws {
+        let clock = Mutex(Date(timeIntervalSince1970: 1_000))
+        let model = SessionModel(now: { clock.withLock { $0 += 60; return $0 } })
+        #expect(RunningTurn(model: model).startedAt == nil)
+        let id = UUID()
+        model.apply(.sessionStarted(id: "s", model: nil))
+        model.recordUserMessage(UserMessage(id: id, text: "Go"))
+        model.apply(.turnStarted(.user))
+        model.apply(.userMessage(id: id, delivery: .started))
+        let start = try #require(model.turns.last?.startedAt)
+        for density in ThreadDensity.allCases {
+            #expect(ThreadRows.build(model: model, density: density).filter(\.isRunningWork).isEmpty)
+        }
+        #expect(RunningTurn(model: model).startedAt == start)
+
+        model.apply(.toolCall(Self.editCall))
+        #expect(RunningTurn(model: model).startedAt == start)
+        let starts = ThreadRows.build(model: model, density: .summary).compactMap { row in
+            if case .work(_, _, _, true, let startedAt) = row { startedAt } else { nil }
+        }
+        #expect(starts == [start])
+
+        model.apply(.turnFinished(TurnUsage(inputTokens: 1, outputTokens: 1, cacheCreationTokens: 0,
+                                            cacheReadTokens: 0, durationMs: 1_000, outcome: .completed)))
+        #expect(RunningTurn(model: model).startedAt == nil)
+    }
+
+    @Test(arguments: ThreadDensity.allCases) func footerShowsTheElapsedTime(density: ThreadDensity) async throws {
+        let start = Date().addingTimeInterval(-3_725)
+        let controller = SessionController(engine: ClaudeEngine(projectsRoot: URL(fileURLWithPath: "/nonexistent"),
+                                                                tasksRoot: URL(fileURLWithPath: "/nonexistent")),
+                                           request: SessionRequest(folder: URL(fileURLWithPath: "/tmp/p3")),
+                                           now: { start })
+        controller.model.apply(.turnStarted(.agent))
+        let host = NSHostingView(rootView: ThreadView(controller: controller, density: density))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 500), styleMask: [.borderless],
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        let texts = try await AccessibilityText.read(in: host)
+        #expect(texts.contains("Working · 1h 2m"), "\(texts)")
     }
 
     @Test func workingLineShowsFilesRelativeToTheFolder() {

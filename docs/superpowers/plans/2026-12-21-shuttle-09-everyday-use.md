@@ -53,7 +53,7 @@ Claude Code 2.1.354 and Codex 0.179.0, with the foreign variables unset.
 
 The spec left these open or silent. Say so if one is wrong.
 
-- **Close on a detail closes the whole right panel**, Activity included. Back is the way to return to Activity. The toolbar's Activity button, pressed while a detail is open, shows Activity.
+- **Close on a detail closes the details**, however many are stacked, and Activity comes back if it was open. (Chris, 2026-12-22; this plan first had it close Activity too.) Back goes one step. The toolbar's Activity button, pressed while a detail is open, shows Activity.
 - **Colored skill names use the palette's link blue**, not the accent itself: the notes measured the accent as too weak for text in dark mode.
 - **Values in effect are read when Settings comes to the front**, not at launch, because each read starts a CLI process.
 - **With a default model chosen, "Effort" names the effort for that model**, not for the CLI's own default model.
@@ -876,4 +876,18 @@ The spec's non-goals, and:
 
 ## What the no-folder check showed
 
-Filled in by Task 15.
+Run on 2026-12-22 with Claude Code 2.1.354 and Codex 0.179.0, on haiku and `gpt-6-luna` at low effort. One check did not pass; Chris accepted that on the same day, so Tasks 16 to 21 can go ahead.
+
+| Check | Result |
+|---|---|
+| Codex after reopening, twice | Passed. It asked where, sent one command request, and the file was there after accepting. |
+| Codex after Plan and back | Passed. No message was sent while in Plan, so a thread that talked in Plan is not covered. |
+| Codex allow rules | **Not passed.** `git commit --allow-empty -m probe` ran without a request, and the commit exists. |
+| Opening a page, Codex | Passed. |
+| Opening a page, Claude | Passed. Haiku had no `WebFetch` of its own there and started a `web-fetch` subagent, which made the call; nothing was asked. |
+
+The model did ask for escalated permissions for the commit, but no request reached the client. `~/.codex/rules/default.rules` allows `git commit`, and the saves without such a rule did ask, so the rule is the likely cause; no control without it was run. The other allow rules in that file were not tried.
+
+**Decided by Chris, 2026-12-22: accepted.** The commands his Codex rules always allow run without a card in No folder too, as everywhere else. Everything else asks.
+
+For Task 19: Codex's save requests offer `accept`, `acceptWithExecpolicyAmendment` and `cancel`, not `decline`. The amendment would add an allow rule.
