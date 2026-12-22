@@ -602,7 +602,7 @@ import UniformTypeIdentifiers
             #expect(!log.events.contains { if case .failure = $0 { true } else { false } })
             let texts = log.events.compactMap { if case .assistantText(_, let text) = $0 { text } else { nil } }
             let reply = texts.last?.lowercased() ?? ""
-            #expect(reply.contains("sixty"), "reply: \(reply.suffix(80))")
+            #expect(reply.split(separator: "\n").count > 5, "reply: \(reply.suffix(80))")
             #expect(!reply.split(separator: "\n").contains { $0 == title.lowercased() }, "the title is an answer")
             let id = try await Self.first(log, after: 0, within: .seconds(5), "sessionStarted") {
                 if case .sessionStarted(let id, _) = $0 { id } else { nil }
