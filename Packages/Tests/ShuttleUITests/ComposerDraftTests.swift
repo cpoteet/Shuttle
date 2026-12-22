@@ -140,6 +140,104 @@ struct ComposerDraftTests {
         }
     }
 
+    @Test func aFolderPathGoesInAtTheCursor() {
+        let folder = URL(fileURLWithPath: "/Users/someone/My Notes/../Trip plans/", isDirectory: true)
+        for (before, after) in [("|", "/Users/someone/Trip plans|"),
+                                ("Save it in |", "Save it in /Users/someone/Trip plans|"),
+                                ("in|please", "in /Users/someone/Trip plans| please"),
+                                ("in | please", "in /Users/someone/Trip plans| please")] {
+            let draft = Self.draft(before)
+            draft.insert(folder: folder)
+            #expect(Self.marked(draft) == after)
+            #expect(draft.openToken == nil)
+        }
+    }
+
+    @Test func aFolderPathNeverReplacesSelectedText() {
+        for (before, after) in [("Sum up |my notes| today", "Sum up my notes /work/other| today"),
+                                ("Sum up |my notes|", "Sum up my notes /work/other|"),
+                                ("|Sum up |my notes", "Sum up /work/other| my notes"),
+                                ("|Sum up my notes|", "Sum up my notes /work/other|"),
+                                ("|né 👩‍👩‍👧|, too", "né 👩‍👩‍👧 /work/other|, too")] {
+            let draft = Self.draft(before)
+            draft.insert(folder: URL(fileURLWithPath: "/work/other", isDirectory: true))
+            #expect(Self.marked(draft) == after)
+            #expect(draft.selection.length == 0)
+        }
+    }
+
+    @Test(arguments: [ComposerPasteboard.Use.paste, .drop]) func pastedAndDroppedFoldersKeepSelectedText(
+        use: ComposerPasteboard.Use) async throws {
+        try await Self.withFolder { root, intake in
+            let board = Self.pasteboard { $0.writeObjects([root as NSURL]) }
+            defer { board.releaseGlobally() }
+            let draft = Self.draft("Sum up |my notes| today")
+            let folders = FolderIntake(draft: draft, hasNoFolder: true) { _ in Issue.record("added") }
+            #expect(draft.take(board, for: use, intake: intake, onExtraFolder: folders.take))
+            for _ in 0..<300 where draft.text == "Sum up my notes today" {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            #expect(draft.text == "Sum up my notes \(FolderMenuItems.absolutePath(root)) today")
+        }
+    }
+
+    @Test func aFolderChosenAfterTheSessionMovedStillFindsTheDraft() {
+        let drafts = ComposerDrafts()
+        drafts.draft(for: "a").text = "Look at"
+        let whilePanelIsOpen = FolderIntake(draft: drafts.draft(for: "a"), hasNoFolder: true) { _ in
+            Issue.record("added")
+        }
+        drafts.move(from: "a", to: "b")
+        whilePanelIsOpen.take(URL(fileURLWithPath: "/work/other", isDirectory: true))
+        #expect(drafts.draft(for: "b").text == "Look at /work/other")
+        #expect(drafts.draft(for: "a").text.isEmpty)
+    }
+
+    @Test(arguments: [true, false]) func withoutAFolderNoneIsAdded(hasNoFolder: Bool) {
+        let folder = URL(fileURLWithPath: "/work/other", isDirectory: true)
+        let draft = Self.draft("Look at |")
+        var added: [URL] = []
+        var panels = 0
+        let intake = FolderIntake(draft: draft, hasNoFolder: hasNoFolder) { added.append($0) }
+        intake.take(folder)
+        #expect(added == (hasNoFolder ? [] : [folder]))
+        #expect(draft.text == (hasNoFolder ? "Look at /work/other" : "Look at "))
+        #expect(draft.notice == nil)
+        intake.command { panels += 1 }
+        #expect(panels == (hasNoFolder ? 0 : 1))
+        #expect(draft.notice
+                == (hasNoFolder ? "Adding a folder isn’t available without a project folder." : nil))
+    }
+
+    @Test func foldersDroppedTogetherAreSpacedApart() async throws {
+        try await Self.withFolder { root, intake in
+            let folders = ["one", "two words"].map { root.appendingPathComponent($0, isDirectory: true) }
+            for folder in folders {
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            }
+            let draft = Self.draft("Compare |.")
+            await draft.add(fileURLs: folders, intake: intake) { draft.insert(folder: $0) }
+            let paths = folders.map(FolderMenuItems.absolutePath)
+            #expect(draft.text == "Compare \(paths[0]) \(paths[1]).")
+            #expect(draft.attachments.isEmpty)
+        }
+    }
+
+    @Test func aFolderPastedElsewhereInTheWindowGoesToTheCursor() async throws {
+        try await Self.withFolder { root, intake in
+            let board = Self.pasteboard { $0.writeObjects([root as NSURL]) }
+            defer { board.releaseGlobally() }
+            let fallback = ComposerPasteFallback(pasteboard: board)
+            let draft = Self.draft("Look at| today")
+            fallback.target = { ComposerPasteTarget(draft: draft, intake: intake) { draft.insert(folder: $0) } }
+            fallback.paste(nil)
+            for _ in 0..<300 where draft.text == "Look at today" {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            #expect(draft.text == "Look at \(FolderMenuItems.absolutePath(root)) today")
+        }
+    }
+
     // MARK: - When the list is open
 
     @Test func onlyTypingOpensTheList() {

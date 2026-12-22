@@ -5,7 +5,7 @@ extension Workspace {
     // MARK: - Listing
 
     public func refresh() async {
-        await refresh(projects: Set(projects.map(\.id)))
+        await refresh(projects: Set(sections.map(\.id)))
     }
 
     /// Returns when every engine has answered; each one's rows show as soon as it has.
@@ -16,7 +16,7 @@ extension Workspace {
     /// What each engine answered, also when a newer refresh made it stale; no entry for one that couldn't list.
     @discardableResult
     func refresh(projects ids: Set<UUID>, engines asked: [EngineID]) async -> [EngineID: [SessionSummary]] {
-        let targets = projects.filter { ids.contains($0.id) }
+        let targets = sections.filter { ids.contains($0.id) }
         guard !targets.isEmpty else { return [:] }
         let keys = asked.flatMap { engine in targets.map { ListingKey(project: $0.id, engine: engine) } }
         for key in keys { refreshGenerations[key, default: 0] += 1 }
@@ -40,7 +40,7 @@ extension Workspace {
     private func publish(_ listed: [SessionSummary], of engine: EngineID, in targets: [Project],
                          askedAt generations: [ListingKey: Int]) {
         let byFolder = Dictionary(grouping: listed) { FolderPath.key($0.folder) }
-        for project in targets where projects.contains(where: { $0.id == project.id }) {
+        for project in targets where sections.contains(where: { $0.id == project.id }) {
             let key = ListingKey(project: project.id, engine: engine)
             guard refreshGenerations[key] == generations[key] else { continue }
             summaries[key] = byFolder[FolderPath.key(project.folder)] ?? []
@@ -64,7 +64,7 @@ extension Workspace {
                 Task { @MainActor in await self?.historyChanged(paths: paths) }
             }
         }
-        resolveHistoryDirectories(of: Set(projects.map(\.id)), engines: engineOrder)
+        resolveHistoryDirectories(of: Set(sections.map(\.id)), engines: engineOrder)
     }
 
     public func stopWatchingHistory() {
@@ -114,7 +114,7 @@ extension Workspace {
     /// Serial, so the latest resolution of a project wins.
     func resolveHistoryDirectories(of ids: Set<UUID>, engines asked: [EngineID]) {
         guard isWatchingHistory else { return }
-        let targets = projects.filter { ids.contains($0.id) }
+        let targets = sections.filter { ids.contains($0.id) }
         guard !targets.isEmpty else { return }
         let agents = asked.compactMap { engines[$0] }
         let previous = historyDirectoryUpdate
@@ -122,7 +122,7 @@ extension Workspace {
             await previous?.value
             let resolved = await Self.historyDirectories(of: targets, engines: agents)
             guard let self, isWatchingHistory else { return }
-            for (key, directories) in resolved where projects.contains(where: { $0.id == key.project }) {
+            for (key, directories) in resolved where sections.contains(where: { $0.id == key.project }) {
                 historyDirectories[key] = directories
             }
             watchHistoryDirectories()

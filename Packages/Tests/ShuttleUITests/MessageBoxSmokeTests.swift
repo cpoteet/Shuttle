@@ -21,8 +21,9 @@ struct MessageBoxSmokeTests {
 
     private static func box(_ drafts: ComposerDrafts, key: String = "a", keys: ApprovalKeyRouter? = nil,
                             controller: SessionController = controller(),
+                            catalog: EngineCatalog = ReportedClaudeCatalog.catalog,
                             routes: @escaping (CommandRoute) -> Void = { _ in }) -> some View {
-        MessageBox(controller: controller, catalog: ReportedClaudeCatalog.catalog,
+        MessageBox(controller: controller, catalog: catalog,
                    intake: AttachmentIntake(store: FileManager.default.temporaryDirectory),
                    drafts: drafts, draftKey: key, approvalKeys: keys, onRoute: routes, onExtraFolder: { _ in }) {
             ComposerBar(folderName: "Shuttle", modeName: "Manual", modelName: "Opus 5.5 · High")
@@ -308,6 +309,39 @@ struct MessageBoxSmokeTests {
         }
         #expect(log.routes == [.newSession, .openModelPicker, .toggleFast])
         await controller.close()
+        window.close()
+    }
+
+    /// Without a folder the box's catalog lists no command for it; a typed one must still not reach the agent.
+    @Test(arguments: [ReportedClaudeCatalog.catalog, .empty]) func aTypedAddFolderStillRoutes(catalog: EngineCatalog)
+        async {
+        let drafts = ComposerDrafts()
+        let log = Log()
+        let view = Self.box(drafts, catalog: catalog.withoutFolderCommands) { log.routes.append($0) }
+        let (window, textView) = await Self.show(view)
+        Self.type("/add-dir", over: textView)
+        await Self.settle(textView)
+        #expect(SlashCompletion.matches(for: SlashToken.at(textView.selectedRange(), in: textView.string)!,
+                                        in: catalog.withoutFolderCommands.commands).isEmpty)
+        await Self.press(#selector(NSResponder.insertNewline(_:)), in: textView)
+        #expect(log.routes == [.addFolder])
+        window.close()
+    }
+
+    @Test func aFolderPathBringsTheFocusBackToTheBox() async {
+        let drafts = ComposerDrafts()
+        let (window, textView) = await Self.show(Self.box(drafts))
+        drafts.draft(for: "a").text = "Save it in"
+        await Self.settle(textView)
+        for path in ["/work/one", "/work/two"] {
+            window.makeFirstResponder(nil)
+            #expect(window.firstResponder !== textView)
+            drafts.draft(for: "a").insert(folder: URL(fileURLWithPath: path, isDirectory: true))
+            await Self.settle(textView)
+            #expect(window.firstResponder === textView)
+        }
+        #expect(textView.string == "Save it in /work/one /work/two")
+        #expect(textView.selectedRange() == NSRange(location: 30, length: 0))
         window.close()
     }
 

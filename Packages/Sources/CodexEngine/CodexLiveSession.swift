@@ -15,6 +15,7 @@ actor CodexLiveSession: LiveSession {
     private let threadID: String
     private let folder: URL
     private let isResumed: Bool
+    private let hasNoFolder: Bool
     /// Set by `terminateNow()`: the exit it causes is not a failure.
     private nonisolated let wasTerminated = Mutex(false)
 
@@ -68,7 +69,7 @@ actor CodexLiveSession: LiveSession {
             }
             if let expected = mode.expectedSandbox,
                CodexModes.isLooser(CodexSettings(answer).sandboxType, than: expected) {
-                throw CodexError.looserSandbox
+                throw request.hasNoFolder ? CodexError.notReadOnly : CodexError.looserSandbox
             }
             answer = try await removeDroppedFolders(request, threadID, answer, lists, connection)
             let session = CodexLiveSession(threadID: threadID, request: request, lists: lists,
@@ -91,8 +92,9 @@ actor CodexLiveSession: LiveSession {
         self.threadID = threadID
         self.folder = request.folder
         self.isResumed = request.resumeSessionID != nil
+        self.hasNoFolder = request.hasNoFolder
         self.lists = lists
-        mapper = CodexEventMapper(threadID: threadID)
+        mapper = CodexEventMapper(threadID: threadID, hasNoFolder: request.hasNoFolder)
         undo = CodexUndo(undoneMessageIDs: request.undoneMessageIDs)
     }
 
@@ -116,6 +118,7 @@ actor CodexLiveSession: LiveSession {
         if !request.extraFolders.isEmpty || !request.droppedFolders.isEmpty {
             params["runtimeWorkspaceRoots"] = .array(([request.folder] + request.extraFolders).map { .string($0.path) })
         }
+        if request.hasNoFolder { params["developerInstructions"] = .string(CodexNoFolder.instruction) }
         return .object(params.merging(mode.fields) { $1 })
     }
 
@@ -135,8 +138,7 @@ actor CodexLiveSession: LiveSession {
         return removal.applied(to: answer, profiles: lists.profiles, workspaceDefaults: lists.workspaceDefaults)
     }
 
-    fileprivate static let noSuchMode = CodexError.rejected(code: 0,
-                                                            message: "this session has no such permission mode")
+    static let noSuchMode = CodexError.rejected(code: 0, message: "this session has no such permission mode")
 
     static func failure(_ error: any Error, closing connection: CodexConnection) async -> any Error {
         await connection.close()
@@ -340,6 +342,10 @@ actor CodexLiveSession: LiveSession {
 
     func perform(_ control: SessionControl) async throws {
         try checkIsRunning()
+        if hasNoFolder {
+            try CodexNoFolder.check(control)
+            if case .setExtraFolders = control { return }
+        }
         switch control {
         case .interrupt: try await interrupt()
         case .stopTask(let id): try await stopTask(id)
@@ -455,7 +461,8 @@ actor CodexLiveSession: LiveSession {
     func respond(to requestID: String, with decision: ApprovalDecision) async throws {
         try checkIsRunning()
         guard let request = mapper.pendingRequest(requestID) else { throw ApprovalNotPending() }
-        let decision = mapper.isFromSubagent(requestID) ? Self.forSubagent(decision) : decision
+        var decision = mapper.isFromSubagent(requestID) ? Self.forSubagent(decision) : decision
+        if hasNoFolder, decision == .allowForSession { decision = .allow }
         // Before the reply is written, or a fast `serverRequest/resolved` would withdraw an answered card.
         mapper.noteAnswered(requestID: requestID)
         let card = openCards.removeValue(forKey: requestID)
@@ -575,6 +582,7 @@ actor CodexLiveSession: LiveSession {
 
     // See docs/notes/implementation-notes.md#codex-approvals-and-questions
     private func implementationMode(cardMode: String) -> String {
+        guard !hasNoFolder else { return CodexModes.readOnly }
         for picks in [pending, unreported] {
             if let picked = picks.mode, picked != CodexModes.plan { return picked }
             if let under = picks.modeUnderPlan { return under }
@@ -688,8 +696,13 @@ actor CodexLiveSession: LiveSession {
             if method == "skills/changed" { refreshSkills() }
         case .serverRequest(let id, let method, _):
             emit(mapper.map(item))
-            guard mapper.pendingRequest(CodexEventMapper.requestKey(id)) == nil else { return }
+            let key = CodexEventMapper.requestKey(id)
             let connection = connection
+            if let refusal = mapper.takeRefusal(key) {
+                Task { try? await connection.respond(to: id, result: refusal) }
+                return
+            }
+            guard mapper.pendingRequest(key) == nil else { return }
             Task {
                 try? await connection.respondError(to: id, code: -32601, message: "Shuttle does not handle \(method).")
             }
@@ -827,6 +840,9 @@ private struct CodexOpeningMode {
             if let fields = CodexModes.openFields(for: named, profiles: lists.profiles) {
                 self.fields = fields
                 underPlan = isPlan ? named : nil
+                if request.hasNoFolder {
+                    expectedSandbox = CodexModes.sandboxType(ofMode: CodexModes.readOnly, beneath: nil)
+                }
                 return
             }
             guard isPlan else { throw CodexLiveSession.noSuchMode }

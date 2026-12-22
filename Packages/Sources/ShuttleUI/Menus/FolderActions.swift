@@ -29,13 +29,36 @@ public struct SystemFolderActions: FolderActions {
     }
 
     public func chooseFolder(prompt: String) async -> URL? {
+        await run(Self.folderPanel(prompt: prompt)).first
+    }
+
+    /// As a sheet on `window` that closes when the task is cancelled.
+    public func chooseFolder(prompt: String, on window: NSWindow) async -> URL? {
+        guard !Task.isCancelled else { return nil }
+        let panel = Self.folderPanel(prompt: prompt)
+        let response = await Self.untilCancelled {
+            await panel.beginSheetModal(for: window)
+        } close: {
+            panel.cancel(nil)
+        }
+        return response == .OK ? panel.url : nil
+    }
+
+    static func untilCancelled(show: () async -> NSApplication.ModalResponse,
+                               close: @escaping @MainActor @Sendable () -> Void) async -> NSApplication.ModalResponse {
+        await withTaskCancellationHandler(operation: show) {
+            Task { @MainActor in close() }
+        }
+    }
+
+    private static func folderPanel(prompt: String) -> NSOpenPanel {
         let panel = NSOpenPanel()
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.canCreateDirectories = true
         panel.allowsMultipleSelection = false
         panel.prompt = prompt
-        return await run(panel).first
+        return panel
     }
 
     public func chooseFiles() async -> [URL] {

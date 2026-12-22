@@ -13,6 +13,10 @@ public struct Project: Identifiable, Codable, Equatable, Sendable {
     }
 }
 
+extension Project {
+    public static let noFolderID = UUID(uuidString: "00000000-0000-4000-8000-4E6F466F6C64")!
+}
+
 public struct SessionRef: Hashable, Codable, Sendable {
     public let engine: EngineID
     public let sessionID: String
@@ -67,6 +71,8 @@ public struct SessionNoticeEvent: Sendable, Equatable {
 @MainActor @Observable
 public final class Workspace {
     public private(set) var projects: [Project]
+    /// The built-in section for sessions without a project folder; `folder` is only where they run.
+    public let noFolder: Project
     /// By project id, newest first.
     public private(set) var sessions: [UUID: [SidebarSession]] = [:]
     public var selection: SessionRef? {
@@ -217,20 +223,27 @@ public final class Workspace {
         }
         self.engines = byID
         engineOrder = order
+        // The real path, as the agents file history by; see docs/notes/implementation-notes.md#workspace
+        let unresolved = storage.appending(path: "No Folder")
+        let ownFolder = HistoryWatcher.canonicalPath(unresolved)
+        noFolder = Project(id: Project.noFolderID, folder: URL(fileURLWithPath: ownFolder, isDirectory: true),
+                           name: "No folder")
         self.store = WorkspaceStore(storage: storage)
         self.catalogStore = CatalogStore(storage: storage)
         self.activityStore = ActivityStore(storage: storage)
         self.now = now
         self.sleep = sleep
         let state = store.load()
-        projects = state.projects
+        // As text: resolving could wait for a network volume at every launch.
+        let own = [noFolder.folder, unresolved]
+        projects = state.projects.filter { project in !own.contains { Self.sameText($0, project.folder) } }
         titles = state.titles
         generatedTitles = state.generatedTitles
         titlesGivenUp = state.titlesGivenUp
         undone = state.undone.mapValues(Set.init)
         sessionSettings = state.sessionSettings
         sessionDefaults = state.defaults
-        recentFolders = state.recentFolders
+        recentFolders = state.recentFolders.filter { folder in !own.contains { Self.sameText($0, folder) } }
         aliases = state.aliases
         shuttleIDs = Self.reversed(state.aliases)
         lastUsedEngine = state.lastUsedEngine
@@ -240,8 +253,12 @@ public final class Workspace {
         var usage = activityStore.loadUsage()
         for id in byID.keys { planUsage[id] = usage.removeValue(forKey: id.rawValue) }
         otherEnginesUsage = usage
-        if let selection = state.selection, state.projects.contains(where: { $0.id == selection.projectID }),
-           byID[selection.engine] != nil {
+        if var selection = state.selection, byID[selection.engine] != nil,
+           let saved = ([noFolder] + state.projects).first(where: { $0.id == selection.projectID }) {
+            if !projects.contains(saved) {
+                selection = SessionRef(engine: selection.engine, sessionID: selection.sessionID,
+                                       projectID: Project.noFolderID)
+            }
             self.selection = selection
             restoredSelection = selection
         }
@@ -250,8 +267,15 @@ public final class Workspace {
 
     // MARK: - Projects
 
+    /// What the sidebar lists: No folder, then the projects.
+    public var sections: [Project] { [noFolder] + projects }
+
+    public func isNoFolder(_ ref: SessionRef) -> Bool { ref.projectID == Project.noFolderID }
+
     public func addProject(_ folder: URL) -> Project {
         let folder = folder.standardizedFileURL
+        let real = URL(fileURLWithPath: HistoryWatcher.canonicalPath(folder))
+        if Self.sameText(real, noFolder.folder) { return noFolder }
         if let existing = projects.first(where: { Self.samePath($0.folder, folder) }) { return existing }
         let project = Project(folder: folder, name: folder.lastPathComponent)
         projects.append(project)
@@ -262,7 +286,7 @@ public final class Workspace {
     }
 
     public func canRemoveProject(_ id: UUID) -> Bool {
-        !controllers.values.contains { $0.ref.projectID == id && $0.controller.isBusy }
+        id != Project.noFolderID && !controllers.values.contains { $0.ref.projectID == id && $0.controller.isBusy }
     }
 
     public func removeProject(_ id: UUID) async throws {
@@ -294,19 +318,20 @@ public final class Workspace {
 
     /// Same folder and settings, for a fresh conversation.
     public func newSession(like ref: SessionRef) -> SessionRef {
-        startSession(in: ref.projectID, engine: ref.engine, settings: settingsToCopy(of: ref))
+        startSession(in: ref.projectID, engine: ref.engine, settings: settingsToCopy(of: ref, to: ref.projectID))
     }
 
     // See docs/notes/implementation-notes.md#workspace
     public func changeFolder(of ref: SessionRef, to folder: URL) -> SessionSwitch {
-        let isNewProject = !projects.contains { Self.samePath($0.folder, folder.standardizedFileURL) }
+        let projectCount = projects.count
         let project = addProject(folder)
-        if isNewProject { Task { await refresh(projects: [project.id]) } }
+        if projects.count > projectCount { Task { await refresh(projects: [project.id]) } }
         noteFolderUsed(project.folder)
         guard project.id != ref.projectID else {
-            return .refused("This session is already in \(project.folder.lastPathComponent).")
+            return .refused(isNoFolder(ref) ? "This session already has no folder."
+                : "This session is already in \(project.folder.lastPathComponent).")
         }
-        var settings = settingsToCopy(of: ref)
+        var settings = settingsToCopy(of: ref, to: project.id)
         settings.extraFolders.removeAll { FolderPath.key($0) == FolderPath.key(project.folder) }
         let new = startSession(in: project.id, engine: ref.engine, settings: settings)
         if let hosted = controllers[SessionKey(ref)], !hosted.fromHistory, !hasSavedHistory(ref),
@@ -337,6 +362,7 @@ public final class Workspace {
     }
 
     public func noteFolderUsed(_ folder: URL) {
+        guard !Self.samePath(folder, noFolder.folder) else { return }
         let folder = folder.standardizedFileURL
         var folders = recentFolders.filter { FolderPath.key($0) != FolderPath.key(folder) }
         folders.insert(folder, at: 0)
@@ -369,7 +395,7 @@ public final class Workspace {
         }
         let request = (sessionSettings[ref.sessionID] ?? SessionSettings())
             .request(folder: folder, resumeSessionID: agentSessionID(of: ref))
-        let controller = SessionController(engine: agent, request: request, now: now)
+        let controller = SessionController(engine: agent, request: landed(request, as: ref), now: now)
         if deletingSessionIDs.contains(ref.sessionID) {
             controller.beginClose()
             return controller
@@ -391,7 +417,7 @@ public final class Workspace {
 
     /// See docs/notes/implementation-notes.md#notifications
     public func selectNotified(_ ref: SessionRef) {
-        guard projects.contains(where: { $0.id == ref.projectID }) else { return }
+        guard sections.contains(where: { $0.id == ref.projectID }) else { return }
         if isHostedOrListed(ref) {
             selection = ref
         } else if summaries[ListingKey(ref)] == nil {
@@ -590,12 +616,17 @@ public final class Workspace {
     private func startingSettings(for engine: EngineID, in projectID: UUID, model picked: String? = nil)
         -> SessionSettings {
         let defaults = defaults(for: engine)
-        let catalog = catalog(for: engine, folder: projects.first { $0.id == projectID }?.folder)
+        let catalog = catalog(for: engine, folder: sections.first { $0.id == projectID }?.folder)
         let model = picked ?? offeredDefaultModel(for: engine, in: catalog)
         let effort = defaults.effort.flatMap { catalog.effortLevels(forModel: model).contains($0) ? $0 : nil }
         let lacksFast = catalog.model(matching: model)?.supportsFast == false
-        return SessionSettings(model: model, effort: effort, permissionMode: defaults.permissionMode,
+        return SessionSettings(model: model, effort: effort,
+                               permissionMode: startingMode(for: engine, in: projectID),
                                fastMode: defaults.fastMode == true && lacksFast ? nil : defaults.fastMode)
+    }
+
+    private func startingMode(for engine: EngineID, in projectID: UUID) -> String? {
+        projectID == Project.noFolderID ? nil : defaults(for: engine).permissionMode
     }
 
     private func noteEngineUsed(_ engine: EngineID) {
@@ -686,7 +717,7 @@ public final class Workspace {
     // MARK: - Private
 
     private func resolve(_ ref: SessionRef) -> (any AgentEngine, URL) {
-        guard let engine = engines[ref.engine], let project = projects.first(where: { $0.id == ref.projectID }) else {
+        guard let engine = engines[ref.engine], let project = sections.first(where: { $0.id == ref.projectID }) else {
             return (UnavailableEngine(id: ref.engine), FileManager.default.homeDirectoryForCurrentUser)
         }
         return (engine, project.folder)
@@ -719,13 +750,28 @@ public final class Workspace {
         let ref = SessionRef(engine: engine, sessionID: UUID().uuidString.lowercased(), projectID: projectID)
         let (agent, folder) = resolve(ref)
         let request = settings.request(folder: folder, newSessionID: ref.sessionID)
-        let controller = SessionController(engine: agent, request: request, now: now)
+        let controller = SessionController(engine: agent, request: landed(request, as: ref), now: now)
         observe(controller, ref: ref)
         controllers[SessionKey(ref)] = Hosted(controller: controller, ref: ref, createdAt: now(), fromHistory: false,
                                               historyLoaded: nil)
         controller.beginStart()
         rebuildSessions()
         return ref
+    }
+
+    /// What every session opens with in its section: without a folder only a mode that asks, and no extra folders.
+    private func landed(_ request: SessionRequest, as ref: SessionRef) -> SessionRequest {
+        guard isNoFolder(ref) else { return request }
+        let modes = engines[ref.engine]?.descriptor.capabilities.noFolderModes ?? []
+        let mode = request.permissionMode.flatMap { modes.contains($0) ? $0 : nil } ?? modes.first
+        let beneath = request.previousPermissionMode.flatMap { modes.contains($0) && $0 != mode ? $0 : nil }
+        var landed = request
+        landed.hasNoFolder = true
+        landed.permissionMode = mode
+        landed.previousPermissionMode = beneath ?? (mode == modes.first ? nil : modes.first)
+        landed.extraFolders = []
+        landed.droppedFolders = []
+        return landed
     }
 
     private func settings(of ref: SessionRef) -> SessionSettings {
@@ -736,13 +782,16 @@ public final class Workspace {
     }
 
     // See docs/notes/implementation-notes.md#session-defaults
-    private func settingsToCopy(of ref: SessionRef) -> SessionSettings {
+    private func settingsToCopy(of ref: SessionRef, to projectID: UUID) -> SessionSettings {
         var settings = settings(of: ref)
-        if settings.permissionMode == nil, let answer = controllers[SessionKey(ref)]?.controller.resumeAnswer {
+        if isNoFolder(ref) != (projectID == Project.noFolderID) {
+            settings.permissionMode = nil
+            settings.previousPermissionMode = nil
+        } else if settings.permissionMode == nil, let answer = controllers[SessionKey(ref)]?.controller.resumeAnswer {
             settings.permissionMode = answer.permissionMode
             settings.previousPermissionMode = answer.previousPermissionMode
         }
-        settings.permissionMode = settings.permissionMode ?? defaults(for: ref.engine).permissionMode
+        settings.permissionMode = settings.permissionMode ?? startingMode(for: ref.engine, in: projectID)
         settings.droppedFolders = []
         return settings
     }
@@ -994,10 +1043,10 @@ public final class Workspace {
     private func openElsewhere(_ ref: SessionRef, agent: any AgentEngine, folder: URL,
                                hostedIn projectID: UUID) async -> SessionController {
         let request = SessionRequest(folder: folder, resumeSessionID: agentSessionID(of: ref))
-        let controller = SessionController(engine: agent, request: request, now: now)
+        let controller = SessionController(engine: agent, request: landed(request, as: ref), now: now)
         await controller.loadHistory(undone: undone[ref.sessionID] ?? [])
         controller.beginClose()
-        let name = projects.first { $0.id == projectID }?.name ?? "another project"
+        let name = sections.first { $0.id == projectID }?.name ?? "another project"
         controller.model.apply(.failure(message: "This session is open in \(name). Continue it there."))
         return controller
     }
@@ -1032,7 +1081,7 @@ public final class Workspace {
 
     func rebuildSessions() {
         var rebuilt: [UUID: [SidebarSession]] = [:]
-        for project in projects {
+        for project in sections {
             var listed: [SessionRef: SidebarSession] = [:]
             for engine in engineOrder {
                 for summary in summaries[ListingKey(project: project.id, engine: engine)] ?? [] {
@@ -1077,6 +1126,11 @@ public final class Workspace {
 
     private static let recentFolderLimit = 8
     private static let followUpWait: TimeInterval = 60
+
+    /// The same path but for case.
+    private static func sameText(_ a: URL, _ b: URL) -> Bool {
+        FolderPath.key(a).caseInsensitiveCompare(FolderPath.key(b)) == .orderedSame
+    }
 
     private static func samePath(_ a: URL, _ b: URL) -> Bool {
         FolderPath.key(a) == FolderPath.key(b)

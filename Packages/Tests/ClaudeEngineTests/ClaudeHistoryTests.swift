@@ -526,6 +526,29 @@ import Testing
             == "-tmp-caf----")
     }
 
+    /// The CLI records the real path of Shuttle's own folder, whatever led to it.
+    @Test func noFolderSessionsAreFoundThroughALink() async throws {
+        try await Self.withRoot { root in
+            let storage = root.appendingPathComponent("Application Support", isDirectory: true)
+            let folder = storage.appendingPathComponent("No Folder", isDirectory: true)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let link = root.appendingPathComponent("link")
+            try FileManager.default.createSymbolicLink(at: link, withDestinationURL: storage)
+            let resolved = try #require(realpath(folder.path, nil))
+            defer { free(resolved) }
+            let cwd = String(cString: resolved)
+            let directory = String(cwd.map { $0.isLetter || $0.isNumber ? $0 : "-" })
+            let projects = root.appendingPathComponent("projects", isDirectory: true)
+            try Self.write(try Self.fixture(cwd: cwd), directory: directory, root: projects)
+
+            for storage in [storage, link] {
+                let workspace = Workspace(engines: [Self.engine(projects)], storage: storage)
+                await workspace.refresh()
+                #expect(workspace.sessions[Project.noFolderID]?.map(\.ref.sessionID) == [Self.sessionID])
+            }
+        }
+    }
+
     // MARK: - Delete
 
     @Test func failedFolderTrashKeepsTheSessionWhole() async throws {

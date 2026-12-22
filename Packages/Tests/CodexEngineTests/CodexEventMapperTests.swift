@@ -310,21 +310,97 @@ import Testing
             id: "0", toolCallID: "exec-715c9675-0da3-49e7-ad36-870332d66c21",
             kind: .tool(name: "Command", summary: "touch a1.txt",
                         detail: "May I create the required a1.txt file in the workspace?",
-                        sessionRule: "this exact command", switchMode: nil))])
+                        sessionRule: "this exact command", switchMode: nil),
+            toolKind: .command)])
         #expect(!command.events.contains { if case .approvalWithdrawn = $0 { true } else { false } })
 
         let file = try MapperHarness.run("codex-approval-file-change-accept-held")
         #expect(file.events.compactMap(\.approval) == [ApprovalRequest(
             id: "0", toolCallID: "exec-84042688-cdd2-45f9-a708-5a68ceaafcea",
             kind: .tool(name: "Edit", summary: "note.txt", detail: nil, sessionRule: "edits to these files",
-                        switchMode: nil))])
+                        switchMode: nil),
+            toolKind: .edit, files: ["/Users/user/Documents/Claude/Shuttle/.superpowers/spikes/runs/"
+                + "p6a-approve-patch-accept-hold/note.txt"])])
 
         let permissions = try MapperHarness.run("codex-approval-permissions-request")
         #expect(permissions.events.compactMap(\.approval) == [ApprovalRequest(
             id: "0", toolCallID: "exec-0f4be75c-3640-4f24-b639-bb753db795fa",
             kind: .tool(name: "Permissions", summary: "Network access",
                         detail: "Network access is required for the requested task.", sessionRule: nil,
-                        switchMode: nil))])
+                        switchMode: nil),
+            toolKind: .other)])
+    }
+
+    @Test func aFileChangeNamesEveryFileItTouches() throws {
+        var mapper = CodexEventMapper(threadID: "t")
+        _ = mapper.threadOpened(["cwd": "/tmp/work"])
+        _ = mapper.map(.notification(method: "turn/started", params: ["threadId": "t", "turn": ["id": "turn-1"]]))
+        _ = mapper.map(.notification(method: "item/started", params: ["threadId": "t", "turnId": "turn-1", "item": [
+            "type": "fileChange", "id": "exec-1", "changes": [
+                ["path": "/tmp/work/a.md", "kind": ["type": "add"], "diff": "a"],
+                ["path": "/tmp/b.md", "kind": ["type": "update", "move_path": "/tmp/work/c.md"], "diff": ""],
+            ],
+        ]]))
+        let events = mapper.map(.serverRequest(id: 3, method: "item/fileChange/requestApproval",
+                                               params: ["threadId": "t", "itemId": "exec-1"]))
+        let request = try #require(events.compactMap(\.approval).first)
+        #expect(request.toolKind == .edit)
+        #expect(request.files == ["/tmp/work/a.md", "/tmp/b.md", "/tmp/work/c.md"])
+        guard case .tool(_, "a.md, /tmp/b.md", _, _, _) = request.kind else {
+            Issue.record("not today's summary: \(request.kind)")
+            return
+        }
+    }
+
+    // MARK: - Permissions without a folder
+
+    private static func askForPermissions(_ permissions: JSONValue, hasNoFolder: Bool = true)
+        -> (events: [EngineEvent], pending: CodexPendingRequest?, refusal: JSONValue?) {
+        var mapper = CodexEventMapper(threadID: "t", hasNoFolder: hasNoFolder)
+        let events = mapper.map(.serverRequest(id: 0, method: "item/permissions/requestApproval",
+                                               params: ["threadId": "t", "permissions": permissions]))
+        return (events, mapper.pendingRequest("0"), mapper.takeRefusal("0"))
+    }
+
+    private static let read: JSONValue = ["access": "read", "path": ["type": "path", "path": "/tmp/r"]]
+    private static let write: JSONValue = ["access": "write", "path": ["type": "path", "path": "/tmp/w"]]
+
+    @Test func withoutAFolderTheWritePartIsLeftOut() {
+        let deny: JSONValue = ["access": "deny", "path": ["type": "glob_pattern", "pattern": "*.key"]]
+        let network: JSONValue = ["enabled": true]
+        let cases: [(asked: JSONValue, left: JSONValue, summary: String)] = [
+            (["network": network, "fileSystem": ["write": ["/tmp/w"]]], ["network": network], "Network access"),
+            (["network": network, "fileSystem": ["entries": [Self.write, deny]]], ["network": network],
+             "Network access"),
+            (["network": nil, "fileSystem": ["read": ["/tmp/r"], "write": ["/tmp/w"],
+                                             "entries": [Self.read, Self.write], "globScanMaxDepth": 3]],
+             ["fileSystem": ["read": ["/tmp/r"], "entries": [Self.read], "globScanMaxDepth": 3]],
+             "Read /tmp/r; Read /tmp/r"),
+        ]
+        for (asked, left, summary) in cases {
+            let result = Self.askForPermissions(asked)
+            #expect(result.pending == .permissions(rpcID: 0, requested: left))
+            #expect(result.events.compactMap(\.approval).map(\.kind) == [
+                .tool(name: "Permissions", summary: summary, detail: nil, sessionRule: nil, switchMode: nil),
+            ])
+            #expect(result.refusal == nil)
+            #expect(Self.askForPermissions(asked, hasNoFolder: false).pending
+                == .permissions(rpcID: 0, requested: asked))
+        }
+    }
+
+    @Test func aRequestForWritingAloneShowsNoCard() {
+        for asked: JSONValue in [
+            ["fileSystem": ["write": ["/tmp/w"]]], ["fileSystem": ["entries": [Self.write]], "network": nil],
+            ["fileSystem": ["entries": [Self.write]], "network": ["enabled": false]], ["future": ["write": true]],
+        ] {
+            let result = Self.askForPermissions(asked)
+            #expect(result.events.isEmpty)
+            #expect(result.pending == nil)
+            #expect(result.refusal == ["permissions": [:], "scope": "turn"])
+            let today = Self.askForPermissions(asked, hasNoFolder: false)
+            #expect(today.events.count == 1 && today.refusal == nil)
+        }
     }
 
     @Test func pendingRequestsCarryWhatTheReplyNeeds() throws {

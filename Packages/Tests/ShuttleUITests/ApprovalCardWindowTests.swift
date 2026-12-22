@@ -43,7 +43,7 @@ struct ApprovalCardWindowTests {
         }
     }
 
-    private static func controller() -> SessionController {
+    static func controller() -> SessionController {
         let engine = ClaudeEngine(executableOverride: URL(fileURLWithPath: "/usr/bin/false"),
                                   projectsRoot: URL(fileURLWithPath: "/nonexistent"),
                                   tasksRoot: URL(fileURLWithPath: "/nonexistent"))
@@ -65,7 +65,7 @@ struct ApprovalCardWindowTests {
         return (window, log, router)
     }
 
-    private static func settle() async {
+    static func settle() async {
         for _ in 0..<6 {
             try? await Task.sleep(for: .milliseconds(20))
         }
@@ -73,7 +73,7 @@ struct ApprovalCardWindowTests {
 
     // MARK: - Finding views
 
-    private static func views<T: NSView>(_ type: T.Type, in view: NSView) -> [T] {
+    static func views<T: NSView>(_ type: T.Type, in view: NSView) -> [T] {
         var found: [T] = []
         if let match = view as? T { found.append(match) }
         for subview in view.subviews { found += views(type, in: subview) }
@@ -135,7 +135,7 @@ struct ApprovalCardWindowTests {
 
     private static let plan = ApprovalRequest.Kind.plan(text: "1. Create hello.txt\n2. Read it back",
                                                         approvals: ApprovalTestData.plan(offersAuto: true))
-    private static let bash = ApprovalRequest.Kind.tool(name: "Bash", summary: "touch one.txt", detail: nil,
+    static let bash = ApprovalRequest.Kind.tool(name: "Bash", summary: "touch one.txt", detail: nil,
                                                         sessionRule: "`touch *`", switchMode: nil)
     private static let question = ApprovalRequest.Kind.questions([
         AgentQuestion(question: "Which fruit?", header: "Fruit",
@@ -410,5 +410,338 @@ struct ApprovalCardWindowTests {
         #expect(frames.card.minY >= frames.detail.minY + 120 - 0.5, "card \(frames.card), detail \(frames.detail)")
         #expect(frames.box.maxY <= frames.detail.maxY - 18 + 0.5, "box \(frames.box), detail \(frames.detail)")
         #expect(frames.box.minY >= frames.card.maxY)
+    }
+}
+
+extension ApprovalCardWindowTests {
+    /// The card of a session without a folder, above the message box in a key window, with a panel the test answers.
+    @MainActor
+    @Suite(.serialized)
+    struct FolderChoiceTests {
+        private final class KeyWindow: NSWindow {
+            override var canBecomeKey: Bool { true }
+            override var isKeyWindow: Bool { true }
+        }
+
+        @MainActor @Observable fileprivate final class Desk {
+            var request: ApprovalRequest?
+            @ObservationIgnored var decisions: [ApprovalDecision] = []
+            @ObservationIgnored var panelsOpened = 0
+            @ObservationIgnored var keysDown: Set<UInt16> = []
+            var keyLimit = Duration.seconds(30)
+            @ObservationIgnored var focusCard: () -> Void = {}
+            /// Shows a real sheet on the window while the panel is open.
+            @ObservationIgnored var usesSheet = false
+            @ObservationIgnored let router = ApprovalKeyRouter(settleTime: .zero)
+            @ObservationIgnored let window: NSWindow
+            @ObservationIgnored private var panel: CheckedContinuation<URL?, Never>?
+            @ObservationIgnored private var sheet: NSWindow?
+
+            var isPanelOpen: Bool { panel != nil }
+            @ObservationIgnored var wasPanelCancelled = false
+
+            init(_ place: SavePlace?, requester: String? = nil, name: String = "Write",
+                 summary: String = "/Users/me/Trips/list.md", detail: String? = nil) async {
+                _ = NSApplication.shared
+                window = KeyWindow(contentRect: NSRect(x: 200, y: 100, width: 720, height: 600), styleMask: [.titled],
+                                   backing: .buffered, defer: false)
+                window.isReleasedWhenClosed = false
+                request = ApprovalRequest(id: "r", toolCallID: nil,
+                                          kind: .tool(name: name, summary: summary, detail: detail, sessionRule: nil,
+                                                      switchMode: nil), requester: requester, place: place)
+                window.contentView = NSHostingView(rootView: DeskView(desk: self, controller: controller()))
+                window.makeKeyAndOrderFront(nil)
+                await waitUntil { self.router.hasCard && self.window.firstResponder is NSTextView }
+            }
+
+            func chooseFolder() async -> URL? {
+                panelsOpened += 1
+                if usesSheet {
+                    let sheet = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.titled],
+                                         backing: .buffered, defer: false)
+                    sheet.isReleasedWhenClosed = false
+                    self.sheet = sheet
+                    window.beginSheet(sheet) { _ in }
+                }
+                defer { wasPanelCancelled = Task.isCancelled }
+                return await withCheckedContinuation { panel = $0 }
+            }
+
+            func closePanel(choosing folder: String?) async {
+                if let sheet { window.endSheet(sheet) }
+                sheet = nil
+                panel?.resume(returning: folder.map { URL(fileURLWithPath: $0) })
+                panel = nil
+                await settle()
+            }
+
+            func press(_ characters: String, code: UInt16, isRepeat: Bool = false) async {
+                let event = NSEvent.keyEvent(
+                    with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: window.windowNumber, context: nil, characters: characters,
+                    charactersIgnoringModifiers: characters, isARepeat: isRepeat, keyCode: code)
+                NSApp.setValue(event, forKey: "currentEvent")
+                window.sendEvent(event!)
+                NSApp.setValue(nil, forKey: "currentEvent")
+                await settle()
+            }
+
+            func pressReturn(isRepeat: Bool = false) async { await press("\r", code: 36, isRepeat: isRepeat) }
+            func escape(isRepeat: Bool = false) async { await press("\u{1B}", code: 53, isRepeat: isRepeat) }
+
+            func waitUntil(_ condition: () -> Bool) async {
+                for _ in 0..<200 where !condition() { try? await Task.sleep(for: .milliseconds(10)) }
+            }
+
+            func texts() async throws -> [String] {
+                try await AccessibilityText.read(in: window.contentView!) { $0.contains { $0.contains("Deny") } }
+            }
+        }
+
+        private struct DeskView: View {
+            let desk: Desk
+            let controller: SessionController
+            @State private var drafts = ComposerDrafts()
+            @FocusState private var isCardFocused: Bool
+
+            var body: some View {
+                VStack(spacing: 0) {
+                    if let request = desk.request {
+                        ApprovalView(request: request, agentName: "Claude", keys: desk.router,
+                                     chooseFolder: desk.chooseFolder) { desk.decisions.append($0) }
+                            .focused($isCardFocused)
+                            .onAppear { desk.focusCard = { isCardFocused = true } }
+                    }
+                    MessageBox(controller: controller, catalog: ClaudeBundledCatalog.catalog,
+                               intake: AttachmentIntake(store: FileManager.default.temporaryDirectory), drafts: drafts,
+                               draftKey: "a", approvalKeys: desk.router, onRoute: { _ in }, onExtraFolder: { _ in }) {
+                        ComposerBar(folderName: "No folder", modeName: "Manual", modelName: "Haiku 5.5")
+                    }
+                }
+                .environment(\.heldKey, HeldKey(pressed: HeldKey().pressed, isDown: { desk.keysDown.contains($0) },
+                                               limit: desk.keyLimit))
+                .padding(24)
+                .frame(width: 720)
+                .frame(maxHeight: .infinity, alignment: .bottom)
+            }
+        }
+
+        private static let saveInTrips = NoFolderApprovals.save(in: URL(fileURLWithPath: "/tmp/trips"))
+
+        // MARK: - What each card shows
+
+        /// The rows in the order VoiceOver reads them.
+        private static func rows(_ desk: Desk) async throws -> [String] {
+            let titles = ["Allow", "Choose a folder…", "Choose another folder…", "Deny", "No folder chosen yet"]
+            let texts = try await desk.texts()
+            return texts.compactMap { text in
+                titles.first { text == $0 || text.hasSuffix(", " + $0) }
+            }.reduce(into: []) { if $0.last != $1 { $0.append($1) } }
+        }
+
+        @Test(arguments: [
+            (SavePlace?.some(.file), String?.none, ["Allow", "Choose another folder…", "Deny"]),
+            (.some(.command), nil, ["Allow", "Choose another folder…", "Deny"]),
+            (.some(.ownFolder), nil, ["No folder chosen yet", "Choose a folder…", "Allow", "Deny"]),
+            (nil, nil, ["Allow", "Deny"]),
+            (.some(.file), "Atlas", ["Allow", "Deny"]),
+            (.some(.ownFolder), "Atlas", ["No folder chosen yet", "Allow", "Deny"]),
+        ])
+        func eachRequestShowsItsRows(place: SavePlace?, requester: String?, rows: [String]) async throws {
+            let desk = await Desk(place, requester: requester)
+            defer { desk.window.close() }
+            #expect(try await Self.rows(desk) == rows)
+        }
+
+        /// Wrapped or scrolled, never cut: the whole text is there, and a longer path makes a taller card.
+        @Test func aLongPathIsReadableInFull() async throws {
+            let folders = (1...12).map { "A folder with a long name \($0)" }.joined(separator: "/")
+            let long = "/Users/me/\(folders)/list.md"
+            let short = await Desk(.file)
+            let shortHeight = Self.cardHeight(short)
+            short.window.close()
+            let desk = await Desk(.file, summary: long)
+            defer { desk.window.close() }
+            #expect(try await desk.texts().contains(long))
+            #expect(Self.cardHeight(desk) > shortHeight + 30)
+        }
+
+        private static func cardHeight(_ desk: Desk) -> CGFloat {
+            views(NSScrollView.self, in: desk.window.contentView!).map(\.frame.height).max() ?? 0
+        }
+
+        // MARK: - The panel
+
+        @Test(arguments: [false, true]) func returnOnChooseAFolderOpensThePanel(isCardFocused: Bool) async {
+            let desk = await Desk(.ownFolder)
+            defer { desk.window.close() }
+            if isCardFocused {
+                desk.focusCard()
+                await desk.waitUntil { !(desk.window.firstResponder is NSTextView) }
+            }
+            await desk.pressReturn()
+            await desk.waitUntil { desk.isPanelOpen }
+            #expect(desk.panelsOpened == 1)
+            #expect(desk.decisions.isEmpty)
+            await desk.closePanel(choosing: "/tmp/trips")
+            #expect(desk.decisions == [Self.saveInTrips])
+        }
+
+        @Test func theDigitOpensThePanelToo() async {
+            let desk = await Desk(.command)
+            defer { desk.window.close() }
+            await desk.press("2", code: 19)
+            await desk.waitUntil { desk.isPanelOpen }
+            await desk.closePanel(choosing: "/tmp/trips")
+            #expect(desk.decisions == [Self.saveInTrips])
+        }
+
+        @Test func escapeStillDenies() async {
+            let desk = await Desk(.ownFolder)
+            defer { desk.window.close() }
+            await desk.escape(isRepeat: true)
+            #expect(desk.decisions.isEmpty)
+            await desk.escape()
+            #expect(desk.decisions == [ApprovalChoices.bareDeny])
+            #expect(desk.panelsOpened == 0)
+        }
+
+        /// The panel's own default button would take the repeats of the Return that opened it.
+        @Test func thePanelWaitsForTheKeyToBeReleased() async {
+            let desk = await Desk(.ownFolder)
+            defer { desk.window.close() }
+            desk.keysDown = [36]
+            await desk.pressReturn()
+            for _ in 0..<5 { await desk.pressReturn(isRepeat: true) }
+            #expect(desk.panelsOpened == 0)
+            #expect(desk.decisions.isEmpty)
+            #expect(desk.router.handle(.digit(2), isRepeat: false))
+            #expect(desk.decisions.isEmpty)
+            desk.keysDown = []
+            await desk.waitUntil { desk.isPanelOpen }
+            #expect(desk.panelsOpened == 1)
+            await desk.closePanel(choosing: nil)
+        }
+
+        @Test func aKeyThatNeverComesUpGivesTheCardBack() async {
+            let desk = await Desk(.ownFolder)
+            defer { desk.window.close() }
+            desk.keysDown = [36]
+            desk.keyLimit = .milliseconds(300)
+            await desk.pressReturn()
+            #expect(desk.decisions.isEmpty)
+            await desk.waitUntil {
+                _ = desk.router.handle(.digit(2), isRepeat: false)
+                return !desk.decisions.isEmpty
+            }
+            #expect(desk.panelsOpened == 0)
+            #expect(desk.decisions == [.allow])
+        }
+
+        /// A plain sheet: a real `NSOpenPanel` stops the test runner's own run loop when it closes.
+        @Test func thePanelClosesWithItsTask() async {
+            let window = KeyWindow(contentRect: NSRect(x: 200, y: 100, width: 720, height: 600), styleMask: [.titled],
+                                   backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            defer { window.close() }
+            window.orderFront(nil)
+            let sheet = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.titled],
+                                 backing: .buffered, defer: false)
+            sheet.isReleasedWhenClosed = false
+            let choosing = Task {
+                await SystemFolderActions.untilCancelled {
+                    await window.beginSheet(sheet)
+                } close: {
+                    window.endSheet(sheet, returnCode: .cancel)
+                }
+            }
+            for _ in 0..<500 where window.attachedSheet == nil { try? await Task.sleep(for: .milliseconds(10)) }
+            #expect(window.attachedSheet === sheet)
+            choosing.cancel()
+            for _ in 0..<500 where window.attachedSheet != nil { try? await Task.sleep(for: .milliseconds(10)) }
+            #expect(window.attachedSheet == nil)
+            if window.attachedSheet != nil { window.endSheet(sheet) }
+            #expect(await choosing.value == .cancel)
+        }
+
+        @Test(arguments: [false, true]) func aCancelledPanelLeavesTheCardAsItWas(isCardFocused: Bool) async {
+            let desk = await Desk(.ownFolder)
+            defer { desk.window.close() }
+            desk.usesSheet = true
+            if isCardFocused {
+                desk.focusCard()
+                await desk.waitUntil { !(desk.window.firstResponder is NSTextView) }
+            }
+            for opened in 1...2 {
+                await desk.pressReturn()
+                await desk.waitUntil { desk.isPanelOpen }
+                #expect(desk.panelsOpened == opened)
+                await desk.closePanel(choosing: nil)
+                await desk.escape(isRepeat: true)
+                #expect(desk.decisions.isEmpty)
+            }
+            await desk.press("2", code: 19)
+            #expect(desk.decisions == [.allow])
+        }
+
+        @Test(arguments: [false, true]) func theCardTakesNoAnswerWhileThePanelIsOpen(isCardFocused: Bool) async {
+            let desk = await Desk(.ownFolder)
+            defer { desk.window.close() }
+            if isCardFocused {
+                desk.focusCard()
+                await desk.waitUntil { !(desk.window.firstResponder is NSTextView) }
+            }
+            await desk.press("1", code: 18)
+            await desk.waitUntil { desk.isPanelOpen }
+            for isRepeat in [false, true] {
+                await desk.pressReturn(isRepeat: isRepeat)
+                await desk.press("2", code: 19, isRepeat: isRepeat)
+                await desk.press("3", code: 20, isRepeat: isRepeat)
+                await desk.escape(isRepeat: isRepeat)
+                for key in [ApprovalKey.confirm, .cancel, .digit(1), .digit(2), .digit(3), .tab] {
+                    #expect(desk.router.handle(key, isRepeat: isRepeat))
+                }
+            }
+            #expect(desk.decisions.isEmpty)
+            #expect(desk.panelsOpened == 1)
+            await desk.closePanel(choosing: "/tmp/trips")
+            #expect(desk.decisions == [Self.saveInTrips])
+        }
+
+        @Test func choosingAfterTheRequestIsGoneDoesNothing() async {
+            let desk = await Desk(.file)
+            defer { desk.window.close() }
+            await desk.press("2", code: 19)
+            await desk.waitUntil { desk.isPanelOpen }
+            desk.request = nil
+            await desk.waitUntil { !desk.router.hasCard }
+            await desk.closePanel(choosing: "/tmp/trips")
+            #expect(desk.decisions.isEmpty)
+            #expect(desk.wasPanelCancelled)
+        }
+
+        @Test func anotherSessionsCardGetsNoAnswerFromThePanel() async {
+            let desk = await Desk(.file)
+            defer { desk.window.close() }
+            await desk.press("2", code: 19)
+            await desk.waitUntil { desk.isPanelOpen }
+            desk.request = ApprovalRequest(id: "other", toolCallID: nil, kind: ApprovalCardWindowTests.bash)
+            await settle()
+            await desk.closePanel(choosing: "/tmp/trips")
+            #expect(desk.decisions.isEmpty)
+            #expect(desk.router.handle(.confirm, isRepeat: false))
+            #expect(desk.decisions == [.allow])
+        }
+    }
+
+    @Test func aHeldKeyIsWaitedFor() async {
+        var checks = 0
+        #expect(await HeldKey(isDown: { _ in checks += 1; return checks < 4 }).release(of: 36))
+        #expect(checks == 4)
+        #expect(await HeldKey(isDown: { _ in Issue.record("no key was pressed"); return false }).release(of: nil))
+        #expect(await !HeldKey(isDown: { _ in true }, limit: .milliseconds(50)).release(of: 36))
+        let stuck = Task { await HeldKey(isDown: { _ in true }).release(of: 36) }
+        stuck.cancel()
+        #expect(await !stuck.value)
     }
 }

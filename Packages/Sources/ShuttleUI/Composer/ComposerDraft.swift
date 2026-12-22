@@ -41,6 +41,8 @@ public final class ComposerDraft {
     public private(set) var notice: String?
     public internal(set) var pendingIntakes = 0
     public internal(set) var isSending = false
+    /// Grows when something outside the message box wants the focus there.
+    private(set) var focusRequests = 0
 
     private var content = ""
     /// Whether the text view changed the text last, and the cursor hasn't moved since.
@@ -123,6 +125,12 @@ public final class ComposerDraft {
     /// At the cursor, spaced from its neighbors.
     public func insert(text: String) {
         replace(selection, with: text)
+    }
+
+    /// The folder's path at the end of the selection, which stays; the message box then takes the focus.
+    public func insert(folder: URL) {
+        replace(NSRange(location: NSMaxRange(selection), length: 0), with: FolderMenuItems.absolutePath(folder))
+        focusRequests += 1
     }
 
     private func replace(_ range: NSRange, with text: String) {

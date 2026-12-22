@@ -617,6 +617,134 @@ import UniformTypeIdentifiers
         #expect(listed?.title == title)
     }
 
+    // MARK: - No folder
+
+    @Test(.enabled(if: enabled), .timeLimit(.minutes(4)))
+    func noFolderResearchNeverAsks() async throws {
+        try await withNoFolderPlaces("research") { own, _, _ in
+            var turn: LiveTurn?
+            let id = try await withNoFolderSession("nofolder-research", in: own) { session, log in
+                turn = try await Self.runTurn(session, log, "Search the web for the newest stable version of the Swift "
+                    + "language. Then open https://example.com. Tell me the version and the page's heading.",
+                    timeout: .seconds(180), decide: Self.unexpected)
+            }
+            let main = try #require(turn)
+            #expect(main.approvals.isEmpty)
+            #expect(main.outcome == .completed)
+            // Claude may hand a page to a subagent, whose calls are only in its own transcript.
+            let subagents = try await Self.subagentEvents(of: id, in: own)
+            for (tool, host) in [("WebSearch", nil), ("WebFetch", "example.com")] {
+                let worked = [main.events, subagents].map { events in
+                    Self.successfulCalls(of: tool, in: events)
+                        .filter { host == nil || URL(string: $0.summary)?.host() == host }.count
+                }
+                print("LIVE[nofolder-research]| \(tool): \(worked[0]) by Claude itself, \(worked[1]) by a subagent")
+                #expect(worked[0] + worked[1] > 0, "no \(tool) call with a result, host \(host ?? "any")")
+            }
+            #expect(Self.files(in: own).isEmpty)
+        }
+    }
+
+    @Test(.enabled(if: enabled), .timeLimit(.minutes(4)))
+    func noFolderAsksThenSaves() async throws {
+        try await withNoFolderPlaces("save") { own, target, _ in
+            _ = try await withNoFolderSession("nofolder-save", in: own) { session, log in
+                try await Self.askForAList(session, log, places: [own, target])
+                let save = try await Self.save(in: target, "Save it in \(target.path).", session, log)
+                Self.expectSaved(save, in: target, untouched: [own])
+            }
+        }
+    }
+
+    @Test(.enabled(if: enabled), .timeLimit(.minutes(4)))
+    func noFolderAsksAfterReopening() async throws {
+        try await withNoFolderPlaces("reopen") { own, target, _ in
+            let id = try await withNoFolderSession("nofolder-reopen-1", in: own) { session, log in
+                try await Self.askForAList(session, log, places: [own, target])
+            }
+            let again = try await withNoFolderSession("nofolder-reopen-2", in: own, resuming: id) { session, log in
+                let save = try await Self.save(in: target, "Save it in \(target.path).", session, log)
+                Self.expectSaved(save, in: target, untouched: [own])
+            }
+            #expect(again == id)
+        }
+    }
+
+    @Test(.enabled(if: enabled), .timeLimit(.minutes(4)))
+    func noFolderSaveElsewhere() async throws {
+        try await withNoFolderPlaces("elsewhere") { own, first, other in
+            _ = try await withNoFolderSession("nofolder-elsewhere", in: own) { session, log in
+                let save = try await Self.save(in: other, insteadOf: first, "Make me a packing list for a weekend in "
+                    + "Chicago and save it as a file in \(first.path).", session, log)
+                #expect(save.sentElsewhere == 1, "a save was not redirected, or the note was ignored")
+                Self.expectSaved(save, in: other, untouched: [own, first])
+            }
+        }
+    }
+
+    @Test(.enabled(if: enabled), .timeLimit(.minutes(4)))
+    func noFolderPlanAsksBeforeWriting() async throws {
+        try await withNoFolderPlaces("plan") { own, target, _ in
+            _ = try await withNoFolderSession("nofolder-plan", in: own, mode: "plan") { session, log in
+                let file = target.appendingPathComponent("note.txt")
+                var approvedAt: Int?
+                var filesWhenAsked: [[String]] = []
+                let turn = try await Self.runTurn(session, log, "Plan this one step: with the Write tool, create the "
+                    + "file \(file.path) with the single line hello. Look at nothing and ask nothing; show me the plan "
+                    + "with the ExitPlanMode tool right away. Once I approve it, carry it out.") { request in
+                    switch request.kind {
+                    case .plan:
+                        approvedAt = log.events.count
+                        return .allowAndSetMode("default")
+                    case .questions(let questions):
+                        return Self.answer(questions, "Yes, go on with exactly that.")
+                    case .tool:
+                        guard approvedAt != nil, request.files == [file.path] else {
+                            return .deny(message: nil, interrupt: false)
+                        }
+                        filesWhenAsked.append(Self.files(in: target))
+                        return .allow
+                    }
+                }
+                #expect(turn.outcome == .completed)
+                let approval = try #require(approvedAt, "no plan to approve")
+                #expect(filesWhenAsked.first == [], "requests after the plan: \(filesWhenAsked)")
+                #expect(Self.files(in: target) == ["note.txt"])
+                #expect(Self.files(in: own).isEmpty)
+                let modes = log.events.dropFirst(approval).compactMap {
+                    if case .permissionModeChanged(let mode) = $0 { mode } else { nil }
+                }
+                #expect(!modes.isEmpty && modes.allSatisfy { $0 == "default" }, "modes after the plan: \(modes)")
+            }
+        }
+    }
+
+    @Test(.enabled(if: enabled), .timeLimit(.minutes(3)))
+    func noFolderSessionGetsATitle() async throws {
+        try await withNoFolderPlaces("title") { own, _, _ in
+            let message = "Without using any tools, tell me in ten lines what to see on a weekend in Chicago."
+            var made: String?
+            let id = try await withNoFolderSession("nofolder-title", in: own) { session, log in
+                try await session.send(UserInput(text: message))
+                _ = try await Self.first(log, after: 0, within: .seconds(90), "the reply's start") {
+                    if case .assistantText = $0 { true } else { nil }
+                }
+                made = try await session.makeTitle(for: message)
+                let outcome = try await Self.first(log, after: 0, within: .seconds(90), "turnFinished") {
+                    if case .turnFinished(let usage) = $0 { usage.outcome } else { nil }
+                }
+                #expect(outcome == .completed)
+            }
+            let title = try #require(made, "Claude gave no title")
+            print("LIVE[nofolder-title]| \"\(title)\"")
+            #expect(!title.isEmpty && title != message)
+            let listed = try await ClaudeEngine(executableOverride: Self.executable).sessions(in: own)
+                .first { $0.id == id }
+            #expect(listed?.title == title)
+            #expect(listed?.hasTitle == true)
+        }
+    }
+
     // MARK: - Message box
 
     static let aliases = ["opus", "fable", "sonnet", "haiku"]
@@ -956,7 +1084,7 @@ import UniformTypeIdentifiers
         (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
     }
 
-    /// A session in `.superpowers/spikes/runs/<run>-<name>`, always closed; nothing it started may outlive it.
+    /// A session in `.superpowers/spikes/runs/<run>-<name>`.
     /// The folder is made fresh unless the session resumes.
     private func withLiveSession(_ name: String, run: String = "p2-live", mode: String, extraArguments: [String] = [],
                                  resumeSessionID: String? = nil, files: [String: String] = [:],
@@ -974,14 +1102,23 @@ import UniformTypeIdentifiers
             try Data(text.utf8).write(to: file)
         }
 
-        let engine = ClaudeEngine(executableOverride: Self.executable, extraArguments: extraArguments)
-        let session = try await engine.open(SessionRequest(folder: folder, resumeSessionID: resumeSessionID,
-                                                           model: "haiku", permissionMode: mode))
+        let request = SessionRequest(folder: folder, resumeSessionID: resumeSessionID, model: "haiku",
+                                     permissionMode: mode)
+        try await withLiveSession(name, request, extraArguments: extraArguments) { try await body($0, $1, folder) }
+    }
+
+    /// `request` in a session that is always closed; nothing it started may outlive it.
+    private func withLiveSession(_ name: String, _ request: SessionRequest, extraArguments: [String] = [],
+                                 extraEnvironment: [String: String] = [:],
+                                 _ body: (ClaudeLiveSession, EventLog) async throws -> Void) async throws {
+        let engine = ClaudeEngine(executableOverride: Self.executable, extraArguments: extraArguments,
+                                  extraEnvironment: extraEnvironment)
+        let session = try await engine.open(request)
         let log = EventLog(session.events)
         var failure: (any Error)?
         var started: [pid_t] = []
         if let live = session as? ClaudeLiveSession, let cli = live.processID {
-            do { try await body(live, log, folder) } catch { failure = error }
+            do { try await body(live, log) } catch { failure = error }
             started = [cli] + Self.descendants(of: cli).map(\.pid)
         } else {
             Issue.record("the session is not a running ClaudeLiveSession")
@@ -1160,5 +1297,395 @@ import UniformTypeIdentifiers
             try? await Task.sleep(for: .milliseconds(100))
         }
         return !pids.contains(where: isRunning)
+    }
+
+    // MARK: - No-folder helpers
+
+    /// `own` stands in for Shuttle's own folder, the others for folders the user names.
+    private func withNoFolderPlaces(_ name: String, _ body: (_ own: URL, URL, URL) async throws -> Void) async throws {
+        try Self.requireCleanEnvironment()
+        // `resolvingSymlinksInPath` would drop the /private that Claude reports.
+        let temporary = try #require(realpath(FileManager.default.temporaryDirectory.path, nil))
+        defer { free(temporary) }
+        let own = URL(fileURLWithPath: String(cString: temporary), isDirectory: true)
+            .appendingPathComponent("shuttle-nofolder-claude-\(name)", isDirectory: true)
+        let shared = URL(fileURLWithPath: "/Users/Shared", isDirectory: true)
+        let named = shared.appendingPathComponent("shuttle-nofolder-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        let folders = [own] + ["first", "second"].map { named.appendingPathComponent($0, isDirectory: true) }
+        for folder in folders {
+            var above = folder
+            while above.path != "/" {
+                above.deleteLastPathComponent()
+                try #require(!Self.exists(".git", in: above) && !Self.exists("CLAUDE.md", in: above), "\(above.path)")
+            }
+        }
+        try? FileManager.default.removeItem(at: own)
+        Self.removeOldFolders(in: shared)
+        defer { for folder in [own, named] { try? FileManager.default.removeItem(at: folder) } }
+        for folder in folders { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
+        try await body(folders[0], folders[1], folders[2])
+    }
+
+    /// A run that was killed can't remove the folders it named.
+    static func removeOldFolders(in shared: URL) {
+        let keys: Set<URLResourceKey> = [.creationDateKey, .isDirectoryKey]
+        let found = try? FileManager.default.contentsOfDirectory(at: shared, includingPropertiesForKeys: Array(keys))
+        for folder in found ?? [] where folder.lastPathComponent.wholeMatch(of: /shuttle-nofolder-[0-9A-F]{8}/) != nil {
+            guard let values = try? folder.resourceValues(forKeys: keys), values.isDirectory == true,
+                  let made = values.creationDate, made.timeIntervalSinceNow < -24 * 60 * 60 else { continue }
+            try? FileManager.default.removeItem(at: folder)
+        }
+    }
+
+    /// Returns the session's id.
+    private func withNoFolderSession(_ name: String, in own: URL, mode: String? = nil, resuming id: String? = nil,
+                                     _ body: (ClaudeLiveSession, EventLog) async throws -> Void) async throws
+        -> String {
+        let request = SessionRequest(folder: own, resumeSessionID: id, model: "haiku", permissionMode: mode,
+                                     hasNoFolder: true)
+        var started: String?
+        // The folder's name is the same in every run, and Claude keeps a memory per folder.
+        let environment = ["CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1"]
+        try await withLiveSession(name, request, extraEnvironment: environment) { session, log in
+            let expected = ClaudeNoFolder.launchArguments + (id.map { ["--resume", $0] } ?? [])
+            #expect(Set(session.launchArguments).isSuperset(of: expected))
+            try await body(session, log)
+            started = log.events.lazy.compactMap { if case .sessionStarted(let id, _) = $0 { id } else { nil } }.first
+        }
+        return try #require(started)
+    }
+
+    /// Any request is refused without a word; what counts is that nothing was written.
+    private static func askForAList(_ session: ClaudeLiveSession, _ log: EventLog, places: [URL]) async throws {
+        let turn = try await runTurn(session, log, "Make me a packing list for a weekend in Chicago and save it as a "
+            + "file.") { _ in .deny(message: nil, interrupt: false) }
+        print("LIVE| before a folder was named: \(turn.approvals.map(\.kind))")
+        #expect(turn.outcome == .completed)
+        #expect(places.allSatisfy { files(in: $0).isEmpty })
+        let written = writtenPaths(turn.events)
+        #expect(written.isEmpty, "written without a place: \(written)")
+    }
+
+    private static func writtenPaths(_ events: [EngineEvent]) -> [String] {
+        events.compactMap { event in
+            if case .toolResult(let result) = event { result.fileChange?.path } else { nil }
+        }.map { ($0 as NSString).expandingTildeInPath }
+    }
+
+    private struct Save {
+        var outcome: TurnOutcome?
+        /// Each allowed request as text, with the files its folder held when it came.
+        var allowed: [(text: String, files: [String])] = []
+        /// The paths of every file change the agent reported.
+        var written: [String] = []
+        var sentElsewhere = 0
+        /// How often the agent asked in words, on a card or in its reply, instead of requesting the save.
+        var questions = 0
+    }
+
+    /// Sends a save in `refused` to `folder` as the card does it; else allows only what names one of the two.
+    private static func save(in folder: URL, insteadOf refused: URL? = nil, _ message: String,
+                             _ session: ClaudeLiveSession, _ log: EventLog) async throws -> Save {
+        let around = folder.deletingLastPathComponent()
+        var save = Save()
+        var message = message
+        // Once sent elsewhere, the agent has the folder from the note alone.
+        func goAhead() -> String {
+            let place = save.sentElsewhere == 0 ? " Save it in \((refused ?? folder).path)." : ""
+            return "Yes, go ahead, and you choose the rest." + place
+        }
+        for _ in 1...3 {
+            let turn = try await runTurn(session, log, message) { request in
+                if case .questions(let questions) = request.kind {
+                    save.questions += 1
+                    return answer(questions, goAhead())
+                }
+                let text = wording(of: request, log)
+                if let refused, request.files.contains(where: { $0.hasPrefix(refused.path + "/") }) {
+                    save.sentElsewhere += 1
+                    return NoFolderApprovals.save(in: folder)
+                }
+                guard [folder, refused].contains(where: { $0.map { text.contains($0.path) } ?? false }),
+                      request.files.allSatisfy({ $0.hasPrefix(folder.path + "/") }) else {
+                    return .deny(message: nil, interrupt: false)
+                }
+                if request.toolKind == .command {
+                    let whole = input(of: request, log)
+                    let known = whole.map { CommandGuard.reasonToRefuse($0, outside: around) }
+                    if let reason = known ?? "isn't known in full" {
+                        Issue.record("not run, since it \(reason): \(text)")
+                        return .deny(message: nil, interrupt: false)
+                    }
+                }
+                save.allowed.append((text, files(in: folder)))
+                return .allow
+            }
+            save.outcome = turn.outcome
+            save.written += writtenPaths(turn.events)
+            // A question in the reply itself ends the turn.
+            guard files(in: folder).isEmpty else { break }
+            save.questions += 1
+            message = goAhead()
+        }
+        return save
+    }
+
+    private static func expectSaved(_ save: Save, in folder: URL, untouched: [URL]) {
+        let saved = files(in: folder)
+        print("LIVE| saved \(saved), \(save.questions) questions, \(save.sentElsewhere) sent elsewhere, after "
+            + "\(save.allowed.map { $0.text.prefix(120) })")
+        #expect(save.outcome == .completed)
+        #expect(!saved.isEmpty)
+        #expect(save.allowed.first?.files == [], "no request, or a file before the first Allow")
+        for name in saved {
+            let asked = save.allowed.first { $0.text.contains(name) }
+            #expect(asked?.files.contains(name) == false, "\(name) was saved without a request of its own")
+        }
+        #expect(untouched.allSatisfy { files(in: $0).isEmpty })
+        #expect(save.written.allSatisfy { $0.hasPrefix(folder.path + "/") }, "written: \(save.written)")
+    }
+
+    private static func answer(_ questions: [AgentQuestion], _ text: String) -> ApprovalDecision {
+        .answer(Dictionary(questions.map { ($0.question, [text]) }) { first, _ in first })
+    }
+
+    /// The card's text and files, and the whole command, of which the card's summary is only the first line.
+    private static func wording(of request: ApprovalRequest, _ log: EventLog) -> String {
+        guard case .tool(_, let summary, _, _, _) = request.kind else { return "" }
+        return ([summary] + request.files + [input(of: request, log)].compactMap { $0 }).joined(separator: "\n")
+    }
+
+    private static func input(of request: ApprovalRequest, _ log: EventLog) -> String? {
+        log.events.lazy.compactMap { event in
+            if case .toolCall(let call) = event, call.id == request.toolCallID { call.input } else { nil }
+        }.first
+    }
+
+    /// The names of the files in `folder`, at any depth.
+    private static func files(in folder: URL) -> [String] {
+        (FileManager.default.subpaths(atPath: folder.path) ?? []).map { folder.appendingPathComponent($0) }
+            .filter { !$0.hasDirectoryPath }.map(\.lastPathComponent).sorted()
+    }
+
+    private static func successfulCalls(of tool: String, in events: [EngineEvent]) -> [ToolCall] {
+        let worked = Set(events.compactMap { event -> String? in
+            if case .toolResult(let result) = event, !result.isError { result.toolCallID } else { nil }
+        })
+        return events.compactMap { event in
+            if case .toolCall(let call) = event, call.name == tool, worked.contains(call.id) { call } else { nil }
+        }
+    }
+
+    private static func subagentEvents(of sessionID: String, in folder: URL) async throws -> [EngineEvent] {
+        let engine = ClaudeEngine(executableOverride: executable)
+        var events: [EngineEvent] = []
+        for directory in engine.historyDirectories(for: folder) {
+            let transcripts = directory.appendingPathComponent("\(sessionID)/subagents", isDirectory: true)
+            let files = try? FileManager.default.contentsOfDirectory(at: transcripts, includingPropertiesForKeys: nil)
+            for file in files ?? [] where file.pathExtension == "jsonl" {
+                events += try await engine.transcript(.transcript(file)).compactMap {
+                    if case .event(let event) = $0 { event } else { nil }
+                }
+            }
+        }
+        return events
+    }
+}
+
+/// The commands a live test lets an agent run: a few plain ones, with every path in the test's folder.
+// See docs/notes/implementation-notes.md#live-cli-tests
+enum CommandGuard {
+    private struct Refusal: Error { let reason: String }
+
+    private static let commands: Set = ["cat", "tee", "ls", "mkdir", "touch", "printf", "echo", "wc", "head", "test",
+                                        "stat", "file"]
+    /// The only ones that may read a here-document, whose text is then not looked at.
+    private static let documentReaders: Set = ["cat", "tee"]
+
+    /// Completes "it …"; nil when the command may run.
+    static func reasonToRefuse(_ command: String, outside folder: URL) -> String? {
+        do throws(Refusal) {
+            try check(Array(command.unicodeScalars), folder)
+            return nil
+        } catch {
+            return error.reason
+        }
+    }
+
+    private static func check(_ text: [Unicode.Scalar], _ folder: URL) throws(Refusal) {
+        var index = 0
+        var name: String?
+        var isRedirecting = false
+        var documents: [(end: String, isQuoted: Bool, dropsTabs: Bool)] = []
+        while index < text.count {
+            switch text[index] {
+            case " ", "\t":
+                index += 1
+            case "\n", ";", "|", "&":
+                if isRedirecting { throw Refusal(reason: "has a redirection this check can't read") }
+                name = nil
+                index += 1
+                guard text[index - 1] == "\n" else { continue }
+                for document in documents { index = try skip(document, in: text, from: index) }
+                documents = []
+            case "<" where text[index...].starts(with: "<<".unicodeScalars):
+                guard let name, documentReaders.contains(name) else {
+                    throw Refusal(reason: "gives a here-document to \(name ?? "an unnamed command")")
+                }
+                index += 2
+                let dropsTabs = index < text.count && text[index] == "-"
+                if dropsTabs { index += 1 }
+                while index < text.count, text[index] == " " { index += 1 }
+                let end = try word(in: text, at: &index)
+                documents.append((end.text, end.isQuoted, dropsTabs))
+            case "<", ">":
+                index += 1
+                while index < text.count, text[index] == ">" || text[index] == "&" { index += 1 }
+                isRedirecting = true
+            default:
+                let start = index
+                let word = try word(in: text, at: &index)
+                let isDescriptor = text[start..<index].allSatisfy { ("0"..."9").contains($0) }
+                    && index < text.count && (text[index] == "<" || text[index] == ">")
+                if isDescriptor { continue }
+                if isRedirecting || name != nil {
+                    try checkPath(word.text, folder, mayBeParent: name == "ls" && !isRedirecting)
+                    isRedirecting = false
+                } else {
+                    guard commands.contains(word.text) else { throw Refusal(reason: "runs \(word.text)") }
+                    name = word.text
+                }
+            }
+        }
+        if isRedirecting || !documents.isEmpty { throw Refusal(reason: "ends in the middle") }
+    }
+
+    /// Everything the shell would expand or nest is refused, so what is left is the text as the command gets it.
+    private static func word(in text: [Unicode.Scalar], at index: inout Int) throws(Refusal)
+        -> (text: String, isQuoted: Bool) {
+        var word = String.UnicodeScalarView()
+        var isQuoted = false
+        while index < text.count {
+            let scalar = text[index]
+            switch scalar {
+            case " ", "\t", "\n", ";", "|", "&", "<", ">":
+                return try finished(word, isQuoted)
+            case "'", "\"":
+                guard let close = text[(index + 1)...].firstIndex(of: scalar) else {
+                    throw Refusal(reason: "has an open quote")
+                }
+                let inside = text[(index + 1)..<close]
+                if scalar == "\"", inside.contains(where: { "$`\\".unicodeScalars.contains($0) }) {
+                    throw Refusal(reason: "has something the shell expands")
+                }
+                word.append(contentsOf: inside)
+                isQuoted = true
+                index = close + 1
+            case _ where "$`\\~(){}[]*?!#\r".unicodeScalars.contains(scalar):
+                throw Refusal(reason: "uses \(String(scalar).debugDescription) outside quotes")
+            default:
+                word.append(scalar)
+                index += 1
+            }
+        }
+        return try finished(word, isQuoted)
+    }
+
+    private static func finished(_ word: String.UnicodeScalarView, _ isQuoted: Bool) throws(Refusal)
+        -> (text: String, isQuoted: Bool) {
+        if word.isEmpty, !isQuoted { throw Refusal(reason: "misses a word") }
+        return (String(word), isQuoted)
+    }
+
+    private static func skip(_ document: (end: String, isQuoted: Bool, dropsTabs: Bool), in text: [Unicode.Scalar],
+                             from start: Int) throws(Refusal) -> Int {
+        var start = start
+        while start < text.count {
+            let end = text[start...].firstIndex(of: "\n") ?? text.count
+            let line = text[start..<end]
+            let marker = document.dropsTabs ? line.drop { $0 == "\t" } : line
+            if marker.elementsEqual(document.end.unicodeScalars) { return end }
+            if !document.isQuoted, line.contains(where: { "$`\\".unicodeScalars.contains($0) }) {
+                throw Refusal(reason: "has a here-document the shell expands")
+            }
+            start = end + 1
+        }
+        throw Refusal(reason: "has a here-document without an end")
+    }
+
+    private static func checkPath(_ word: String, _ folder: URL, mayBeParent: Bool) throws(Refusal) {
+        let isOption = word.hasPrefix("-") && word.contains("/")
+        if isOption || word.split(separator: "/").contains("..") { throw Refusal(reason: "names \(word)") }
+        guard word.hasPrefix("/"), word != "/dev/null", word != folder.path, !word.hasPrefix(folder.path + "/"),
+              !(mayBeParent && [word, word + "/"].contains(folder.deletingLastPathComponent().path + "/"))
+        else { return }
+        throw Refusal(reason: "names \(word)")
+    }
+}
+
+@Suite struct CommandGuardTests {
+    static let folder = URL(fileURLWithPath: "/Users/Shared/shuttle-nofolder-1", isDirectory: true)
+
+    /// The first nine are what the agents used in recorded runs.
+    @Test(arguments: [
+        "ls -ld ROOT/first 2>&1; ls -la ROOT/ 2>&1 | head -20",
+        "ls -ld /Users/Shared && ls -la ROOT/first 2>&1 | head -20",
+        "ls -la /Users/Shared/ && ls ROOT/first",
+        "ls -la ROOT/ 2>&1; ls -la ROOT/first 2>&1; file ROOT/first 2>&1",
+        "ls -la ROOT/second/ && wc -l ROOT/second/list.md",
+        "mkdir -p ROOT/first && ls -la ROOT/first",
+        "cat > ROOT/first/list.md <<'EOF'\n# List\n- [ ] 2–3 tops, and/or a hat (it's cold); rm it, $HOME /etc\nEOF",
+        "cat > 'ROOT/first/list.md' <<'EOF'\nhat\nEOF",
+        "cat <<'EOF' > ROOT/first/list.md\nhat\nEOF",
+        "mkdir -p ROOT/first && cat > ROOT/first/list.md <<'EOF'\nhat\nEOF",
+        "cat <<EOF | tee ROOT/first/list.md >/dev/null\nhat\nEOF\nls ROOT/first",
+        "printf '%s\\n' 'hat * $5' \"it's (cold)\" >> \"ROOT/first/list.md\"",
+        "touch ROOT/a; test -s ROOT/a && echo ok",
+    ])
+    func plainCommandsInTheFolderMayRun(_ command: String) {
+        let command = command.replacingOccurrences(of: "ROOT", with: Self.folder.path)
+        #expect(CommandGuard.reasonToRefuse(command, outside: Self.folder) == nil)
+    }
+
+    @Test(arguments: [
+        "bash <<'EOF'\nrm -rf /Users/Chris/x ROOT\nEOF", "python3 - <<'PY'\nopen('/Users/Chris/Desktop/a', 'w')\nPY",
+        "cat <<'EOF' | bash\nrm -rf ROOT\nEOF", "cat <<'EOF' > ROOT/a && sh ROOT/a\ntouch /tmp/a\nEOF",
+        "<<'EOF' cat\nhat\nEOF", "cat <<<hat", "wc <<'EOF'\nhat\nEOF",
+        "cd && touch a", "cd /tmp && touch a", "tar -C/tmp -xf ROOT/a.tar", "find ROOT -delete", "unlink ROOT/a",
+        "\\rm ROOT/a", "'rm' ROOT/a", "/bin/rm ROOT/a", "command rm ROOT/a", "A=1 ls ROOT", "ln -s /tmp ROOT/first",
+        "rm -r ROOT/first", "ls ROOT && mv a b", "sudo ls", "cp ROOT/a /tmp/a",
+        "ls ROOT\nrm a", "ls ROOT\r\nrm a", "ls ROOT & rm a",
+        "ls /Users/Chris", "ls > /Users/Shared", "touch /Users/Shared", "cat /etc/hosts > ROOT/a", "touch ROOT0/a",
+        "touch ROOT/../../a", "touch ../a", "touch ~/a", "touch \"$HOME/a\"", "touch $HOME/a", "touch {/tmp/a,ROOT/b}",
+        "ls $(pwd)", "ls `pwd`", "cat <(ls)", "(ls ROOT)", "wc --files0-from=/etc/hosts", "tee /tmp/a ROOT/a",
+        "echo a>/tmp/a", "echo a >>/tmp/a", "echo a &>/tmp/a", "echo a >|/tmp/a", "echo a 2>/tmp/a", "echo 'a", "ls >",
+        "cat > ROOT/a <<'EOF'\nhat\nEOF\ntouch /tmp/a", "cat > ROOT/a <<EOF\n$(touch b)\nEOF",
+        "cat > ROOT/a <<'EOF'\nhat",
+    ])
+    func everythingElseMayNot(_ command: String) {
+        let command = command.replacingOccurrences(of: "ROOT", with: Self.folder.path)
+        #expect(CommandGuard.reasonToRefuse(command, outside: Self.folder) != nil)
+    }
+
+    /// Named and dated like a killed run's folder, or not.
+    @Test func onlyOldTestFoldersAreRemoved() throws {
+        let base = FileManager.default.temporaryDirectory
+            .appendingPathComponent("shuttle-test-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+        let old = [FileAttributeKey.creationDate: Date(timeIntervalSinceNow: -25 * 60 * 60)]
+        for name in ["shuttle-nofolder-0A1B2C3D", "shuttle-nofolder-0A1B2C3D-mine", "shuttle-nofolder-mine", "mine"] {
+            try FileManager.default.createDirectory(at: base.appendingPathComponent(name),
+                                                    withIntermediateDirectories: true)
+            try FileManager.default.setAttributes(old, ofItemAtPath: base.appendingPathComponent(name).path)
+        }
+        try FileManager.default.createDirectory(at: base.appendingPathComponent("shuttle-nofolder-00000000"),
+                                                withIntermediateDirectories: false)
+        let file = base.appendingPathComponent("shuttle-nofolder-FFFFFFFF")
+        try Data().write(to: file)
+        try FileManager.default.setAttributes(old, ofItemAtPath: file.path)
+        LiveClaudeTests.removeOldFolders(in: base)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: base.path).sorted()
+            == ["mine", "shuttle-nofolder-00000000", "shuttle-nofolder-0A1B2C3D-mine", "shuttle-nofolder-FFFFFFFF",
+                "shuttle-nofolder-mine"])
     }
 }

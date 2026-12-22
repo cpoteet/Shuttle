@@ -453,7 +453,7 @@ func withTempFolder<T>(_ body: (URL) async throws -> T) async throws -> T {
     }
 
     @Test(.timeLimit(.minutes(1)))
-    func engineTellsTheSessionWhichFoldersItLaunchedWith() async throws {
+    func engineTellsTheSessionWhatItLaunchedWith() async throws {
         try await withTempFolder { folder in
             let engine = ClaudeEngine(locator: CLILocator(shell: NoLoginShell()),
                                       executableOverride: try Self.fakeScript(),
@@ -463,6 +463,20 @@ func withTempFolder<T>(_ body: (URL) async throws -> T) async throws -> T {
             let session = try await engine.open(SessionRequest(folder: folder, extraFolders: [Self.folderA]))
             await #expect(throws: RequiresReopen.self) { try await session.perform(.setExtraFolders([])) }
             await session.close()
+
+            let noFolder = SessionRequest(folder: folder, permissionMode: "bypassPermissions",
+                                          extraFolders: [Self.folderA], hasNoFolder: true)
+            let opened = try await engine.open(noFolder)
+            let asking = try #require(opened as? ClaudeLiveSession)
+            #expect(asking.launchArguments.contains(ClaudeNoFolder.settings))
+            await #expect(throws: ClaudeNoFolder.takesNoFolders) {
+                try await asking.perform(.setExtraFolders([Self.folderA]))
+            }
+            await #expect(throws: ClaudeNoFolder.noSuchMode) {
+                try await asking.perform(.setPermissionMode("bypassPermissions"))
+            }
+            try await asking.perform(.setExtraFolders([]))
+            await asking.close()
         }
     }
 
@@ -640,7 +654,8 @@ func withTempFolder<T>(_ body: (URL) async throws -> T) async throws -> T {
         let capabilities = EngineCapabilities(acceptsInputMidTurn: true, canInterrupt: true, canStopTasks: true,
                                               changesModelInPlace: true, changesEffortInPlace: true,
                                               canUndoFiles: true, permissionModes: modes, supportsFastMode: true,
-                                              attachmentKinds: [.image, .document, .file], addsFoldersInPlace: true)
+                                              attachmentKinds: [.image, .document, .file], addsFoldersInPlace: true,
+                                              noFolderModes: ["default", "plan"])
         #expect(ClaudeEngine().descriptor == EngineDescriptor(id: .claude, displayName: "Claude", cliName: "claude",
                                                               capabilities: capabilities,
                                                               bundledCatalog: ClaudeBundledCatalog.catalog,

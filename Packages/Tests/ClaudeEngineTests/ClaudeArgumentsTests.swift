@@ -61,4 +61,43 @@ import Testing
             + ["--add-dir", "/tmp/B2", "--add-dir", "/tmp/with space", "--x"])
         #expect(!args.contains { $0.localizedCaseInsensitiveContains("fast") })
     }
+
+    // MARK: - Without a folder
+
+    private func noFolder(_ mode: String) -> [String] {
+        ["--permission-mode", mode, "--permission-prompt-tool", "stdio",
+         "--settings", #"{"permissions":{"allow":["WebSearch","WebFetch"]}}"#,
+         "--append-system-prompt", ClaudeNoFolder.instruction]
+    }
+
+    @Test(arguments: [nil, "", "default", "acceptEdits", "auto", "dontAsk", "bypassPermissions", "of-tomorrow"],
+          [nil, "old-id"])
+    func withoutAFolderEveryModeButPlanAsks(mode: String?, resume: String?) {
+        let request = SessionRequest(folder: folder, resumeSessionID: resume, model: "haiku", effort: "low",
+                                     permissionMode: mode, previousPermissionMode: "bypassPermissions",
+                                     fastMode: true, extraFolders: [URL(fileURLWithPath: "/tmp/B2")],
+                                     droppedFolders: [URL(fileURLWithPath: "/tmp/B3")], hasNoFolder: true)
+        let args = ClaudeArguments.build(request, newSessionID: "abc", extra: ["--x"])
+        let id = resume.map { ["--resume", $0] } ?? ["--session-id", "abc"]
+        #expect(args == base + id + ["--model", "haiku", "--effort", "low"] + noFolder("manual") + ["--x"])
+    }
+
+    @Test(arguments: [nil, "old-id"])
+    func planStaysPlanWithoutAFolder(resume: String?) {
+        let id = resume.map { ["--resume", $0] } ?? ["--session-id", "abc"]
+        for (mode, shown) in [("plan", nil), (nil, "plan"), ("plan", "auto")] as [(String?, String?)] {
+            let request = SessionRequest(folder: folder, resumeSessionID: resume, permissionMode: mode,
+                                         extraFolders: [URL(fileURLWithPath: "/tmp/B2")],
+                                         shownPermissionMode: shown, hasNoFolder: true)
+            #expect(ClaudeArguments.build(request, newSessionID: "abc", extra: []) == base + id + noFolder("plan"))
+        }
+    }
+
+    @Test func theNoFolderInstructionIsTheTestedOne() {
+        #expect(ClaudeNoFolder.instruction == """
+            This conversation has no project folder. Before you create or change any file, ask the user where to save \
+            it and wait for the answer; then use the absolute path they give. Do not save files the user asked for in \
+            the current directory or in a temporary or scratch directory.
+            """)
+    }
 }

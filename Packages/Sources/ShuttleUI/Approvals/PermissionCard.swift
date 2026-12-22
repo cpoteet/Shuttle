@@ -13,9 +13,17 @@ struct PermissionCard: View {
     let call: ToolCall?
     let agentName: String
     let keys: ApprovalKeyRouter?
+    let place: SavePlace?
+    let chooseFolder: () async -> URL?
     let respond: (ApprovalDecision) -> Void
 
     private enum Field { case card, note }
+
+    private struct FolderPick: Equatable {
+        let id = UUID()
+        /// The key that asked for the panel, which may still be down.
+        let key: UInt16?
+    }
 
     @State private var isNoteOpen = false
     @State private var note = ""
@@ -24,14 +32,23 @@ struct PermissionCard: View {
     @Environment(\.panelBack) private var panelBack
     @State private var showsInput = false
     @State private var focusesNoteWhenShown = false
+    /// Set from the choice until the panel closes; the card takes no other answer meanwhile.
+    @State private var folderPick: FolderPick?
+    @Environment(\.heldKey) private var heldKey
     @FocusState private var focus: Field?
 
     private var choices: [ApprovalChoice] {
         ApprovalChoices.forTool(name: name, sessionRule: sessionRule, switchMode: switchMode,
-                                takesNote: requester == nil)
+                                takesNote: requester == nil, place: place)
     }
 
-    private var isCommand: Bool { call.map { $0.kind == .command } ?? true }
+    private var isCommand: Bool {
+        switch place {
+        case .command: true
+        case .file, .ownFolder: false
+        case nil: call.map { $0.kind == .command } ?? true
+        }
+    }
 
     private var fullInput: String? {
         guard let input = call?.input, call?.kind != .command,
@@ -57,6 +74,9 @@ struct PermissionCard: View {
             }
             if summary != name { summaryBlock }
             if let fullInput { inputDisclosure(fullInput) }
+            if place == .ownFolder {
+                Text("No folder chosen yet").font(ApprovalLook.bodyFont.weight(.medium))
+            }
             VStack(alignment: .leading, spacing: 2) {
                 ForEach(choices) { choice in row(for: choice) }
             }
@@ -70,6 +90,7 @@ struct PermissionCard: View {
         }
         .approvalCard()
         .approvalKeys(id: id, router: keys, focus: $focus, card: .card, handle: handle)
+        .task(id: folderPick) { await pickFolder() }
     }
 
     private var summaryBlock: some View {
@@ -126,9 +147,29 @@ struct PermissionCard: View {
             ApprovalChoiceRow(key: choice.key, title: ApprovalLook.inlineCode(choice.title),
                               isDefault: choice.id == ApprovalChoices.highlightedChoiceID(
                                   in: choices, isNoteOpen: isNoteOpen)) {
-                if let decision = choice.decision { send(decision) }
+                if choice.picksFolder {
+                    openFolderPanel()
+                } else if let decision = choice.decision {
+                    send(decision)
+                }
             }
         }
+    }
+
+    private func openFolderPanel() {
+        guard !isAnswered, folderPick == nil else { return }
+        folderPick = FolderPick(key: heldKey.pressed())
+    }
+
+    /// Cancelled when the card goes; what the panel gives after that is for nobody.
+    private func pickFolder() async {
+        guard let folderPick else { return }
+        let isReleased = await heldKey.release(of: folderPick.key)
+        guard !Task.isCancelled else { return }
+        let folder = isReleased ? await chooseFolder() : nil
+        guard !Task.isCancelled else { return }
+        self.folderPick = nil
+        if let folder { send(NoFolderApprovals.save(in: folder)) }
     }
 
     private func toggleNote() {
@@ -145,7 +186,7 @@ struct PermissionCard: View {
     }
 
     private func handle(_ key: ApprovalKey) -> Bool {
-        guard gate.admits() else { return true }
+        guard gate.admits(), folderPick == nil else { return true }
         if key == .cancel, !EscapeOrder.isForTheCard(panelBack: panelBack) { return true }
         switch ApprovalChoices.toolKey(key, choices: choices, note: isNoteOpen ? note : nil) {
         case .respond(let decision):
@@ -153,6 +194,9 @@ struct PermissionCard: View {
             return true
         case .openNote:
             if !isNoteOpen { toggleNote() } else { focus = .note }
+            return true
+        case .chooseFolder:
+            openFolderPanel()
             return true
         case .handled:
             return true
@@ -162,7 +206,7 @@ struct PermissionCard: View {
     }
 
     private func send(_ decision: ApprovalDecision) {
-        guard !isAnswered else { return }
+        guard !isAnswered, folderPick == nil else { return }
         isAnswered = true
         respond(decision)
     }

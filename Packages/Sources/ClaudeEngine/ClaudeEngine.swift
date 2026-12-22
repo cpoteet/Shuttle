@@ -48,7 +48,8 @@ public struct ClaudeEngine: AgentEngine {
                 PermissionModeOption(id: "bypassPermissions", name: "Bypass permissions",
                                      summary: "Runs everything without asking"),
             ],
-            supportsFastMode: true, attachmentKinds: [.image, .document, .file], addsFoldersInPlace: true),
+            supportsFastMode: true, attachmentKinds: [.image, .document, .file], addsFoldersInPlace: true,
+            noFolderModes: ClaudeNoFolder.modes),
         bundledCatalog: ClaudeBundledCatalog.catalog, usagePageURL: URL(string: "https://claude.ai/settings/usage"))
 
     private let locator: CLILocator
@@ -133,7 +134,8 @@ public struct ClaudeEngine: AgentEngine {
                                      purpose: purpose,
                                      projectDirectory: ClaudeProjectDirectory.projectDirectory(for: request.folder,
                                                                                                root: projectsRoot),
-                                     tasksRoot: tasksRoot, launchedFolders: request.extraFolders, drift: drift)
+                                     tasksRoot: tasksRoot, launchedFolders: request.extraFolders, drift: drift,
+                                     hasNoFolder: request.hasNoFolder)
     }
 
     public func sessions(in folders: [URL]) async throws -> [SessionSummary] {

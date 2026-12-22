@@ -35,6 +35,15 @@ public struct ModeSwitch: Sendable, Equatable {
     }
 }
 
+/// Where a request of a session without a folder would save.
+public enum SavePlace: Sendable, Equatable {
+    /// Shuttle can't tell where a command writes.
+    case command
+    case file
+    /// Shuttle's own folder: no folder was chosen yet.
+    case ownFolder
+}
+
 public struct ApprovalRequest: Sendable, Equatable, Identifiable {
     public enum Kind: Sendable, Equatable {
         /// `sessionRule`: what "Allow for session" grants, as display text; nil when it is not offered.
@@ -49,12 +58,21 @@ public struct ApprovalRequest: Sendable, Equatable, Identifiable {
     public let kind: Kind
     /// The subagent that asks; nil when it is the session's own agent.
     public let requester: String?
+    public let toolKind: ToolKind?
+    /// The files an edit would touch, as absolute paths.
+    public let files: [String]
+    /// Set by the session core, only without a folder.
+    public let place: SavePlace?
 
-    public init(id: String, toolCallID: String?, kind: Kind, requester: String? = nil) {
+    public init(id: String, toolCallID: String?, kind: Kind, requester: String? = nil, toolKind: ToolKind? = nil,
+                files: [String] = [], place: SavePlace? = nil) {
         self.id = id
         self.toolCallID = toolCallID
         self.kind = kind
         self.requester = requester
+        self.toolKind = toolKind
+        self.files = files
+        self.place = place
     }
 }
 

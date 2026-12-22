@@ -48,11 +48,14 @@ public struct EngineCapabilities: Sendable, Equatable {
     public let reportsPlanUsage: Bool
     /// The agent picks the session id; `SessionRequest.newSessionID` is not honored.
     public let assignsSessionIDs: Bool
+    /// The mode ids offered without a folder; the first is what such a session starts in.
+    public let noFolderModes: [String]
 
     public init(acceptsInputMidTurn: Bool, canInterrupt: Bool, canStopTasks: Bool, changesModelInPlace: Bool,
                 changesEffortInPlace: Bool, canUndoFiles: Bool, permissionModes: [PermissionModeOption],
                 supportsFastMode: Bool, attachmentKinds: Set<Attachment.Kind>, addsFoldersInPlace: Bool,
-                reportsBackgroundTasks: Bool = true, reportsPlanUsage: Bool = true, assignsSessionIDs: Bool = false) {
+                reportsBackgroundTasks: Bool = true, reportsPlanUsage: Bool = true, assignsSessionIDs: Bool = false,
+                noFolderModes: [String] = []) {
         self.acceptsInputMidTurn = acceptsInputMidTurn
         self.canInterrupt = canInterrupt
         self.canStopTasks = canStopTasks
@@ -66,6 +69,7 @@ public struct EngineCapabilities: Sendable, Equatable {
         self.reportsBackgroundTasks = reportsBackgroundTasks
         self.reportsPlanUsage = reportsPlanUsage
         self.assignsSessionIDs = assignsSessionIDs
+        self.noFolderModes = noFolderModes
     }
 }
 
@@ -118,11 +122,13 @@ public struct SessionRequest: Sendable, Equatable {
     public var droppedFolders: [URL]
     /// The user messages whose replies were undone, for engines that keep their own undo; set only while opening.
     public var undoneMessageIDs: Set<UUID>
+    /// `folder` is then only where the process runs.
+    public var hasNoFolder: Bool
 
     public init(folder: URL, resumeSessionID: String? = nil, newSessionID: String? = nil, model: String? = nil,
                 effort: String? = nil, permissionMode: String? = nil, previousPermissionMode: String? = nil,
                 fastMode: Bool? = nil, extraFolders: [URL] = [], droppedFolders: [URL] = [],
-                shownPermissionMode: String? = nil, undoneMessageIDs: Set<UUID> = []) {
+                shownPermissionMode: String? = nil, undoneMessageIDs: Set<UUID> = [], hasNoFolder: Bool = false) {
         self.folder = folder
         self.resumeSessionID = resumeSessionID
         self.newSessionID = newSessionID
@@ -135,6 +141,7 @@ public struct SessionRequest: Sendable, Equatable {
         self.extraFolders = extraFolders
         self.droppedFolders = droppedFolders
         self.undoneMessageIDs = undoneMessageIDs
+        self.hasNoFolder = hasNoFolder
     }
 }
 

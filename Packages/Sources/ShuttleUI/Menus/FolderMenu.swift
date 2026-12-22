@@ -14,28 +14,66 @@ public nonisolated struct FolderMenuItems: Sendable, Equatable {
         case openInTerminal
         case changeFolder
         case addFolder
+        case chooseFolder
+        case insertPath
+        case noFolder
         case recent(URL)
+    }
+
+    public enum Place: Sendable, Equatable {
+        case folder, noFolder
+    }
+
+    public enum Row: Sendable, Equatable {
+        case choice(String, Action)
+        case divider
+        case header(String)
     }
 
     public static let recentLimit = 5
 
     public let folder: URL
+    public let place: Place
     /// With the home folder as `~`.
     public let path: String
     public let extraFolders: [ExtraFolder]
     public let recent: [URL]
+    private let isUnsent: Bool
 
-    public init(folder: URL, extraFolders: [URL], recentFolders: [URL], offersRecent: Bool,
+    public init(folder: URL, place: Place, extraFolders: [URL], recentFolders: [URL], isUnsent: Bool,
                 home: URL = FileManager.default.homeDirectoryForCurrentUser) {
         self.folder = folder
+        self.place = place
+        self.isUnsent = isUnsent
         path = Self.displayPath(folder, home: home)
         self.extraFolders = extraFolders.map { ExtraFolder(url: $0, path: Self.displayPath($0, home: home)) }
         let current = Self.absolutePath(folder)
-        let others = offersRecent ? recentFolders.filter { Self.absolutePath($0) != current } : []
+        let others = isUnsent ? recentFolders.filter { Self.absolutePath($0) != current } : []
         recent = Array(others.prefix(Self.recentLimit))
     }
 
-    public var name: String { folder.lastPathComponent }
+    public var name: String { place == .noFolder ? "No folder" : folder.lastPathComponent }
+
+    var help: String { place == .noFolder ? "This session has no project folder" : path }
+
+    public var rows: [Row] {
+        switch place {
+        case .folder:
+            [.choice("Show in Finder", .reveal), .choice("Copy path", .copyPath),
+             .choice("Open in Terminal", .openInTerminal), .divider,
+             .choice("Change folder…", .changeFolder), .choice("Add another folder…", .addFolder)]
+                + (isUnsent ? [.choice("No folder", .noFolder)] : []) + recentRows
+        case .noFolder where isUnsent:
+            [.choice("Choose folder…", .chooseFolder)] + recentRows
+        case .noFolder:
+            [.choice("Insert folder path…", .insertPath), .choice("Change folder…", .changeFolder)]
+        }
+    }
+
+    private var recentRows: [Row] {
+        recent.isEmpty ? [] : [.divider, .header("Recent")]
+            + recent.map { .choice($0.lastPathComponent, .recent($0)) }
+    }
 
     /// Standardized, with no trailing slash: what "Copy path" puts on the pasteboard.
     public static func absolutePath(_ url: URL) -> String {
@@ -54,7 +92,7 @@ public nonisolated struct FolderMenuItems: Sendable, Equatable {
     /// Runs a menu choice; a cancelled folder panel changes nothing.
     @MainActor
     public func perform(_ action: Action, with actions: any FolderActions, onChangeFolder: (URL) -> Void,
-                        onAddFolder: (URL) -> Void) async {
+                        onAddFolder: (URL) -> Void, onNoFolder: () -> Void) async {
         switch action {
         case .reveal: actions.reveal(folder)
         case .copyPath: actions.copyPath(folder)
@@ -63,6 +101,11 @@ public nonisolated struct FolderMenuItems: Sendable, Equatable {
             if let chosen = await actions.chooseFolder(prompt: "Change Folder") { onChangeFolder(chosen) }
         case .addFolder:
             if let chosen = await actions.chooseFolder(prompt: "Add Folder") { onAddFolder(chosen) }
+        case .chooseFolder:
+            if let chosen = await actions.chooseFolder(prompt: "Choose Folder") { onChangeFolder(chosen) }
+        case .insertPath:
+            if let chosen = await actions.chooseFolder(prompt: "Insert Path") { onAddFolder(chosen) }
+        case .noFolder: onNoFolder()
         case .recent(let url): onChangeFolder(url)
         }
     }
@@ -75,17 +118,19 @@ public struct FolderMenu: View {
     private let onChangeFolder: (URL) -> Void
     private let onAddFolder: (URL) -> Void
     private let onRemoveFolder: (URL) -> Void
+    private let onNoFolder: () -> Void
 
-    /// `onChangeFolder` gets a chosen or recent folder; the other two get a folder the session reaches as well.
+    /// `onAddFolder` gets a folder the session reaches as well, or without a folder the one whose path it inserts.
     public init(menu: Binding<ComposerMenu?>, items: FolderMenuItems, actions: any FolderActions,
                 onChangeFolder: @escaping (URL) -> Void, onAddFolder: @escaping (URL) -> Void,
-                onRemoveFolder: @escaping (URL) -> Void) {
+                onRemoveFolder: @escaping (URL) -> Void, onNoFolder: @escaping () -> Void) {
         _menu = menu
         self.items = items
         self.actions = actions
         self.onChangeFolder = onChangeFolder
         self.onAddFolder = onAddFolder
         self.onRemoveFolder = onRemoveFolder
+        self.onNoFolder = onNoFolder
     }
 
     public var body: some View {
@@ -94,15 +139,17 @@ public struct FolderMenu: View {
             ComposerChipLabel(items.name, systemImage: "folder", tone: .secondary)
         }
         .buttonStyle(ComposerChipButtonStyle(isOpen: isOpen))
-        .help(items.path)
+        .help(items.help)
         .accessibilityLabel("Folder")
         .accessibilityValue(items.name)
         .background {
-            Button("Copy Path") { run(.copyPath) }
-                .keyboardShortcut("c", modifiers: [.command, .option])
-                .opacity(0)
-                .frame(width: 0, height: 0)
-                .accessibilityHidden(true)
+            if items.place == .folder {
+                Button("Copy Path") { run(.copyPath) }
+                    .keyboardShortcut("c", modifiers: [.command, .option])
+                    .opacity(0)
+                    .frame(width: 0, height: 0)
+                    .accessibilityHidden(true)
+            }
         }
         .composerMenu(isPresented: isOpen, edge: .leading, onDismiss: { menu = nil }) {
             FolderMenuContent(items: items, onAction: run) { folder in
@@ -114,7 +161,10 @@ public struct FolderMenu: View {
 
     private func run(_ action: FolderMenuItems.Action) {
         menu = nil
-        Task { await items.perform(action, with: actions, onChangeFolder: onChangeFolder, onAddFolder: onAddFolder) }
+        Task {
+            await items.perform(action, with: actions, onChangeFolder: onChangeFolder, onAddFolder: onAddFolder,
+                                onNoFolder: onNoFolder)
+        }
     }
 }
 
@@ -125,35 +175,21 @@ struct FolderMenuContent: View {
 
     var body: some View {
         ComposerMenuCard(width: 260) {
-            VStack(alignment: .leading, spacing: 0) {
-                FolderPathText(path: items.path)
-                    .frame(height: ExtraFolderRow.height)
-                ForEach(items.extraFolders, id: \.url) { folder in
-                    ExtraFolderRow(folder: folder) { onRemoveFolder(folder.url) }
+            if items.place == .folder {
+                VStack(alignment: .leading, spacing: 0) {
+                    FolderPathText(path: items.path)
+                        .frame(height: ExtraFolderRow.height)
+                    ForEach(items.extraFolders, id: \.url) { folder in
+                        ExtraFolderRow(folder: folder) { onRemoveFolder(folder.url) }
+                    }
                 }
+                .padding(EdgeInsets(top: 4, leading: 10, bottom: 6, trailing: 6))
             }
-            .padding(EdgeInsets(top: 4, leading: 10, bottom: 6, trailing: 6))
-            row("Show in Finder", .reveal)
-            Button { onAction(.copyPath) } label: {
-                HStack(spacing: 10) {
-                    Text("Copy path")
-                    Spacer(minLength: 8)
-                    MenuTrailingText(text: "⌥⌘C")
-                }
-            }
-            .buttonStyle(MenuRowStyle())
-            .keyboardShortcut("c", modifiers: [.command, .option])
-            row("Open in Terminal", .openInTerminal)
-            MenuDivider()
-            row("Change folder…", .changeFolder)
-            row("Add another folder…", .addFolder)
-            if !items.recent.isEmpty {
-                MenuDivider()
-                MenuSectionHeader(title: "Recent")
-                ForEach(items.recent, id: \.self) { folder in
-                    Button(folder.lastPathComponent) { onAction(.recent(folder)) }
-                        .buttonStyle(MenuRowStyle())
-                        .help(FolderMenuItems.absolutePath(folder))
+            ForEach(Array(items.rows.enumerated()), id: \.offset) { _, row in
+                switch row {
+                case .choice(let title, let action): choice(title, action)
+                case .divider: MenuDivider()
+                case .header(let title): MenuSectionHeader(title: title)
                 }
             }
         }
@@ -161,9 +197,23 @@ struct FolderMenuContent: View {
         .accessibilityLabel("Folder")
     }
 
-    private func row(_ title: String, _ action: FolderMenuItems.Action) -> some View {
-        Button(title) { onAction(action) }
-            .buttonStyle(MenuRowStyle())
+    @ViewBuilder
+    private func choice(_ title: String, _ action: FolderMenuItems.Action) -> some View {
+        let row = Button { onAction(action) } label: {
+            HStack(spacing: 10) {
+                Text(verbatim: title)
+                if action == .copyPath {
+                    Spacer(minLength: 8)
+                    MenuTrailingText(text: "⌥⌘C")
+                }
+            }
+        }
+        .buttonStyle(MenuRowStyle())
+        switch action {
+        case .copyPath: row.keyboardShortcut("c", modifiers: [.command, .option])
+        case .recent(let folder): row.help(FolderMenuItems.absolutePath(folder))
+        default: row
+        }
     }
 }
 

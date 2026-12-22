@@ -6,7 +6,7 @@ one Shuttle runs.
 
 | Script | What it does | Uses the plan |
 |---|---|---|
-| `claude_startup.py` | Starts Claude as Shuttle does and checks sign-in, models, and skill and command discovery | No |
+| `claude_startup.py` | Starts Claude as Shuttle does for a new session in a folder and checks sign-in, models, and skill and command discovery | No |
 | `codex_schema.py` | Lists the methods in the installed Codex schema and what changed since the committed summary | No |
 | `record_claude.py` | Records one situation with Claude | Yes, except `initialize` |
 | `record_codex.py` | Records one situation with Codex | Yes, except `initialize` |
@@ -14,7 +14,8 @@ one Shuttle runs.
 | `private_check.py` | Refuses a recording that holds something private | No |
 | `test_tools.py` | Tests for the three tools above and the scrubber | No |
 
-`scripts/check-clis.sh` runs the first two. The routine for a CLI update is in `docs/updating.md`.
+`scripts/check-clis.sh` runs the first two. What a session without a folder gets is checked by Shuttle's own code there
+instead (`RealClaudeTests`, `RealCodexTests`). The routine for a CLI update is in `docs/updating.md`.
 
 ## Recording
 

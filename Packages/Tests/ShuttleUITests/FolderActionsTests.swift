@@ -71,78 +71,122 @@ struct FolderActionsTests {
         #expect(FolderMenuItems.absolutePath(URL(fileURLWithPath: "/", isDirectory: true)) == "/")
     }
 
+    private static func items(_ place: FolderMenuItems.Place = .folder, isUnsent: Bool = true, extra: [URL] = [],
+                              recent: [URL] = []) -> FolderMenuItems {
+        FolderMenuItems(folder: folder, place: place, extraFolders: extra, recentFolders: recent, isUnsent: isUnsent,
+                        home: home)
+    }
+
     @Test func recentLeavesOutTheCurrentFolderAndKeepsFive() {
         let recent = [Self.folder] + (1...7).map { URL(fileURLWithPath: "/work/p\($0)", isDirectory: true) }
         let same = URL(fileURLWithPath: "/Users/someone/Documents/Claude/Clarc/", isDirectory: false)
-        let items = FolderMenuItems(folder: same, extraFolders: [], recentFolders: recent, offersRecent: true,
-                                    home: Self.home)
+        let items = FolderMenuItems(folder: same, place: .folder, extraFolders: [], recentFolders: recent,
+                                    isUnsent: true, home: Self.home)
         #expect(items.recent.map(\.lastPathComponent) == ["p1", "p2", "p3", "p4", "p5"])
     }
 
-    @Test func recentFoldersGoAwayWithTheFirstMessage() {
-        let other = URL(fileURLWithPath: "/work/other", isDirectory: true)
-        let started = FolderMenuItems(folder: Self.folder, extraFolders: [], recentFolders: [other],
-                                      offersRecent: false)
-        #expect(started.recent == [])
-        let unsent = FolderMenuItems(folder: Self.folder, extraFolders: [], recentFolders: [other], offersRecent: true)
-        #expect(unsent.recent == [other])
+    // MARK: - Rows
+
+    private static let other = URL(fileURLWithPath: "/work/other", isDirectory: true)
+    private static let folderRows: [FolderMenuItems.Row] = [
+        .choice("Show in Finder", .reveal), .choice("Copy path", .copyPath),
+        .choice("Open in Terminal", .openInTerminal), .divider,
+        .choice("Change folder…", .changeFolder), .choice("Add another folder…", .addFolder),
+    ]
+    private static let recentRows: [FolderMenuItems.Row] = [
+        .divider, .header("Recent"), .choice("other", .recent(other)),
+    ]
+
+    @Test func anUnsentSessionInAFolderCanMoveToNoFolderOrARecentOne() {
+        #expect(Self.items(recent: [Self.other]).rows
+                == Self.folderRows + [.choice("No folder", .noFolder)] + Self.recentRows)
+        #expect(Self.items().rows == Self.folderRows + [.choice("No folder", .noFolder)])
     }
 
-    @Test func extraFoldersAreListedUnderThePath() {
-        let extra = URL(fileURLWithPath: "/Users/someone/dotfiles", isDirectory: true)
-        let items = FolderMenuItems(folder: Self.folder, extraFolders: [extra], recentFolders: [], offersRecent: true,
-                                    home: Self.home)
-        #expect(items.name == "Clarc")
-        #expect(items.path == "~/Documents/Claude/Clarc")
-        #expect(items.extraFolders.map(\.path) == ["~/dotfiles"])
+    @Test func aStartedSessionInAFolderHasNeither() {
+        #expect(Self.items(isUnsent: false, recent: [Self.other]).rows == Self.folderRows)
     }
 
-    @Test func extraFoldersCarryTheirURL() {
+    @Test func anUnsentSessionWithoutAFolderCanTakeOne() {
+        #expect(Self.items(.noFolder, recent: [Self.other]).rows
+                == [.choice("Choose folder…", .chooseFolder)] + Self.recentRows)
+        #expect(Self.items(.noFolder).rows == [.choice("Choose folder…", .chooseFolder)])
+    }
+
+    @Test func aStartedSessionWithoutAFolderInsertsAPathOrChanges() {
+        #expect(Self.items(.noFolder, isUnsent: false, recent: [Self.other]).rows
+                == [.choice("Insert folder path…", .insertPath), .choice("Change folder…", .changeFolder)])
+    }
+
+    @Test func withoutAFolderTheChipNamesNone() {
+        #expect(Self.items().name == "Clarc")
+        #expect(Self.items(.noFolder).name == "No folder")
+        #expect(!Self.items(.noFolder).help.contains("/"))
+        #expect(Self.items().help == "~/Documents/Claude/Clarc")
+    }
+
+    @Test func extraFoldersCarryTheirPathAndURL() {
         let urls = ["/Users/someone/dotfiles", "/opt/work"].map { URL(fileURLWithPath: $0, isDirectory: true) }
-        let items = FolderMenuItems(folder: Self.folder, extraFolders: urls, recentFolders: [], offersRecent: true,
-                                    home: Self.home)
+        let items = Self.items(extra: urls)
+        #expect(items.path == "~/Documents/Claude/Clarc")
         #expect(items.extraFolders == [ExtraFolder(url: urls[0], path: "~/dotfiles"),
                                        ExtraFolder(url: urls[1], path: "/opt/work")])
     }
 
-    @Test func actionsGoToTheFolderActions() async {
-        let fake = FakeFolderActions()
-        let items = FolderMenuItems(folder: Self.folder, extraFolders: [], recentFolders: [], offersRecent: true,
-                                    home: Self.home)
+    // MARK: - Actions
+
+    @MainActor private final class Log {
+        let actions = FakeFolderActions()
         var changed: [URL] = []
         var added: [URL] = []
-        for action: FolderMenuItems.Action in [.reveal, .copyPath, .openInTerminal] {
-            await items.perform(action, with: fake, onChangeFolder: { changed.append($0) },
-                                onAddFolder: { added.append($0) })
+        var leftFolder = 0
+
+        func perform(_ action: FolderMenuItems.Action, on items: FolderMenuItems? = nil) async {
+            await (items ?? FolderActionsTests.items()).perform(
+                action, with: actions, onChangeFolder: { changed.append($0) }, onAddFolder: { added.append($0) },
+                onNoFolder: { leftFolder += 1 })
         }
-        #expect(fake.calls == [.reveal(Self.folder), .copyPath(Self.folder), .openInTerminal(Self.folder)])
-        #expect(changed.isEmpty && added.isEmpty)
+    }
+
+    @Test func actionsGoToTheFolderActions() async {
+        let log = Log()
+        for action: FolderMenuItems.Action in [.reveal, .copyPath, .openInTerminal] { await log.perform(action) }
+        #expect(log.actions.calls == [.reveal(Self.folder), .copyPath(Self.folder), .openInTerminal(Self.folder)])
+        #expect(log.changed.isEmpty && log.added.isEmpty && log.leftFolder == 0)
     }
 
     @Test func chosenFoldersChangeOrAdd() async {
-        let fake = FakeFolderActions()
-        let items = FolderMenuItems(folder: Self.folder, extraFolders: [], recentFolders: [], offersRecent: true,
-                                    home: Self.home)
-        var changed: [URL] = []
-        var added: [URL] = []
+        let log = Log()
         let picked = URL(fileURLWithPath: "/work/picked", isDirectory: true)
+        await log.perform(.changeFolder)
+        #expect(log.changed.isEmpty)
 
-        await items.perform(.changeFolder, with: fake, onChangeFolder: { changed.append($0) },
-                            onAddFolder: { added.append($0) })
-        #expect(changed.isEmpty)
+        log.actions.chosenFolder = picked
+        await log.perform(.changeFolder)
+        await log.perform(.addFolder)
+        await log.perform(.recent(Self.other))
+        #expect(log.changed == [picked, Self.other])
+        #expect(log.added == [picked])
+        #expect(log.actions.calls == [.chooseFolder("Change Folder"), .chooseFolder("Change Folder"),
+                                      .chooseFolder("Add Folder")])
+        await log.perform(.noFolder)
+        #expect(log.leftFolder == 1)
+        #expect(log.changed.count == 2 && log.added.count == 1)
+    }
 
-        fake.chosenFolder = picked
-        await items.perform(.changeFolder, with: fake, onChangeFolder: { changed.append($0) },
-                            onAddFolder: { added.append($0) })
-        await items.perform(.addFolder, with: fake, onChangeFolder: { changed.append($0) },
-                            onAddFolder: { added.append($0) })
-        let recent = URL(fileURLWithPath: "/work/recent", isDirectory: true)
-        await items.perform(.recent(recent), with: fake, onChangeFolder: { changed.append($0) },
-                            onAddFolder: { added.append($0) })
+    @Test func withoutAFolderAChosenOneIsTakenOrItsPathInserted() async {
+        let log = Log()
+        let picked = URL(fileURLWithPath: "/work/picked", isDirectory: true)
+        await log.perform(.chooseFolder, on: Self.items(.noFolder))
+        await log.perform(.insertPath, on: Self.items(.noFolder, isUnsent: false))
+        #expect(log.changed.isEmpty && log.added.isEmpty)
 
-        #expect(changed == [picked, recent])
-        #expect(added == [picked])
-        #expect(fake.calls == [.chooseFolder("Change Folder"), .chooseFolder("Change Folder"),
-                               .chooseFolder("Add Folder")])
+        log.actions.chosenFolder = picked
+        await log.perform(.chooseFolder, on: Self.items(.noFolder))
+        #expect(log.changed == [picked] && log.added.isEmpty)
+        await log.perform(.insertPath, on: Self.items(.noFolder, isUnsent: false))
+        #expect(log.changed == [picked] && log.added == [picked])
+        #expect(log.actions.calls == [.chooseFolder("Choose Folder"), .chooseFolder("Insert Path"),
+                                      .chooseFolder("Choose Folder"), .chooseFolder("Insert Path")])
     }
 }

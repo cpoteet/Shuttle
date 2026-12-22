@@ -14,12 +14,19 @@ enum ClaudeArguments {
         }
         if let model = nonEmpty(request.model) { arguments += ["--model", model] }
         if let effort = nonEmpty(request.effort) { arguments += ["--effort", effort] }
-        if let mode = nonEmpty(request.permissionMode) { arguments += ["--permission-mode", flagName(mode: mode)] }
+        if let mode = mode(of: request) { arguments += ["--permission-mode", flagName(mode: mode)] }
         // See docs/notes/implementation-notes.md#approvals
-        arguments += ["--permission-prompt-tool", "stdio", "--allow-dangerously-skip-permissions"]
+        arguments += ["--permission-prompt-tool", "stdio"]
+        guard !request.hasNoFolder else { return arguments + ClaudeNoFolder.launchArguments + extra }
+        arguments += ["--allow-dangerously-skip-permissions"]
         // See docs/notes/implementation-notes.md#extra-folders
         for folder in request.extraFolders { arguments += ["--add-dir", folder.standardizedFileURL.path] }
         return arguments + extra
+    }
+
+    private static func mode(of request: SessionRequest) -> String? {
+        let requested = nonEmpty(request.permissionMode)
+        return request.hasNoFolder ? ClaudeNoFolder.mode(requested ?? request.shownPermissionMode) : requested
     }
 
     /// The flag calls Shuttle's `default` mode `manual`; `set_permission_mode` takes `default` as is.

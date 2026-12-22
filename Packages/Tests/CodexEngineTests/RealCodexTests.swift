@@ -123,4 +123,50 @@ struct RealCodexTests {
         print("REAL CLI codex defaults: \(read.compactMap(\.self).count) of \(read.count) values read, "
             + "no thread left behind")
     }
+
+    /// What the server answered to the open, and the mode the session then reports.
+    private static func openedWithoutAFolder(_ mode: String) async throws -> (answer: JSONValue, mode: String) {
+        let located = await CLILocator.shared.locate("codex")
+        let executable = try #require(LiveCodex.executable ?? located)
+        let environment = CodexEngine.serverEnvironment(await CLILocator.shared.environment(),
+                                                        codexHome: CodexEngine.userCodexHome)
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("shuttle-nofolder-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let wire = WireLog()
+        let engine = CodexEngine(transport: { folder in
+            RecordingTransport(try ProcessTransport(executable: executable, environment: environment, folder: folder),
+                               wire)
+        })
+        let session = try await engine.open(SessionRequest(
+            folder: folder, model: LiveCodex.model, permissionMode: mode, extraFolders: [home], hasNoFolder: true))
+        let log = EventLog(try #require(session as? CodexLiveSession))
+        _ = await log.wait(timeout: .seconds(20)) { $0.contains { $0.permissionMode != nil } }
+        let shown = await log.events.compactMap(\.permissionMode).first
+        await session.close()
+        let answer = wire.lines.compactMap { $0.message["result"] }.first { $0["sandbox"] != nil }
+        return (try #require(answer, "no answer names a sandbox"), try #require(shown, "no mode was reported"))
+    }
+
+    /// Asked for more than it may have. A server that ignored the instruction's field would take a number there too.
+    @Test(.timeLimit(.minutes(2)))
+    func aNoFolderThreadOpensReadOnly() async throws {
+        for (asked, expected) in [(CodexModes.fullAccess, CodexModes.readOnly), (CodexModes.plan, CodexModes.plan)] {
+            let opened = try await Self.openedWithoutAFolder(asked)
+            try #require(opened.mode == expected)
+            try #require(CodexModes.id(for: opened.answer, ignoringPlan: true) == CodexModes.readOnly,
+                         "the server opened it in another mode")
+            try #require(CodexSettings(opened.answer).extraRoots.isEmpty, "the thread has an extra folder")
+        }
+        try await Self.withConnection { connection in
+            let refusal = try await #require(throws: CodexError.self, "the server doesn't read the instruction") {
+                try await connection.request("thread/start", [
+                    "cwd": .string(Self.home.path), "ephemeral": true, "developerInstructions": 5,
+                ])
+            }
+            try #require(refusal.isRejection, "\(refusal)")
+        }
+        print("REAL CLI codex no folder: opens read-only and asking, also under Plan, instruction read")
+    }
 }

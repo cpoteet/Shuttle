@@ -66,6 +66,7 @@ public struct MessageBox<Plus: View, Bar: View>: View {
             focusRequest += 1
         }
         .onChange(of: draft.text) { movedSelection = nil }
+        .onChange(of: draft.focusRequests) { focusRequest += 1 }
     }
 
     private var box: some View {

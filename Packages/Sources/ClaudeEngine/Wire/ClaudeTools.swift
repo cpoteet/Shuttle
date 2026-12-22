@@ -72,10 +72,12 @@ enum ClaudeTools {
         return text.map { $0.count > resultTextLimit ? String($0.prefix(resultTextLimit)) : $0 }
     }
 
-    static func deniedByUser(toolCallID: String, meta: JSONValue?) -> Bool {
-        guard let entry = meta?.arrayValue?.first(where: { $0["id"]?.stringValue == toolCallID }) else { return false }
-        let decision = entry["permission_decision"]
-        return decision?["decision"]?.stringValue == "reject" && decision?["source"]?.stringValue == "user_reject"
+    /// The live stream lists decisions in `meta`; a saved line holds its own in `saved`.
+    static func deniedByUser(toolCallID: String, meta: JSONValue?, saved: JSONValue?) -> Bool {
+        let entry = meta?.arrayValue?.first { $0["id"]?.stringValue == toolCallID }
+        return [entry?["permission_decision"], saved].contains {
+            $0?["decision"]?.stringValue == "reject" && $0?["source"]?.stringValue == "user_reject"
+        }
     }
 
     // MARK: - Helpers

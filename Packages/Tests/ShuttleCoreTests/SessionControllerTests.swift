@@ -433,6 +433,20 @@ private struct FakeEngine: HistorylessEngine {
     }
 }
 
+private struct NoFolderEngine: HistorylessEngine {
+    let descriptor = EngineDescriptor(
+        id: .fake, displayName: "Fake", cliName: "fake",
+        capabilities: EngineCapabilities(acceptsInputMidTurn: true, canInterrupt: true, canStopTasks: true,
+                                         changesModelInPlace: true, changesEffortInPlace: true, canUndoFiles: true,
+                                         permissionModes: [], supportsFastMode: false, attachmentKinds: [],
+                                         addsFoldersInPlace: true, noFolderModes: ["ask", "plan"]),
+        bundledCatalog: .empty)
+    let session: FakeLiveSession
+
+    func availability() async -> EngineAvailability { .missing(cliName: "fake") }
+    func open(_ request: SessionRequest) async throws -> any LiveSession { session }
+}
+
 private final class HistoryEngine: AgentEngine {
     let descriptor = EngineDescriptor(id: .fake, displayName: "Fake", cliName: "fake", capabilities: .fake,
                                       bundledCatalog: .empty)
@@ -1331,6 +1345,76 @@ struct SessionControllerTests {
         await controller.respond(to: "a1", with: .allow)
         #expect(controller.model.lastError == "pipe closed")
         await controller.close()
+    }
+
+    /// A session without a folder whose agent offers the modes "ask" and "plan" there.
+    private func withoutFolder(_ session: FakeLiveSession, _ approval: ApprovalRequest) async -> SessionController {
+        let engine = NoFolderEngine(session: session)
+        let controller = SessionController(engine: engine, request: SessionRequest(
+            folder: FileManager.default.temporaryDirectory.appendingPathComponent("shuttle-own-\(UUID().uuidString)"),
+            hasNoFolder: true))
+        await controller.start()
+        #expect(controller.model.lastError == nil)
+        session.emit(.approvalRequested(approval))
+        await waitUntil { controller.model.pendingApprovals.count == 1 }
+        return controller
+    }
+
+    private func looseRequest(_ id: String, toolKind: ToolKind, files: [String] = []) -> ApprovalRequest {
+        ApprovalRequest(id: id, toolCallID: nil,
+                        kind: .tool(name: "Tool", summary: "x", detail: nil, sessionRule: "`x`",
+                                    switchMode: ModeSwitch(title: "Allow and go", modeID: "loose")),
+                        toolKind: toolKind, files: files)
+    }
+
+    @Test func withoutAFolderNothingLoosensLaterSaves() async {
+        let fake = FakeLiveSession(emitting: [.sessionStarted(id: "s1", model: nil)], finishing: false)
+        let controller = await withoutFolder(fake, looseRequest("a1", toolKind: .edit, files: ["notes.md"]))
+        let own = controller.request.folder
+        defer { try? FileManager.default.removeItem(at: own) }
+        #expect(controller.model.pendingApprovals.first?.place == .ownFolder)
+        #expect(controller.model.pendingApprovals.first?.kind == .tool(
+            name: "Tool", summary: own.path + "/notes.md", detail: nil, sessionRule: nil, switchMode: nil))
+        await controller.respond(to: "a1", with: .allowForSession)
+        for (id, decision) in [("a2", ApprovalDecision.allowAndSetMode("loose")), ("a3", .allowAndSetMode("ask"))] {
+            fake.emit(.approvalRequested(looseRequest(id, toolKind: .command)))
+            await waitUntil { controller.model.pendingApprovals.first?.id == id }
+            await controller.respond(to: id, with: decision)
+        }
+        #expect(fake.responses == [RecordedResponse(requestID: "a1", decision: .allow),
+                                   RecordedResponse(requestID: "a2", decision: .allow),
+                                   RecordedResponse(requestID: "a3", decision: .allowAndSetMode("ask"))])
+        await controller.close()
+    }
+
+    @Test func sessionsWithAFolderAreUntouched() async {
+        let asked = looseRequest("a1", toolKind: .edit, files: ["notes.md"])
+        let fake = FakeLiveSession(emitting: [.sessionStarted(id: "s1", model: nil), .approvalRequested(asked)],
+                                   finishing: false)
+        let controller = SessionController(engine: FakeEngine(session: fake), request: request)
+        await controller.start()
+        await waitUntil { controller.model.pendingApprovals.count == 1 }
+        #expect(controller.model.pendingApprovals == [asked])
+        await controller.respond(to: "a1", with: .allowForSession)
+        #expect(fake.responses == [RecordedResponse(requestID: "a1", decision: .allowForSession)])
+        await controller.close()
+    }
+
+    /// The folder panel can outlast the request it was opened for.
+    @Test func choosingAfterTheRequestIsGoneDoesNothing() async {
+        let folder = NoFolderApprovals.save(in: URL(fileURLWithPath: "/tmp/trips"))
+        for end in [EngineEvent.approvalWithdrawn(id: "a1"), .ended(exitCode: 0)] {
+            let fake = FakeLiveSession(emitting: [.sessionStarted(id: "s1", model: nil)], finishing: false,
+                                       respondError: SendFailure())
+            let controller = await withoutFolder(fake, looseRequest("a1", toolKind: .command))
+            defer { try? FileManager.default.removeItem(at: controller.request.folder) }
+            fake.emit(end)
+            await waitUntil { controller.model.pendingApprovals.isEmpty }
+            await controller.respond(to: "a1", with: folder)
+            #expect(fake.responses.isEmpty)
+            #expect(controller.model.lastError == nil)
+            await controller.close()
+        }
     }
 
     @Test func stopTaskMarksStoppingOnly() async {

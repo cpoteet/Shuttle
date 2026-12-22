@@ -86,15 +86,15 @@ struct MainWindow: View {
 
     private var projectName: String {
         guard let selection = workspace.selection else { return "" }
-        return workspace.projects.first { $0.id == selection.projectID }?.name ?? ""
+        return workspace.sections.first { $0.id == selection.projectID }?.name ?? ""
     }
 
     private func pasteTarget() -> ComposerPasteTarget? {
         guard let shown, shown.ref == workspace.selection, shown.controller.canSend else { return nil }
-        let controller = shown.controller
-        return ComposerPasteTarget(draft: drafts.draft(for: shown.ref.sessionID), intake: intake) { folder in
-            Task { await controller.addExtraFolder(folder) }
-        }
+        let draft = drafts.draft(for: shown.ref.sessionID)
+        return ComposerPasteTarget(draft: draft, intake: intake,
+                                   onExtraFolder: folderIntake(for: shown.controller, draft: draft,
+                                                               hasNoFolder: workspace.isNoFolder(shown.ref)).take)
     }
 
     private func load(_ ref: SessionRef?) async {
@@ -106,6 +106,13 @@ struct MainWindow: View {
         let controller = await workspace.controller(for: ref)
         guard !Task.isCancelled, workspace.selection == ref else { return }
         shown = ShownSession(ref: ref, controller: controller)
+    }
+}
+
+@MainActor
+private func folderIntake(for controller: SessionController, draft: ComposerDraft, hasNoFolder: Bool) -> FolderIntake {
+    FolderIntake(draft: draft, hasNoFolder: hasNoFolder) { folder in
+        Task { await controller.addExtraFolder(folder) }
     }
 }
 
@@ -139,8 +146,11 @@ private struct SessionDetail: View {
     private var draftKey: String { ref.sessionID }
     private var capabilities: EngineCapabilities? { engines.first { $0.id == ref.engine }?.capabilities }
 
+    private var hasNoFolder: Bool { workspace.isNoFolder(ref) }
+
     private var catalog: EngineCatalog {
-        model.catalog ?? workspace.catalog(for: ref.engine, folder: controller.request.folder)
+        let catalog = model.catalog ?? workspace.catalog(for: ref.engine, folder: controller.request.folder)
+        return hasNoFolder ? catalog.withoutFolderCommands : catalog
     }
 
     var body: some View {
@@ -206,14 +216,14 @@ private struct SessionDetail: View {
         VStack(spacing: 0) {
             ApprovalSlot(controller: controller, keys: approvalKeys)
             MessageBox(controller: controller, catalog: catalog, intake: intake, drafts: drafts, draftKey: draftKey,
-                       approvalKeys: approvalKeys, onRoute: route, onExtraFolder: addExtraFolder) {
+                       approvalKeys: approvalKeys, onRoute: route, onExtraFolder: folders.take) {
                 PlusMenu(menu: $openMenu, modes: permissionModes, permissionMode: controller.permissionMode,
                          commands: catalog.commands, onAddFiles: addFiles, onAddFolder: chooseExtraFolder,
                          onPickCommand: { drafts.draft(for: draftKey).insert($0) }, onPickMode: setPermissionMode)
             } bar: {
                 ComposerBar {
                     FolderChip(menu: $openMenu, workspace: workspace, ref: ref, controller: controller,
-                               actions: folderActions, onChangeFolder: changeFolder, onAddFolder: addExtraFolder,
+                               actions: folderActions, onChangeFolder: changeFolder, onAddFolder: folders.take,
                                onRemoveFolder: removeExtraFolder)
                 } mode: {
                     PermissionModeMenu(menu: $openMenu, modes: permissionModes,
@@ -255,7 +265,7 @@ private struct SessionDetail: View {
         case .openCommandList:
             openMenu = .plus(.slashCommands)
         case .addFolder:
-            chooseExtraFolder()
+            folders.command(choose: chooseExtraFolder)
         case .newSession:
             workspace.selection = workspace.newSession(like: ref)
         }
@@ -267,21 +277,23 @@ private struct SessionDetail: View {
 
     private func addFiles() {
         let draft = drafts.draft(for: draftKey)
+        let folders = folders
         Task {
             let urls = await folderActions.chooseFiles()
-            await draft.add(fileURLs: urls, intake: intake, onExtraFolder: addExtraFolder)
+            await draft.add(fileURLs: urls, intake: intake, onExtraFolder: folders.take)
         }
     }
 
     private func chooseExtraFolder() {
+        let folders = folders
         Task {
             guard let folder = await folderActions.chooseFolder(prompt: "Add Folder") else { return }
-            await controller.addExtraFolder(folder)
+            folders.take(folder)
         }
     }
 
-    private func addExtraFolder(_ folder: URL) {
-        Task { await controller.addExtraFolder(folder) }
+    private var folders: FolderIntake {
+        folderIntake(for: controller, draft: drafts.draft(for: draftKey), hasNoFolder: hasNoFolder)
     }
 
     private func removeExtraFolder(_ folder: URL) {
@@ -312,14 +324,26 @@ private struct ApprovalSlot: View {
     let controller: SessionController
     let keys: ApprovalKeyRouter
 
+    private final class Host {
+        weak var window: NSWindow?
+    }
+
+    @State private var host = Host()
+
     var body: some View {
         if let request = controller.model.pendingApprovals.first {
             ApprovalView(request: request, agentName: controller.agentName, call: toolCall(for: request),
-                         keys: keys) { decision in
+                         keys: keys, chooseFolder: chooseFolder) { decision in
                 Task { await controller.respond(to: request.id, with: decision) }
             }
+            .background(WindowReader { [host] in host.window = $0 })
             .padding(.bottom, 10)
         }
+    }
+
+    private func chooseFolder() async -> URL? {
+        guard let window = host.window else { return nil }
+        return await SystemFolderActions().chooseFolder(prompt: "Choose", on: window)
     }
 
     private func toolCall(for request: ApprovalRequest) -> ToolCall? {
@@ -344,12 +368,14 @@ private struct FolderChip: View {
 
     var body: some View {
         FolderMenu(menu: $menu, items: items, actions: actions, onChangeFolder: onChangeFolder,
-                   onAddFolder: onAddFolder, onRemoveFolder: onRemoveFolder)
+                   onAddFolder: onAddFolder, onRemoveFolder: onRemoveFolder,
+                   onNoFolder: { onChangeFolder(workspace.noFolder.folder) })
     }
 
     private var items: FolderMenuItems {
-        FolderMenuItems(folder: controller.request.folder, extraFolders: controller.model.extraFolders,
-                        recentFolders: workspace.recentFolders, offersRecent: !workspace.hasSavedHistory(ref))
+        FolderMenuItems(folder: controller.request.folder, place: workspace.isNoFolder(ref) ? .noFolder : .folder,
+                        extraFolders: controller.model.extraFolders, recentFolders: workspace.recentFolders,
+                        isUnsent: !workspace.hasSavedHistory(ref))
     }
 }
 

@@ -12,6 +12,7 @@ enum CodexError: Error, Equatable, LocalizedError {
     case noTranscript
     // See docs/notes/implementation-notes.md#codex-resume-mode
     case looserSandbox
+    case notReadOnly
     case lastModeUnread(reason: String)
 
     var isRejection: Bool { if case .rejected = self { true } else { false } }
@@ -29,6 +30,7 @@ enum CodexError: Error, Equatable, LocalizedError {
         case .noTranscript: "This task's output is a log, not a transcript."
         case .looserSandbox:
             "Codex would have opened this session with more access than Shuttle showed. " + Self.pickAMode
+        case .notReadOnly: "Codex would not open this session read-only, so Shuttle closed it."
         case .lastModeUnread(let reason):
             "Shuttle could not read which permission mode this session last used: "
                 + (reason.hasSuffix(".") ? reason : reason + ".") + " " + Self.pickAMode

@@ -170,6 +170,43 @@ struct RealClaudeTests {
         }
     }
 
+    /// `mode` is looser than allowed, so what the CLI reports is what the arguments made of it.
+    @Test(.timeLimit(.minutes(2)))
+    func aNoFolderSessionAsksAndAllowsTheWeb() async throws {
+        try await withTempFolder { folder in
+            for (mode, reported) in [("acceptEdits", "default"), ("plan", "plan")] {
+                let replies = try await Self.ask([
+                    try ClaudeInitialize.requestLine(),
+                    try ClaudeControl.requestLine(id: "before", request: ["subtype": "get_settings"]),
+                    try ClaudeControl.requestLine(id: "effort", .setEffort("low")),
+                    try ClaudeControl.requestLine(id: "fast", .setFastMode(true)),
+                    try ClaudeControl.requestLine(id: "after", request: ["subtype": "get_settings"]),
+                    try ClaudeControl.requestLine(id: "bypass", .setPermissionMode("bypassPermissions")),
+                ], awaiting: [ClaudeInitialize.requestID, "before", "effort", "fast", "after", "bypass"],
+                   of: SessionRequest(folder: folder, model: "haiku", permissionMode: mode, hasNoFolder: true))
+                let start = try Self.payload(replies, ClaudeInitialize.requestID)
+                try #require(start["current_permission_mode"]?.stringValue == reported, "opened in another mode")
+                try #require(replies["effort"] == .success(nil), "the effort was refused")
+                try #require(replies["fast"] == .success(nil), "fast mode was refused")
+                let changed = try Self.payload(replies, "after")
+                try #require(changed["applied"]?["effort"] == "low" || changed["effective"]?["effortLevel"] == "low",
+                             "the effort was not taken")
+                try #require(changed["effective"]?["fastMode"] == true, "fast mode was not taken")
+                for id in ["before", "after"] {
+                    let rules = try Self.payload(replies, id)["effective"]?["permissions"]?["allow"]?.arrayValue
+                    let allowed = Set((rules ?? []).compactMap(\.stringValue))
+                    try #require(allowed.isSuperset(of: ["WebSearch", "WebFetch"]),
+                                 "searching or opening pages would ask, \(id) the changes")
+                }
+                guard case .error = replies["bypass"] else {
+                    throw NoAnswer(description: "the session could be switched to Bypass permissions")
+                }
+            }
+            print("REAL CLI claude no folder: asks first, Plan stays Plan, searching and opening pages allowed also "
+                + "after an effort and a fast mode change, bypass refused")
+        }
+    }
+
     // MARK: - Asking the CLI directly
 
     private struct NoAnswer: Error, CustomStringConvertible {
@@ -185,8 +222,13 @@ struct RealClaudeTests {
         }
     }
 
-    /// Shuttle's request lines, launch arguments and decoder on both sides of a real CLI.
     private static func ask(_ lines: [Data], awaiting ids: [String], in project: URL) async throws
+        -> [String: ClaudeControlReply] {
+        try await ask(lines, awaiting: ids, of: SessionRequest(folder: project, model: "haiku"))
+    }
+
+    /// Shuttle's request lines, launch arguments and decoder on both sides of a real CLI.
+    private static func ask(_ lines: [Data], awaiting ids: [String], of request: SessionRequest) async throws
         -> [String: ClaudeControlReply] {
         guard case .installed(let executable) = await engine.availability() else { throw ClaudeEngineError.cliMissing }
         let environment = await CLILocator.shared.environment()
@@ -194,10 +236,9 @@ struct RealClaudeTests {
         let input = Pipe()
         let output = Pipe()
         process.executableURL = executable
-        process.arguments = ClaudeArguments.build(SessionRequest(folder: project, model: "haiku"),
-                                                  newSessionID: UUID().uuidString.lowercased(), extra: [])
+        process.arguments = ClaudeArguments.build(request, newSessionID: UUID().uuidString.lowercased(), extra: [])
         process.environment = environment
-        process.currentDirectoryURL = project
+        process.currentDirectoryURL = request.folder
         process.standardInput = input
         process.standardOutput = output
         process.standardError = FileHandle.nullDevice

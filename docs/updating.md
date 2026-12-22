@@ -62,7 +62,7 @@ before relying on a new feature.
 |---|---|
 | Claude startup | Claude didn't sign in with your subscription, lists no models, or didn't find the scratch project's skill or command. This is how a change to how `-p` starts shows up. |
 | Codex schema | A method Shuttle sends or handles is gone from the server, or the comparison didn't use the installed server's own list. Added and removed methods are listed either way. |
-| Features that need no reply | Shuttle's own code, run against the real CLIs without sending a message, can't list models, commands, skills or plugins, can't read context, settings or the values in effect, can't ask Claude for a title or give Codex's title a thread without tools, or a control (model, effort, mode, fast mode, folders, interrupt) was refused. `missing: …`, here and in the lines above and below, names a test that did not run, did not pass or was renamed; `not in expected_lines: …` names one the script was never told about. |
+| Features that need no reply | Shuttle's own code, run against the real CLIs without sending a message, can't list models, commands, skills or plugins, can't read context, settings or the values in effect, can't ask Claude for a title or give Codex's title a thread without tools, can't open a session without a folder in a mode that asks, or a control (model, effort, mode, fast mode, folders, interrupt) was refused. `missing: …`, here and in the lines above and below, names a test that did not run, did not pass or was renamed; `not in expected_lines: …` names one the script was never told about. |
 | Recent history | Shuttle's reader can't open one of your newest saved sessions, reads no message in any of them, or finds messages without their time (Codex: no time on any). "Nothing to check" is not a failure: no saved session was found. |
 | Test suite | Shuttle's own code is broken; not about the CLI. |
 | Drift record | Not a failure. Names of messages the app saw while you worked and didn't know. Settings shows the same list. |
@@ -98,9 +98,16 @@ feature is tested on sessions recorded from older versions and nothing looks at 
 | Undoing a reply's file changes | | `undoRestoresAReplysFiles` |
 | Compacting | | `compactKeepsTheSessionGoing` |
 | A local command's output (`/context`) | | `localCommandIsOutput` |
-| A title for the session | `theTitleRequestIsAccepted` | `aSessionGetsATitle` |
+| A title for the session | `theTitleRequestIsAccepted` | `aSessionGetsATitle`, `noFolderSessionGetsATitle` |
+| No folder: asking first, web allowed | `aNoFolderSessionAsksAndAllowsTheWeb` | |
+| No folder: research without cards | | `noFolderResearchNeverAsks` |
+| No folder: asks, then saves where told | | `noFolderAsksThenSaves` |
+| No folder: after reopening | | `noFolderAsksAfterReopening` |
+| No folder: save elsewhere | | `noFolderSaveElsewhere` |
+| No folder: an approved plan asks before it writes | | `noFolderPlanAsksBeforeWriting` |
 | Attachments: image, file | | `imageIsSeen`, `aFileAttachmentIsRead` |
 | Saved history: list, read, resume, the time a message was sent | Recent history | `historyMatchesTheLiveThread`, `resumeContinuesHistory` |
+| A refused call still marked after reopening (`permissionDecision` on the saved line): not checked, free or live | | |
 | The project's `CLAUDE.md` | reported by Claude startup | `projectInstructionsAreLoaded` |
 | Message types Shuttle doesn't know | Drift record, as you work | |
 
@@ -120,16 +127,22 @@ servers beyond their count.
 | Undo | | `liveUndoRestoresPatch` |
 | Compact and review | | `liveCompactAndReviewWaitForTheRunningTurn` |
 | Steering a running turn | | `liveAnswerReachesTheRunningTurn` |
+| Command approvals: allow, and decline with a note | | `noFolderAsksThenSaves`, `noFolderSaveElsewhere` |
 | Approvals from a subagent | | `liveSubagentApproval` |
 | Extra folders | | `liveRemoveFolder`, `liveRemovedFolderStaysAway` |
 | Image attachment | | `liveImageIsSeen` |
 | Running skills, several in one message, and the typed `/name` in saved history | | `liveTwoSkillsInOneMessage` |
 | Checklist | | `liveChecklistAppears` |
-| A title for the session, from a throwaway thread | Codex schema (`thread/name/set`), `theTitleThreadIsIsolated` | `liveASessionGetsATitle` |
+| A title for the session, from a throwaway thread | Codex schema (`thread/name/set`), `theTitleThreadIsIsolated` | `liveASessionGetsATitle`, `noFolderSessionGetsATitle` |
+| No folder: read-only and asking first, also under Plan | `aNoFolderThreadOpensReadOnly` | |
+| No folder: research without cards | | `noFolderResearchNeverAsks` |
+| No folder: asks, then saves where told | | `noFolderAsksThenSaves` |
+| No folder: after reopening | | `noFolderAsksAfterReopening` |
+| No folder: save elsewhere | | `noFolderSaveElsewhere` |
 | Saved history: list, read, archive, the time a message was sent | Recent history | `liveClientIDSurvivesHistory`, `liveListAndArchive` |
 
-Recorded only: plain command and file approvals (`record_codex.py --scenario approval` re-records them), and
-running a plugin's command.
+Recorded only: file approvals (`record_codex.py --scenario approval` re-records them), and running a plugin's
+command.
 
 For both agents the interface itself (notifications, the Activity panel, menus) is tested on recorded data only.
 
@@ -148,7 +161,7 @@ break it and the check still says OK.
    | A new Codex method | The method in `CodexSchemaTests.sent` | `sentListMatchesTheSources` fails until you do |
    | A new message type, content block or item from the CLI | The name in the engine's handled list, and a recorded fixture | `ClaudeWireDrift`, `CodexWireDrift`; `everyFixtureLineIsClassified` fails until you do |
    | Behavior that only shows in a reply | One live test: one prompt, and an expectation on events or files | `LiveClaudeTests`, `LiveCodexTests` |
-   | A new launch flag or environment variable | Nothing new if `ClaudeArguments` builds it: the no-cost suite starts the CLI with those arguments. Mirror it in `scripts/cli/claude_startup.py`, which keeps its own copy | |
+   | A new launch flag or environment variable | Nothing new if `ClaudeArguments` builds it: the no-cost suite starts the CLI with those arguments. Mirror it in `scripts/cli/claude_startup.py`, which keeps its own copy, unless only some sessions get it: then open such a session in `RealClaudeTests` | |
    | A file the CLI writes | A read through Shuttle's reader | `RealHistoryTests`, or a live history test |
 
    A test in `RealClaudeTests` or `RealCodexTests` ends by printing one `REAL CLI <agent> <name>: …` line. Add that

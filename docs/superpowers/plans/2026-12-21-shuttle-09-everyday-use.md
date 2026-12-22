@@ -62,6 +62,7 @@ The spec left these open or silent. Say so if one is wrong.
 - **The command list lines up with the "/" but stays above the message box**, so it never covers the text around the cursor.
 - **Without a folder, Codex's permission requests never grant writing.** Codex offers those for a whole reply or session only, so one Allow would let later saves through unasked. The rest of the request can still be allowed, and each save asks through its own command or file card. A request for writing alone is answered "no" without a card.
 - **The question card's decline text is not presented as Chris's words.** Only what he types on a tool or plan card is, plus the plan card's "Keep planning.".
+- **The chosen folder's note doesn't say "Ask again before you write there."** Live runs showed the agents then asked in words before the card.
 
 ## File Structure
 
@@ -804,7 +805,7 @@ public enum NoFolderApprovals {
 | Any of these from a subagent | The same without the folder choice: no note reaches a subagent |
 | Plan | Only approvals into this session's modes, and Keep planning |
 
-- [ ] **Step 1: Write the failing core tests.** No session rule and no mode switch is left. A Claude plan keeps only "Approve, ask before edits". `allowForSession`, and a switch to another mode, become a plain allow. A file card's summary is the full path, one per line. `disguisedPathsStillCountAsOwnFolder`: a relative path, one with `..`, one through a link, and one of several files. `save(in:)` is `.deny(message: "Save it in this folder instead: <path>. Ask again before you write there.", interrupt: false)`. `sessionsWithAFolderAreUntouched`: the request comes back equal.
+- [ ] **Step 1: Write the failing core tests.** No session rule and no mode switch is left. A Claude plan keeps only "Approve, ask before edits". `allowForSession`, and a switch to another mode, become a plain allow. A file card's summary is the full path, one per line. `disguisedPathsStillCountAsOwnFolder`: a relative path, one with `..`, one through a link, and one of several files. `save(in:)` is `.deny(message: "Save it in this folder instead: <path>.", interrupt: false)`. `sessionsWithAFolderAreUntouched`: the request comes back equal.
 - [ ] **Step 2: Write the failing engine tests.** Claude: `Write`, `Edit`, `MultiEdit` and `NotebookEdit` give `.edit` and their path, `Bash` gives `.command`. Codex: a file change gives `.edit` and the paths of its changes, a move's target included; a command gives `.command`; a permissions request gives `.other`. `noFolderNeverGrantsWriting`: with `hasNoFolder`, allowing a request for network and writing grants the network only, for `write`, and for `entries` whose access isn't `read`; a request for writing alone gets the empty grant at once and shows no card; a second save after an allowed first one asks again.
 - [ ] **Step 3: Write the failing card tests.** One per row of the table. Keys: digits follow the order; Return on "Choose a folder…" opens the panel; Escape still denies. A cancelled panel leaves the card as it was. While the panel is open the card takes no other answer. `choosingAfterTheRequestIsGoneDoesNothing`.
 - [ ] **Step 4: Run them and watch them fail.** `swift test --filter 'NoFolderApprovalsTests|ApprovalChoicesTests|ApprovalCardWindowTests|ClaudeApprovalTests|CodexEventMapperTests|SessionControllerTests'`

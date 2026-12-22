@@ -68,6 +68,24 @@ struct SidebarSessionsTests {
         #expect(list(count, limit: 3).rows == Self.sessions(count))
         #expect(list(count, limit: 3).moreLimit == nil)
     }
+
+    @Test func aNewSessionGoesWhereTheSelectedOneIs() {
+        let (one, two, removed) = (UUID(), UUID(), UUID())
+        let none = Project.noFolderID
+        func section(_ selected: UUID?, added: UUID? = nil, _ projects: [UUID]) -> UUID {
+            SidebarSessions.newSessionSection(selected: selected, lastAdded: added, projects: projects)
+        }
+        #expect(section(one, added: two, [one, two]) == one)
+        #expect(section(none, added: two, [one, two]) == none)
+        #expect(section(none, [one]) == none)
+        #expect(section(nil, added: two, [one, two]) == two)
+        #expect(section(removed, added: two, [one, two]) == two)
+        #expect(section(nil, added: removed, [one]) == one)
+        #expect(section(nil, [one]) == one)
+        #expect(section(nil, [one, two]) == none)
+        #expect(section(removed, added: removed, [one, two]) == none)
+        #expect(section(nil, []) == none)
+    }
 }
 
 @MainActor
@@ -104,9 +122,9 @@ struct SidebarListTests {
         await until { Self.table(in: host) != nil }
         let table = try #require(Self.table(in: host))
         workspace.selection = newestFirst[1]
-        // Long: header, three sessions, Show more. Next: header, one session.
-        await until { table.numberOfRows == 7 && table.selectedRow == 2 }
-        #expect(table.numberOfRows == 7)
+        // No folder: header. Long: header, three sessions, Show more. Next: header, one session.
+        await until { table.numberOfRows == 8 && table.selectedRow == 3 }
+        #expect(table.numberOfRows == 8)
 
         window.makeFirstResponder(table)
         press(.downArrow, on: table)
@@ -120,15 +138,60 @@ struct SidebarListTests {
         #expect(workspace.selection == newestFirst[2])
 
         workspace.selection = newestFirst[6]
-        await until { table.numberOfRows == 8 }
-        #expect(table.numberOfRows == 8)
+        await until { table.numberOfRows == 9 }
+        #expect(table.numberOfRows == 9)
 
         let waiting = await workspace.controller(for: newestFirst[8])
         waiting.model.apply(.approvalRequested(ApprovalRequest(id: "r", toolCallID: nil, kind: .tool(
             name: "Run", summary: "ls", detail: nil, sessionRule: nil, switchMode: nil))))
-        await until { table.numberOfRows == 9 }
-        #expect(table.numberOfRows == 9)
+        await until { table.numberOfRows == 10 }
+        #expect(table.numberOfRows == 10)
         #expect(defaults.string(forKey: "sidebarExpandedProjects") != nil)
+    }
+
+    @Test func withoutAProjectToPickANewSessionHasNoFolder() async throws {
+        let storage = FileManager.default.temporaryDirectory.appendingPathComponent("shuttle-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: storage) }
+        let workspace = Workspace(engines: [], storage: storage)
+        defer { workspace.terminateAllNow() }
+        let one = workspace.addProject(storage.appendingPathComponent("one"))
+        _ = workspace.addProject(storage.appendingPathComponent("two"))
+
+        let scratch = try ScratchDefaults()
+        defer { scratch.remove() }
+        scratch.defaults.set("[\"\(Project.noFolderID)\"]", forKey: "sidebarExpandedProjects")
+        let host = NSHostingView(rootView: SidebarView(workspace: workspace).defaultAppStorage(scratch.defaults)
+            .frame(width: 256, height: 600))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 256, height: 600), styleMask: [.titled],
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.orderFront(nil)
+        defer { window.orderOut(nil) }
+        await until { Self.table(in: host)?.numberOfRows == 4 }
+        let table = try #require(Self.table(in: host))
+        // No folder: header, "No sessions yet". Then two closed projects.
+        #expect(table.numberOfRows == 4)
+
+        let inOne = workspace.newSession(in: one.id, engine: EngineID(rawValue: "one"))
+        workspace.selection = inOne
+        await until { table.numberOfRows == 5 && table.selectedRow == 3 }
+        window.makeFirstResponder(table)
+        press(.upArrow, on: table)
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(workspace.selection == inOne)
+
+        workspace.selection = nil
+        await until { table.selectedRow == -1 }
+        let newSessionRow = NSPoint(x: 60, y: host.bounds.height - 18)
+        await window.click(at: newSessionRow)
+        await until { workspace.selection != nil }
+        let first = try #require(workspace.selection)
+        #expect(workspace.isNoFolder(first))
+        await window.click(at: newSessionRow)
+        await until { workspace.selection != first }
+        #expect(workspace.sessions[Project.noFolderID]?.count == 2)
+        #expect(NSApp.modalWindow == nil)
     }
 
     private func until(_ condition: () -> Bool) async {

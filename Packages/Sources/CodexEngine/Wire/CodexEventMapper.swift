@@ -12,11 +12,14 @@ enum CodexPendingRequest: Equatable, Sendable {
 // See docs/notes/implementation-notes.md#codex-events
 struct CodexEventMapper {
     let threadID: String
+    let hasNoFolder: Bool
     private(set) var openTurnID: String?
     var settings: JSONValue? { snapshot?.json }
 
     private var snapshot: CodexSettings?
     private var pending: [String: CodexPendingRequest] = [:]
+    /// The answers to requests that get no card.
+    private var refusals: [String: JSONValue] = [:]
     /// Pending requests a subagent made, with its thread.
     private var childOfRequest: [String: String] = [:]
     private var openMessages: [String: String] = [:]
@@ -44,8 +47,9 @@ struct CodexEventMapper {
         var heldActivity: String?
     }
 
-    init(threadID: String) {
+    init(threadID: String, hasNoFolder: Bool = false) {
         self.threadID = threadID
+        self.hasNoFolder = hasNoFolder
     }
 
     // MARK: - Inputs
@@ -87,6 +91,9 @@ struct CodexEventMapper {
     func pendingRequest(_ id: String) -> CodexPendingRequest? {
         pending[id]
     }
+
+    // See docs/notes/implementation-notes.md#codex-approvals-and-questions
+    mutating func takeRefusal(_ id: String) -> JSONValue? { refusals.removeValue(forKey: id) }
 
     func processID(ofItem id: String) -> String? {
         processIDs[id]
@@ -501,6 +508,8 @@ struct CodexEventMapper {
         let itemID = params["itemId"]?.stringValue
         let reason = params["reason"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
         let kind: ApprovalRequest.Kind
+        var toolKind = ToolKind.command
+        var files: [String] = []
         switch method {
         case "item/commandExecution/requestApproval":
             let command = CodexItems.displayCommand(params["command"]?.stringValue ?? "")
@@ -508,13 +517,26 @@ struct CodexEventMapper {
                          switchMode: nil)
             pending[id] = .command(rpcID: rpcID)
         case "item/fileChange/requestApproval":
+            if hasNoFolder, let root = params["grantRoot"], !root.isNull {
+                refusals[id] = ["decision": "decline"]
+                return []
+            }
             let item = itemID.flatMap { (agent?.fileChangeItems ?? fileChangeItems)[$0] } ?? .null
-            let paths = CodexItems.changes(item).map { CodexItems.display($0.path, cwd: snapshot?.cwd) }
+            let changes = CodexItems.changes(item)
+            let paths = changes.map { CodexItems.display($0.path, cwd: snapshot?.cwd) }
+            toolKind = .edit
+            files = changes.flatMap { [$0.path, $0.movePath].compactMap { $0 } }
             kind = .tool(name: "Edit", summary: paths.isEmpty ? "File changes" : paths.joined(separator: ", "),
                          detail: reason, sessionRule: "edits to these files", switchMode: nil)
             pending[id] = .fileChange(rpcID: rpcID)
         case "item/permissions/requestApproval":
-            let requested = params["permissions"] ?? .null
+            let asked = params["permissions"] ?? .null
+            let requested = hasNoFolder ? Self.withoutWriting(asked) : asked
+            if hasNoFolder, requested == [:] {
+                refusals[id] = ["permissions": [:], "scope": "turn"]
+                return []
+            }
+            toolKind = .other
             kind = .tool(name: "Permissions", summary: Self.permissionsSummary(requested), detail: reason,
                          sessionRule: nil, switchMode: nil)
             pending[id] = .permissions(rpcID: rpcID, requested: requested)
@@ -523,7 +545,22 @@ struct CodexEventMapper {
         }
         childOfRequest[id] = child
         return [.approvalRequested(ApprovalRequest(id: id, toolCallID: child == nil ? itemID : nil, kind: kind,
-                                                   requester: agent?.name))]
+                                                   requester: agent?.name, toolKind: toolKind, files: files))]
+    }
+
+    /// Only the parts known not to write: network access and reading.
+    private static func withoutWriting(_ asked: JSONValue) -> JSONValue {
+        var kept: [String: JSONValue] = [:]
+        if let network = asked["network"], network["enabled"]?.boolValue == true { kept["network"] = network }
+        var fileSystem: [String: JSONValue] = [:]
+        if let read = asked["fileSystem"]?["read"]?.arrayValue, !read.isEmpty { fileSystem["read"] = .array(read) }
+        let entries = (asked["fileSystem"]?["entries"]?.arrayValue ?? []).filter { $0["access"] == "read" }
+        if !entries.isEmpty {
+            fileSystem["entries"] = .array(entries)
+            fileSystem["globScanMaxDepth"] = asked["fileSystem"]?["globScanMaxDepth"]
+        }
+        if !fileSystem.isEmpty { kept["fileSystem"] = .object(fileSystem) }
+        return .object(kept)
     }
 
     private static func permissionsSummary(_ requested: JSONValue) -> String {

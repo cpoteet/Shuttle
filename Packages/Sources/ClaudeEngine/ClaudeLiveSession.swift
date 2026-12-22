@@ -70,6 +70,7 @@ actor ClaudeLiveSession: LiveSession {
     private let contextTimeout: Duration
     private let contextClock: @Sendable () -> ContinuousClock.Instant
     private let launchedFolders: Set<String>
+    private let hasNoFolder: Bool
     private enum SettingsRead { case atOpen, afterModelChange }
     private let readsSettings: Bool
     private var settingsRequestsSent = 0
@@ -103,7 +104,7 @@ actor ClaudeLiveSession: LiveSession {
          purpose: Purpose = .session, projectDirectory: URL? = nil, tasksRoot: URL? = nil,
          launchedFolders: [URL] = [], contextTimeout: Duration = .seconds(30),
          contextClock: @escaping @Sendable () -> ContinuousClock.Instant = { .now },
-         drift: DriftRecorder? = nil) throws {
+         drift: DriftRecorder? = nil, hasNoFolder: Bool = false) throws {
         _ = ignoreSIGPIPE
         let (events, continuation) = AsyncStream.makeStream(of: EngineEvent.self)
         let (rawItems, raw) = AsyncStream.makeStream(of: Raw.self)
@@ -149,6 +150,7 @@ actor ClaudeLiveSession: LiveSession {
         self.holdLimit = holdLimit
         self.tasksRoot = tasksRoot
         self.launchedFolders = Set(launchedFolders.map(Self.folderKey)).subtracting([Self.folderKey(folder)])
+        self.hasNoFolder = hasNoFolder
         self.contextTimeout = contextTimeout
         self.contextClock = contextClock
         self.mapper = ClaudeEventMapper(projectDirectory: projectDirectory)
@@ -200,6 +202,10 @@ actor ClaudeLiveSession: LiveSession {
     }
 
     func perform(_ control: SessionControl) async throws {
+        if hasNoFolder {
+            try ClaudeNoFolder.check(control)
+            if case .setExtraFolders = control { return }
+        }
         // See docs/notes/implementation-notes.md#extra-folders
         if case .setExtraFolders(let folders) = control, closing == nil, !hasEnded, exitCode == nil,
            !launchedFolders.isSubset(of: folders.map(Self.folderKey)) {
@@ -263,6 +269,8 @@ actor ClaudeLiveSession: LiveSession {
     // See docs/notes/implementation-notes.md#approvals
     func respond(to requestID: String, with decision: ApprovalDecision) async throws {
         guard closing == nil, !hasEnded, exitCode == nil else { throw ClaudeEngineError.sessionNotRunning }
+        let decision = hasNoFolder
+            ? ClaudeNoFolder.decision(decision, onPlan: mapper.isPlan(requestID)) : decision
         guard let line = mapper.reply(to: requestID, with: decision) else { throw ApprovalNotPending() }
         if hold(line, isUserLine: false, done: { _ in }) {
             if case .deny(_, interrupt: true) = decision { queueUnwaitedControl(.interrupt) }

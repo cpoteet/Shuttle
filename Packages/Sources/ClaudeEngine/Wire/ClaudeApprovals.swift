@@ -36,10 +36,16 @@ enum ClaudeApprovals {
     struct Pending {
         let input: JSONValue
         let sessionRules: [JSONValue]
+        let isQuestion: Bool
+        /// Also for a plan without text, which is shown as a tool card.
+        let isPlan: Bool
     }
 
     static let answerSeparator = ", "
     static let defaultDenyMessage = "The user denied this action."
+    static let noteIntroduction = "The user doesn't want to proceed with this tool use. "
+        + "The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). "
+        + "To tell you how to proceed, the user said:"
 
     static let switchToAcceptEdits = ModeSwitch(title: "Allow and switch to Accept edits", modeID: "acceptEdits")
     static let approveIntoAuto = ModeSwitch(title: "Approve and use Auto", modeID: "auto")
@@ -53,24 +59,34 @@ enum ClaudeApprovals {
         let input = prompt.input ?? [:]
         let rules = allowRules(in: prompt.suggestions)
         let displayName = prompt.displayName.flatMap { $0.isEmpty ? nil : $0 } ?? prompt.toolName
+        let call = ClaudeTools.call(id: "", name: prompt.toolName, input: input)
         let kind: ApprovalRequest.Kind
         if prompt.toolName == "AskUserQuestion", let questions = questions(in: input) {
             kind = .questions(questions)
         } else if prompt.toolName == "ExitPlanMode", let plan = input["plan"]?.stringValue {
             kind = .plan(text: plan, approvals: (prompt.autoModeOffered ? [approveIntoAuto] : []) + planApprovals)
         } else {
-            let editsFiles = ClaudeTools.call(id: "", name: prompt.toolName, input: input).kind == .edit
+            let editsFiles = call.kind == .edit
             kind = .tool(name: displayName, summary: summary(prompt.toolName, input), detail: prompt.description,
                          sessionRule: sessionRuleText(rules, toolName: prompt.toolName, displayName: displayName),
                          switchMode: editsFiles ? switchToAcceptEdits : nil)
         }
-        let request = ApprovalRequest(id: prompt.requestID, toolCallID: prompt.toolUseID, kind: kind)
+        let files = call.kind == .edit ? [call.filePath].compactMap { $0 } : []
+        let request = ApprovalRequest(id: prompt.requestID, toolCallID: prompt.toolUseID, kind: kind,
+                                      toolKind: call.kind, files: files.map(expandingHome))
         let sessionRules: [JSONValue] = rules.map { rule in
             var fields: [String: JSONValue] = ["toolName": .string(rule.toolName)]
             if let content = rule.ruleContent { fields["ruleContent"] = .string(content) }
             return ["type": "addRules", "rules": [.object(fields)], "behavior": "allow", "destination": "session"]
         }
-        return (request, Pending(input: input, sessionRules: sessionRules))
+        let isQuestion = if case .questions = kind { true } else { false }
+        return (request, Pending(input: input, sessionRules: sessionRules, isQuestion: isQuestion,
+                                isPlan: prompt.toolName == "ExitPlanMode"))
+    }
+
+    /// Only "~" and "~/": "~name" is a relative path like any other.
+    private static func expandingHome(_ path: String) -> String {
+        path == "~" || path.hasPrefix("~/") ? NSHomeDirectory() + path.dropFirst() : path
     }
 
     /// A `control_response` line, ending in a newline; nil only if it cannot be encoded.
@@ -87,7 +103,7 @@ enum ClaudeApprovals {
             response = ["behavior": "allow", "updatedInput": pending.input,
                         "updatedPermissions": [["type": "setMode", "mode": .string(mode), "destination": "session"]]]
         case .deny(let message, _):
-            response = ["behavior": "deny", "message": .string(message ?? defaultDenyMessage)]
+            response = ["behavior": "deny", "message": .string(denyText(message, pending: pending))]
         case .answer(let answers):
             var input = pending.input.objectValue ?? [:]
             input["answers"] = .object(answers.mapValues { .string($0.joined(separator: answerSeparator)) })
@@ -102,6 +118,11 @@ enum ClaudeApprovals {
         guard var line = try? encoder.encode(envelope) else { return nil }
         line.append(0x0A)
         return line
+    }
+
+    private static func denyText(_ note: String?, pending: Pending) -> String {
+        guard let note, !note.isEmpty else { return defaultDenyMessage }
+        return pending.isQuestion ? note : noteIntroduction + "\n" + note
     }
 
     private struct Rule {

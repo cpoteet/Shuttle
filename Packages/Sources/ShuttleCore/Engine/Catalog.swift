@@ -113,6 +113,12 @@ public struct EngineCatalog: Sendable, Equatable {
         permissionModes.isEmpty ? fallback : permissionModes
     }
 
+    /// For a session without a folder, which can't take another one.
+    public var withoutFolderCommands: EngineCatalog {
+        EngineCatalog(current: current, more: more, commands: commands.filter { $0.action != .addFolder },
+                      permissionModes: permissionModes)
+    }
+
     // See docs/notes/implementation-notes.md#matching-a-reported-model
     public func model(matching id: String?) -> ModelOption? {
         guard let id, !id.isEmpty else { return nil }

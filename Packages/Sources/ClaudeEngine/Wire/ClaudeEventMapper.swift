@@ -115,6 +115,8 @@ struct ClaudeEventMapper {
         if turnOpen { interruptSent = true }
     }
 
+    func isPlan(_ requestID: String) -> Bool { pendingPrompts[requestID]?.isPlan == true }
+
     /// nil when the request is not pending; a reply is built at most once per request.
     mutating func reply(to requestID: String, with decision: ApprovalDecision) -> Data? {
         guard let pending = pendingPrompts.removeValue(forKey: requestID) else { return nil }
@@ -471,7 +473,7 @@ struct ClaudeEventMapper {
         }
     }
 
-    /// The line's `tool_use_result` and `tool_result_meta` describe its result only when it has just one.
+    /// The line's own fields describe its result only when it has just one.
     private mutating func toolResults(_ line: WireToolResults) -> [ToolResult] {
         let single = line.results.count == 1
         return line.results.map { wire in
@@ -483,11 +485,19 @@ struct ClaudeEventMapper {
                 }
                 : nil
             return ToolResult(toolCallID: wire.toolUseID, isError: wire.isError,
-                              text: ClaudeTools.resultText(wire.content),
+                              text: Self.shownText(ClaudeTools.resultText(wire.content), isError: wire.isError),
                               deniedByUser: single
-                                  && ClaudeTools.deniedByUser(toolCallID: wire.toolUseID, meta: line.meta),
+                                  && ClaudeTools.deniedByUser(toolCallID: wire.toolUseID, meta: line.meta,
+                                                              saved: line.permissionDecision),
                               fileChange: fileChange)
         }
+    }
+
+    // See docs/notes/implementation-notes.md#approvals
+    private static func shownText(_ text: String?, isError: Bool) -> String? {
+        let introduction = ClaudeApprovals.noteIntroduction + "\n"
+        guard isError, let text, text.hasPrefix(introduction) else { return text }
+        return String(text.dropFirst(introduction.count))
     }
 
     private static func date(milliseconds: Double) -> Date { Date(timeIntervalSince1970: milliseconds / 1000) }

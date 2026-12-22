@@ -79,15 +79,17 @@ public struct ApprovalView: View {
     private let agentName: String
     private let call: ToolCall?
     private let keys: ApprovalKeyRouter?
+    private let chooseFolder: () async -> URL?
     private let respond: (ApprovalDecision) -> Void
 
     /// `call` is the thread's tool call behind the request, for its kind and full input.
     public init(request: ApprovalRequest, agentName: String, call: ToolCall? = nil, keys: ApprovalKeyRouter? = nil,
-                respond: @escaping (ApprovalDecision) -> Void) {
+                chooseFolder: @escaping () async -> URL? = { nil }, respond: @escaping (ApprovalDecision) -> Void) {
         self.request = request
         self.agentName = agentName
         self.call = call
         self.keys = keys
+        self.chooseFolder = chooseFolder
         self.respond = respond
     }
 
@@ -97,7 +99,7 @@ public struct ApprovalView: View {
             case .tool(let name, let summary, let detail, let sessionRule, let switchMode):
                 PermissionCard(id: request.id, name: name, summary: summary, detail: detail, sessionRule: sessionRule,
                                switchMode: switchMode, requester: request.requester, call: call, agentName: agentName,
-                               keys: keys, respond: respond)
+                               keys: keys, place: request.place, chooseFolder: chooseFolder, respond: respond)
             case .questions(let questions):
                 QuestionCard(id: request.id, questions: questions, keys: keys, respond: respond)
             case .plan(let text, let approvals):

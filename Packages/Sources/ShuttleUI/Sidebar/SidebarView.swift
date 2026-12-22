@@ -49,7 +49,7 @@ public struct SidebarView: View {
             .padding(.top, 6)
             .padding(.bottom, 4)
 
-            projectList
+            sectionList
 
             Divider()
             SidebarFooter(updates: workspace.updates, advisories: advisories, onAddProject: addProject,
@@ -95,27 +95,27 @@ public struct SidebarView: View {
         .help("New session (⌘N)")
     }
 
-    private var projectList: some View {
+    private var sectionList: some View {
         let grouped = workspace.filtered(searchText)
         let searching = !searchText.allSatisfy(\.isWhitespace)
-        let visibleProjects = searching
-            ? workspace.projects.filter { !(grouped[$0.id] ?? []).isEmpty }
-            : workspace.projects
+        let visibleSections = searching
+            ? workspace.sections.filter { !(grouped[$0.id] ?? []).isEmpty }
+            : workspace.sections
 
         return List(selection: selectionBinding) {
-            if searching && visibleProjects.isEmpty {
+            if searching && visibleSections.isEmpty {
                 Text("No matching sessions")
                     .foregroundStyle(.secondary)
                     .selectionDisabled()
             }
-            ForEach(visibleProjects) { project in
+            ForEach(visibleSections) { project in
                 DisclosureGroup(isExpanded: expansionBinding(for: project.id, forced: searching)) {
                     SectionRows(sessions: grouped[project.id] ?? [], workspace: workspace, searching: searching,
                                 limit: limits[project.id] ?? SidebarSessions.short,
                                 onLimit: { limits[project.id] = $0 },
                                 menu: sessionContextMenu)
                 } label: {
-                    ProjectHeader(project: project,
+                    SectionHeader(project: project,
                                   onToggle: { toggleExpanded(project.id) },
                                   onNewSession: { startSession(in: project.id) })
                         .selectionDisabled()
@@ -149,17 +149,19 @@ public struct SidebarView: View {
     @ViewBuilder
     private func projectContextMenu(_ project: Project) -> some View {
         Button("New Session") { startSession(in: project.id) }
-        Divider()
-        Button("Remove project from sidebar") {
-            guard workspace.canRemoveProject(project.id) else {
-                refusal = Self.stopBeforeRemoving
-                return
-            }
-            Task {
-                do {
-                    try await workspace.removeProject(project.id)
-                } catch {
+        if project.id != Project.noFolderID {
+            Divider()
+            Button("Remove project from sidebar") {
+                guard workspace.canRemoveProject(project.id) else {
                     refusal = Self.stopBeforeRemoving
+                    return
+                }
+                Task {
+                    do {
+                        try await workspace.removeProject(project.id)
+                    } catch {
+                        refusal = Self.stopBeforeRemoving
+                    }
                 }
             }
         }
@@ -180,37 +182,23 @@ public struct SidebarView: View {
     }
 
     private func newSession() {
-        if let projectID = newSessionProjectID {
-            startSession(in: projectID)
-        } else if let folder = Self.chooseFolder() {
-            startSession(in: add(folder).id)
-        }
+        startSession(in: SidebarSessions.newSessionSection(selected: workspace.selection?.projectID,
+                                                           lastAdded: lastAddedProjectID,
+                                                           projects: workspace.projects.map(\.id)))
     }
 
     private func addProject() {
         guard let folder = Self.chooseFolder() else { return }
-        _ = add(folder)
-    }
-
-    private var newSessionProjectID: UUID? {
-        let ids = workspace.projects.map(\.id)
-        if let id = workspace.selection?.projectID, ids.contains(id) { return id }
-        if let id = lastAddedProjectID, ids.contains(id) { return id }
-        return ids.count == 1 ? ids[0] : nil
+        let project = workspace.addProject(folder)
+        lastAddedProjectID = project.id
+        setExpanded(project.id, true)
+        Task { await workspace.refresh() }
     }
 
     private func startSession(in projectID: UUID) {
         searchText = ""
         setExpanded(projectID, true)
         workspace.selection = workspace.newSession(in: projectID, engine: workspace.newSessionEngine)
-    }
-
-    private func add(_ folder: URL) -> Project {
-        let project = workspace.addProject(folder)
-        lastAddedProjectID = project.id
-        setExpanded(project.id, true)
-        Task { await workspace.refresh() }
-        return project
     }
 
     private func delete(_ session: SidebarSession) {
@@ -335,9 +323,9 @@ private struct SectionRows<RowMenu: View>: View {
     }
 }
 
-// MARK: - Project header
+// MARK: - Section header
 
-private struct ProjectHeader: View {
+private struct SectionHeader: View {
     let project: Project
     let onToggle: () -> Void
     let onNewSession: () -> Void
@@ -345,6 +333,15 @@ private struct ProjectHeader: View {
     @State private var isHovering = false
 
     var body: some View {
+        if project.id == Project.noFolderID {
+            header(newSession: "New session without a folder")
+        } else {
+            header(newSession: "New session in \(project.name)")
+                .help(project.folder.path(percentEncoded: false))
+        }
+    }
+
+    private func header(newSession: String) -> some View {
         HStack(spacing: 4) {
             Text(verbatim: project.name)
                 .fontWeight(.semibold)
@@ -356,14 +353,13 @@ private struct ProjectHeader: View {
                     .foregroundStyle(.secondary)
             }
             .buttonStyle(.borderless)
-            .help("New session in \(project.name)")
-            .accessibilityLabel("New session in \(project.name)")
+            .help(newSession)
+            .accessibilityLabel(newSession)
             .opacity(isHovering ? 1 : 0)
         }
         .contentShape(Rectangle())
         .onTapGesture(perform: onToggle)
         .onHover { isHovering = $0 }
-        .help(project.folder.path(percentEncoded: false))
     }
 }
 

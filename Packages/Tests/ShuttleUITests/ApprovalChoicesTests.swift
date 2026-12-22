@@ -47,6 +47,49 @@ struct ApprovalChoicesTests {
         #expect(choices.map(\.key) == ["1", "2", "3"])
     }
 
+    // MARK: - Without a folder
+
+    @Test func aFileElsewhereOrACommandCanGoToAnotherFolder() {
+        for place in [SavePlace.file, .command] {
+            let choices = ApprovalChoices.forTool(name: "Write", sessionRule: nil, switchMode: nil, place: place)
+            #expect(choices.map(\.title) == ["Allow", "Choose another folder…", "Deny"])
+            #expect(choices.map(\.key) == ["1", "2", "3"])
+            #expect(choices.map(\.decision) == [.allow, nil, .deny(message: nil, interrupt: true)])
+            #expect(choices.map(\.picksFolder) == [false, true, false])
+            #expect(choices.map(\.takesNote) == [false, false, true])
+            #expect(ApprovalChoices.highlightedChoiceID(in: choices, isNoteOpen: false) == "allow")
+            #expect(ApprovalChoices.toolKey(.confirm, choices: choices, note: nil) == .respond(.allow))
+            #expect(ApprovalChoices.toolKey(.digit(2), choices: choices, note: nil) == .chooseFolder)
+            #expect(ApprovalChoices.toolKey(.digit(3), choices: choices, note: nil)
+                == .respond(ApprovalChoices.bareDeny))
+        }
+    }
+
+    @Test func aFileInShuttlesOwnFolderAsksForAFolderFirst() {
+        let choices = ApprovalChoices.forTool(name: "Write", sessionRule: nil, switchMode: nil, place: .ownFolder)
+        #expect(choices.map(\.title) == ["Choose a folder…", "Allow", "Deny"])
+        #expect(choices.map(\.key) == ["1", "2", "3"])
+        #expect(choices.map(\.picksFolder) == [true, false, false])
+        #expect(ApprovalChoices.highlightedChoiceID(in: choices, isNoteOpen: false) == choices.first?.id)
+        #expect(ApprovalChoices.toolKey(.confirm, choices: choices, note: nil) == .chooseFolder)
+        #expect(ApprovalChoices.toolKey(.digit(1), choices: choices, note: nil) == .chooseFolder)
+        #expect(ApprovalChoices.toolKey(.digit(2), choices: choices, note: nil) == .respond(.allow))
+        #expect(ApprovalChoices.toolKey(.cancel, choices: choices, note: nil) == .respond(ApprovalChoices.bareDeny))
+        #expect(ApprovalChoices.toolKey(.tab, choices: choices, note: nil) == .openNote)
+        #expect(ApprovalChoices.toolKey(.confirm, choices: choices, note: "to trips")
+            == .respond(.deny(message: "to trips", interrupt: false)))
+        #expect(ApprovalChoices.toolKey(.digit(1), choices: choices, note: "to trips") == .ignored)
+    }
+
+    @Test func aSubagentsRequestHasNoFolderChoice() {
+        for place in [SavePlace.file, .command, .ownFolder] {
+            let choices = ApprovalChoices.forTool(name: "Write", sessionRule: nil, switchMode: nil, takesNote: false,
+                                                  place: place)
+            #expect(choices.map(\.title) == ["Allow", "Deny"])
+            #expect(ApprovalChoices.toolKey(.confirm, choices: choices, note: nil) == .respond(.allow))
+        }
+    }
+
     @Test func emptyNoteDenyInterrupts() {
         #expect(ApprovalChoices.deny(note: "") == .deny(message: nil, interrupt: true))
         #expect(ApprovalChoices.deny(note: "  \n ") == .deny(message: nil, interrupt: true))

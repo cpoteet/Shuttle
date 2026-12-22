@@ -188,10 +188,12 @@ REAL CLI claude controls|RealClaudeTests/aNewSessionTakesEveryControlBeforeAMess
 REAL CLI claude readings|RealClaudeTests/usageContextAndSettingsAreReadable
 REAL CLI claude defaults|RealClaudeTests/defaultsInEffectAreReadable
 REAL CLI claude title|RealClaudeTests/theTitleRequestIsAccepted
+REAL CLI claude no folder|RealClaudeTests/aNoFolderSessionAsksAndAllowsTheWeb
 REAL CLI codex catalog|RealCodexTests/catalogListsModelsModesAndCommands
 REAL CLI codex thread|RealCodexTests/aNewThreadReportsUsageAndTakesSettings
 REAL CLI codex defaults|RealCodexTests/defaultsInEffectAreReadable
 REAL CLI codex title thread|RealCodexTests/theTitleThreadIsIsolated
+REAL CLI codex no folder|RealCodexTests/aNoFolderThreadOpensReadOnly
 REAL SCHEMA requests, installed summary|CodexSchemaTests/everyRequestShuttleSendsIsInTheSchema
 REAL SCHEMA messages, installed summary|CodexSchemaTests/everyMessageShuttleHandlesIsInTheSchema
 REAL HISTORY claude|RealHistoryTests/newestSessionsOpen

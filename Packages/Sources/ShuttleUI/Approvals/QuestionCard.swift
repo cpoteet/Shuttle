@@ -215,7 +215,7 @@ struct QuestionCard: View {
         case .openNote:
             openOther()
             return true
-        case .handled:
+        case .handled, .chooseFolder:
             if focus == .other { focus = .card }
             return true
         case .ignored:

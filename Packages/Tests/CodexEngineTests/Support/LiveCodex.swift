@@ -124,11 +124,11 @@ enum LiveCodex {
     }
 
     /// The session is closed and its thread archived in every path; nothing it started may outlive it.
-    static func withSession(_ name: String, mode: String, files: [String: String] = [:],
+    static func withSession(_ name: String, mode: String, files: [String: String] = [:], noFolderIn own: URL? = nil,
                             _ body: (Live) async throws -> Void) async throws {
         try requireCleanEnvironment()
         try #require([CodexModes.readOnly, CodexModes.workspace].contains(mode))
-        let folder = try freshFolder(name)
+        let folder = try own ?? freshFolder(name)
         for (path, text) in files {
             let file = folder.appendingPathComponent(path)
             try FileManager.default.createDirectory(at: file.deletingLastPathComponent(),
@@ -145,7 +145,7 @@ enum LiveCodex {
             RecordingTransport(try ProcessTransport(executable: executable, environment: environment, folder: folder), wire)
         })
         let opened = try await engine.open(SessionRequest(folder: folder, model: model, effort: "low",
-                                                          permissionMode: mode))
+                                                          permissionMode: mode, hasNoFolder: own != nil))
         let session = try #require(opened as? CodexLiveSession)
         let servers = descendants(of: getpid()).filter { $0.command.contains("codex app-server") }
         let log = EventLog(session)
@@ -203,6 +203,117 @@ enum LiveCodex {
             }
             return String(String(describing: event).replacingOccurrences(of: "ShuttleCore.", with: "").prefix(240))
         }
+    }
+
+    // MARK: - No folder
+
+    /// `own` stands in for Shuttle's own folder, the others for folders the user names.
+    struct Places {
+        let own: URL
+        let first: URL
+        let second: URL
+    }
+
+    // See docs/notes/implementation-notes.md#live-cli-tests
+    static func withNoFolderSession(_ name: String, _ body: (Live, Places) async throws -> Void) async throws {
+        // `resolvingSymlinksInPath` would drop the /private that the server reports.
+        let temporary = try #require(realpath(FileManager.default.temporaryDirectory.path, nil))
+        defer { free(temporary) }
+        let own = URL(fileURLWithPath: String(cString: temporary), isDirectory: true)
+            .appendingPathComponent("shuttle-nofolder-codex-\(name)", isDirectory: true)
+        let shared = URL(fileURLWithPath: "/Users/Shared", isDirectory: true)
+        let named = shared.appendingPathComponent("shuttle-nofolder-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        let folders = [own] + ["first", "second"].map { named.appendingPathComponent($0, isDirectory: true) }
+        for folder in folders {
+            var above = folder
+            while above.path != "/" {
+                above.deleteLastPathComponent()
+                for marker in [".git", "AGENTS.md", "CLAUDE.md"] {
+                    let path = above.appendingPathComponent(marker).path
+                    try #require(!FileManager.default.fileExists(atPath: path), "\(path)")
+                }
+            }
+        }
+        try? FileManager.default.removeItem(at: own)
+        removeOldFolders(in: shared)
+        defer { for folder in [own, named] { try? FileManager.default.removeItem(at: folder) } }
+        for folder in folders { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
+        try await withSession("nofolder-\(name)", mode: CodexModes.readOnly, noFolderIn: folders[0]) { live in
+            try await body(live, Places(own: folders[0], first: folders[1], second: folders[2]))
+        }
+    }
+
+    /// A run that was killed can't remove the folders it named.
+    static func removeOldFolders(in shared: URL) {
+        let keys: Set<URLResourceKey> = [.creationDateKey, .isDirectoryKey]
+        let found = try? FileManager.default.contentsOfDirectory(at: shared, includingPropertiesForKeys: Array(keys))
+        for folder in found ?? [] where folder.lastPathComponent.wholeMatch(of: /shuttle-nofolder-[0-9A-F]{8}/) != nil {
+            guard let values = try? folder.resourceValues(forKeys: keys), values.isDirectory == true,
+                  let made = values.creationDate, made.timeIntervalSinceNow < -24 * 60 * 60 else { continue }
+            try? FileManager.default.removeItem(at: folder)
+        }
+    }
+
+    /// The thread of `live`, which is closed, opened again without a folder.
+    static func withReopened(_ live: Live, _ body: (Live) async throws -> Void) async throws {
+        let answers = live.wire.lines.count
+        let opened = try await live.engine.open(SessionRequest(folder: live.folder, resumeSessionID: live.threadID,
+                                                               hasNoFolder: true))
+        let session = try #require(opened as? CodexLiveSession)
+        let servers = descendants(of: getpid()).filter { $0.command.contains("codex app-server") }
+        let again = Live(engine: live.engine, session: session, threadID: live.threadID, log: EventLog(session),
+                         wire: live.wire, folder: live.folder)
+        var failure: (any Error)?
+        do {
+            _ = try await first(again.log, within: .seconds(5), "permissionModeChanged") { $0.permissionMode }
+            try await requireRestricted(again)
+            let answer = live.wire.lines.dropFirst(answers).first { $0.message["result"]?["sandbox"] != nil }
+            try #require(answer?.message["result"]?["sandbox"]?["type"] == "readOnly")
+            try await body(again)
+        } catch {
+            failure = error
+        }
+        await session.close()
+        for line in summary(await again.log.events) { print("LIVE[reopened]| \(line)") }
+        #expect(!servers.isEmpty)
+        #expect(await waitUntilGone(servers.map(\.pid), timeout: .seconds(15)))
+        if let failure { throw failure }
+    }
+
+    /// Sends `text` and answers each request with `decide` until the thread rests: an answer can start another turn.
+    static func runUntilRest(_ live: Live, _ text: String,
+                             decide: (ApprovalRequest) -> ApprovalDecision) async throws -> [EngineEvent] {
+        let start = await live.log.events.count
+        try await live.session.send(UserInput(text: text))
+        let deadline = ContinuousClock.now + .seconds(150)
+        var answered: Set<String> = []
+        var restingSince: ContinuousClock.Instant?
+        while ContinuousClock.now < deadline {
+            let events = Array(await live.log.events.dropFirst(start))
+            if events.contains(where: { if case .ended = $0 { true } else { false } }) { break }
+            for request in events.compactMap(\.approval) where answered.insert(request.id).inserted {
+                let decision = decide(request)
+                print("LIVE| \(request.kind) -> \(decision)")
+                try await live.session.respond(to: request.id, with: decision)
+                restingSince = nil
+            }
+            let finished = events.compactMap(\.turnFinished).count
+            if finished > 0, finished == events.filter(\.turnStarted).count {
+                let since = restingSince ?? ContinuousClock.now
+                restingSince = since
+                if ContinuousClock.now - since > .seconds(2) { return events }
+            } else {
+                restingSince = nil
+            }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        throw LiveTestFailure(description: "the thread did not come to rest: \(text)")
+    }
+
+    /// The names of the files in `folder`, at any depth.
+    static func files(in folder: URL) -> [String] {
+        (FileManager.default.subpaths(atPath: folder.path) ?? []).map { folder.appendingPathComponent($0) }
+            .filter { !$0.hasDirectoryPath }.map(\.lastPathComponent).sorted()
     }
 
     // MARK: - Turns

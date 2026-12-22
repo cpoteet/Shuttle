@@ -14,7 +14,7 @@ public struct CodexEngine: AgentEngine {
             changesEffortInPlace: true, canUndoFiles: true,
             permissionModes: CodexModes.options(profiles: nil, collaborationModes: nil), supportsFastMode: true,
             attachmentKinds: [.image], addsFoldersInPlace: true, reportsBackgroundTasks: true, reportsPlanUsage: true,
-            assignsSessionIDs: true),
+            assignsSessionIDs: true, noFolderModes: CodexNoFolder.modes),
         bundledCatalog: EngineCatalog(current: [], more: [], commands: CodexCatalog.commandTable),
         deletedHistoryNote: "It is archived in Codex, where it can be restored.")
 
@@ -94,6 +94,7 @@ public struct CodexEngine: AgentEngine {
     }
 
     public func open(_ request: SessionRequest) async throws -> any LiveSession {
+        let request = CodexNoFolder.request(request)
         var resume: CodexResume?
         if let id = request.resumeSessionID, CodexModes.needsLastSettings(request) {
             do {

@@ -43,8 +43,8 @@ final class WorkspaceListingTests {
         let workspace = makeWorkspace()
         let (a, b) = (workspace.addProject(folderA), workspace.addProject(folderB))
         await workspace.refresh()
-        #expect(first.listingCalls == [[a.folder, b.folder]])
-        #expect(second.listingCalls == [[a.folder, b.folder]])
+        #expect(first.listingCalls == [[workspace.noFolder.folder, a.folder, b.folder]])
+        #expect(second.listingCalls == [[workspace.noFolder.folder, a.folder, b.folder]])
         #expect(workspace.sessions[a.id]?.map(\.ref) == [ref("a1", first, a)])
         #expect(Set(workspace.sessions[b.id]?.map(\.ref) ?? []) == [ref("a2", first, b), ref("b1", second, b)])
     }
@@ -129,7 +129,7 @@ final class WorkspaceListingTests {
         let workspace = makeWorkspace()
         let project = workspace.addProject(link)
         await workspace.refresh()
-        #expect(first.listingCalls == [[project.folder]])
+        #expect(first.listingCalls == [[workspace.noFolder.folder, project.folder]])
         #expect(project.folder.lastPathComponent == "link")
         #expect(ids(workspace, project) == ["a1"])
     }
@@ -236,7 +236,7 @@ final class WorkspaceListingTests {
         #expect(workspace.selection == nil)
         #expect(second.opened.first?.closeCalls == 1)
         #expect(second.deletions.isEmpty)
-        #expect(second.listingCalls.allSatisfy { $0 == [project.folder] })
+        #expect(second.listingCalls.allSatisfy { $0 == [workspace.noFolder.folder, project.folder] })
     }
 
     @Test func aSessionOnceListedIsNotDeletedWithoutAskingItsAgent() async throws {
@@ -365,7 +365,7 @@ final class WorkspaceListingTests {
         let pending = workspace.pendingHistoryRefreshes
         #expect(pending.count == 1)
         for refresh in pending { await refresh.value }
-        #expect(second.listingCalls == [[a.folder, b.folder]])
+        #expect(second.listingCalls == [[workspace.noFolder.folder, a.folder, b.folder]])
         #expect(first.listingCalls.isEmpty)
         #expect(ids(workspace, b) == ["b1"])
     }

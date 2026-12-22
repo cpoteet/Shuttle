@@ -62,7 +62,10 @@ import Testing
         let deny = try Self.require(mapper.reply(to: Self.deniedPromptID,
                                                  with: .deny(message: "No to this one.", interrupt: false)))
         #expect(try Self.json(allow) == Self.json(try Self.sentLine("claude-permission-prompts-stdio", 3)))
-        #expect(try Self.json(deny) == Self.json(try Self.sentLine("claude-permission-prompts-stdio", 5)))
+        let recorded = String(decoding: try Self.sentLine("claude-permission-prompts-stdio", 5), as: UTF8.self)
+        let introduced = recorded.replacingOccurrences(of: "No to this one.",
+                                                       with: Self.introduction + #"\nNo to this one."#)
+        #expect(try Self.json(deny) == Self.json(Data(introduced.utf8)))
         #expect(allow.last == 0x0A && allow.filter { $0 == 0x0A }.count == 1)
     }
 
@@ -224,6 +227,28 @@ import Testing
         }
     }
 
+    @Test func requestsNameTheirKindAndFiles() throws {
+        for (tool, field, path, kind, files) in [
+            ("Write", "file_path", "/tmp/a.md", ToolKind.edit, ["/tmp/a.md"]),
+            ("Edit", "file_path", "notes/a.md", .edit, ["notes/a.md"]),
+            ("MultiEdit", "file_path", "/tmp/a.md", .edit, ["/tmp/a.md"]),
+            ("NotebookEdit", "notebook_path", "/tmp/a.ipynb", .edit, ["/tmp/a.ipynb"]),
+            ("Write", "file_path", "~/a.md", .edit, [NSHomeDirectory() + "/a.md"]),
+            ("Write", "file_path", "~root/a.md", .edit, ["~root/a.md"]),
+            ("Write", "file_path", "~a.md", .edit, ["~a.md"]),
+            ("Write", "path", "/tmp/a.md", .edit, []),
+            ("Read", "file_path", "/tmp/a.md", .read, []),
+            ("Bash", "command", "touch /tmp/a.md", .command, []),
+        ] {
+            let line = Data((#"{"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","#
+                + #""tool_name":"\#(tool)","input":{"\#(field)":"\#(path)"}}}"#).utf8)
+            let request = try #require(Self.mapped(line).request)
+            #expect(request.toolKind == kind, "\(tool)")
+            #expect(request.files == files, "\(tool)")
+            #expect(request.place == nil)
+        }
+    }
+
     @Test func sessionRuleTextNamesEachRule() {
         let suggestions = """
             [{"type":"addRules","rules":[{"toolName":"Bash","ruleContent":"ls /tmp"}],"behavior":"allow","destination":"localSettings"},
@@ -279,6 +304,70 @@ import Testing
         var mapper = try Self.replay("claude-permission-prompts-stdio").mapper
         let line = try Self.require(mapper.reply(to: Self.firstPromptID, with: .deny(message: nil, interrupt: true)))
         #expect(try Self.reply(line) == ["behavior": "deny", "message": "The user denied this action."])
+    }
+
+    private static let introduction = "The user doesn't want to proceed with this tool use. "
+        + "The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). "
+        + "To tell you how to proceed, the user said:"
+
+    private static func denyMessage(_ note: String?, in fixture: String) throws -> String {
+        var (mapper, events) = try replay(fixture)
+        let id = try #require(requests(events).first).id
+        let line = try require(mapper.reply(to: id, with: .deny(message: note, interrupt: false)))
+        return try #require(try reply(line)["message"] as? String)
+    }
+
+    @Test(arguments: [("claude-permission-prompts-stdio", "Use the other file."),
+                      ("claude-plan-mode-exit", "Use the other file."),
+                      ("claude-plan-mode-exit", "Keep planning.")])
+    func aNoteOnAToolOrPlanIsGivenAsTheUsersWords(fixture: String, note: String) throws {
+        #expect(try Self.denyMessage(note, in: fixture) == Self.introduction + "\n" + note)
+    }
+
+    @Test func aDeclinedQuestionSendsItsMessageAsItIs() throws {
+        #expect(try Self.denyMessage("The user declined to answer.", in: "claude-ask-user-question")
+            == "The user declined to answer.")
+    }
+
+    @Test func anEmptyNoteUsesTheDefaultMessage() throws {
+        #expect(try Self.denyMessage("", in: "claude-permission-prompts-stdio") == "The user denied this action.")
+    }
+
+    @Test func aNoteOnAnUnreadableQuestionIsTheUsersWords() throws {
+        let line = Data(#"""
+            {"type":"control_request","request_id":"q1","request":{"subtype":"can_use_tool","tool_name":"AskUserQuestion","input":{}}}
+            """#.utf8)
+        var mapper = Self.mapped(line).mapper
+        let reply = try Self.reply(try Self.require(mapper.reply(to: "q1", with: .deny(message: "No.", interrupt: false))))
+        #expect(reply["message"] as? String == Self.introduction + "\nNo.")
+    }
+
+    private static func resultLine(_ content: String) throws -> Data {
+        try JSONSerialization.data(withJSONObject: [
+            "type": "user", "uuid": UUID().uuidString, "timestamp": "2026-12-22T10:00:00.000Z",
+            "message": ["role": "user", "content": [
+                ["type": "tool_result", "tool_use_id": "toolu_1", "is_error": true, "content": content],
+            ]],
+        ])
+    }
+
+    private static func liveAndHistoryText(_ content: String) throws -> [String?] {
+        var mapper = ClaudeEventMapper()
+        _ = mapper.userMessageSent(id: UUID().uuidString.lowercased())
+        let line = try resultLine(content)
+        let events = mapper.map(line: line)
+            + ClaudeHistoryReader.entries(from: line).compactMap { if case let .event(event) = $0 { event } else { nil } }
+        return events.compactMap { if case let .toolResult(result) = $0 { result.text } else { nil } }
+    }
+
+    @Test func aDeniedResultShowsOnlyTheNote() throws {
+        #expect(try Self.liveAndHistoryText(Self.introduction + "\nUse the other file.")
+            == ["Use the other file.", "Use the other file."])
+    }
+
+    @Test func aResultQuotingTheIntroductionElsewhereIsUntouched() throws {
+        let content = "1: " + Self.introduction + "\nUse the other file."
+        #expect(try Self.liveAndHistoryText(content) == [content, content])
     }
 
     @Test func freeTextAnswerIsSentAsTyped() throws {

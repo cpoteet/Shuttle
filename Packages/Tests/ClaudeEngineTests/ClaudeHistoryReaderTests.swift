@@ -87,6 +87,26 @@ import Testing
         return model
     }
 
+    // MARK: - Denials
+
+    @Test func aRefusedCallIsStillDeniedAfterReopening() throws {
+        let data = try Self.lines([
+            ["type": "assistant", "uuid": "a-1", "timestamp": "2026-01-05T10:00:00.000Z",
+             "message": ["id": "msg_made_up", "content": [["type": "tool_use", "id": "toolu_made_up", "name": "Write",
+                                                           "input": ["file_path": "/made/up/a.md", "content": "a"]]]]],
+            ["type": "user", "uuid": "u-1", "timestamp": "2026-01-05T10:00:01.000Z",
+             "toolUseResult": "User rejected tool use", "toolDenialKind": "user-rejected",
+             "permissionDecision": ["decision": "reject", "source": "user_reject", "reasonCode": "workingDir"],
+             "message": ["role": "user", "content": [["type": "tool_result", "tool_use_id": "toolu_made_up",
+                                                      "is_error": true, "content": "Not that one."]]]],
+        ])
+        let results = ClaudeHistoryReader.entries(from: data).compactMap {
+            if case .event(.toolResult(let result)) = $0 { result } else { nil }
+        }
+        #expect(results == [ToolResult(toolCallID: "toolu_made_up", isError: true, text: "Not that one.",
+                                       deniedByUser: true)])
+    }
+
     // MARK: - Rows
 
     private struct Row: Equatable, CustomStringConvertible {

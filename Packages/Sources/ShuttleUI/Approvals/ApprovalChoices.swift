@@ -5,14 +5,16 @@ struct ApprovalChoice: Equatable, Identifiable {
     let id: String
     let title: String
     let key: Character?
-    /// nil: the choice needs the note field before it can answer.
+    /// nil: the choice needs the note field or the folder panel before it can answer.
     let decision: ApprovalDecision?
     let takesNote: Bool
+    var picksFolder = false
 }
 
 enum ApprovalKeyOutcome: Equatable {
     case respond(ApprovalDecision)
     case openNote
+    case chooseFolder
     case handled
     case ignored
 }
@@ -24,7 +26,7 @@ enum ApprovalChoices {
     static let bareDeny = ApprovalDecision.deny(message: nil, interrupt: true)
 
     static func forTool(name: String, sessionRule: String?, switchMode: ModeSwitch?,
-                        takesNote: Bool = true) -> [ApprovalChoice] {
+                        takesNote: Bool = true, place: SavePlace? = nil) -> [ApprovalChoice] {
         var choices = [ApprovalChoice(id: "allow", title: "Allow", key: nil, decision: .allow, takesNote: false)]
         if let sessionRule {
             choices.append(ApprovalChoice(id: "allowForSession", title: "Allow for this session: \(sessionRule)",
@@ -36,6 +38,13 @@ enum ApprovalChoices {
         }
         choices.append(ApprovalChoice(id: "deny", title: "Deny", key: nil, decision: bareDeny,
                                       takesNote: takesNote))
+        // The chosen folder travels as a note.
+        if let place, takesNote {
+            let isFirst = place == .ownFolder
+            choices.insert(ApprovalChoice(id: "chooseFolder",
+                                          title: isFirst ? "Choose a folder…" : "Choose another folder…", key: nil,
+                                          decision: nil, takesNote: false, picksFolder: true), at: isFirst ? 0 : 1)
+        }
         return numbered(choices)
     }
 
@@ -83,7 +92,7 @@ enum ApprovalChoices {
         }
         switch key {
         case .digit(let digit): return choose(digit, in: choices)
-        case .confirm: return choices.first?.decision.map(ApprovalKeyOutcome.respond) ?? .ignored
+        case .confirm: return choices.first.map(outcome) ?? .ignored
         case .cancel: return .respond(bareDeny)
         case .tab: return choices.contains(where: \.takesNote) ? .openNote : .handled
         case .previous, .next: return .ignored
@@ -108,14 +117,19 @@ enum ApprovalChoices {
 
     private static func choose(_ digit: Int, in choices: [ApprovalChoice]) -> ApprovalKeyOutcome {
         guard let key = key(for: digit), let choice = choices.first(where: { $0.key == key }) else { return .ignored }
+        return outcome(of: choice)
+    }
+
+    private static func outcome(of choice: ApprovalChoice) -> ApprovalKeyOutcome {
         if let decision = choice.decision { return .respond(decision) }
+        if choice.picksFolder { return .chooseFolder }
         return choice.takesNote ? .openNote : .ignored
     }
 
     private static func numbered(_ choices: [ApprovalChoice]) -> [ApprovalChoice] {
         choices.enumerated().map { index, choice in
             ApprovalChoice(id: choice.id, title: choice.title, key: key(for: index + 1),
-                           decision: choice.decision, takesNote: choice.takesNote)
+                           decision: choice.decision, takesNote: choice.takesNote, picksFolder: choice.picksFolder)
         }
     }
 }

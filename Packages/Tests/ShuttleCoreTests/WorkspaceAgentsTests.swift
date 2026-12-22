@@ -8,6 +8,7 @@ final class AgentsFakeSession: LiveSession {
     private let continuation: AsyncStream<EngineEvent>.Continuation
     private let inputs = Mutex<[String]>([])
     private let closes = Mutex(0)
+    private let performed = Mutex<[SessionControl]>([])
     private let titles: FakeTitles
 
     init(titles: FakeTitles = FakeTitles()) {
@@ -17,11 +18,12 @@ final class AgentsFakeSession: LiveSession {
 
     var sent: [String] { inputs.withLock { $0 } }
     var closeCalls: Int { closes.withLock { $0 } }
+    var controls: [SessionControl] { performed.withLock { $0 } }
 
     func emit(_ event: EngineEvent) { continuation.yield(event) }
 
     func send(_ input: UserInput) async throws { inputs.withLock { $0.append(input.text) } }
-    func perform(_ control: SessionControl) async throws {}
+    func perform(_ control: SessionControl) async throws { performed.withLock { $0.append(control) } }
     func respond(to requestID: String, with decision: ApprovalDecision) async throws {}
     func undoFiles(before messageID: UUID, preview: Bool) async throws -> FileUndo {
         FileUndo(canUndo: false, files: [], error: nil)
@@ -112,6 +114,7 @@ final class AgentsFakeEngine: AgentEngine {
         var deletions: [String] = []
         var catalog: Result<EngineCatalog, CatalogRefused> = .success(.empty)
         var catalogFolders: [URL] = []
+        var missingFolders: [URL] = []
         var advisory: String?
         var installation: EngineInstallation?
         var cliChanges = 0
@@ -140,14 +143,14 @@ final class AgentsFakeEngine: AgentEngine {
     let titles = FakeTitles()
 
     init(id: EngineID, displayName: String = "Fake", assignsSessionIDs: Bool = true, assignedIDs: [String] = [],
-         bundledCatalog: EngineCatalog = .empty) {
+         bundledCatalog: EngineCatalog = .empty, noFolderModes: [String] = []) {
         descriptor = EngineDescriptor(
             id: id, displayName: displayName, cliName: id.rawValue,
             capabilities: EngineCapabilities(acceptsInputMidTurn: false, canInterrupt: false, canStopTasks: false,
                                              changesModelInPlace: false, changesEffortInPlace: false,
                                              canUndoFiles: false, permissionModes: [], supportsFastMode: true,
                                              attachmentKinds: [], addsFoldersInPlace: false,
-                                             assignsSessionIDs: assignsSessionIDs),
+                                             assignsSessionIDs: assignsSessionIDs, noFolderModes: noFolderModes),
             bundledCatalog: bundledCatalog)
         state.withLock { $0.assignedIDs = assignedIDs }
     }
@@ -157,6 +160,8 @@ final class AgentsFakeEngine: AgentEngine {
     var deletions: [String] { state.withLock { $0.deletions } }
     var historyRequests: [String] { state.withLock { $0.historyRequests } }
     var catalogFolders: [URL] { state.withLock { $0.catalogFolders } }
+    /// The folders that did not exist when `open` or `catalog(in:)` was asked to start a process in them.
+    var missingFolders: [URL] { state.withLock { $0.missingFolders } }
 
     func list(_ id: String, title: String = "Listed", hasTitle: Bool = false, in folder: URL) {
         let summary = SessionSummary(id: id, engine: descriptor.id, folder: folder, title: title,
@@ -257,7 +262,13 @@ final class AgentsFakeEngine: AgentEngine {
 
     func availability() async -> EngineAvailability { .missing(cliName: descriptor.cliName) }
 
+    private func noteStart(in folder: URL) {
+        guard !FileManager.default.fileExists(atPath: folder.path(percentEncoded: false)) else { return }
+        state.withLock { $0.missingFolders.append(folder) }
+    }
+
     func open(_ request: SessionRequest) async throws -> any LiveSession {
+        noteStart(in: request.folder)
         let session = AgentsFakeSession(titles: titles)
         let id = state.withLock { state in
             state.requests.append(request)
@@ -336,6 +347,7 @@ final class AgentsFakeEngine: AgentEngine {
     func transcript(_ output: TaskOutput) async throws -> [HistoryEntry] { throw CatalogRefused() }
 
     func catalog(in folder: URL) async throws -> EngineCatalog {
+        noteStart(in: folder)
         let result = state.withLock { state in
             state.catalogFolders.append(folder)
             return state.catalog

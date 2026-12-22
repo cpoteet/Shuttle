@@ -65,6 +65,22 @@ struct ComposerMenuTests {
         #expect(unknown.currentName == "dontAsk")
     }
 
+    @Test func withoutAFolderClaudesModeMenuHasManualAndPlan() {
+        let engine = ClaudeEngine()
+        let start = engine.descriptor.capabilities.noFolderModes.first
+        for catalog in [engine.descriptor.bundledCatalog, Self.catalog] {
+            func items(hasNoFolder: Bool) -> PermissionModeItems {
+                let controller = SessionController(engine: engine, request: SessionRequest(
+                    folder: FileManager.default.temporaryDirectory, permissionMode: start, hasNoFolder: hasNoFolder))
+                return PermissionModeItems(modes: controller.permissionModes(in: catalog.withoutFolderCommands),
+                                           current: controller.permissionMode)
+            }
+            #expect(items(hasNoFolder: true).modes.map(\.name) == ["Manual", "Plan"])
+            #expect(items(hasNoFolder: true).currentName == "Manual")
+            #expect(items(hasNoFolder: false).modes.count == Self.modes.count)
+        }
+    }
+
     // MARK: - Layout
 
     private static func size(_ view: some View) -> CGSize {
@@ -115,12 +131,23 @@ struct ComposerMenuTests {
         }
 
         let folder = FolderMenuItems(folder: URL(fileURLWithPath: "/work/Shuttle", isDirectory: true),
+                                     place: .folder,
                                      extraFolders: [URL(fileURLWithPath: "/work/dotfiles", isDirectory: true)],
                                      recentFolders: [URL(fileURLWithPath: "/work/Studio", isDirectory: true)],
-                                     offersRecent: true)
+                                     isUnsent: true)
         let folderSize = Self.size(FolderMenuContent(items: folder, onAction: { _ in }, onRemoveFolder: { _ in }))
         #expect(folderSize.width == 260)
         #expect(folderSize.height > 200)
+
+        func height(isUnsent: Bool) -> CGFloat {
+            let none = FolderMenuItems(folder: URL(fileURLWithPath: "/work/Shuttle", isDirectory: true),
+                                       place: .noFolder, extraFolders: [], recentFolders: [], isUnsent: isUnsent)
+            return Self.size(FolderMenuContent(items: none, onAction: { _ in }, onRemoveFolder: { _ in })).height
+        }
+        // One row and two rows, with nothing about a folder above them.
+        #expect(height(isUnsent: true) < 50)
+        #expect(height(isUnsent: false) < 80)
+        #expect(height(isUnsent: false) > height(isUnsent: true))
     }
 
     // MARK: - Panel
@@ -544,6 +571,7 @@ struct ComposerMenuTests {
     private struct FolderHost: View {
         @Bindable var state: MenuState
         let actions: FakeFolderActions
+        var place = FolderMenuItems.Place.folder
 
         var body: some View {
             VStack {
@@ -551,10 +579,10 @@ struct ComposerMenuTests {
                 HStack {
                     FolderMenu(menu: $state.menu,
                                items: FolderMenuItems(folder: URL(fileURLWithPath: "/work/Shuttle", isDirectory: true),
-                                                      extraFolders: [], recentFolders: [],
-                                                      offersRecent: true),
+                                                      place: place, extraFolders: [], recentFolders: [],
+                                                      isUnsent: true),
                                actions: actions, onChangeFolder: { _ in }, onAddFolder: { _ in },
-                               onRemoveFolder: { _ in })
+                               onRemoveFolder: { _ in }, onNoFolder: {})
                     Spacer()
                 }
             }
@@ -572,6 +600,21 @@ struct ComposerMenuTests {
         await Self.settle()
         #expect(actions.calls == [.copyPath(URL(fileURLWithPath: "/work/Shuttle", isDirectory: true))])
         window.close()
+    }
+
+    @Test func withoutAFolderThereIsNoPathToCopy() async throws {
+        let state = MenuState()
+        let actions = FakeFolderActions()
+        let window = Self.window(FolderHost(state: state, actions: actions, place: .noFolder), width: 400, height: 300)
+        defer { window.close() }
+        await Self.settle()
+        let shortcut = Self.key("c", code: 8, flags: [.command, .option], window: window)
+        #expect(!window.performKeyEquivalent(with: shortcut))
+        state.menu = .folder
+        await Self.settle()
+        #expect(try #require(window.childWindows?.first).performKeyEquivalent(with: shortcut) == false)
+        await Self.settle()
+        #expect(actions.calls.isEmpty)
     }
 
     // MARK: - Context

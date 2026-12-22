@@ -40,6 +40,21 @@ struct CatalogTests {
         #expect(Self.catalog.model(matching: "claude-opus-4-8-20260101") == nil)
     }
 
+    @Test func withoutFolderCommandsLeavesOutOnlyAddingFolders() {
+        func command(_ name: String, _ action: CommandAction?, isAvailable: Bool = true) -> SlashCommand {
+            SlashCommand(name: name, summary: "", argumentHint: nil, aliases: [], isAvailable: isAvailable,
+                         action: action)
+        }
+        let kept = [command("clear", .newSession), command("compact", nil), command("memory", nil, isAvailable: false)]
+        let modes = [PermissionModeOption(id: "ask", name: "Ask", summary: "")]
+        let catalog = EngineCatalog(current: Self.catalog.current, more: Self.catalog.more,
+                                    commands: [command("add-dir", .addFolder)] + kept
+                                        + [command("folder", .addFolder, isAvailable: false)],
+                                    permissionModes: modes)
+        #expect(catalog.withoutFolderCommands == EngineCatalog(current: Self.catalog.current, more: Self.catalog.more,
+                                                               commands: kept, permissionModes: modes))
+    }
+
     private static func levelled(_ id: String, _ levels: [String]) -> ModelOption {
         ModelOption(id: id, displayName: id, summary: nil, resolvedID: "resolved-" + id, effortLevels: levels,
                     supportsFast: false, isRecommended: false)

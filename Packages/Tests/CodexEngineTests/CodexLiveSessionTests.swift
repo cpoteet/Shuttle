@@ -977,6 +977,84 @@ import Testing
         }
     }
 
+    private static func openWithoutFolder() async throws -> Harness {
+        try await Harness.open(SessionRequest(folder: URL(fileURLWithPath: Harness.folder), hasNoFolder: true))
+    }
+
+    /// One Allow must never let a later save through unasked.
+    @Test func noFolderNeverGrantsWriting() async throws {
+        let harness = try await Self.openWithoutFolder()
+        let network: JSONValue = ["enabled": true]
+        let write: JSONValue = ["access": "write", "path": ["type": "path", "path": "/tmp/w"]]
+        let asked: [JSONValue] = [["network": network, "fileSystem": ["write": ["/tmp/w"]]],
+                                  ["network": network, "fileSystem": ["entries": [write]]]]
+        for (id, permissions) in asked.enumerated() {
+            for (offset, decision) in [ApprovalDecision.allow, .allowForSession].enumerated() {
+                let id = id * 2 + offset
+                harness.request(id: .number(Double(id)), "item/permissions/requestApproval",
+                                ["permissions": permissions])
+                #expect(await harness.card { $0.id == String(id) } == String(id))
+                try await harness.session.respond(to: String(id), with: decision)
+                #expect(await harness.reply(to: .number(Double(id)))?["result"]
+                    == ["permissions": ["network": network], "scope": "turn"])
+            }
+        }
+    }
+
+    @Test func aRequestForWritingAloneIsAnsweredNoAtOnce() async throws {
+        let harness = try await Self.openWithoutFolder()
+        harness.request(id: 5, "item/permissions/requestApproval",
+                        ["permissions": ["fileSystem": ["write": ["/tmp/w"]]]])
+        #expect(await harness.reply(to: 5)?["result"] == ["permissions": [:], "scope": "turn"])
+        harness.request(id: 6, "item/permissions/requestApproval",
+                        ["threadId": "another-thread", "permissions": ["fileSystem": ["write": ["/tmp/w"]]]])
+        #expect(await harness.reply(to: 6)?["error"]?["code"] == -32601)
+        #expect(await harness.log.events.compactMap(\.approval).isEmpty)
+        #expect(await harness.transport.written.filter { $0["method"] == nil && $0["id"] == 5 }.count == 1)
+        await #expect(throws: ApprovalNotPending.self) { try await harness.session.respond(to: "5", with: .allow) }
+    }
+
+    /// `grantRoot` asks for writes under it for the rest of the session.
+    @Test func aFileChangeThatAsksForMoreIsDeclinedAtOnce() async throws {
+        let method = "item/fileChange/requestApproval"
+        let without = try await Self.openWithoutFolder()
+        without.request(id: 5, method, ["itemId": "exec-1", "grantRoot": "/tmp/w"])
+        #expect(await without.reply(to: 5)?["result"] == ["decision": "decline"])
+        await #expect(throws: ApprovalNotPending.self) { try await without.session.respond(to: "5", with: .allow) }
+        without.request(id: 6, method, ["itemId": "exec-1", "grantRoot": nil])
+        #expect(await without.card() == "6")
+        #expect(await without.log.events.compactMap(\.approval).map(\.id) == ["6"])
+
+        let with = try await Harness.open()
+        with.request(id: 5, method, ["itemId": "exec-1", "grantRoot": "/tmp/w"])
+        #expect(await with.card() == "5")
+    }
+
+    @Test func aSecondSaveWithoutAFolderAsksAgain() async throws {
+        let harness = try await Self.openWithoutFolder()
+        for id in 0..<4 {
+            let method = id < 2 ? "item/commandExecution/requestApproval" : "item/fileChange/requestApproval"
+            harness.request(id: .number(Double(id)), method, Self.command)
+            #expect(await harness.card { $0.id == String(id) } == String(id))
+            try await harness.session.respond(to: String(id), with: .allowForSession)
+            #expect(await harness.reply(to: .number(Double(id)))?["result"] == ["decision": "accept"])
+        }
+        #expect(await harness.log.events.compactMap(\.approval).count == 4)
+    }
+
+    @Test func savingInAnotherFolderDeclinesAndSaysWhere() async throws {
+        let harness = try await Self.openWithoutFolder()
+        try await harness.session.send(Self.message("one"))
+        await harness.startTurn("turn-1")
+        harness.request(id: 0, "item/commandExecution/requestApproval", Self.command)
+        _ = await harness.card()
+        let folder = URL(fileURLWithPath: "/tmp/trips")
+        try await harness.session.respond(to: "0", with: NoFolderApprovals.save(in: folder))
+        #expect(await harness.reply(to: 0)?["result"] == ["decision": "decline"])
+        #expect(await harness.request("turn/steer")?["input"] == [["type": "text", "text":
+            "Save it in this folder instead: /tmp/trips"]])
+    }
+
     @Test func denyNoteJoinsTheRunningTurn() async throws {
         let harness = try await Harness.open()
         try await harness.session.send(Self.message("one"))
@@ -1085,6 +1163,62 @@ import Testing
         #expect(turn["approvalPolicy"] == "on-request")
         #expect(turn["collaborationMode"]?["mode"] == "default")
     }
+
+    // MARK: - Without a folder
+
+    private static func noFolderSession(_ mode: String) async throws -> CodexSessionHarness {
+        try await Harness.open(CodexNoFolder.request(request { $0.permissionMode = mode; $0.hasNoFolder = true }))
+    }
+
+    @Test(arguments: [.allow, .allowForSession, .allowAndSetMode(CodexModes.readOnly),
+                      .allowAndSetMode(CodexModes.workspace), .allowAndSetMode(CodexModes.fullAccess),
+                      .allowAndSetMode(CodexModes.plan)] as [ApprovalDecision])
+    func approvingAPlanStaysReadOnly(_ decision: ApprovalDecision) async throws {
+        let harness = try await Self.noFolderSession(CodexModes.plan)
+        let card = try await Self.showPlan(harness)
+        await harness.finishTurn("turn-1")
+        try await harness.session.respond(to: card, with: decision)
+        let turn = try #require(await harness.request("turn/start", 2))
+        #expect(turn["sandboxPolicy"] == ["type": "readOnly", "networkAccess": false])
+        #expect(turn["approvalPolicy"] == "on-request")
+        #expect(turn["approvalsReviewer"] == "user")
+        #expect(turn["collaborationMode"]?["mode"] == "default")
+    }
+
+    @Test(arguments: [false, true])
+    func withoutAFolderOnlyItsModesAndNoFoldersReachTheServer(isRunning: Bool) async throws {
+        let harness = try await Self.noFolderSession(CodexModes.readOnly)
+        let session = harness.session
+        if isRunning {
+            try await session.send(Self.message("one"))
+            await harness.startTurn("turn-1")
+        }
+        for mode in [CodexModes.workspace, CodexModes.autoReview, CodexModes.fullAccess, "custom:readOnly:never"] {
+            await #expect(throws: CodexLiveSession.noSuchMode) { try await session.perform(.setPermissionMode(mode)) }
+        }
+        await #expect(throws: CodexNoFolder.takesNoFolders) {
+            try await session.perform(.setExtraFolders([URL(fileURLWithPath: "/tmp/extra")]))
+        }
+        try await session.perform(.setExtraFolders([]))
+        if isRunning { await harness.finishTurn("turn-1") }
+        #expect(await harness.requests("thread/settings/update").isEmpty)
+        try await session.send(Self.message("two"))
+        let next = try #require(await harness.request("turn/start", isRunning ? 2 : 1))
+        #expect(next.keys == ["threadId", "input", "clientUserMessageId"])
+    }
+
+    @Test func planAndBackWithoutAFolderStaysReadOnly() async throws {
+        let harness = try await Self.noFolderSession(CodexModes.readOnly)
+        try await harness.session.perform(.setPermissionMode(CodexModes.plan))
+        try await harness.session.perform(.setPermissionMode(CodexModes.readOnly))
+        let updates = await harness.requests("thread/settings/update")
+        #expect(updates.map { $0["collaborationMode"]?["mode"] } == ["plan", "default"])
+        #expect(updates.first?["sandboxPolicy"] == nil)
+        #expect(updates.last?["sandboxPolicy"]?["type"] == "readOnly")
+        #expect(updates.last?["approvalPolicy"] == "on-request")
+    }
+
+    // MARK: - Plans, continued
 
     @Test func aModePickedWhileThePlanIsPreparedWins() async throws {
         let harness = try await Harness.open(thread: [

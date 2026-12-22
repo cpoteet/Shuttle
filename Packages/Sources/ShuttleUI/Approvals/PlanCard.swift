@@ -79,7 +79,7 @@ struct PlanCard: View {
         case .openNote:
             focus = .note
             return true
-        case .handled:
+        case .handled, .chooseFolder:
             return true
         case .ignored:
             return false

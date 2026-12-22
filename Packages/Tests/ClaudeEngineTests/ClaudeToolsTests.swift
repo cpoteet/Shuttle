@@ -210,6 +210,41 @@ import Testing
         ])
     }
 
+    /// A saved line carries the decision itself instead of `tool_result_meta`.
+    private static func savedResult(_ id: String, decision: String?) -> String {
+        let field = decision.map { #","permissionDecision":\#($0)"# } ?? ""
+        return #"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"\#(id)","is_error":true,"content":"no"}]}\#(field)}"#
+    }
+
+    @Test func theDecisionOnTheLineMarksADenial() {
+        let events = Self.map([Self.savedResult(
+            "t1", decision: #"{"decision":"reject","source":"user_reject","reasonCode":"workingDir"}"#)])
+        #expect(events.last == .toolResult(ToolResult(toolCallID: "t1", isError: true, text: "no", deniedByUser: true)))
+    }
+
+    @Test(arguments: [
+        #"{"decision":"reject","source":"config"}"#,
+        #"{"decision":"reject","source":"hook"}"#,
+        #"{"decision":"accept","source":"user_reject"}"#,
+        #"{"decision":"reject"}"#,
+        #""reject""#,
+        nil,
+    ] as [String?])
+    func anyOtherDecisionOnTheLineIsNotADenial(decision: String?) {
+        let events = Self.map([Self.savedResult("t1", decision: decision)])
+        #expect(events.last == .toolResult(ToolResult(toolCallID: "t1", isError: true, text: "no")))
+    }
+
+    @Test func theLinesDecisionSaysNothingAboutSeveralResults() {
+        let events = Self.map([
+            #"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","is_error":true,"content":"no"},{"type":"tool_result","tool_use_id":"t2","is_error":true,"content":"no"}]},"permissionDecision":{"decision":"reject","source":"user_reject"}}"#,
+        ])
+        #expect(events.suffix(2) == [
+            .toolResult(ToolResult(toolCallID: "t1", isError: true, text: "no")),
+            .toolResult(ToolResult(toolCallID: "t2", isError: true, text: "no")),
+        ])
+    }
+
     @Test func resultTextFromBlocks() {
         let events = Self.map([
             #"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":[{"type":"text","text":"a"},{"type":"image","source":{}},{"type":"text","text":"b"}]}]}}"#,

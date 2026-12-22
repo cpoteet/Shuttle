@@ -357,6 +357,24 @@ import Testing
 
     // MARK: - Descriptor and opening
 
+    @MainActor @Test func withoutAFolderTheModeMenuHasReadOnlyAndPlan() {
+        let engine = CodexEngine(codexHome: Self.home)
+        let start = engine.descriptor.capabilities.noFolderModes.first
+        let custom: JSONValue = ["data": [["id": ":read-only", "allowed": true], ["id": ":workspace", "allowed": true],
+                                          ["id": "mine", "allowed": true]]]
+        let reported = CodexCatalog.catalog(models: .array([]), skills: nil, profiles: custom)
+        #expect(reported.permissionModes.contains { $0.name == "mine" })
+        for catalog in [engine.descriptor.bundledCatalog, reported] {
+            func modes(hasNoFolder: Bool) -> [PermissionModeOption] {
+                SessionController(engine: engine, request: SessionRequest(
+                    folder: Self.folder, permissionMode: start, hasNoFolder: hasNoFolder)).permissionModes(in: catalog)
+            }
+            #expect(modes(hasNoFolder: true).map(\.name) == ["Read only", "Plan"])
+            #expect(modes(hasNoFolder: true).first?.id == start)
+            #expect(modes(hasNoFolder: false).count > 2)
+        }
+    }
+
     @Test func descriptorFlags() {
         let engine = CodexEngine(codexHome: Self.home)
         let descriptor = engine.descriptor

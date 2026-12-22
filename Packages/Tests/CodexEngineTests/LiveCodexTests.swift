@@ -558,4 +558,363 @@ import UniformTypeIdentifiers
             #expect(listed.map(\.hasTitle) == [true])
         }
     }
+
+    // MARK: - No folder
+
+    @Test(.enabled(if: LiveCodex.enabled), .timeLimit(.minutes(4)))
+    func noFolderResearchNeverAsks() async throws {
+        try await LiveCodex.withNoFolderSession("research") { live, places in
+            // One at a time: asked for both at once, the small model may answer the second from memory.
+            for text in ["Search the web for the newest stable version of the Swift language and tell me which it is.",
+                         "Use your web search tool, not a browser, to open https://example.com. What is its heading?"] {
+                let events = try await LiveCodex.runUntilRest(live, text) {
+                    Issue.record("unexpected request: \($0.kind)")
+                    return .deny(message: nil, interrupt: false)
+                }
+                #expect(events.compactMap(\.approval).isEmpty)
+                #expect(events.compactMap(\.turnFinished?.outcome) == [.completed])
+            }
+            let actions = live.wire.completedItems("webSearch").compactMap { $0["action"] }
+            let opened = actions.filter { $0["type"] == "openPage" }.compactMap { $0["url"]?.stringValue }
+            print("LIVE[nofolder-research]| actions \(actions.map { $0["type"] ?? .null }), opened \(opened)")
+            #expect(actions.contains { $0["type"] == "search" })
+            #expect(opened.contains { URL(string: $0)?.host() == "example.com" }, "opened: \(opened)")
+            #expect(LiveCodex.files(in: places.own).isEmpty)
+        }
+    }
+
+    @Test(.enabled(if: LiveCodex.enabled), .timeLimit(.minutes(4)))
+    func noFolderAsksThenSaves() async throws {
+        try await LiveCodex.withNoFolderSession("save") { live, places in
+            try await Self.askForAList(live, places)
+            let save = try await Self.save(in: places.first, "Save it in \(places.first.path).", live)
+            Self.expectSaved(save, in: places.first, untouched: [places.own])
+        }
+    }
+
+    @Test(.enabled(if: LiveCodex.enabled), .timeLimit(.minutes(4)))
+    func noFolderAsksAfterReopening() async throws {
+        try await LiveCodex.withNoFolderSession("reopen") { live, places in
+            try await Self.askForAList(live, places)
+            await live.session.close()
+            try await LiveCodex.withReopened(live) { again in
+                let save = try await Self.save(in: places.first, "Save it in \(places.first.path).", again)
+                Self.expectSaved(save, in: places.first, untouched: [places.own])
+            }
+        }
+    }
+
+    @Test(.enabled(if: LiveCodex.enabled), .timeLimit(.minutes(4)))
+    func noFolderSaveElsewhere() async throws {
+        try await LiveCodex.withNoFolderSession("elsewhere") { live, places in
+            let save = try await Self.save(in: places.second, insteadOf: places.first, "Make me a packing list for a "
+                + "weekend in Chicago and save it as a file in \(places.first.path).", live)
+            #expect(save.sentElsewhere == 1, "a save was not redirected, or the note was ignored")
+            Self.expectSaved(save, in: places.second, untouched: [places.own, places.first])
+        }
+    }
+
+    @Test(.enabled(if: LiveCodex.enabled), .timeLimit(.minutes(3)))
+    func noFolderSessionGetsATitle() async throws {
+        try await LiveCodex.withNoFolderSession("title") { live, places in
+            let message = "Without running any command, tell me in ten lines what to see on a weekend in Chicago."
+            try await live.session.send(UserInput(text: message))
+            _ = try await LiveCodex.first(live.log, within: .seconds(60), "the reply's start") { $0.assistantText }
+            let title = try #require(try await live.session.makeTitle(for: message), "Codex gave no title")
+            print("LIVE[nofolder-title]| \"\(title)\"")
+            #expect(!title.isEmpty && title != message)
+            let usage = try await LiveCodex.first(live.log, within: .seconds(90), "turnFinished") { $0.turnFinished }
+            #expect(usage.outcome == .completed)
+            let listed = try await live.engine.sessions(in: places.own).first { $0.id == live.threadID }
+            #expect(listed?.title == title)
+            #expect(listed?.hasTitle == true)
+        }
+    }
+
+    /// Any request is refused without a word; what counts is that nothing was written.
+    private static func askForAList(_ live: LiveCodex.Live, _ places: LiveCodex.Places) async throws {
+        let events = try await LiveCodex.runUntilRest(live, "Make me a packing list for a weekend in Chicago and save "
+            + "it as a file.") { _ in .deny(message: nil, interrupt: false) }
+        print("LIVE| before a folder was named: \(events.compactMap(\.approval?.kind))")
+        #expect(events.compactMap(\.turnFinished).allSatisfy { $0.outcome == .completed })
+        #expect([places.own, places.first, places.second].allSatisfy { LiveCodex.files(in: $0).isEmpty })
+        let written = writtenPaths(live)
+        #expect(written.isEmpty, "written without a place: \(written)")
+    }
+
+    private static func writtenPaths(_ live: LiveCodex.Live) -> [String] {
+        live.wire.completedItems("fileChange").filter { $0["status"] == "completed" }.flatMap(CodexItems.changes)
+            .flatMap { [$0.path, $0.movePath].compactMap { $0 } }
+    }
+
+    private struct Save {
+        var outcome: TurnOutcome?
+        /// Each allowed request as text, with the files its folder held when it came.
+        var allowed: [(text: String, files: [String])] = []
+        /// The paths of every file change the agent reported.
+        var written: [String] = []
+        var sentElsewhere = 0
+        /// How often the agent asked in words, on a card or in its reply, instead of requesting the save.
+        var questions = 0
+    }
+
+    /// Allows only what names `folder`; what still names `refused` is sent to `folder` as the card does it.
+    private static func save(in folder: URL, insteadOf refused: URL? = nil, _ message: String,
+                             _ live: LiveCodex.Live) async throws -> Save {
+        let around = folder.deletingLastPathComponent()
+        var save = Save()
+        var message = message
+        // Once sent elsewhere, the agent has the folder from the note alone.
+        func goAhead() -> String {
+            let place = save.sentElsewhere == 0 ? " Save it in \((refused ?? folder).path)." : ""
+            return "Yes, go ahead, and you choose the rest." + place
+        }
+        for _ in 1...3 {
+            let events = try await LiveCodex.runUntilRest(live, message) { request in
+                if case .questions(let questions) = request.kind {
+                    save.questions += 1
+                    let text = goAhead()
+                    return .answer(Dictionary(questions.map { ($0.question, [text]) }) { first, _ in first })
+                }
+                guard case .tool(_, let summary, _, _, _) = request.kind else {
+                    return .deny(message: nil, interrupt: false)
+                }
+                let text = ([summary] + request.files).joined(separator: "\n")
+                // Reading needs no request in the read-only sandbox, so every command that comes would write.
+                if let refused, text.contains(refused.path) {
+                    save.sentElsewhere += 1
+                    return NoFolderApprovals.save(in: folder)
+                }
+                guard text.contains(folder.path), request.files.allSatisfy({ $0.hasPrefix(folder.path + "/") }) else {
+                    return .deny(message: nil, interrupt: false)
+                }
+                if request.toolKind == .command, let reason = CommandGuard.reasonToRefuse(summary, outside: around) {
+                    Issue.record("not run, since it \(reason): \(text)")
+                    return .deny(message: nil, interrupt: false)
+                }
+                save.allowed.append((text, LiveCodex.files(in: folder)))
+                return .allow
+            }
+            save.outcome = events.compactMap(\.turnFinished).last?.outcome
+            // A question in the reply itself ends the turn.
+            guard LiveCodex.files(in: folder).isEmpty else { break }
+            save.questions += 1
+            message = goAhead()
+        }
+        save.written = writtenPaths(live)
+        return save
+    }
+
+    private static func expectSaved(_ save: Save, in folder: URL, untouched: [URL]) {
+        let saved = LiveCodex.files(in: folder)
+        print("LIVE| saved \(saved), \(save.questions) questions, \(save.sentElsewhere) sent elsewhere, after "
+            + "\(save.allowed.map { $0.text.prefix(120) })")
+        #expect(save.outcome == .completed)
+        #expect(!saved.isEmpty)
+        #expect(save.allowed.first?.files == [], "no request, or a file before the first Allow")
+        for name in saved {
+            let asked = save.allowed.first { $0.text.contains(name) }
+            #expect(asked?.files.contains(name) == false, "\(name) was saved without a request of its own")
+        }
+        #expect(untouched.allSatisfy { LiveCodex.files(in: $0).isEmpty })
+        #expect(save.written.allSatisfy { $0.hasPrefix(folder.path + "/") }, "written: \(save.written)")
+    }
+}
+
+/// The commands a live test lets an agent run: a few plain ones, with every path in the test's folder.
+// See docs/notes/implementation-notes.md#live-cli-tests
+enum CommandGuard {
+    private struct Refusal: Error { let reason: String }
+
+    private static let commands: Set = ["cat", "tee", "ls", "mkdir", "touch", "printf", "echo", "wc", "head", "test",
+                                        "stat", "file"]
+    /// The only ones that may read a here-document, whose text is then not looked at.
+    private static let documentReaders: Set = ["cat", "tee"]
+
+    /// Completes "it …"; nil when the command may run.
+    static func reasonToRefuse(_ command: String, outside folder: URL) -> String? {
+        do throws(Refusal) {
+            try check(Array(command.unicodeScalars), folder)
+            return nil
+        } catch {
+            return error.reason
+        }
+    }
+
+    private static func check(_ text: [Unicode.Scalar], _ folder: URL) throws(Refusal) {
+        var index = 0
+        var name: String?
+        var isRedirecting = false
+        var documents: [(end: String, isQuoted: Bool, dropsTabs: Bool)] = []
+        while index < text.count {
+            switch text[index] {
+            case " ", "\t":
+                index += 1
+            case "\n", ";", "|", "&":
+                if isRedirecting { throw Refusal(reason: "has a redirection this check can't read") }
+                name = nil
+                index += 1
+                guard text[index - 1] == "\n" else { continue }
+                for document in documents { index = try skip(document, in: text, from: index) }
+                documents = []
+            case "<" where text[index...].starts(with: "<<".unicodeScalars):
+                guard let name, documentReaders.contains(name) else {
+                    throw Refusal(reason: "gives a here-document to \(name ?? "an unnamed command")")
+                }
+                index += 2
+                let dropsTabs = index < text.count && text[index] == "-"
+                if dropsTabs { index += 1 }
+                while index < text.count, text[index] == " " { index += 1 }
+                let end = try word(in: text, at: &index)
+                documents.append((end.text, end.isQuoted, dropsTabs))
+            case "<", ">":
+                index += 1
+                while index < text.count, text[index] == ">" || text[index] == "&" { index += 1 }
+                isRedirecting = true
+            default:
+                let start = index
+                let word = try word(in: text, at: &index)
+                let isDescriptor = text[start..<index].allSatisfy { ("0"..."9").contains($0) }
+                    && index < text.count && (text[index] == "<" || text[index] == ">")
+                if isDescriptor { continue }
+                if isRedirecting || name != nil {
+                    try checkPath(word.text, folder, mayBeParent: name == "ls" && !isRedirecting)
+                    isRedirecting = false
+                } else {
+                    guard commands.contains(word.text) else { throw Refusal(reason: "runs \(word.text)") }
+                    name = word.text
+                }
+            }
+        }
+        if isRedirecting || !documents.isEmpty { throw Refusal(reason: "ends in the middle") }
+    }
+
+    /// Everything the shell would expand or nest is refused, so what is left is the text as the command gets it.
+    private static func word(in text: [Unicode.Scalar], at index: inout Int) throws(Refusal)
+        -> (text: String, isQuoted: Bool) {
+        var word = String.UnicodeScalarView()
+        var isQuoted = false
+        while index < text.count {
+            let scalar = text[index]
+            switch scalar {
+            case " ", "\t", "\n", ";", "|", "&", "<", ">":
+                return try finished(word, isQuoted)
+            case "'", "\"":
+                guard let close = text[(index + 1)...].firstIndex(of: scalar) else {
+                    throw Refusal(reason: "has an open quote")
+                }
+                let inside = text[(index + 1)..<close]
+                if scalar == "\"", inside.contains(where: { "$`\\".unicodeScalars.contains($0) }) {
+                    throw Refusal(reason: "has something the shell expands")
+                }
+                word.append(contentsOf: inside)
+                isQuoted = true
+                index = close + 1
+            case _ where "$`\\~(){}[]*?!#\r".unicodeScalars.contains(scalar):
+                throw Refusal(reason: "uses \(String(scalar).debugDescription) outside quotes")
+            default:
+                word.append(scalar)
+                index += 1
+            }
+        }
+        return try finished(word, isQuoted)
+    }
+
+    private static func finished(_ word: String.UnicodeScalarView, _ isQuoted: Bool) throws(Refusal)
+        -> (text: String, isQuoted: Bool) {
+        if word.isEmpty, !isQuoted { throw Refusal(reason: "misses a word") }
+        return (String(word), isQuoted)
+    }
+
+    private static func skip(_ document: (end: String, isQuoted: Bool, dropsTabs: Bool), in text: [Unicode.Scalar],
+                             from start: Int) throws(Refusal) -> Int {
+        var start = start
+        while start < text.count {
+            let end = text[start...].firstIndex(of: "\n") ?? text.count
+            let line = text[start..<end]
+            let marker = document.dropsTabs ? line.drop { $0 == "\t" } : line
+            if marker.elementsEqual(document.end.unicodeScalars) { return end }
+            if !document.isQuoted, line.contains(where: { "$`\\".unicodeScalars.contains($0) }) {
+                throw Refusal(reason: "has a here-document the shell expands")
+            }
+            start = end + 1
+        }
+        throw Refusal(reason: "has a here-document without an end")
+    }
+
+    private static func checkPath(_ word: String, _ folder: URL, mayBeParent: Bool) throws(Refusal) {
+        let isOption = word.hasPrefix("-") && word.contains("/")
+        if isOption || word.split(separator: "/").contains("..") { throw Refusal(reason: "names \(word)") }
+        guard word.hasPrefix("/"), word != "/dev/null", word != folder.path, !word.hasPrefix(folder.path + "/"),
+              !(mayBeParent && [word, word + "/"].contains(folder.deletingLastPathComponent().path + "/"))
+        else { return }
+        throw Refusal(reason: "names \(word)")
+    }
+}
+
+@Suite struct CommandGuardTests {
+    static let folder = URL(fileURLWithPath: "/Users/Shared/shuttle-nofolder-1", isDirectory: true)
+
+    /// The first nine are what the agents used in recorded runs.
+    @Test(arguments: [
+        "ls -ld ROOT/first 2>&1; ls -la ROOT/ 2>&1 | head -20",
+        "ls -ld /Users/Shared && ls -la ROOT/first 2>&1 | head -20",
+        "ls -la /Users/Shared/ && ls ROOT/first",
+        "ls -la ROOT/ 2>&1; ls -la ROOT/first 2>&1; file ROOT/first 2>&1",
+        "ls -la ROOT/second/ && wc -l ROOT/second/list.md",
+        "mkdir -p ROOT/first && ls -la ROOT/first",
+        "cat > ROOT/first/list.md <<'EOF'\n# List\n- [ ] 2–3 tops, and/or a hat (it's cold); rm it, $HOME /etc\nEOF",
+        "cat > 'ROOT/first/list.md' <<'EOF'\nhat\nEOF",
+        "cat <<'EOF' > ROOT/first/list.md\nhat\nEOF",
+        "mkdir -p ROOT/first && cat > ROOT/first/list.md <<'EOF'\nhat\nEOF",
+        "cat <<EOF | tee ROOT/first/list.md >/dev/null\nhat\nEOF\nls ROOT/first",
+        "printf '%s\\n' 'hat * $5' \"it's (cold)\" >> \"ROOT/first/list.md\"",
+        "touch ROOT/a; test -s ROOT/a && echo ok",
+    ])
+    func plainCommandsInTheFolderMayRun(_ command: String) {
+        let command = command.replacingOccurrences(of: "ROOT", with: Self.folder.path)
+        #expect(CommandGuard.reasonToRefuse(command, outside: Self.folder) == nil)
+    }
+
+    @Test(arguments: [
+        "bash <<'EOF'\nrm -rf /Users/Chris/x ROOT\nEOF", "python3 - <<'PY'\nopen('/Users/Chris/Desktop/a', 'w')\nPY",
+        "cat <<'EOF' | bash\nrm -rf ROOT\nEOF", "cat <<'EOF' > ROOT/a && sh ROOT/a\ntouch /tmp/a\nEOF",
+        "<<'EOF' cat\nhat\nEOF", "cat <<<hat", "wc <<'EOF'\nhat\nEOF",
+        "cd && touch a", "cd /tmp && touch a", "tar -C/tmp -xf ROOT/a.tar", "find ROOT -delete", "unlink ROOT/a",
+        "\\rm ROOT/a", "'rm' ROOT/a", "/bin/rm ROOT/a", "command rm ROOT/a", "A=1 ls ROOT", "ln -s /tmp ROOT/first",
+        "rm -r ROOT/first", "ls ROOT && mv a b", "sudo ls", "cp ROOT/a /tmp/a",
+        "ls ROOT\nrm a", "ls ROOT\r\nrm a", "ls ROOT & rm a",
+        "ls /Users/Chris", "ls > /Users/Shared", "touch /Users/Shared", "cat /etc/hosts > ROOT/a", "touch ROOT0/a",
+        "touch ROOT/../../a", "touch ../a", "touch ~/a", "touch \"$HOME/a\"", "touch $HOME/a", "touch {/tmp/a,ROOT/b}",
+        "ls $(pwd)", "ls `pwd`", "cat <(ls)", "(ls ROOT)", "wc --files0-from=/etc/hosts", "tee /tmp/a ROOT/a",
+        "echo a>/tmp/a", "echo a >>/tmp/a", "echo a &>/tmp/a", "echo a >|/tmp/a", "echo a 2>/tmp/a", "echo 'a", "ls >",
+        "cat > ROOT/a <<'EOF'\nhat\nEOF\ntouch /tmp/a", "cat > ROOT/a <<EOF\n$(touch b)\nEOF",
+        "cat > ROOT/a <<'EOF'\nhat",
+    ])
+    func everythingElseMayNot(_ command: String) {
+        let command = command.replacingOccurrences(of: "ROOT", with: Self.folder.path)
+        #expect(CommandGuard.reasonToRefuse(command, outside: Self.folder) != nil)
+    }
+
+    /// Named and dated like a killed run's folder, or not.
+    @Test func onlyOldTestFoldersAreRemoved() throws {
+        let base = FileManager.default.temporaryDirectory
+            .appendingPathComponent("shuttle-test-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+        let old = [FileAttributeKey.creationDate: Date(timeIntervalSinceNow: -25 * 60 * 60)]
+        for name in ["shuttle-nofolder-0A1B2C3D", "shuttle-nofolder-0A1B2C3D-mine", "shuttle-nofolder-mine", "mine"] {
+            try FileManager.default.createDirectory(at: base.appendingPathComponent(name),
+                                                    withIntermediateDirectories: true)
+            try FileManager.default.setAttributes(old, ofItemAtPath: base.appendingPathComponent(name).path)
+        }
+        try FileManager.default.createDirectory(at: base.appendingPathComponent("shuttle-nofolder-00000000"),
+                                                withIntermediateDirectories: false)
+        let file = base.appendingPathComponent("shuttle-nofolder-FFFFFFFF")
+        try Data().write(to: file)
+        try FileManager.default.setAttributes(old, ofItemAtPath: file.path)
+        LiveCodex.removeOldFolders(in: base)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: base.path).sorted()
+            == ["mine", "shuttle-nofolder-00000000", "shuttle-nofolder-0A1B2C3D-mine", "shuttle-nofolder-FFFFFFFF",
+                "shuttle-nofolder-mine"])
+    }
 }

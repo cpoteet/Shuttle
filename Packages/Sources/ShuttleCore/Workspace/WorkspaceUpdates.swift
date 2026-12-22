@@ -35,9 +35,14 @@ extension Workspace {
         guard let engine = engines[id] else { return nil }
         catalogReadings[id]?.cancel()
         catalogsAskedAt[id] = now()
-        let selected = selection.flatMap { ref in projects.first { $0.id == ref.projectID } }
-        let folder = selected?.folder ?? projects.first?.folder ?? FileManager.default.homeDirectoryForCurrentUser
+        let selected = selection.flatMap { ref in sections.first { $0.id == ref.projectID } }
+        let section = selected ?? projects.first ?? noFolder
+        let folder = section.folder
         let reading = Task { [weak self] in
+            if section.id == Project.noFolderID {
+                guard (try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)) != nil
+                else { return }
+            }
             guard let catalog = try? await engine.catalog(in: folder), !Self.isEmpty(catalog),
                   !Task.isCancelled else { return }
             self?.noteCatalog(catalog, engine: id, folder: folder)

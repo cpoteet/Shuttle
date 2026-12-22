@@ -74,7 +74,8 @@ enum ClaudeWireEvent {
             guard let wire = try? decoder.decode(WireUserLine.self, from: line) else { return nil }
             return .user(WireToolResults(
                 results: wire.message.content.compactMap { $0.type == "tool_result" ? $0.toolResult : nil },
-                toolUseResult: wire.tool_use_result, meta: wire.tool_result_meta))
+                toolUseResult: wire.tool_use_result, meta: wire.tool_result_meta,
+                permissionDecision: wire.permissionDecision))
         case "result":
             // Every result closes the turn, whatever its fields hold.
             return .result((try? decoder.decode(WireResult.self, from: line)) ?? WireResult())
@@ -442,11 +443,12 @@ struct WireToolResult {
     let content: JSONValue?
 }
 
-/// `toolUseResult` and `meta` are the line's own fields, kept as raw JSON.
+/// `toolUseResult`, `meta` and `permissionDecision` are the line's own fields, kept as raw JSON.
 struct WireToolResults {
     let results: [WireToolResult]
     let toolUseResult: JSONValue?
     let meta: JSONValue?
+    let permissionDecision: JSONValue?
 }
 
 private struct WireUserBlock: Decodable {
@@ -480,15 +482,19 @@ private struct WireUserLine: Decodable {
     let message: Message
     let tool_use_result: JSONValue?
     let tool_result_meta: JSONValue?
+    let permissionDecision: JSONValue?
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         message = try container.decode(Message.self, forKey: .message)
         tool_use_result = container.lenient(JSONValue.self, forKey: .tool_use_result)
             ?? container.lenient(JSONValue.self, forKey: .toolUseResult)
         tool_result_meta = container.lenient(JSONValue.self, forKey: .tool_result_meta)
+        permissionDecision = container.lenient(JSONValue.self, forKey: .permissionDecision)
     }
     /// `toolUseResult` is the history file's name for the field.
-    enum CodingKeys: String, CodingKey { case message, tool_use_result, tool_result_meta, toolUseResult }
+    enum CodingKeys: String, CodingKey {
+        case message, tool_use_result, tool_result_meta, toolUseResult, permissionDecision
+    }
 }
 
 /// Each field decodes on its own; one that cannot be read is nil.
