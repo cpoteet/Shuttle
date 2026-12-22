@@ -322,12 +322,30 @@ import Testing
     }
 
     @Test func aMissingCodexFailsOnlyItsOwnCalls() async throws {
-        let engine = CodexEngine(locator: CLILocator(shell: NoShell(), candidateFolders: []), codexHome: Self.home)
+        let engine = CodexEngine(locator: CLILocator(shell: NoShell(), homebrewPrefixes: []), codexHome: Self.home)
         #expect(await engine.availability() == .missing(cliName: "codex"))
         #expect(try await engine.sessions(in: [URL]()).isEmpty)
         await #expect(throws: CodexError.cliMissing) { _ = try await engine.sessions(in: Self.folder) }
         await #expect(throws: CodexError.cliMissing) { _ = try await engine.catalog(in: Self.folder) }
         await #expect(throws: CodexError.cliMissing) { _ = try await engine.open(SessionRequest(folder: Self.folder)) }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func installationDescribesTheCLIInUse() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("shuttle-codex-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let script = folder.appendingPathComponent("codex")
+        try "#!/bin/sh\necho \"codex-cli 0.179.0\"\n".write(to: script, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+        let locator = CLILocator(shell: NoShell(), homebrewPrefixes: [])
+
+        let engine = CodexEngine(locator: locator, executableOverride: script, codexHome: Self.home)
+        let installation = try #require(await engine.installation())
+        #expect(installation.productName == "Codex")
+        #expect(installation.version?.description == "0.179.0")
+        #expect(installation.source == nil)
+        #expect(await CodexEngine(locator: locator, codexHome: Self.home).installation() == nil)
     }
 
     @Test func openStartsAThreadOfItsOwn() async throws {
@@ -344,6 +362,17 @@ import Testing
         #expect(folder.withLock { $0 } == Self.folder)
         #expect(Self.methods(await transport.written).filter { $0 == "initialize" }.count == 1)
         await session.close()
+    }
+
+    // See docs/notes/implementation-notes.md#codex-checklist
+    @Test(arguments: [nil, CodexSessionHarness.threadID] as [String?])
+    func everyThreadOpensWithThePlanToolOn(_ resumed: String?) async throws {
+        let request = SessionRequest(folder: URL(fileURLWithPath: CodexSessionHarness.folder), resumeSessionID: resumed)
+        let harness = try await CodexSessionHarness.open(request)
+        let method = resumed == nil ? "thread/start" : "thread/resume"
+        let opening = try #require(await harness.transport.written.first { $0["method"]?.stringValue == method })
+        #expect(opening["params"]?["config"] == ["tools": ["update_plan": ["enabled": true]]])
+        await harness.session.close()
     }
 
     @Test func theServersEnvironmentIsTheUsersOwn() {

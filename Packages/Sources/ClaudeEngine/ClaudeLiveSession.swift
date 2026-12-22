@@ -83,6 +83,8 @@ actor ClaudeLiveSession: LiveSession {
     private var catalogWaiters: [UUID: (continuation: CheckedContinuation<EngineCatalog?, Never>,
                                         timer: Task<Void, Never>)] = [:]
     private let tasksRoot: URL?
+    private let drift: DriftRecorder?
+    private var cliVersion: String?
     private var checklistReadsStarted = 0
     private var checklistReadsApplied = 0
     private var lastChecklist: Checklist?
@@ -94,7 +96,8 @@ actor ClaudeLiveSession: LiveSession {
          holdLimit: Duration = .seconds(2), initializes: Bool = false, fastMode: Bool? = nil,
          catalogOnly: Bool = false, projectDirectory: URL? = nil, tasksRoot: URL? = nil,
          launchedFolders: [URL] = [], contextTimeout: Duration = .seconds(30),
-         contextClock: @escaping @Sendable () -> ContinuousClock.Instant = { .now }) throws {
+         contextClock: @escaping @Sendable () -> ContinuousClock.Instant = { .now },
+         drift: DriftRecorder? = nil) throws {
         _ = ignoreSIGPIPE
         let (events, continuation) = AsyncStream.makeStream(of: EngineEvent.self)
         let (rawItems, raw) = AsyncStream.makeStream(of: Raw.self)
@@ -119,6 +122,7 @@ actor ClaudeLiveSession: LiveSession {
         }
 
         self.events = events
+        self.drift = drift
         self.launchArguments = arguments
         self.process = process
         self.group = group
@@ -369,7 +373,9 @@ actor ClaudeLiveSession: LiveSession {
     }
 
     private func route(_ line: Data) {
-        guard let wire = ClaudeWireEvent.decode(line) else { return }
+        let decoded = ClaudeWireEvent.decode(line)
+        noteDrift(in: line, decoded)
+        guard let wire = decoded else { return }
         if case let .controlResponse(id, reply) = wire {
             controlReplied(id, reply)
             return
@@ -386,6 +392,16 @@ actor ClaudeLiveSession: LiveSession {
             requestContext(after: .toolResult)
         default:
             break
+        }
+    }
+
+    // See docs/notes/implementation-notes.md#drift-record
+    private func noteDrift(in line: Data, _ wire: ClaudeWireEvent?) {
+        guard let drift else { return }
+        if case .systemInit(let start) = wire, let version = start.claude_code_version { cliVersion = version }
+        if case .streamEvent = wire { return }
+        for finding in ClaudeWireDrift.findings(in: line, decoded: wire != nil) {
+            drift.note(engine: .claude, name: finding.name, reason: finding.reason, cliVersion: cliVersion)
         }
     }
 

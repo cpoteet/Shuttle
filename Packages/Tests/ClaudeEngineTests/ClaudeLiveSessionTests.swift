@@ -653,7 +653,7 @@ func withTempFolder<T>(_ body: (URL) async throws -> T) async throws -> T {
     }
 
     @Test func missingCLIIsReportedAndOpenThrows() async throws {
-        let locator = CLILocator(shell: NoLoginShell(), candidateFolders: [])
+        let locator = CLILocator(shell: NoLoginShell(), homebrewPrefixes: [])
         let engine = ClaudeEngine(locator: locator)
         #expect(await engine.availability() == .missing(cliName: "claude"))
         try await withTempFolder { folder in

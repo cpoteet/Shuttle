@@ -86,6 +86,9 @@ struct LiveTestFailure: Error, CustomStringConvertible {
 enum LiveCodex {
     static let enabled = ProcessInfo.processInfo.environment["SHUTTLE_LIVE_CODEX"] == "1"
     static let model = "gpt-6-luna"
+    /// The copy the check command names; nil is the one the app would find.
+    static let executable = ProcessInfo.processInfo.environment["SHUTTLE_CODEX_EXECUTABLE"]
+        .map { URL(fileURLWithPath: $0) }
 
     static let runs: URL = {
         var folder = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
@@ -128,7 +131,8 @@ enum LiveCodex {
         let folder = try freshFolder(name)
         for (path, text) in files { try Data(text.utf8).write(to: folder.appendingPathComponent(path)) }
 
-        let executable = try #require(await CLILocator.shared.locate("codex"))
+        let located = await CLILocator.shared.locate("codex")
+        let executable = try #require(Self.executable ?? located)
         let environment = CodexEngine.serverEnvironment(await CLILocator.shared.environment(),
                                                         codexHome: CodexEngine.userCodexHome)
         let wire = WireLog()

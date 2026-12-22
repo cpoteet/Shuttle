@@ -48,6 +48,7 @@ final class AgentsFakeEngine: AgentEngine {
         var catalog: Result<EngineCatalog, CatalogRefused> = .success(.empty)
         var catalogFolders: [URL] = []
         var advisory: String?
+        var installation: EngineInstallation?
         var resumeMode: String?
         var resumeModeBeneath: String?
         var listingCalls: [[URL]] = []
@@ -120,6 +121,8 @@ final class AgentsFakeEngine: AgentEngine {
 
     func setAdvisory(_ advisory: String?) { state.withLock { $0.advisory = advisory } }
 
+    func setInstallation(_ installation: EngineInstallation?) { state.withLock { $0.installation = installation } }
+
     func setHistoryDirectories(_ directories: [URL]) { state.withLock { $0.directories = directories } }
 
     func setHistory(_ entries: [HistoryEntry], of id: String) { state.withLock { $0.history[id] = entries } }
@@ -188,6 +191,8 @@ final class AgentsFakeEngine: AgentEngine {
     }
 
     func advisory() async -> String? { state.withLock { $0.advisory } }
+
+    func installation() async -> EngineInstallation? { state.withLock { $0.installation } }
 
     func transcript(_ output: TaskOutput) async throws -> [HistoryEntry] { throw CatalogRefused() }
 
@@ -524,6 +529,49 @@ final class WorkspaceAgentsTests {
         second.setAdvisory(nil)
         await workspace.refreshCatalogs()
         #expect(workspace.advisories.isEmpty)
+    }
+
+    @Test func driftIsReadWhenAsked() {
+        let recorder = DriftRecorder(file: nil)
+        let workspace = Workspace(engines: [AgentsFakeEngine(id: .fake)], storage: storage, drift: recorder)
+        recorder.note(engine: .fake, name: "type:new", reason: .unrecognized, cliVersion: "1.0.0")
+        #expect(workspace.driftEntries.isEmpty)
+        workspace.refreshDrift()
+        #expect(workspace.driftEntries.map(\.name) == ["type:new"])
+        #expect(makeWorkspace([AgentsFakeEngine(id: .fake)]).driftEntries.isEmpty)
+    }
+
+    @Test func installationsAreCollected() async throws {
+        let first = AgentsFakeEngine(id: .fake)
+        let second = AgentsFakeEngine(id: .otherFake)
+        let installed = EngineInstallation(productName: "Agent B", executable: URL(fileURLWithPath: "/opt/b"),
+                                           versionOutput: "1.2.3", testedVersion: "1.2.3", homebrewPrefixes: [])
+        second.setInstallation(installed)
+        second.setCatalog(.failure(CatalogRefused()))
+        let workspace = makeWorkspace([first, second])
+        #expect(workspace.installations.isEmpty)
+        await workspace.refreshCatalogs()
+        #expect(workspace.installations == [.otherFake: installed])
+
+        second.setInstallation(nil)
+        await workspace.refreshCatalogs()
+        #expect(workspace.installations.isEmpty)
+    }
+
+    @Test func installationsRefreshWithoutTheCatalogs() async throws {
+        let engine = AgentsFakeEngine(id: .fake)
+        let workspace = makeWorkspace([engine])
+        await workspace.refreshCatalogs()
+        let catalogReads = engine.catalogFolders.count
+
+        let upgraded = EngineInstallation(productName: "Agent A", executable: URL(fileURLWithPath: "/opt/a"),
+                                          versionOutput: "1.2.4", testedVersion: "1.2.3", homebrewPrefixes: [])
+        engine.setInstallation(upgraded)
+        engine.setAdvisory("Update A.")
+        await workspace.refreshInstallations()
+        #expect(workspace.installations == [.fake: upgraded])
+        #expect(workspace.advisories == [.fake: "Update A."])
+        #expect(engine.catalogFolders.count == catalogReads)
     }
 
     @Test func reportedPermissionModesPersist() async throws {

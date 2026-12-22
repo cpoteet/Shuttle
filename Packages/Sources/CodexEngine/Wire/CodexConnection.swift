@@ -42,12 +42,15 @@ actor CodexConnection {
         continuation.finish()
     }
 
-    func initialize(clientName: String, version: String) async throws {
-        _ = try await request("initialize", [
+    /// Returns the server's own version, when its answer carries one.
+    @discardableResult
+    func initialize(clientName: String, version: String) async throws -> String? {
+        let answer = try await request("initialize", [
             "clientInfo": ["name": .string(clientName), "title": "Shuttle", "version": .string(version)],
             "capabilities": ["experimentalApi": true],
         ])
         try await notify("initialized", .null)
+        return answer["userAgent"]?.stringValue.flatMap(CodexWireDrift.version(inUserAgent:))
     }
 
     func request(_ method: String, _ params: JSONValue) async throws -> JSONValue {

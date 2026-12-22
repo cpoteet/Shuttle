@@ -1,0 +1,201 @@
+import Foundation
+import ShuttleCore
+import Synchronization
+import Testing
+@testable import ClaudeEngine
+
+// No message is sent, so none of the plan is used; see docs/notes/implementation-notes.md#cli-checks
+@Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["SHUTTLE_REAL_CLI"] == "1"))
+struct RealClaudeTests {
+    private static let skill = "shuttle-check"
+    private static let command = "shuttle-check-command"
+
+    private static var engine: ClaudeEngine { ClaudeEngine(executableOverride: LiveClaudeTests.executable) }
+
+    /// A scratch project with one skill and one command of its own.
+    private static func withProject(_ body: (URL) async throws -> Void) async throws {
+        try await withTempFolder { folder in
+            let skillFolder = folder.appendingPathComponent(".claude/skills/\(skill)", isDirectory: true)
+            let commands = folder.appendingPathComponent(".claude/commands", isDirectory: true)
+            for made in [skillFolder, commands] {
+                try FileManager.default.createDirectory(at: made, withIntermediateDirectories: true)
+            }
+            try Data("---\nname: \(skill)\ndescription: Scratch skill.\n---\nSay ok.\n".utf8)
+                .write(to: skillFolder.appendingPathComponent("SKILL.md"))
+            try Data("---\ndescription: Scratch command.\n---\nSay ok.\n".utf8)
+                .write(to: commands.appendingPathComponent("\(command).md"))
+            try await body(folder)
+        }
+    }
+
+    /// How many plugins the user's settings turn on, and how many of those ship a command or a skill; read only.
+    private static func enabledPlugins() -> (all: Int, withCommands: Int) {
+        let claude = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude", isDirectory: true)
+        guard let data = try? Data(contentsOf: claude.appendingPathComponent("settings.json")),
+              let value = try? JSONDecoder().decode(JSONValue.self, from: data) else { return (0, 0) }
+        let enabled = (value["enabledPlugins"]?.objectValue ?? [:]).filter { $0.value.boolValue == true }.keys
+        let cache = claude.appendingPathComponent("plugins/cache", isDirectory: true)
+        let withCommands = enabled.filter { key in
+            let parts = key.split(separator: "@", maxSplits: 1).map(String.init)
+            guard parts.count == 2 else { return false }
+            let plugin = cache.appendingPathComponent(parts[1]).appendingPathComponent(parts[0])
+            let versions = (try? FileManager.default.contentsOfDirectory(at: plugin, includingPropertiesForKeys: nil)) ?? []
+            return versions.contains { version in
+                ["commands", "skills"].contains {
+                    FileManager.default.fileExists(atPath: version.appendingPathComponent($0).path)
+                }
+            }
+        }
+        return (enabled.count, withCommands.count)
+    }
+
+    @Test(.timeLimit(.minutes(2)))
+    func catalogListsModelsCommandsSkillsAndPlugins() async throws {
+        try await Self.withProject { project in
+            let catalog = try await Self.engine.catalog(in: project)
+            let models = catalog.current + catalog.more
+            #expect(!catalog.current.isEmpty, "no models to offer")
+            #expect(models.contains { !$0.effortLevels.isEmpty }, "no model lists effort levels")
+            #expect(models.allSatisfy { !$0.id.isEmpty && !$0.displayName.isEmpty })
+
+            let byName = Dictionary(catalog.commands.map { ($0.name, $0) }) { first, _ in first }
+            #expect(byName[Self.skill] != nil, "the project's skill is not listed")
+            #expect(byName[Self.command] != nil, "the project's command is not listed")
+            #expect(catalog.commands.contains { $0.group == .command && $0.action == nil },
+                    "no built-in command is listed")
+            for name in ["model", "clear"] where byName[name] == nil {
+                Issue.record("the built-in /\(name) is not listed")
+            }
+
+            let plugins = catalog.commands.filter { $0.group == .plugin }
+            let enabled = Self.enabledPlugins()
+            if enabled.withCommands > 0 {
+                #expect(!plugins.isEmpty, "\(enabled.withCommands) enabled plugins ship commands; none is listed")
+            }
+            let skills = catalog.commands.filter { $0.group == .skill }.count
+            print("REAL CLI claude catalog: \(models.count) models, \(catalog.commands.count) commands "
+                + "(\(plugins.count) from plugins, \(skills) skills), \(enabled.all) plugins enabled, "
+                + "\(enabled.withCommands) of them with commands")
+        }
+    }
+
+    @Test(.timeLimit(.minutes(2)))
+    func aNewSessionTakesEveryControlBeforeAMessage() async throws {
+        try await Self.withProject { project in
+            let other = project.appendingPathComponent("other", isDirectory: true)
+            try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+            let session = try await Self.engine.open(SessionRequest(folder: project, model: "haiku",
+                                                                    permissionMode: "default"))
+            let log = EventLog(session.events)
+            var failure: (any Error)?
+            do {
+                #expect(await log.wait(timeout: .seconds(60)) { $0.contains { if case .catalog = $0 { true } else { false } } },
+                        "the session reported no catalog")
+                try await session.perform(.setModel("sonnet"))
+                try await session.perform(.setPermissionMode("acceptEdits"))
+                try await session.perform(.setEffort("low"))
+                try await session.perform(.setFastMode(false))
+                try await session.perform(.setExtraFolders([other]))
+                try await session.perform(.interrupt)
+                let events = log.events
+                #expect(events.contains { if case .modelChanged(let model) = $0 { model.contains("sonnet") } else { false } })
+                #expect(events.contains(.permissionModeChanged("acceptEdits")))
+                #expect(events.contains(.effortChanged("low")))
+                #expect(events.contains(.extraFoldersChanged([other])))
+                #expect(!events.contains { if case .turnStarted = $0 { true } else { false } }, "a turn started")
+            } catch {
+                failure = error
+            }
+            await session.close()
+            #expect(await log.waitUntilFinished())
+            if let failure { throw failure }
+        }
+    }
+
+    @Test(.timeLimit(.minutes(2)))
+    func usageContextAndSettingsAreReadable() async throws {
+        try await Self.withProject { project in
+            let usageID = ClaudeUsage.requestIDPrefix + "1"
+            let contextID = ClaudeContext.requestIDPrefix + "1"
+            let settingsID = ClaudeSettings.requestIDPrefix + "1"
+            let replies = try await Self.ask([
+                try ClaudeInitialize.requestLine(), try ClaudeUsage.requestLine(id: usageID),
+                try ClaudeContext.requestLine(id: contextID), try ClaudeSettings.requestLine(id: settingsID),
+            ], awaiting: [ClaudeInitialize.requestID, usageID, contextID, settingsID], in: project)
+
+            let start = try Self.payload(replies, ClaudeInitialize.requestID)
+            #expect(ClaudeInitialize.planName(from: start) != nil, "the plan's name is not readable")
+
+            // Not required: the CLI sometimes answers without its limits; see implementation-notes.md#cli-checks
+            let usage = ClaudeUsage.planUsage(fromGetUsage: try Self.payload(replies, usageID), readAt: .now)
+
+            let context = ClaudeContext.usage(from: try Self.payload(replies, contextID))
+            #expect((context?.windowTokens ?? 0) > 0, "the context window is not readable")
+            #expect(context?.breakdown != nil, "the context breakdown is not readable")
+
+            let applied = ClaudeSettings.applied(from: try Self.payload(replies, settingsID))
+            #expect(applied.model != nil, "the model in use is not readable from the settings")
+            let windows = usage.map { "\($0.windows.count) usage windows" }
+                ?? "no usage windows in this answer (the CLI sometimes leaves them out; try again in a minute)"
+            print("REAL CLI claude readings: \(windows), context window \(context?.windowTokens ?? 0) tokens, "
+                + "breakdown \(context?.breakdown == nil ? "missing" : "read")")
+        }
+    }
+
+    // MARK: - Asking the CLI directly
+
+    private struct NoAnswer: Error, CustomStringConvertible {
+        let description: String
+    }
+
+    private static func payload(_ replies: [String: ClaudeControlReply], _ id: String) throws -> JSONValue {
+        switch replies[id] {
+        case .success(let payload?): return payload
+        case .success(nil): throw NoAnswer(description: "\(id) answered with nothing")
+        case .error(let message): throw NoAnswer(description: "\(id) was refused: \(message)")
+        case nil: throw NoAnswer(description: "\(id) was not answered")
+        }
+    }
+
+    /// Shuttle's request lines, launch arguments and decoder on both sides of a real CLI.
+    private static func ask(_ lines: [Data], awaiting ids: [String], in project: URL) async throws
+        -> [String: ClaudeControlReply] {
+        guard case .installed(let executable) = await engine.availability() else { throw ClaudeEngineError.cliMissing }
+        let environment = await CLILocator.shared.environment()
+        let process = Process()
+        let input = Pipe()
+        let output = Pipe()
+        process.executableURL = executable
+        process.arguments = ClaudeArguments.build(SessionRequest(folder: project, model: "haiku"),
+                                                  newSessionID: UUID().uuidString.lowercased(), extra: [])
+        process.environment = environment
+        process.currentDirectoryURL = project
+        process.standardInput = input
+        process.standardOutput = output
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        defer {
+            try? input.fileHandleForWriting.close()
+            if process.isRunning { process.terminate() }
+        }
+        for line in lines { try input.fileHandleForWriting.write(contentsOf: line) }
+
+        let replies = Mutex<[String: ClaudeControlReply]>([:])
+        let reader = output.fileHandleForReading
+        Thread.detachNewThread {
+            var buffer = NDJSONLineBuffer()
+            while case let chunk = reader.availableData, !chunk.isEmpty {
+                for line in buffer.append(chunk) {
+                    if case .controlResponse(let id, let reply) = ClaudeWireEvent.decode(line) {
+                        replies.withLock { $0[id] = reply }
+                    }
+                }
+            }
+        }
+        let deadline = ContinuousClock.now + .seconds(60)
+        while ContinuousClock.now < deadline, !replies.withLock({ Set($0.keys).isSuperset(of: ids) }) {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        return replies.withLock { $0 }
+    }
+}

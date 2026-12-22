@@ -1,6 +1,9 @@
+import CoreGraphics
 import Foundation
+import ImageIO
 import ShuttleCore
 import Testing
+import UniformTypeIdentifiers
 @testable import CodexEngine
 
 // See docs/notes/implementation-notes.md#live-cli-tests
@@ -27,6 +30,54 @@ import Testing
             #expect(all.contains(.effortChanged("low")))
             #expect(all.contains(.modelChanged(LiveCodex.model)))
         }
+    }
+
+    // MARK: - Features with no other live check; see docs/updating.md#when-shuttle-gains-a-feature
+
+    @Test(.enabled(if: LiveCodex.enabled), .timeLimit(.minutes(3)))
+    func liveImageIsSeen() async throws {
+        try await LiveCodex.withSession("image", mode: CodexModes.readOnly) { live in
+            let png = try Self.redSquarePNG()
+            let file = live.folder.appendingPathComponent("square.png")
+            try png.write(to: file)
+            let image = Attachment(kind: .image, name: "square.png", mediaType: "image/png", fileURL: file, data: png)
+            let events = try await LiveCodex.runTurn(live, UserInput(text: "What color is the square? One word.",
+                                                                     attachments: [image]))
+            #expect(events.compactMap(\.turnFinished).first?.outcome == .completed)
+            let reply = events.compactMap(\.assistantText).map(\.1).last ?? ""
+            #expect(reply.localizedCaseInsensitiveContains("red"), "reply: \(reply.suffix(200))")
+        }
+    }
+
+    @Test(.enabled(if: LiveCodex.enabled), .timeLimit(.minutes(3)))
+    func liveChecklistAppears() async throws {
+        try await LiveCodex.withSession("checklist", mode: CodexModes.readOnly) { live in
+            let events = try await LiveCodex.runTurn(live, UserInput(text: "First call your update_plan tool with a plan "
+                + "of exactly two steps, named alpha and beta. Run no command. Then reply with the single word done."))
+            #expect(events.compactMap(\.turnFinished).first?.outcome == .completed)
+            let lists: [Checklist] = events.compactMap { if case .checklist(let list) = $0 { list } else { nil } }
+            let titles: [String] = lists.last?.items.map { $0.title.lowercased() } ?? []
+            #expect(titles.contains { $0.contains("alpha") }, "checklist: \(titles)")
+            #expect(titles.contains { $0.contains("beta") }, "checklist: \(titles)")
+        }
+    }
+
+    /// A red square on white, as a PNG.
+    private static func redSquarePNG() throws -> Data {
+        let side = 128
+        let context = try #require(CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0,
+                                             space: CGColorSpaceCreateDeviceRGB(),
+                                             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: side, height: side))
+        context.setFillColor(CGColor(red: 1, green: 0, blue: 0, alpha: 1))
+        context.fill(CGRect(x: 16, y: 16, width: side - 32, height: side - 32))
+        let image = try #require(context.makeImage())
+        let data = NSMutableData()
+        let destination = try #require(CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil))
+        CGImageDestinationAddImage(destination, image, nil)
+        try #require(CGImageDestinationFinalize(destination))
+        return data as Data
     }
 
     @Test(.enabled(if: LiveCodex.enabled), .timeLimit(.minutes(3)))
@@ -175,7 +226,7 @@ import Testing
             #expect(isReported)
             #expect(await log.events.compactMap(\.permissionMode).first == CodexModes.workspace)
             let resumes = live.wire.lines.filter { $0.message["method"] == "thread/resume" }.map(\.message)
-            #expect(resumes.map { $0["params"] } == [[
+            #expect(resumes.map { $0["params"]?.withoutPlanTool } == [[
                 "threadId": .string(live.threadID), "excludeTurns": true, "sandbox": "workspace-write",
             ]])
             let answer = live.wire.lines.last { $0.direction == "server" && $0.message["result"]?["sandbox"] != nil }
@@ -221,8 +272,23 @@ import Testing
         }
     }
 
-    @Test(.enabled(if: LiveCodex.enabled), .timeLimit(.minutes(4)))
+    private struct NotDelegated: Error, CustomStringConvertible {
+        let description: String
+    }
+
+    // The small model sometimes does the task itself; see docs/notes/implementation-notes.md#codex-checklist
+    @Test(.enabled(if: LiveCodex.enabled), .timeLimit(.minutes(8)))
     func liveSubagentApproval() async throws {
+        for attempt in 1...3 {
+            do {
+                return try await Self.subagentApproval()
+            } catch let miss as NotDelegated where attempt < 3 {
+                print("LIVE[child-approval]| attempt \(attempt): \(miss.description.prefix(120)); asking again")
+            }
+        }
+    }
+
+    private static func subagentApproval() async throws {
         let outside = try LiveCodex.freshFolder("child-outside")
         try await LiveCodex.withSession("child-approval", mode: CodexModes.workspace) { live in
             let command = "touch ../\(outside.lastPathComponent)/approved.txt"
@@ -237,7 +303,7 @@ import Testing
             print("LIVE[child-approval]| asked by \(request.requester ?? "nil"): \(request.kind)")
             guard case .tool(_, let summary, _, _, _) = request.kind, summary == command, request.requester != nil else {
                 try await live.session.respond(to: request.id, with: .deny(message: nil, interrupt: true))
-                throw LiveTestFailure(description: "not the subagent's command: \(request)")
+                throw NotDelegated(description: "not the subagent's command: \(request)")
             }
             #expect(request.toolCallID == nil)
             #expect(!FileManager.default.fileExists(atPath: outside.appendingPathComponent("approved.txt").path))
@@ -366,7 +432,7 @@ import Testing
     func liveListAndArchive() async throws {
         try LiveCodex.requireCleanEnvironment()
         let folder = try LiveCodex.freshFolder("list")
-        let engine = CodexEngine()
+        let engine = CodexEngine(executableOverride: LiveCodex.executable)
         let catalog = try await engine.catalog(in: folder)
         #expect(catalog.current.contains { $0.isRecommended })
         #expect((catalog.current + catalog.more).contains { $0.id == LiveCodex.model })

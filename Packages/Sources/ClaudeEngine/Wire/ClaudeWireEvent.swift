@@ -197,6 +197,7 @@ struct WireInit: Decodable {
     var fast_mode_disabled_reason: String?
     var additional_directories: [String]?
     var slash_commands: [String]?
+    var claude_code_version: String?
     init() {}
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -207,10 +208,11 @@ struct WireInit: Decodable {
         fast_mode_disabled_reason = container.lenient(String.self, forKey: .fast_mode_disabled_reason)
         additional_directories = container.lossyArray(of: String.self, forKey: .additional_directories)?.elements
         slash_commands = container.lossyArray(of: String.self, forKey: .slash_commands)?.elements
+        claude_code_version = container.lenient(String.self, forKey: .claude_code_version)
     }
     enum CodingKeys: String, CodingKey {
         case session_id, model, permissionMode, fast_mode_state, fast_mode_disabled_reason, additional_directories,
-             slash_commands
+             slash_commands, claude_code_version
     }
 }
 

@@ -194,6 +194,8 @@ public protocol AgentEngine: Sendable {
     func catalog(in folder: URL) async throws -> EngineCatalog
     /// One sentence the user should know about the installed CLI.
     func advisory() async -> String?
+    /// The CLI in use and its version; nil when it isn't installed.
+    func installation() async -> EngineInstallation?
     /// What a session with saved history opens with where the request names nothing; nil when the engine can't say.
     func resumeSettings(of sessionID: String, in folder: URL) async -> ResumeSettings?
     /// How to show a mode id the catalog may not list; nil for an id the engine doesn't know.
@@ -203,6 +205,7 @@ public protocol AgentEngine: Sendable {
 extension AgentEngine {
     public func sessions(in folder: URL) async throws -> [SessionSummary] { try await sessions(in: [folder]) }
     public func advisory() async -> String? { nil }
+    public func installation() async -> EngineInstallation? { nil }
     public func resumeSettings(of sessionID: String, in folder: URL) async -> ResumeSettings? { nil }
     public func modeOption(for id: String) -> PermissionModeOption? { nil }
 }

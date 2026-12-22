@@ -11,12 +11,15 @@ import UniformTypeIdentifiers
     static let enabled = ["SHUTTLE_LIVE_CLAUDE", "SHUTTLE_LIVE_TESTS"].contains {
         ProcessInfo.processInfo.environment[$0] == "1"
     }
+    /// The copy the check command names; nil is the one the app would find.
+    static let executable = ProcessInfo.processInfo.environment["SHUTTLE_CLAUDE_EXECUTABLE"]
+        .map { URL(fileURLWithPath: $0) }
     static let prompt = "Use the Bash tool with run_in_background=true to run: sleep 8 && echo bg-done. "
         + "Then immediately reply with the single word started. Do not wait for it."
 
     @Test(.enabled(if: enabled), .timeLimit(.minutes(3)))
     func backgroundTaskEndToEnd() async throws {
-        let engine = ClaudeEngine(extraArguments: ["--allowedTools", "Bash"])
+        let engine = ClaudeEngine(executableOverride: Self.executable, extraArguments: ["--allowedTools", "Bash"])
         try await withTempFolder { folder in
             let session = try await engine.open(SessionRequest(folder: folder, model: "haiku", permissionMode: "auto"))
             let log = EventLog(session.events)
@@ -58,7 +61,7 @@ import UniformTypeIdentifiers
     /// A quit while a background command runs: nothing may outlive the app.
     @Test(.enabled(if: enabled), .timeLimit(.minutes(3)))
     func terminateNowStopsClaudeAndItsBackgroundCommand() async throws {
-        let engine = ClaudeEngine(extraArguments: ["--allowedTools", "Bash"])
+        let engine = ClaudeEngine(executableOverride: Self.executable, extraArguments: ["--allowedTools", "Bash"])
         let prompt = "Use the Bash tool with run_in_background=true to run: sleep 313. "
             + "Then immediately reply with the single word started. Do not wait for it."
         try await withTempFolder { folder in
@@ -195,6 +198,111 @@ import UniformTypeIdentifiers
 
             let next = try await Self.runTurn(session, log, "Reply with the single word ok. Do not use any tools.")
             #expect(next.outcome == .completed)
+        }
+    }
+
+    /// The startup check can't see this: only a reply shows the project's own instructions reached the model.
+    @Test(.enabled(if: enabled), .timeLimit(.minutes(3)))
+    func projectInstructionsAreLoaded() async throws {
+        let instructions = "When asked for the code word, reply with exactly: marzipan-lantern\n"
+        try await withLiveSession("instructions", run: "p8-live", mode: "auto",
+                                  files: ["CLAUDE.md": instructions]) { session, log, _ in
+            let turn = try await Self.runTurn(session, log, "Without using any tools, what is the code word?")
+            #expect(turn.outcome == .completed)
+            var texts: [String: String] = [:]
+            for case .assistantText(let id, let text) in turn.events { texts[id] = text }
+            let reply = texts.values.joined(separator: "\n").lowercased()
+            #expect(reply.contains("marzipan-lantern"), "reply: \(reply.suffix(200))")
+        }
+    }
+
+    // MARK: - Features with no other live check; see docs/updating.md#when-shuttle-gains-a-feature
+
+    @Test(.enabled(if: enabled), .timeLimit(.minutes(3)))
+    func checklistAppears() async throws {
+        try await withLiveSession("checklist", run: "p8-live", mode: "auto") { session, log, _ in
+            let turn = try await Self.runTurn(session, log, "Make a task list with exactly two tasks, named alpha "
+                + "and beta, using your task list tool. Do nothing else. Then reply with the single word done.",
+                                              decide: Self.unexpected)
+            #expect(turn.outcome == .completed)
+            func titles(_ events: [EngineEvent]) -> [String] {
+                events.dropFirst(turn.start).compactMap { if case .checklist(let list) = $0 { list } else { nil } }
+                    .last?.items.map { $0.title.lowercased() } ?? []
+            }
+            #expect(await log.wait(timeout: .seconds(20)) { titles($0).count == 2 }, "no checklist of two items")
+            let shown = titles(log.events)
+            #expect(shown.contains { $0.contains("alpha") } && shown.contains { $0.contains("beta") },
+                    "checklist: \(shown)")
+        }
+    }
+
+    @Test(.enabled(if: enabled), .timeLimit(.minutes(4)))
+    func subagentRunsAsATask() async throws {
+        try await withLiveSession("subagent", run: "p8-live", mode: "auto") { session, log, _ in
+            let turn = try await Self.runTurn(session, log, "Start exactly one subagent with the Agent tool and give "
+                + "it this prompt: Reply with the single word pong. Wait for it, then reply with the word it said "
+                + "and nothing else.", timeout: .seconds(200), decide: Self.unexpected)
+            #expect(turn.outcome == .completed)
+            let started = turn.events.compactMap { if case .taskStarted(let task) = $0 { task } else { nil } }
+                .first { $0.kind == .subagent }
+            let task = try #require(started, "no subagent task started")
+            #expect(await log.wait(timeout: .seconds(30)) { events in
+                events.contains { if case .taskFinished(task.id, _, _, _) = $0 { true } else { false } }
+            }, "the subagent task never finished")
+            #expect(turn.reply.localizedCaseInsensitiveContains("pong"), "reply: \(turn.reply.suffix(200))")
+        }
+    }
+
+    @Test(.enabled(if: enabled), .timeLimit(.minutes(5)))
+    func compactKeepsTheSessionGoing() async throws {
+        try await withLiveSession("compact", run: "p8-live", mode: "auto") { session, log, _ in
+            let first = try await Self.runTurn(session, log, "Without using any tools, reply with the single word one.")
+            #expect(first.outcome == .completed)
+            let compact = try await Self.runTurn(session, log, "/compact", timeout: .seconds(200),
+                                                 decide: Self.unexpected)
+            #expect(compact.outcome == .completed)
+            #expect(compact.events.contains(.compacted), "no compacted event")
+            let second = try await Self.runTurn(session, log, "Without using any tools, reply with the single word two.")
+            #expect(second.outcome == .completed)
+            #expect(second.reply.localizedCaseInsensitiveContains("two"), "reply: \(second.reply.suffix(200))")
+        }
+    }
+
+    @Test(.enabled(if: enabled), .timeLimit(.minutes(3)))
+    func aProjectSkillRunsFromItsCommand() async throws {
+        let skill = "---\nname: code-word\ndescription: Says the code word.\n---\n"
+            + "Reply with exactly: saffron-anchor\n"
+        try await withLiveSession("skill", run: "p8-live", mode: "auto",
+                                  files: [".claude/skills/code-word/SKILL.md": skill]) { session, log, _ in
+            let listed = await log.wait(timeout: .seconds(60)) { events in
+                events.contains { event in
+                    if case .catalog(let catalog) = event { catalog.commands.contains { $0.name == "code-word" } }
+                    else { false }
+                }
+            }
+            #expect(listed, "the skill is not in the session's command list")
+            let turn = try await Self.runTurn(session, log, "/code-word", decide: Self.unexpected)
+            #expect(turn.outcome == .completed)
+            #expect(turn.reply.localizedCaseInsensitiveContains("saffron-anchor"), "reply: \(turn.reply.suffix(200))")
+            #expect(await log.wait(timeout: .seconds(30)) { events in
+                events.contains { if case .planUsage(let usage) = $0 { !usage.windows.isEmpty } else { false } }
+            }, "no plan usage after the reply")
+        }
+    }
+
+    @Test(.enabled(if: enabled), .timeLimit(.minutes(3)))
+    func aFileAttachmentIsRead() async throws {
+        try await withLiveSession("file", run: "p8-live", mode: "auto",
+                                  files: ["notes.txt": "The code word is juniper-kettle.\n"]) { session, log, folder in
+            let file = folder.appendingPathComponent("notes.txt")
+            let attachment = Attachment(kind: .file, name: "notes.txt", mediaType: "text/plain", fileURL: file,
+                                        data: nil)
+            let input = UserInput(text: "What is the code word in the attached file? Reply with it and nothing else.",
+                                  attachments: [attachment])
+            let turn = try await Self.runTurn(session, log, input, decide: Self.unexpected)
+            #expect(turn.outcome == .completed)
+            #expect(turn.events.failures.isEmpty, "failures: \(turn.events.failures)")
+            #expect(turn.reply.localizedCaseInsensitiveContains("juniper-kettle"), "reply: \(turn.reply.suffix(200))")
         }
     }
 
@@ -385,7 +493,7 @@ import UniformTypeIdentifiers
         #expect(firstKinds.contains(.edit) && firstKinds.contains(.command), "turn 1 tools: \(firstKinds)")
 
         let folder = Self.scratchFolder(run: "p3-live", "history")
-        let reader = ClaudeEngine()
+        let reader = ClaudeEngine(executableOverride: Self.executable)
         let listed = try await reader.sessions(in: folder)
         print("LIVE| sessions(in:) for p3-live-history: \(listed.map { "\($0.id) \($0.title)" })")
         #expect(listed.contains { $0.id == id }, "session \(id) not listed")
@@ -431,7 +539,7 @@ import UniformTypeIdentifiers
         #expect(turn.reply.localizedCaseInsensitiveContains("resumed"), "reply: \(turn.reply)")
         #expect(!resumedIDs.isEmpty && resumedIDs.allSatisfy { $0 == id }, "ids after resume: \(resumedIDs), first \(id)")
 
-        let entries = try await ClaudeEngine().history(of: id, in: Self.scratchFolder(run: "p3-live", "resume"))
+        let entries = try await ClaudeEngine(executableOverride: Self.executable).history(of: id, in: Self.scratchFolder(run: "p3-live", "resume"))
         let users = entries.compactMap { if case .userMessage(let message) = $0 { message.text } else { nil } }
         print("LIVE| history user texts after resume: \(users)")
         #expect(users == ["Reply with exactly: first", "Reply with exactly: resumed"])
@@ -527,7 +635,7 @@ import UniformTypeIdentifiers
     func controlsBeforeStart() async throws {
         try Self.requireCleanEnvironment()
         let folder = try Self.freshScratchFolder(run: "p4-live", "controls-before-start")
-        let controller = SessionController(engine: ClaudeEngine(),
+        let controller = SessionController(engine: ClaudeEngine(executableOverride: Self.executable),
                                            request: SessionRequest(folder: folder, model: "haiku", permissionMode: "auto"))
         await controller.setModel("sonnet")
         #expect(!controller.isStarted)
@@ -594,7 +702,7 @@ import UniformTypeIdentifiers
         let files = ["first.txt", "second.txt"].map { other.appendingPathComponent($0) }
         for (token, file) in zip(tokens, files) { try token.write(to: file, atomically: true, encoding: .utf8) }
 
-        let controller = SessionController(engine: ClaudeEngine(),
+        let controller = SessionController(engine: ClaudeEngine(executableOverride: Self.executable),
                                            request: SessionRequest(folder: folder, model: "haiku",
                                                                    permissionMode: "default", extraFolders: [other]))
         let model = controller.model
@@ -779,7 +887,7 @@ import UniformTypeIdentifiers
     /// A session in `.superpowers/spikes/runs/<run>-<name>`, always closed; nothing it started may outlive it.
     /// The folder is made fresh unless the session resumes.
     private func withLiveSession(_ name: String, run: String = "p2-live", mode: String, extraArguments: [String] = [],
-                                 resumeSessionID: String? = nil,
+                                 resumeSessionID: String? = nil, files: [String: String] = [:],
                                  _ body: (ClaudeLiveSession, EventLog, URL) async throws -> Void) async throws {
         try Self.requireCleanEnvironment()
         let folder = Self.scratchFolder(run: run, name)
@@ -787,8 +895,14 @@ import UniformTypeIdentifiers
             try? FileManager.default.removeItem(at: folder)
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         }
+        for (path, text) in files {
+            let file = folder.appendingPathComponent(path)
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(),
+                                                    withIntermediateDirectories: true)
+            try Data(text.utf8).write(to: file)
+        }
 
-        let engine = ClaudeEngine(extraArguments: extraArguments)
+        let engine = ClaudeEngine(executableOverride: Self.executable, extraArguments: extraArguments)
         let session = try await engine.open(SessionRequest(folder: folder, resumeSessionID: resumeSessionID,
                                                            model: "haiku", permissionMode: mode))
         let log = EventLog(session.events)

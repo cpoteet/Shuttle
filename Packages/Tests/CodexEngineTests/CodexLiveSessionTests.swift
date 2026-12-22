@@ -27,7 +27,8 @@ import Testing
     }
 
     private static func written(_ transport: ReplayTransport, _ method: String) async -> [JSONValue] {
-        await transport.written.filter { $0["method"]?.stringValue == method }.map { $0["params"] ?? .null }
+        await transport.written.filter { $0["method"]?.stringValue == method }
+            .map { ($0["params"] ?? .null).withoutPlanTool }
     }
 
     /// A capture that starts mid-session, behind the open it left out.

@@ -6,6 +6,15 @@ Shuttle is a native SwiftUI Mac app that wraps the Claude Code and Codex CLIs in
 
 - Test the packages: `cd Packages && swift test`
 - Build the app (Debug, signed): `scripts/build.sh` -> `build/Shuttle.app`
+- Check the installed CLIs: `scripts/check-clis.sh` (free); add `--live` for the tests that use the plan
+
+## CLI updates
+
+Shuttle runs only Homebrew's `claude` and `codex`, never the desktop app's copy in `~/.local/bin`. When either CLI
+changes, or a check fails, follow `docs/updating.md`.
+
+A change that uses something new from a CLI (a request, a field of a reply, a message type, a flag, a file) adds its
+check in the same change and its row in the coverage tables: `docs/updating.md`, "When Shuttle gains a feature".
 
 ## Layer rule
 

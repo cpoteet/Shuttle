@@ -1,0 +1,72 @@
+import Foundation
+import ShuttleCore
+
+// See docs/notes/implementation-notes.md#drift-record
+enum ClaudeWireDrift {
+    static let handled: Set<String> = [
+        "type:assistant", "type:command_lifecycle", "type:control_cancel_request", "type:control_request",
+        "type:control_response", "type:rate_limit_event", "type:result", "type:stream_event", "type:system",
+        "type:user",
+        "system:background_tasks_changed", "system:commands_changed", "system:compact_boundary", "system:init",
+        "system:permission_denied", "system:status", "system:task_notification", "system:task_progress",
+        "system:task_started", "system:task_updated",
+        "control_request:can_use_tool",
+        "block:text", "block:thinking", "block:tool_result", "block:tool_use",
+        "stream:content_block_delta", "stream:content_block_start", "stream:message_start",
+        "delta:text_delta", "delta:thinking_delta",
+    ]
+
+    static let ignored: Set<String> = [
+        "type:conversation_reset", "type:tool_progress",
+        "system:hook_response", "system:hook_started", "system:post_turn_summary", "system:session_title_changed",
+        "system:task_summary", "system:thinking_tokens",
+        "block:document", "block:image",
+        "stream:content_block_stop", "stream:message_delta", "stream:message_stop",
+        "delta:input_json_delta", "delta:signature_delta",
+    ]
+
+    /// Lines that never decode to nothing on purpose, so one that does has changed shape.
+    static let mustDecode: Set<String> = [
+        "type:assistant", "type:command_lifecycle", "type:control_cancel_request", "type:control_response",
+        "type:rate_limit_event",
+        "system:permission_denied", "system:task_notification", "system:task_progress", "system:task_started",
+        "system:task_updated",
+        "control_request:can_use_tool",
+    ]
+
+    /// `decoded` says whether `ClaudeWireEvent.decode` made an event of the line.
+    static func findings(in line: Data, decoded: Bool) -> [DriftFinding] {
+        guard let object = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any],
+              let type = object["type"] as? String else { return [] }
+        var names = ["type:\(type)"]
+        var isSubagentLine = false
+        switch type {
+        case "system":
+            if let subtype = object["subtype"] as? String { names.append("system:\(subtype)") }
+        case "control_request":
+            if let subtype = (object["request"] as? [String: Any])?["subtype"] as? String {
+                names.append("control_request:\(subtype)")
+            }
+        case "assistant", "user":
+            isSubagentLine = object["parent_tool_use_id"] is String
+            let blocks = (object["message"] as? [String: Any])?["content"] as? [Any] ?? []
+            for case let block as [String: Any] in blocks {
+                guard let blockType = block["type"] as? String, !names.contains("block:\(blockType)") else { continue }
+                names.append("block:\(blockType)")
+            }
+        case "stream_event":
+            let event = object["event"] as? [String: Any]
+            if let eventType = event?["type"] as? String { names.append("stream:\(eventType)") }
+            if let delta = (event?["delta"] as? [String: Any])?["type"] as? String { names.append("delta:\(delta)") }
+        default:
+            break
+        }
+        var findings = names.filter { !handled.contains($0) && !ignored.contains($0) }
+            .map { DriftFinding(name: $0, reason: .unrecognized) }
+        let subject = names.count > 1 && type != "assistant" && type != "user" ? names[1] : names[0]
+        if !decoded, !isSubagentLine, findings.isEmpty, mustDecode.contains(subject) {
+            findings.append(DriftFinding(name: subject, reason: .unreadable))
+        }
+        return findings
+    }
+}

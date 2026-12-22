@@ -1,0 +1,180 @@
+# Keeping Shuttle up to date
+
+Shuttle depends on two command line tools, `claude` and `codex`, that change often and promise no compatibility.
+This page is the routine for each update. Why the checks are built the way they are is in
+`docs/notes/implementation-notes.md` ("CLI checks", "Drift record", "CLI in use", "CLI assumptions").
+
+## How Shuttle gets its CLIs
+
+- Shuttle runs only what Homebrew installed: `/opt/homebrew/bin/claude` and `/opt/homebrew/bin/codex`. They change
+  only when you run `brew upgrade`.
+- Claude Code comes from the stable cask, `claude-code`. It runs about a week behind the latest release and skips
+  releases with major regressions.
+- The Claude desktop app keeps its own, newer copy at `~/.local/bin/claude`. Shuttle never uses it. It is first on
+  your shell's `PATH`, so a bare `claude` in a terminal is that copy, not Shuttle's.
+- Settings shows the copy in use under each agent's name, for example "Claude Code 2.1.352 · Homebrew · Tested".
+
+## The routine for each update
+
+1. **Before upgrading**, try what is coming. The desktop app's copy is usually ahead of the stable cask:
+
+   ```bash
+   scripts/check-clis.sh --claude ~/.local/bin/claude
+   ```
+
+2. Upgrade:
+
+   ```bash
+   brew upgrade --cask claude-code codex
+   ```
+
+3. Run the free check. It takes under a minute and sends no message to a model:
+
+   ```bash
+   scripts/check-clis.sh
+   ```
+
+4. If it passes, sign-in, startup, the Codex methods and your saved history are fine, and you can keep working.
+   Then cover approvals, undo, background tasks and streaming with the live tests, and record the result:
+
+   ```bash
+   scripts/check-clis.sh --live --record-tested
+   ```
+
+   This uses a little of your plan (haiku, and `gpt-6-luna` at low effort). Rebuild with `scripts/build.sh` and
+   Settings says "Tested".
+
+5. If something fails, give the output and `build/cli-check/` to an agent. It should read the release notes, record
+   the changed behavior (`scripts/cli/README.md`), write a failing test, fix the engine module and run everything
+   again.
+6. Commit only when Chris asks, after the Codex review `CLAUDE.md` requires.
+
+Run the free check on every update. Run the live tests about every two weeks while the CLIs keep changing, and
+before relying on a new feature.
+
+## Reading the check's output
+
+| Line | What a failure means |
+|---|---|
+| Claude startup | Claude didn't sign in with your subscription, lists no models, or didn't find the scratch project's skill or command. This is how a change to how `-p` starts shows up. |
+| Codex schema | A method Shuttle sends or handles is gone from the server. Added and removed methods are listed either way. |
+| Features that need no reply | Shuttle's own code, run against the real CLIs without sending a message, can't list models, commands, skills or plugins, can't read context or settings, or a control (model, effort, mode, fast mode, folders, interrupt) was refused. |
+| Recent history | Shuttle's reader can't open one of your newest saved sessions. |
+| Test suite | Shuttle's own code is broken; not about the CLI. |
+| Drift record | Not a failure. Names of messages the app saw while you worked and didn't know. Settings shows the same list. |
+
+"Server requests Shuttle doesn't handle" under the schema line is information: Codex gets a "does not handle"
+answer for those today.
+
+## What is checked, feature by feature
+
+"No cost" is part of `scripts/check-clis.sh`. "Live" needs `--live` and uses the plan. "Recorded only" means the
+feature is tested on sessions recorded from older versions and nothing looks at the installed CLI.
+
+### Claude
+
+| Feature | No cost | Live |
+|---|---|---|
+| Signing in with the subscription | Claude startup | every live test |
+| Models and their effort levels | `catalogListsModelsCommandsSkillsAndPlugins` | `catalogArrivesBeforeFirstReply` |
+| Slash menu: commands, skills, plugins listed | `catalogListsModelsCommandsSkillsAndPlugins` | |
+| A skill runs from its command | | `aProjectSkillRunsFromItsCommand` |
+| Model, effort, permission mode, fast mode, extra folders, interrupt | `aNewSessionTakesEveryControlBeforeAMessage` | `modeModelAndEffortChangeInPlace`, `extraFolderInPlace`, `liveRemoveFolder`, `controlsBeforeStart` |
+| Plan usage | `usageContextAndSettingsAreReadable` (reported, not required) | `aProjectSkillRunsFromItsCommand` |
+| Context meter and its breakdown | `usageContextAndSettingsAreReadable` | `liveContextUsage` |
+| Starting from your own settings | `usageContextAndSettingsAreReadable` | |
+| Streaming replies | | `replyStreamsIntoOneRow`, `streamsTextInPieces` |
+| Approvals and questions | | `approveDenyAndAllowForSession`, `questionAcceptsFreeText` |
+| Interrupting, and sending while it works | | `interruptStopsAForegroundCommand`, `sendWhileWorkingQueues` |
+| Background tasks: start, finish, stop, quit | | `backgroundTaskEndToEnd`, `stopTaskEndsABackgroundCommand`, `terminateNowStopsClaudeAndItsBackgroundCommand` |
+| Subagents | | `subagentRunsAsATask` |
+| Checklist | | `checklistAppears` |
+| Undoing a reply's file changes | | `undoRestoresAReplysFiles` |
+| Compacting | | `compactKeepsTheSessionGoing` |
+| A local command's output (`/context`) | | `localCommandIsOutput` |
+| Attachments: image, file | | `imageIsSeen`, `aFileAttachmentIsRead` |
+| Saved history: list, read, resume | Recent history | `historyMatchesTheLiveThread`, `resumeContinuesHistory` |
+| The project's `CLAUDE.md` | reported by Claude startup | `projectInstructionsAreLoaded` |
+| Message types Shuttle doesn't know | Drift record, as you work | |
+
+Recorded only: thinking blocks, PDF attachments, permission-denied notices, running a plugin's command, and MCP
+servers beyond their count.
+
+### Codex
+
+| Feature | No cost | Live |
+|---|---|---|
+| Every method Shuttle sends or handles exists | Codex schema | |
+| Models, permission modes, commands, skills, plugins listed | `catalogListsModelsModesAndCommands` | `liveListAndArchive` |
+| A thread opens in the chosen mode; plan usage; mode, effort and model changes | `aNewThreadReportsUsageAndTakesSettings` | `liveOpenIsNoLooserThanShown`, `liveResumeKeepsTheStricterMode`, `livePlanOpensRestricted` |
+| Streaming, the end of a turn, context usage | | `liveTurnStreamsAndFinishes` |
+| Interrupting, and background commands | | `liveInterruptLeavesTaskThenStop` |
+| Undo | | `liveUndoRestoresPatch` |
+| Compact and review | | `liveCompactAndReviewWaitForTheRunningTurn` |
+| Steering a running turn | | `liveAnswerReachesTheRunningTurn` |
+| Approvals from a subagent | | `liveSubagentApproval` |
+| Extra folders | | `liveRemoveFolder`, `liveRemovedFolderStaysAway` |
+| Image attachment | | `liveImageIsSeen` |
+| Checklist | | `liveChecklistAppears` |
+| Saved history: list, read, archive | Recent history | `liveClientIDSurvivesHistory`, `liveListAndArchive` |
+
+Recorded only: plain command and file approvals (`record_codex.py --scenario approval` re-records them), and
+running a skill or a plugin's command.
+
+For both agents the interface itself (notifications, the Activity panel, menus) is tested on recorded data only.
+
+## When Shuttle gains a feature
+
+A feature that uses anything new from a CLI adds its check in the same change. Otherwise the next CLI update can
+break it and the check still says OK.
+
+1. **Name what the feature needs from the CLI.** A request Shuttle sends, a field it reads from a reply, a message
+   the CLI sends during a turn, a launch flag, or a file on disk.
+2. **Add the cheapest check that would notice it breaking.**
+
+   | The feature needs | Add | Where |
+   |---|---|---|
+   | Something the CLI answers without a message: a list, a reading, a setting | An expectation that goes through Shuttle's own request builder and decoder | `RealClaudeTests`, `RealCodexTests` |
+   | A new Codex method | The method in `CodexSchemaTests.sent` | `sentListMatchesTheSources` fails until you do |
+   | A new message type, content block or item from the CLI | The name in the engine's handled list, and a recorded fixture | `ClaudeWireDrift`, `CodexWireDrift`; `everyFixtureLineIsClassified` fails until you do |
+   | Behavior that only shows in a reply | One live test: one prompt, and an expectation on events or files | `LiveClaudeTests`, `LiveCodexTests` |
+   | A new launch flag or environment variable | Nothing new if `ClaudeArguments` builds it: the no-cost suite starts the CLI with those arguments. Mirror it in `scripts/cli/claude_startup.py`, which keeps its own copy | |
+   | A file the CLI writes | A read through Shuttle's reader | `RealHistoryTests`, or a live history test |
+
+3. **Add the feature to the tables above**, so the gaps stay visible.
+4. **Run it against the real CLI before calling the feature done:** `scripts/check-clis.sh`, and `--live` if you
+   added a live test.
+
+What makes a check worth having:
+
+- It runs Shuttle's own code, not a copy of it. A check that re-implements a decoder passes while the app is broken.
+- It needs no reply whenever the CLI can answer without one. Those checks run on every update at no cost.
+- A live test expects events, fields and files, never the model's wording, apart from a code word it was told to
+  say.
+- It works in a scratch folder, reads no account value, archives the Codex thread it made and leaves no process
+  running.
+- If the feature can't be checked at all, say so under "Recorded only" with the reason.
+
+Three tests catch an omission by themselves: `sentListMatchesTheSources` (a Codex method not listed),
+`everyFixtureLineIsClassified` (a recorded name not listed) and the Codex schema tests (a listed method the server
+doesn't have). Everything else depends on following these steps.
+
+## If a release makes `--bare` the default
+
+Claude's documentation says a minimal mode, `--bare`, will become the default for `-p`, which is how Shuttle starts
+Claude. It gives no date. In that mode Claude reads no saved login, so the startup check fails on "signed in with a
+subscription".
+
+1. Don't upgrade Homebrew's copy, or go back to the last working version. Shuttle keeps working.
+2. Look in that release's notes for the way to opt out, and add it to `ClaudeArguments.swift`.
+3. If there is none, stay on the last working version and decide then. An API key would work but is billed apart
+   from the subscription.
+
+## General upkeep
+
+- **macOS and Xcode:** when a new major version reaches beta, build and run the tests there. Look hardest at the
+  message box, window behavior and notifications.
+- **Swift:** move to a new language version as its own change, never together with a CLI fix.
+- **New CLI features:** keep them apart from repairs. A new feature is a product choice.
+- **The date in the tests:** `autoModeDateStillAhead` fails from February 1, 2027, two weeks before old Claude
+  versions lose auto mode. When it fires, re-check the warning in `ClaudeVersion` and move or remove the test.

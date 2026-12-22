@@ -84,36 +84,58 @@ private func poll(until condition: () -> Bool) async {
 
 private struct Sandbox {
     let root: URL
-    let bin: URL
+    let prefix: URL
     let home: URL
 
     init() throws {
         root = FileManager.default.temporaryDirectory
             .appendingPathComponent("shuttle-locator-\(UUID().uuidString)")
-        bin = root.appendingPathComponent("bin")
+        prefix = root.appendingPathComponent("brew")
         home = root.appendingPathComponent("home")
-        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
-        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        for folder in [prefix.appendingPathComponent("bin"), home] {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        }
     }
 
+    var prefixes: [String] { [prefix.path] }
+
+    func link(_ name: String) -> URL { prefix.appendingPathComponent("bin/\(name)") }
+
+    /// `bin/<name>` linked to a script in the prefix's Caskroom, as Homebrew does.
     @discardableResult
-    func makeExecutable(_ name: String) throws -> URL {
-        let url = bin.appendingPathComponent(name)
+    func install(_ name: String) throws -> URL {
+        let target = prefix.appendingPathComponent("Caskroom/\(name)/1.0/\(name)")
+        try Self.makeScript(target)
+        try FileManager.default.createSymbolicLink(at: link(name), withDestinationURL: target)
+        return link(name)
+    }
+
+    /// `bin/<name>` linked to a script outside the prefix.
+    @discardableResult
+    func linkOutside(_ name: String) throws -> URL {
+        let target = root.appendingPathComponent("elsewhere/\(name)")
+        try Self.makeScript(target)
+        try FileManager.default.createSymbolicLink(at: link(name), withDestinationURL: target)
+        return target
+    }
+
+    static func makeScript(_ url: URL) throws {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
+                                                withIntermediateDirectories: true)
         try "#!/bin/sh\nexit 0\n".write(to: url, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
-        return url
     }
 
     func cleanup() { try? FileManager.default.removeItem(at: root) }
 }
 
 @Suite struct CLILocatorTests {
-    @Test func findsInCandidateFolder() async throws {
+    @Test func findsAHomebrewInstall() async throws {
         let box = try Sandbox()
         defer { box.cleanup() }
-        let claude = try box.makeExecutable("claude")
+        let claude = try box.install("claude")
         let shell = FakeShell()
-        let locator = CLILocator(shell: shell, home: box.home.path, candidateFolders: [box.bin.path])
+        let locator = CLILocator(shell: shell, home: box.home.path, homebrewPrefixes: box.prefixes)
 
         let found = await locator.locate("claude")
 
@@ -121,43 +143,52 @@ private struct Sandbox {
         #expect(shell.calls.isEmpty)
     }
 
-    @Test func findsViaLoginShellWhenNotInCandidates() async throws {
+    @Test func secondPrefixIsSearched() async throws {
         let box = try Sandbox()
         defer { box.cleanup() }
-        let claude = try box.makeExecutable("claude")
-        let shell = FakeShell(["whence -p -- 'claude'": marked(claude.path + "\n")])
-        let locator = CLILocator(shell: shell, home: box.home.path, candidateFolders: [])
+        let claude = try box.install("claude")
+        let empty = box.root.appendingPathComponent("empty").path
+        let locator = CLILocator(shell: FakeShell(), home: box.home.path, homebrewPrefixes: [empty, box.prefix.path])
 
-        let found = await locator.locate("claude")
-
-        #expect(found?.path == claude.path)
-        #expect(shell.calls.count == 1)
-        #expect(shell.calls[0].contains("whence -p -- 'claude'"))
+        #expect(await locator.locate("claude")?.path == claude.path)
     }
 
     @Test func reportsMissing() async throws {
         let box = try Sandbox()
         defer { box.cleanup() }
-        let shell = FakeShell(["whence -p -- 'claude'": marked("")])
-        let locator = CLILocator(shell: shell, home: box.home.path, candidateFolders: [box.bin.path])
+        let locator = CLILocator(shell: FakeShell(), home: box.home.path, homebrewPrefixes: box.prefixes)
 
         #expect(await locator.locate("claude") == nil)
     }
 
-    @Test func shellAnswerThatIsNotExecutableCountsAsMissing() async throws {
+    @Test func ignoresACopyOutsideHomebrew() async throws {
         let box = try Sandbox()
         defer { box.cleanup() }
-        let shell = FakeShell(["whence -p -- 'claude'": marked(box.bin.appendingPathComponent("nope").path)])
-        let locator = CLILocator(shell: shell, home: box.home.path, candidateFolders: [])
+        try box.linkOutside("claude")
+        try Sandbox.makeScript(box.link("codex"))
+        let locator = CLILocator(shell: FakeShell(), home: box.home.path, homebrewPrefixes: box.prefixes)
 
         #expect(await locator.locate("claude") == nil)
+        #expect(await locator.locate("codex") == nil)
+    }
+
+    @Test func ignoresTheLoginShellsCopy() async throws {
+        let box = try Sandbox()
+        defer { box.cleanup() }
+        let other = box.home.appendingPathComponent(".local/bin/claude")
+        try Sandbox.makeScript(other)
+        let shell = FakeShell(["whence": marked(other.path)])
+        let locator = CLILocator(shell: shell, home: box.home.path, homebrewPrefixes: box.prefixes)
+
+        #expect(await locator.locate("claude") == nil)
+        #expect(shell.calls.isEmpty)
     }
 
     @Test func environmentPathPutsLoginShellFirst() async throws {
         let box = try Sandbox()
         defer { box.cleanup() }
         let shell = FakeShell(["print -rn -- $PATH": marked("/a:/b:/a")])
-        let locator = CLILocator(shell: shell, home: box.home.path, candidateFolders: [])
+        let locator = CLILocator(shell: shell, home: box.home.path, homebrewPrefixes: [])
 
         let first = await locator.environment()
         let second = await locator.environment()
@@ -182,7 +213,7 @@ private struct Sandbox {
             try "#!/bin/sh\n".write(to: node, atomically: true, encoding: .utf8)
             try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: node.path)
         }
-        let locator = CLILocator(shell: FakeShell(), home: box.home.path, candidateFolders: [])
+        let locator = CLILocator(shell: FakeShell(), home: box.home.path, homebrewPrefixes: [])
 
         let path = try #require(await locator.environment()["PATH"])
         let entries = path.split(separator: ":").map(String.init)
@@ -190,21 +221,11 @@ private struct Sandbox {
         #expect(!entries.contains("\(box.home.path)/.nvm/versions/node/v18.2.0/bin"))
     }
 
-    @Test func shellOutputWithoutMarkersCountsAsMissing() async throws {
-        let box = try Sandbox()
-        defer { box.cleanup() }
-        let claude = try box.makeExecutable("claude")
-        let shell = FakeShell(["whence -p -- 'claude'": claude.path])  // no markers
-        let locator = CLILocator(shell: shell, home: box.home.path, candidateFolders: [])
-
-        #expect(await locator.locate("claude") == nil)
-    }
-
     @Test func concurrentEnvironmentCallsAskShellOnce() async throws {
         let box = try Sandbox()
         defer { box.cleanup() }
         let shell = FakeShell(["print -rn -- $PATH": marked("/a:/b")], delay: .milliseconds(100))
-        let locator = CLILocator(shell: shell, home: box.home.path, candidateFolders: [])
+        let locator = CLILocator(shell: shell, home: box.home.path, homebrewPrefixes: [])
 
         async let one = locator.environment()
         async let two = locator.environment()
@@ -219,7 +240,7 @@ private struct Sandbox {
         let box = try Sandbox()
         defer { box.cleanup() }
         let shell = FakeShell()  // empty answers: no markers
-        let locator = CLILocator(shell: shell, home: box.home.path, candidateFolders: [])
+        let locator = CLILocator(shell: shell, home: box.home.path, homebrewPrefixes: [])
 
         _ = await locator.environment()
         _ = await locator.environment()
@@ -232,7 +253,7 @@ private struct Sandbox {
         defer { box.cleanup() }
         // Read 1 fails (no markers) so it is not cached; every later read succeeds.
         let shell = GatedShell(answers: ["", marked("/a:/b")])
-        let locator = CLILocator(shell: shell, home: box.home.path, candidateFolders: [])
+        let locator = CLILocator(shell: shell, home: box.home.path, homebrewPrefixes: [])
 
         let firstWave = (0..<50).map { _ in Task { await locator.environment() } }
         await poll { shell.calls == 1 }
@@ -250,57 +271,25 @@ private struct Sandbox {
         #expect(shell.calls == 2)
     }
 
-    @Test func locateCachesHits() async throws {
+    @Test func aCLIInstalledLaterIsFound() async throws {
         let box = try Sandbox()
         defer { box.cleanup() }
-        let claude = try box.makeExecutable("claude")
-        let shell = FakeShell(["whence -p -- 'claude'": marked(claude.path)])
-        let locator = CLILocator(shell: shell, home: box.home.path, candidateFolders: [])
-
-        #expect(await locator.locate("claude")?.path == claude.path)
-        #expect(await locator.locate("claude")?.path == claude.path)
-        #expect(shell.calls.count == 1)
-    }
-
-    @Test func locateDoesNotCacheMisses() async throws {
-        let box = try Sandbox()
-        defer { box.cleanup() }
-        let shell = FakeShell(["whence -p -- 'claude'": marked("")])
-        let locator = CLILocator(shell: shell, home: box.home.path, candidateFolders: [])
+        let locator = CLILocator(shell: FakeShell(), home: box.home.path, homebrewPrefixes: box.prefixes)
 
         #expect(await locator.locate("claude") == nil)
-        #expect(await locator.locate("claude") == nil)
-        #expect(shell.calls.count == 2)
+        let claude = try box.install("claude")
+        #expect(await locator.locate("claude")?.path == claude.path)
     }
 
-    @Test func cachedHitThatIsGoneIsSearchedAgain() async throws {
+    @Test func aHitThatIsGoneIsSearchedAgain() async throws {
         let box = try Sandbox()
         defer { box.cleanup() }
-        let claude = try box.makeExecutable("claude")
-        let shell = FakeShell()
-        let locator = CLILocator(shell: shell, home: box.home.path, candidateFolders: [box.bin.path])
+        let claude = try box.install("claude")
+        let locator = CLILocator(shell: FakeShell(), home: box.home.path, homebrewPrefixes: box.prefixes)
 
         #expect(await locator.locate("claude")?.path == claude.path)
         try FileManager.default.removeItem(at: claude)
         #expect(await locator.locate("claude") == nil)
-        #expect(shell.calls.count == 1)  // searched again: candidates, then the shell
-    }
-
-    @Test func locateQuotesTheName() async throws {
-        let box = try Sandbox()
-        defer { box.cleanup() }
-        let shell = FakeShell()
-        let locator = CLILocator(shell: shell, home: box.home.path, candidateFolders: [])
-
-        _ = await locator.locate("it's; rm -rf x")
-        #expect(shell.calls.count == 1)
-        #expect(shell.calls[0].contains(#"whence -p -- 'it'\''s; rm -rf x'"#))
-    }
-
-    @Test func shellQuotingSurvivesARealShell() async throws {
-        let value = #"a'b $HOME "c" `d` \e"#
-        let shell = LoginShell(executable: "/bin/sh", timeout: 5)
-        #expect(try await shell.run("printf %s \(CLILocator.shellQuoted(value))") == value)
     }
 }
 

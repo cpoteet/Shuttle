@@ -115,7 +115,8 @@ import Testing
         }
 
         func requests(_ method: String) async -> [JSONValue] {
-            await written().joined().filter { $0["method"]?.stringValue == method }.map { $0["params"] ?? .null }
+            await written().joined().filter { $0["method"]?.stringValue == method }
+                .map { ($0["params"] ?? .null).withoutPlanTool }
         }
     }
 

@@ -22,7 +22,9 @@ struct SettingsRoot: View {
         .background(WindowReader { host.window = $0 })
         .task(id: appearsActive) {
             heightLimit = Self.heightLimit(on: host.window?.screen ?? .main)
+            workspace.refreshDrift()
             notificationsBlocked = await notifications.areBlocked()
+            await workspace.refreshInstallations()
         }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResizeNotification)) { note in
             if host.isWindow(of: note) { host.moveOntoScreen() }

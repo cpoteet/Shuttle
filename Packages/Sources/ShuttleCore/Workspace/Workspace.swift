@@ -112,6 +112,9 @@ public final class Workspace {
     public private(set) var planUsage: [EngineID: PlanUsage] = [:]
     /// One sentence per agent the user should know about its installed CLI.
     public private(set) var advisories: [EngineID: String] = [:]
+    public private(set) var installations: [EngineID: EngineInstallation] = [:]
+    public private(set) var driftEntries: [DriftEntry] = []
+    private let drift: DriftRecorder?
     @ObservationIgnored public var onNotice: ((SessionNoticeEvent) -> Void)?
 
     @ObservationIgnored let engines: [EngineID: any AgentEngine]
@@ -181,7 +184,9 @@ public final class Workspace {
     }
 
     public init(engines: [any AgentEngine], storage: URL, now: @escaping @Sendable () -> Date = Date.init,
-                sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) {
+                sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+                drift: DriftRecorder? = nil) {
+        self.drift = drift
         var byID: [EngineID: any AgentEngine] = [:]
         var order: [EngineID] = []
         for engine in engines where byID[engine.descriptor.id] == nil {
@@ -492,6 +497,7 @@ public final class Workspace {
         let folder = selected?.folder ?? projects.first?.folder ?? FileManager.default.homeDirectoryForCurrentUser
         let asked = engineOrder.compactMap { engines[$0] }
         async let advisories = Self.advisories(of: asked)
+        async let installations = Self.installations(of: asked)
         let reported = await withTaskGroup(of: (EngineID, EngineCatalog?).self) { group in
             for engine in asked {
                 group.addTask { (engine.descriptor.id, try? await engine.catalog(in: folder)) }
@@ -505,6 +511,31 @@ public final class Workspace {
             noteCatalog(catalog, engine: id, folder: folder)
         }
         self.advisories = await advisories
+        self.installations = await installations
+    }
+
+    /// The CLI readings alone: cheap enough to take whenever Settings is looked at, so an upgrade shows at once.
+    public func refreshInstallations() async {
+        let asked = engineOrder.compactMap { engines[$0] }
+        async let advisories = Self.advisories(of: asked)
+        async let installations = Self.installations(of: asked)
+        self.advisories = await advisories
+        self.installations = await installations
+    }
+
+    /// Reads the drift record as it is now; the engines write to it as they go.
+    public func refreshDrift() {
+        driftEntries = drift?.entries() ?? []
+    }
+
+    private nonisolated static func installations(of engines: [any AgentEngine]) async
+        -> [EngineID: EngineInstallation] {
+        await withTaskGroup(of: (EngineID, EngineInstallation?).self) { group in
+            for engine in engines { group.addTask { (engine.descriptor.id, await engine.installation()) } }
+            var installations: [EngineID: EngineInstallation] = [:]
+            for await (id, installation) in group { installations[id] = installation }
+            return installations
+        }
     }
 
     private nonisolated static func advisories(of engines: [any AgentEngine]) async -> [EngineID: String] {

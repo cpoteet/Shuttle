@@ -6,13 +6,24 @@ public struct AgentSettings: Identifiable {
     public let items: AgentDefaultsItems
     /// The engine's sentence about its installed CLI.
     public let advisory: String?
+    /// One line about the CLI in use, and where it is.
+    public let installation: String?
+    public let installationPath: String?
+    /// How many message types the agent sent that Shuttle didn't know, and the list to copy.
+    public let drift: String?
+    public let driftReport: String?
     public let set: (AgentDefaults) -> Void
 
-    public init(id: EngineID, items: AgentDefaultsItems, advisory: String?,
+    public init(id: EngineID, items: AgentDefaultsItems, advisory: String?, installation: String? = nil,
+                installationPath: String? = nil, drift: String? = nil, driftReport: String? = nil,
                 set: @escaping (AgentDefaults) -> Void) {
         self.id = id
         self.items = items
         self.advisory = advisory
+        self.installation = installation
+        self.installationPath = installationPath
+        self.drift = drift
+        self.driftReport = driftReport
         self.set = set
     }
 }
@@ -60,10 +71,20 @@ public struct SettingsView: View {
             Section {
                 if let advisory = agent.advisory { AdvisoryRow(text: advisory) }
                 AgentDefaultsForm(items: agent.items, set: agent.set)
+                if let drift = agent.drift { DriftRow(summary: drift, report: agent.driftReport ?? drift) }
             } header: {
                 VStack(alignment: .leading, spacing: 8) {
                     if agent.id == agents.first?.id { GroupTitle("Messages") }
-                    Text(verbatim: agent.items.name)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(verbatim: agent.items.name)
+                        if let installation = agent.installation {
+                            Text(verbatim: installation)
+                                .font(.callout.weight(.regular))
+                                .foregroundStyle(ShuttleTheme.secondaryText)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .help(agent.installationPath ?? "")
+                        }
+                    }
                 }
             } footer: {
                 if agent.id == agents.last?.id {
@@ -109,6 +130,25 @@ private struct GroupTitle: View {
         Text(title)
             .font(.title3.weight(.semibold))
             .accessibilityAddTraits(.isHeader)
+    }
+}
+
+private struct DriftRow: View {
+    let summary: String
+    let report: String
+
+    var body: some View {
+        HStack {
+            Text(verbatim: summary)
+                .foregroundStyle(ShuttleTheme.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 8)
+            Button("Copy List") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(report, forType: .string)
+            }
+            .help("Copies the names and counts. No message text is recorded.")
+        }
     }
 }
 

@@ -24,7 +24,12 @@ extension AgentSettings {
             let items = AgentDefaultsItems(name: engine.displayName, catalog: catalog, modes: modes,
                                            supportsFast: engine.capabilities.supportsFastMode,
                                            defaults: AgentDefaults(workspace.defaults(for: engine.id)))
-            return AgentSettings(id: engine.id, items: items, advisory: workspace.advisories[engine.id]) {
+            let installation = workspace.installations[engine.id]
+            let drift = workspace.driftEntries.filter { $0.engine == engine.id.rawValue }
+            return AgentSettings(id: engine.id, items: items, advisory: workspace.advisories[engine.id],
+                                 installation: installation?.summary, installationPath: installation?.path,
+                                 drift: DriftEntry.summary(drift),
+                                 driftReport: drift.isEmpty ? nil : DriftEntry.report(drift)) {
                 workspace.setDefaults(SessionDefaults($0), for: engine.id)
             }
         }

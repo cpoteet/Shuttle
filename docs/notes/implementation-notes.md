@@ -1207,9 +1207,9 @@ is forgotten when the popover closes.
 ## Settings
 
 One page, 520 pt wide, in two groups: "Messages" (a block per agent, then "Show tool activity") and "Notifications".
-`SettingsView` takes one `AgentSettings` per agent (choices, advisory, a closure that stores a change) and names no
-agent, model or mode itself. With two agents of four rows each it is about 710 pt high, and about 810 with an advisory
-and the blocked-notifications row; given less height, the form scrolls.
+`SettingsView` takes one `AgentSettings` per agent (choices, advisory, the line about its CLI, a closure that stores a
+change) and names no agent, model or mode itself. With two agents of four rows each it is about 740 pt high, and about
+845 with an advisory and the blocked-notifications row; given less height, the form scrolls.
 
 `AgentDefaultsItems` decides what each picker lists. "Agent’s default" is the nil value and always comes first. It
 follows what a new session would be sent, so the page never offers a choice that would be dropped:
@@ -1856,6 +1856,46 @@ odd value never drops a whole line:
 - A rate-limit window without a readable utilization is skipped; the others still show.
 - Timestamps are ISO-8601, with or without fractional seconds.
 
+## Drift record
+
+Lenient decoding makes a CLI change silent: an unknown line decodes to nothing, and so does a known line whose shape
+changed. The drift record makes both visible without touching the decode path. Beside each decoder sits a classifier
+(`ClaudeWireDrift`, `CodexWireDrift`) that names what a message is and looks the names up in two lists: *handled*
+(Shuttle uses it) and *ignored* (Shuttle skips it on purpose). A name in neither list is recorded as *unrecognized*.
+
+- Claude names: `type:<type>`, `system:<subtype>`, `control_request:<subtype>`, `block:<content block type>`,
+  `stream:<event type>`, `delta:<delta type>`. A line that decoded to a stream event is not classified, so the text
+  and thinking deltas that make up most of a reply cost nothing extra. A stream line that decoded to nothing is
+  parsed a second time (tool-input deltas, stop events, a subagent's own stream), which is how a new stream or delta
+  type gets seen.
+- Codex names: `notification:<method>`, `request:<method>`, and `item:<type>` for `item/started` and
+  `item/completed`. The three notifications `CodexConnection` drops never reach the session.
+- *Unreadable* is recorded for Claude only, and only for the names in `ClaudeWireDrift.mustDecode`: lines that never
+  decode to nothing on purpose (an approval prompt, a main-thread assistant line, task lines, a rate-limit line). Many
+  other known lines legitimately decode to nothing (a subagent's own lines, a status with no mode, a replayed user
+  line), so they are left out rather than recorded as noise. What this still misses is an optional field that
+  disappears: it reads as empty. The live tests and `shape_diff.py` cover that.
+
+`DriftRecorder` (ShuttleCore) keeps one entry per engine, name, reason and CLI version, with a count and the first and
+last time seen. It stores names only, never message text, paths, ids or tool input; a name is cut to 80 characters and
+there are at most 200 entries, so a CLI cannot fill the disk through it. A name not seen for 30 days is dropped, so
+once Shuttle learns a name (it is added to a list and no longer noted) it leaves the record without anyone clearing
+it. To clear the record at once, quit Shuttle and delete `drift.json`. `note` is synchronous and takes a lock: it
+counts in memory and writes `drift.json` (in Shuttle's Application Support folder) only when a name is new, then once
+more when the app quits, so a new event that arrives per token costs one write. A corrupt file is replaced and a
+failed write is ignored; the record must never fail a session. Claude's version comes from `claude_code_version` on
+`system/init`, Codex's from the `userAgent` in the `initialize` answer.
+
+Settings reads the record when its window becomes active and shows, in the agent's block, "2 unrecognized message
+types" with a "Copy List" button, only when there is something to show.
+
+**Adding a name.** `everyFixtureLineIsClassified` (one per engine) fails when a fixture holds a name in neither list.
+That is the point: decide whether Shuttle should use the new message or skip it, then add it to `handled` or
+`ignored`. `CodexSchemaTests` checks the Codex lists against the server's own schema.
+
+An unknown Claude `control_request` gets no reply, so the CLI could wait on it; Codex gets a "does not handle" error.
+None has been seen. If `control_request:<something>` shows up in the record, that is the cue to answer it.
+
 ## A list with no readable task is skipped
 
 A `background_tasks_changed` list that cannot be read (its `tasks` is not an array, or none of its elements decode)
@@ -1980,21 +2020,49 @@ terminal grid and the message breakdown are never decoded, and nothing of the re
 
 ## CLI version warning
 
-`ClaudeEngine.advisory()` runs `claude --version` (about 10 ms) and `ClaudeVersion` compares the leading `X.Y.Z` part by
-part, as numbers, with 2.1.345, the oldest version whose auto mode keeps working after February 16, 2027. An older one
-gives the sentence the app shows; a missing CLI, a newer version or unreadable output gives nil. The run is killed after
-5 s and then counts as unreadable. It asks the CLI rather than a session because the warning also matters when no
-session is open.
+`ClaudeEngine.advisory()` takes the version from `installation()`, which runs `claude --version` (about 10 ms), and
+`ClaudeVersion` compares it part by part, as numbers, with 2.1.345, the oldest version whose auto mode keeps working
+after February 16, 2027. An older one gives the sentence the app shows, ending with the install's own upgrade command
+("Run “brew upgrade --cask claude-code”.") or, for a copy Homebrew didn't install, "Update Claude Code.". A missing CLI,
+a newer version or unreadable output gives nil. The run is killed after 5 s and then counts as unreadable. It asks the
+CLI rather than a session because the warning also matters when no session is open.
+
+## CLI in use
+
+Each agent's heading in Settings carries one quiet line from `EngineInstallation.summary`: the product and version,
+who installed it, and how the version compares with the one the live tests last passed on, for example
+"Claude Code 2.1.352 · Homebrew · Tested". The executable's path is the line's tooltip. The states are "Tested",
+"Newer than the last tested version (X)", "Older than the last tested version (X)", "Not tested yet" and "Version not
+readable". A newer version is normal and most updates work, so the line stays in Settings and nothing is blocked; the
+sidebar keeps its warning for what is really broken.
+
+The engine fills the type in: it runs `--version` through `CLIVersion.output` (killed after 5 s) and names its product
+and the text before the version (`codex-cli ` for Codex). `CLIVersion` reads `X.Y.Z` only at the start, so output
+that begins with anything else counts as unreadable. The tested version is a constant in the engine module
+(`ClaudeTestedVersion`, `CodexTestedVersion`) that `scripts/check-clis.sh --record-tested` rewrites. "Homebrew" and
+the upgrade command come from `HomebrewInstall`; a copy from anywhere else shows its path and gets no command.
+`Workspace.installations` is gathered with the advisories in `refreshCatalogs` at launch, and again by
+`refreshInstallations` each time the Settings window becomes active, so a `brew upgrade` done while Shuttle is open
+shows without a restart. That second reading runs only `--version`, not the catalogs.
 
 ## Finding the CLI
 
-A Mac app launched from Finder inherits a minimal PATH without Homebrew, nvm or npm-global, so the CLI (a `node`
-script) can fail to start. `CLILocator` builds the spawn PATH from the login shell's PATH, then well-known tool
-folders, then the newest nvm-installed Node with a `node` binary, then the app's own PATH, without duplicates. The
-logic is ported from Clarc's `ClaudeService` (`resolvedShellPath`, `findClaudeBinary`).
+Shuttle runs only the CLIs Homebrew installed. `CLILocator.locate` looks for `<prefix>/bin/<name>` in Homebrew's
+prefixes (`/opt/homebrew`, then `/usr/local`) and accepts the file only when `HomebrewInstall` recognizes it: with its
+links followed, it must sit under that prefix's `Caskroom` or `Cellar`. It returns the `bin` path, not the link's
+target, so the hit stays valid across upgrades. Hits are cached and checked again on each call; misses are not cached,
+so a CLI installed while the app runs is found on the next call.
 
-To find an executable it checks a still-executable earlier hit, then the candidate folders, then asks the login shell
-(`whence -p`). Hits are cached; misses are not, so a CLI installed while the app runs is found on the next call.
+It never asks the login shell where a CLI is, and never looks in `~/.local/bin`. The Claude desktop app keeps its own
+copy of `claude` there, newer than Homebrew's and first on the shell's `PATH`; Chris decided on 2026-12-21 that the
+app must not use it, so that a CLI changes only when he runs `brew upgrade`. A missing Homebrew copy is reported as
+missing, with the install command, even when another copy exists. Tests name an executable directly
+(`executableOverride`), which skips the lookup.
+
+The spawn `PATH` is a separate matter. A Mac app launched from Finder inherits a minimal `PATH` without Homebrew, nvm
+or npm-global, so the tools an agent runs could fail to start. `CLILocator.environment` builds the `PATH` from the
+login shell's, then well-known tool folders, then the newest nvm-installed Node with a `node` binary, then the app's
+own, without duplicates. That logic is ported from Clarc's `ClaudeService` (`resolvedShellPath`).
 
 ## Reading values from the login shell
 
@@ -2209,6 +2277,90 @@ the `thread/start` answer both say the mode was taken. Every session is closed, 
 and its thread is archived in every path. The thread, turn, item and review traffic of each run is saved in
 `p6-t7-wire/<name>.jsonl`; config and account messages are never recorded. An interrupt that arrives before a command's
 `item/started` ends the command with the turn, so the tests that need it to go on wait for its row first.
+
+## CLI checks
+
+`scripts/check-clis.sh` is the one command to run when a CLI changes; `docs/updating.md` has the routine. It finds
+`claude` and `codex` the way `CLILocator` does (Homebrew's prefixes, a file Homebrew installed) and never through
+`PATH`, because the shell's `claude` is the desktop app's copy, not the one Shuttle runs. `--claude PATH` and
+`--codex PATH` name another copy, which is how a newer version is tried before upgrading. Every stage uses the one
+resolved path: it is printed first, exported to the tests as `SHUTTLE_CLAUDE_EXECUTABLE` and
+`SHUTTLE_CODEX_EXECUTABLE`, and the startup check fails if the session reports another version than `--version`
+gave. The script unsets every `CLAUDE*`, `ANTHROPIC*`, `MCP_*`, `CODEX_*` and `OPENAI_*` variable first, so it can
+run from inside an agent session. Logs go to `build/cli-check/`. Exit 0 means everything checked passed, 1 that a
+check failed, 2 that a CLI is missing or does not answer `--version` within 10 s.
+
+The free checks send no message to a model:
+
+- **Claude startup** (`scripts/cli/claude_startup.py`). Starts the CLI in a scratch project with the arguments
+  `ClaudeArguments.build` gives a new session, writes three control requests (`initialize`, `get_context_usage`,
+  `mcp_status`) and no user message, then closes stdin. It requires a subscription sign-in (`account.subscriptionType`
+  in the answer), at least one model, and the scratch project's skill and command in the command list. Whether the
+  personal and project `CLAUDE.md` loaded and how many MCP servers there are is printed but not required, since those
+  depend on the user's setup. It never prints a value from the account block. This is the check for `--bare`
+  becoming the default for `-p`: with `--extra-arg=--bare` it fails on the sign-in, the skill and the command.
+- **Codex schema** (`scripts/cli/codex_schema.py`, `CodexSchemaTests`). Generates the installed server's schema with
+  `--experimental` (Shuttle sends `experimentalApi: true`), reduces it to the three method lists and prints what was
+  added or removed against the committed summary, `Fixtures/codex-schema-methods.json`. The tests then check that
+  every request Shuttle sends, and every notification and server request in `CodexWireDrift`'s lists, is in the
+  schema, and that the list of sent methods matches the method-shaped literals in the engine's sources. They read the
+  installed summary when `SHUTTLE_CODEX_SCHEMA` names it, else the committed one, so the same tests guard a normal
+  `swift test`. The full schema is about 6.7 MB and is not committed. Update the summary with `--update` when the
+  recorded baseline should move.
+- **Features that need no reply** (`RealClaudeTests`, `RealCodexTests`, on with `SHUTTLE_REAL_CLI=1`). Shuttle's own
+  code against the real CLIs with no message sent. For Claude: `ClaudeEngine.catalog` must list models with effort
+  levels, the scratch project's skill and command, built-in commands, and a plugin command when an enabled plugin
+  ships commands or skills (read from the plugin cache: some plugins carry only hooks or a language server); a session opened through the engine must take every `SessionControl` before a message and start
+  no turn; and `get_usage`, `get_context_usage` and `get_settings`, written with Shuttle's request builders to a CLI
+  started with `ClaudeArguments.build`, must decode through `ClaudeWireEvent.decode` into a plan name, a context
+  window with its breakdown and the model in use. The usage windows are printed but not required: on 2.1.352 the
+  answer sometimes comes without `rate_limits.limits` (seen for a few minutes while many sessions were being
+  started; the cause is not known), and Shuttle then keeps the windows it has. For Codex: `CodexEngine.catalog` must list a default model, effort levels, Read only and Workspace, the
+  built-in commands and a scratch skill written to the folder's `.codex/skills` (the built-in table alone is always
+  there, so it proves nothing about discovery); and a thread opened in Read only must report plan usage and take a mode, effort and model change without a
+  turn. A thread with no turn leaves no file behind, so there is nothing to archive. `docs/updating.md` has the table
+  of which check covers which feature, and what to add when Shuttle gains one.
+- **Recent history** (`RealHistoryTests`, on with `SHUTTLE_REAL_HISTORY=1`). Shuttle's own readers open the five
+  newest saved sessions of each agent: Claude's files directly, Codex's through the installed server. A session
+  with messages must not read as empty. They only read, and print counts. Claude's check leaves out the sessions
+  the live tests and recorders made (`.superpowers/spikes/runs` and `shuttle-record-` folders), which would otherwise
+  be the five newest after every live run. Claude's files hold many line types the
+  reader skips on purpose (the desktop app writes its own), so that count is information, not a failure.
+- **Test suite.** `swift test`, which proves Shuttle's code still handles every recorded session. It says nothing
+  about a new CLI by itself, which is why the other three exist.
+
+SwiftPM lets one `swift test` use a build folder at a time, so the four test-backed checks run as one `swift test`
+with the switches above set, while the startup check runs beside it. The whole thing takes under a minute. The drift
+record (see "Drift record") is printed last.
+
+`--live` then runs `LiveClaudeTests` and `LiveCodexTests`, one after the other, on the same executables. These use the
+plan. A model can word things differently or be rate limited, so the tests that failed are run once more and the
+output says so. SwiftPM exits 0 when a filter matches no test, so a pass also needs the run to say how many tests it
+executed: at least one, and on a rerun exactly as many as were asked for. `--record-tested` needs `--live` and no `--claude` or `--codex`: only after everything passed does it
+rewrite `ClaudeTestedVersion.swift` and `CodexTestedVersion.swift`, which is what "Tested" in Settings compares with.
+
+## CLI assumptions
+
+What Shuttle takes for granted about the two CLIs, where it lives, and what notices when it stops being true.
+
+| Assumption | Where | What notices |
+|---|---|---|
+| `claude -p` with stream-json in and out signs in with the subscription and finds the project's skills and commands | `ClaudeArguments.build` | Claude startup check; every live test |
+| The launch flags exist: `--include-partial-messages`, `--thinking-display summarized`, `--permission-prompt-tool stdio`, `--allow-dangerously-skip-permissions`, `--session-id`, `--resume`, `--permission-mode`, `--add-dir` | `ClaudeArguments.build` | Startup check (an unknown flag ends the CLI before it answers); `ClaudeArgumentsTests` pins what is sent |
+| `CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING=1` turns on file undo | `ClaudeEngine.launch` | Live `undoRestoresAReplysFiles` |
+| `CLAUDE_CODE_ENABLE_TODO_TOOLS=1` turns on the checklist tools | `ClaudeEngine.launch` | Live `checklistAppears` |
+| The project's `CLAUDE.md` reaches the model | the CLI | Live `projectInstructionsAreLoaded` |
+| Versions before 2.1.345 lose auto mode on February 16, 2027 | `ClaudeVersion.oldestSupported` | `ClaudeVersionTests`; `autoModeDateStillAhead` fails from February 1, 2027 |
+| The command names and actions offered before a session reports its own | `ClaudeBundledCatalog` | Live `catalogArrivesBeforeFirstReply`, `localCommandIsOutput` |
+| Wire names and shapes of stream-json lines | `ClaudeWireEvent`, `ClaudeWireDrift` | Drift record; `shape_diff.py` on a fresh recording |
+| History is `~/.claude/projects/<encoded folder>/<id>.jsonl`, with tasks in `~/.claude/tasks` and subagent transcripts beside the session | `ClaudeProjectDirectory`, `ClaudeHistoryReader`, `ClaudeChecklistStore` | Recent history check; live `historyMatchesTheLiveThread`, `resumeContinuesHistory` |
+| `codex app-server` starts with no arguments and accepts `experimentalApi: true` | `ProcessTransport`, `CodexConnection.initialize` | Every Codex live test; `record_codex.py --scenario initialize` |
+| Every method Shuttle sends or handles exists | `CodexSchemaTests.sent`, `CodexWireDrift` | Codex schema check |
+| `tools.update_plan.enabled` in the opening `config` turns on Codex's plan tool | `CodexLiveSession.openParams` | Live `liveChecklistAppears` |
+| `initialize` answers with a `userAgent` that carries the server's version | `CodexWireDrift.version(inUserAgent:)` | Fixture `codex-initialize`; without it drift entries only lose their version |
+| Codex history is listed and read through the server; its files are under `~/.codex/sessions` | `CodexUtility`, `CodexRollout` | Recent history check; live `liveClientIDSurvivesHistory`, `liveListAndArchive` |
+| Homebrew links `bin/<name>` into `Caskroom/<cask>/` or `Cellar/<formula>/` | `HomebrewInstall` | `scripts/check-clis.sh` prints the cask it found, or exits 2 with "not found in Homebrew". In the app a miss leaves the agent without its line in Settings, and opening a session gives the error with the install command |
+| `--bare` is not the default for `-p` | nothing in Shuttle | Claude startup check; see `docs/updating.md` |
 
 ## Fixture replay exceptions
 
@@ -2433,6 +2585,26 @@ the live ones).
   failure would become the reopened session's error and stay there.
 - **Approvals.** The card id is the JSON-RPC id as a string (`0`). The mapper keeps what the reply needs
   (`pendingRequest`, `noteAnswered`); `serverRequest/resolved` withdraws only a card still pending.
+
+## Codex checklist
+
+Codex's plan tool, `update_plan`, is off by default, and without it the server never sends `turn/plan/updated`, which
+is all Shuttle's Codex checklist is made from. Every `thread/start` and `thread/resume` therefore carries
+`config: {"tools": {"update_plan": {"enabled": true}}}`. Chris decided on 2026-12-21 to send it always, as the one
+exception to the rule that a session sends nothing the user didn't choose: it adds a tool the agent may use and
+changes no model, mode or permission. `{"update_plan": true}` is rejected; the value has to be the struct.
+
+Checked on 0.179.0: with the setting, `gpt-6.3-astra` updated its plan four times on a three-step task without being
+asked, and `gpt-6-luna` only when told to use the tool; without it neither made a plan even when told to. It takes
+effect on resume too, so a thread started before this change gets a checklist from its next open.
+`everyThreadOpensWithThePlanToolOn` pins the field on both requests, and live `liveChecklistAppears` asks the real
+server for a plan and expects the checklist.
+
+One side effect was measured. `liveSubagentApproval` tells `gpt-6-luna` at low effort to hand a command to a
+sub-agent and not run it itself. With the setting off the model delegated in 7 runs of 7; with it on, in 5 of 10, and
+in the others it ran the command itself. The test now asks again, up to three times, when the model doesn't delegate,
+because what it checks is Shuttle's handling of a sub-agent's approval. Whether larger models at higher effort
+delegate less with the plan tool on was not measured.
 
 ## Codex modes
 

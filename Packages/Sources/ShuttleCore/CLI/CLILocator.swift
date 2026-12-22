@@ -1,34 +1,29 @@
 import Foundation
 
-// Ported from Clarc's `ClaudeService`; see docs/notes/implementation-notes.md#finding-the-cli
+// The PATH logic is ported from Clarc's `ClaudeService`; see docs/notes/implementation-notes.md#finding-the-cli
 public actor CLILocator {
     public static let shared = CLILocator()
 
     private let shell: any ShellRunner
     private let fileManager: FileManager
     private let home: String
-    private let candidateFolders: [String]
+    private let homebrewPrefixes: [String]
     private var cachedPath: String?
     private var pathRead: Task<(path: String, cacheable: Bool), Never>?
     /// Misses are not cached, so a CLI installed while the app runs is found on the next call.
     private var located: [String: URL] = [:]
 
-    /// `candidateFolders` are searched before the login shell; nil uses the default four.
+    /// nil searches Homebrew's own prefixes.
     public init(
         shell: any ShellRunner = LoginShell(),
         fileManager: FileManager = .default,
         home: String = NSHomeDirectory(),
-        candidateFolders: [String]? = nil
+        homebrewPrefixes: [String]? = nil
     ) {
         self.shell = shell
         self.fileManager = fileManager
         self.home = home
-        self.candidateFolders = candidateFolders ?? [
-            "/usr/local/bin",
-            "/opt/homebrew/bin",
-            "\(home)/.local/bin",
-            "\(home)/.npm-global/bin",
-        ]
+        self.homebrewPrefixes = homebrewPrefixes ?? HomebrewInstall.defaultPrefixes
     }
 
     public func environment() async -> [String: String] {
@@ -37,28 +32,21 @@ public actor CLILocator {
         return env
     }
 
-    /// A still-executable earlier hit, then candidate folders, then the login shell.
-    public func locate(_ name: String) async -> URL? {
-        if let hit = located[name], isExecutableFile(hit.path) { return hit }
+    /// A still-installed earlier hit, then each Homebrew prefix. Nothing outside Homebrew is ever returned.
+    public func locate(_ name: String) -> URL? {
+        if let hit = located[name], isHomebrewExecutable(hit) { return hit }
         located[name] = nil
-        guard let found = await search(name) else { return nil }
-        located[name] = found
-        return found
-    }
-
-    private func search(_ name: String) async -> URL? {
-        for folder in candidateFolders {
-            let path = (folder as NSString).appendingPathComponent(name)
-            if isExecutableFile(path) { return URL(fileURLWithPath: path) }
+        for prefix in homebrewPrefixes {
+            let candidate = URL(fileURLWithPath: prefix).appendingPathComponent("bin/\(name)")
+            guard isHomebrewExecutable(candidate) else { continue }
+            located[name] = candidate
+            return candidate
         }
-        guard let path = await markedShellValue("whence -p -- \(Self.shellQuoted(name))") else { return nil }
-        guard !path.isEmpty, isExecutableFile(path) else { return nil }
-        return URL(fileURLWithPath: path)
+        return nil
     }
 
-    /// `value` as one single-quoted shell word; an embedded `'` becomes `'\''`.
-    static func shellQuoted(_ value: String) -> String {
-        "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
+    private func isHomebrewExecutable(_ url: URL) -> Bool {
+        isExecutableFile(url.path) && HomebrewInstall(executable: url, prefixes: homebrewPrefixes) != nil
     }
 
     private func resolvedPath() async -> String {

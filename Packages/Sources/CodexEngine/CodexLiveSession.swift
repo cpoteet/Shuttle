@@ -7,6 +7,8 @@ actor CodexLiveSession: LiveSession {
     nonisolated let events: AsyncStream<EngineEvent>
 
     private let connection: CodexConnection
+    private let drift: DriftRecorder?
+    private let cliVersion: String?
     private let continuation: AsyncStream<EngineEvent>.Continuation
     private let threadID: String
     private let folder: URL
@@ -51,10 +53,10 @@ actor CodexLiveSession: LiveSession {
     // MARK: - Opening
 
     /// Closes the connection when it throws.
-    static func open(_ request: SessionRequest, resume: CodexResume? = nil, connection: CodexConnection)
-        async throws -> CodexLiveSession {
+    static func open(_ request: SessionRequest, resume: CodexResume? = nil, connection: CodexConnection,
+                     drift: DriftRecorder? = nil) async throws -> CodexLiveSession {
         do {
-            try await connection.initialize(clientName: "shuttle", version: clientVersion)
+            let cliVersion = try await connection.initialize(clientName: "shuttle", version: clientVersion)
             let lists = await CodexLists.read(for: request.folder, through: connection)
             let method = request.resumeSessionID == nil ? "thread/start" : "thread/resume"
             let mode = try CodexOpeningMode(request, resume, lists)
@@ -68,7 +70,7 @@ actor CodexLiveSession: LiveSession {
             }
             answer = try await removeDroppedFolders(request, threadID, answer, lists, connection)
             let session = CodexLiveSession(threadID: threadID, request: request, lists: lists,
-                                           connection: connection)
+                                           connection: connection, drift: drift, cliVersion: cliVersion)
             await session.begin(answer, request, modeUnderPlan: mode.underPlan)
             return session
         } catch {
@@ -76,9 +78,12 @@ actor CodexLiveSession: LiveSession {
         }
     }
 
-    private init(threadID: String, request: SessionRequest, lists: CodexLists, connection: CodexConnection) {
+    private init(threadID: String, request: SessionRequest, lists: CodexLists, connection: CodexConnection,
+                 drift: DriftRecorder?, cliVersion: String?) {
         (events, continuation) = AsyncStream.makeStream(of: EngineEvent.self)
         self.connection = connection
+        self.drift = drift
+        self.cliVersion = cliVersion
         self.threadID = threadID
         self.folder = request.folder
         self.isResumed = request.resumeSessionID != nil
@@ -100,6 +105,8 @@ actor CodexLiveSession: LiveSession {
             ["threadId": .string($0), "excludeTurns": true]
         } ?? ["cwd": .string(request.folder.path)]
         params["model"] = request.model.map(JSONValue.string)
+        // See docs/notes/implementation-notes.md#codex-checklist
+        params["config"] = ["tools": ["update_plan": ["enabled": true]]]
         if request.fastMode == true { params["serviceTier"] = "priority" }
         // See docs/notes/implementation-notes.md#codex-sessions
         if !request.extraFolders.isEmpty || !request.droppedFolders.isEmpty {
@@ -642,6 +649,11 @@ actor CodexLiveSession: LiveSession {
     // MARK: - The pump
 
     private func receive(_ item: CodexIncoming) {
+        if let drift {
+            for finding in CodexWireDrift.findings(in: item) {
+                drift.note(engine: .codex, name: finding.name, reason: finding.reason, cliVersion: cliVersion)
+            }
+        }
         switch item {
         case .notification("item/completed", let params) where stopsInFlight.contains(Self.itemID(params)):
             completionsDuringStop[Self.itemID(params)] = item

@@ -23,6 +23,7 @@ public struct CodexEngine: AgentEngine {
     private let codexHome: URL
     private let utility: CodexUtility
     private let resumeLimit: Duration
+    private let drift: DriftRecorder?
     private let connect: @Sendable (URL) async throws -> CodexConnection
 
     static let userCodexHome = FileManager.default.homeDirectoryForCurrentUser
@@ -33,16 +34,18 @@ public struct CodexEngine: AgentEngine {
         return URL(fileURLWithPath: path, isDirectory: true)
     }
 
-    public init(locator: CLILocator = .shared, executableOverride: URL? = nil, codexHome: URL = defaultCodexHome) {
+    public init(locator: CLILocator = .shared, executableOverride: URL? = nil, codexHome: URL = defaultCodexHome,
+                drift: DriftRecorder? = nil) {
         self.init(locator: locator, executableOverride: executableOverride, codexHome: codexHome,
-                  idleLimit: .seconds(60), transport: nil)
+                  idleLimit: .seconds(60), drift: drift, transport: nil)
     }
 
     /// `transport` makes the server for a working folder in place of the real `codex`.
     init(locator: CLILocator = .shared, executableOverride: URL? = nil, codexHome: URL = defaultCodexHome,
-         idleLimit: Duration = .seconds(60), resumeLimit: Duration = .seconds(3),
+         idleLimit: Duration = .seconds(60), resumeLimit: Duration = .seconds(3), drift: DriftRecorder? = nil,
          transport: (@Sendable (URL) throws -> any CodexTransport)?) {
         self.locator = locator
+        self.drift = drift
         self.executableOverride = executableOverride
         self.codexHome = codexHome
         self.resumeLimit = resumeLimit
@@ -82,6 +85,14 @@ public struct CodexEngine: AgentEngine {
         return .installed(executable: executable)
     }
 
+    public func installation() async -> EngineInstallation? {
+        guard let executable = await Self.executable(executableOverride, locator) else { return nil }
+        let environment = Self.serverEnvironment(await locator.environment(), codexHome: codexHome)
+        return EngineInstallation(productName: "Codex", executable: executable,
+                                  versionOutput: await CLIVersion.output(of: executable, environment: environment),
+                                  versionPrefix: "codex-cli ", testedVersion: CodexTestedVersion.version)
+    }
+
     public func open(_ request: SessionRequest) async throws -> any LiveSession {
         var resume: CodexResume?
         if let id = request.resumeSessionID, CodexModes.needsLastSettings(request) {
@@ -95,7 +106,8 @@ public struct CodexEngine: AgentEngine {
                 throw CodexError.lastModeUnread(reason: error.localizedDescription)
             }
         }
-        return try await CodexLiveSession.open(request, resume: resume, connection: try await connect(request.folder))
+        return try await CodexLiveSession.open(request, resume: resume, connection: try await connect(request.folder),
+                                               drift: drift)
     }
 
     // See docs/notes/implementation-notes.md#codex-resume-mode

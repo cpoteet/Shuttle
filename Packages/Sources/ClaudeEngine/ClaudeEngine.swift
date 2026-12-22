@@ -14,7 +14,8 @@ public enum ClaudeEngineError: Error, Equatable, LocalizedError {
 
     public var errorDescription: String? {
         switch self {
-        case .cliMissing: "The claude command line tool was not found. Install Claude Code, then try again."
+        case .cliMissing:
+            "Claude Code was not found in Homebrew. Run “brew install --cask claude-code”, then try again."
         case .sessionNotRunning: "Claude is no longer running in this session."
         case .writeFailed(let detail): "The message could not be sent to Claude: \(detail)"
         case .controlRejected(let detail): "Claude did not accept the request: \(detail)"
@@ -57,6 +58,7 @@ public struct ClaudeEngine: AgentEngine {
     private let projectsRoot: URL
     private let tasksRoot: URL
     private let trash: @Sendable (URL) throws -> Void
+    private let drift: DriftRecorder?
 
     public static let defaultProjectsRoot = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent(".claude/projects", isDirectory: true)
@@ -66,7 +68,7 @@ public struct ClaudeEngine: AgentEngine {
     /// The overrides are for tests; `extraEnvironment` wins over the spawn environment.
     public init(locator: CLILocator = .shared, executableOverride: URL? = nil, extraArguments: [String] = [],
                 extraEnvironment: [String: String] = [:], projectsRoot: URL = defaultProjectsRoot,
-                tasksRoot: URL = defaultTasksRoot,
+                tasksRoot: URL = defaultTasksRoot, drift: DriftRecorder? = nil,
                 trash: @escaping @Sendable (URL) throws -> Void = {
                     try FileManager.default.trashItem(at: $0, resultingItemURL: nil)
                 }) {
@@ -76,6 +78,7 @@ public struct ClaudeEngine: AgentEngine {
         self.extraEnvironment = extraEnvironment
         self.projectsRoot = projectsRoot
         self.tasksRoot = tasksRoot
+        self.drift = drift
         self.trash = trash
     }
 
@@ -100,10 +103,16 @@ public struct ClaudeEngine: AgentEngine {
 
     // See docs/notes/implementation-notes.md#cli-version-warning
     public func advisory() async -> String? {
+        guard let installation = await installation() else { return nil }
+        return ClaudeVersion.advisory(for: installation.version, updateCommand: installation.updateCommand)
+    }
+
+    public func installation() async -> EngineInstallation? {
         guard case .installed(let executable) = await availability() else { return nil }
         let environment = await locator.environment().merging(extraEnvironment) { _, extra in extra }
-        return await ClaudeVersion.output(of: executable, environment: environment)
-            .flatMap(ClaudeVersion.advisory(for:))
+        return EngineInstallation(productName: ClaudeVersion.productName, executable: executable,
+                                  versionOutput: await CLIVersion.output(of: executable, environment: environment),
+                                  testedVersion: ClaudeTestedVersion.version)
     }
 
     private func launch(_ request: SessionRequest, catalogOnly: Bool) async throws -> ClaudeLiveSession {
@@ -123,7 +132,7 @@ public struct ClaudeEngine: AgentEngine {
                                      catalogOnly: catalogOnly,
                                      projectDirectory: ClaudeProjectDirectory.projectDirectory(for: request.folder,
                                                                                                root: projectsRoot),
-                                     tasksRoot: tasksRoot, launchedFolders: request.extraFolders)
+                                     tasksRoot: tasksRoot, launchedFolders: request.extraFolders, drift: drift)
     }
 
     public func sessions(in folders: [URL]) async throws -> [SessionSummary] {

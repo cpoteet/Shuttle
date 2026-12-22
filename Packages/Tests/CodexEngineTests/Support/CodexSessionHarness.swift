@@ -42,6 +42,17 @@ actor EventLog {
     }
 }
 
+extension JSONValue {
+    /// Without the plan tool setting every open carries, which `everyThreadOpensWithThePlanToolOn` pins.
+    var withoutPlanTool: JSONValue {
+        guard case .object(var fields) = self, fields["config"] == ["tools": ["update_plan": ["enabled": true]]] else {
+            return self
+        }
+        fields["config"] = nil
+        return .object(fields)
+    }
+}
+
 /// A session on a server that answers every request; the test plays the turns.
 struct CodexSessionHarness {
     static let threadID = "01a2953a-e303-7772-925c-000000000001"
@@ -53,7 +64,7 @@ struct CodexSessionHarness {
 
     /// `thread` overrides fields of the `thread/start` and `thread/resume` answer, `answers` whole answers by method.
     static func open(_ request: SessionRequest? = nil, thread: [String: JSONValue] = [:],
-                     exitCode: Int32 = 0, stderrTail: String = "",
+                     exitCode: Int32 = 0, stderrTail: String = "", drift: DriftRecorder? = nil,
                      answers: @escaping ScriptedTransport.Answer = { _, _ in nil }) async throws -> CodexSessionHarness {
         let standard = try standardAnswers(thread: thread)
         let transport = ScriptedTransport(exitCode: exitCode, stderrTail: stderrTail) { method, params in
@@ -61,7 +72,8 @@ struct CodexSessionHarness {
         }
         let session = try await CodexLiveSession.open(request ?? SessionRequest(folder: URL(fileURLWithPath: folder)),
                                                       connection: CodexConnection(transport: transport,
-                                                                                  requestTimeout: .seconds(5)))
+                                                                                  requestTimeout: .seconds(5)),
+                                                      drift: drift)
         return CodexSessionHarness(transport: transport, session: session, log: EventLog(session))
     }
 
@@ -106,7 +118,8 @@ struct CodexSessionHarness {
 
     /// The params of every request of `method`, in order.
     func requests(_ method: String) async -> [JSONValue] {
-        await transport.written.filter { $0["method"]?.stringValue == method }.map { $0["params"] ?? .null }
+        await transport.written.filter { $0["method"]?.stringValue == method }
+            .map { ($0["params"] ?? .null).withoutPlanTool }
     }
 
     /// The `count`th request of `method`, once it was written; nil after 5 s.

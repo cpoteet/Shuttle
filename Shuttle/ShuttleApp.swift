@@ -87,6 +87,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private static let defaultIdleShutdownSeconds = 1200.0
 
     let workspace: Workspace
+    private let drift: DriftRecorder
     let intake: AttachmentIntake
     let pasteFallback = ComposerPasteFallback()
     var openMainWindow: (() -> Void)?
@@ -96,7 +97,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     override init() {
         let storage = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appending(path: "Shuttle", directoryHint: .isDirectory)
-        workspace = Workspace(engines: [ClaudeEngine(), CodexEngine()], storage: storage)
+        drift = DriftRecorder(file: storage.appending(path: "drift.json"))
+        workspace = Workspace(engines: [ClaudeEngine(drift: drift), CodexEngine(drift: drift)], storage: storage,
+                              drift: drift)
         intake = AttachmentIntake(store: storage.appending(path: "Attachments", directoryHint: .isDirectory))
         super.init()
         workspace.startWatchingHistory()
@@ -146,6 +149,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         workspace.stopIdleShutdown()
         workspace.stopWatchingHistory()
         workspace.terminateAllNow()
+        drift.flush()
     }
 
     private func open(_ ref: SessionRef) {

@@ -20,7 +20,7 @@ enum CodexError: Error, Equatable, LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .cliMissing: "The codex command line tool was not found. Install Codex, then try again."
+        case .cliMissing: "Codex was not found in Homebrew. Run “brew install --cask codex”, then try again."
         case .rejected(_, let message): "Codex did not accept the request: \(message)"
         case .closed: "Codex is no longer running in this session."
         case .timedOut: "Codex did not answer the request in time."
