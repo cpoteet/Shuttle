@@ -1,9 +1,64 @@
 import AppKit
+import Carbon.HIToolbox
 import ShuttleCore
 import SwiftUI
 import Testing
 @testable import ClaudeEngine
 @testable import ShuttleUI
+
+/// Wheel and trackpad events over the middle of a window, sent the way the app gets them.
+@MainActor enum WheelEvents {
+    /// As `CGEventField.scrollWheelEventScrollPhase` counts them.
+    enum FingerPhase: Int64 {
+        case began = 1, changed = 2, ended = 4
+    }
+
+    static func send(lines: Int32, to window: NSWindow, at place: NSPoint? = nil) {
+        send(CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: lines, wheel2: 0, wheel3: 0)!,
+             to: window, at: place)
+    }
+
+    static func send(points: Int32, phase: FingerPhase, to window: NSWindow) {
+        let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: points, wheel2: 0,
+                            wheel3: 0)!
+        event.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+        event.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase.rawValue)
+        send(event, to: window)
+    }
+
+    private typealias SetWindowLocation = @convention(c) (CGEvent, CGPoint) -> Void
+
+    /// Private, since the public API makes no scroll event with a place in a window, which hit testing needs.
+    private static let setWindowLocation: SetWindowLocation? = {
+        let everyImage = UnsafeMutableRawPointer(bitPattern: -2)
+        return dlsym(everyImage, "CGEventSetWindowLocation").map { unsafeBitCast($0, to: SetWindowLocation.self) }
+    }()
+
+    /// `place` is in the window's own coordinates; the middle by default.
+    private static func send(_ event: CGEvent, to window: NSWindow, at place: NSPoint? = nil) {
+        guard let setWindowLocation, let windowNumberField = CGEventField(rawValue: 51) else {
+            Issue.record("this macOS has no way to give a scroll event its window")
+            return
+        }
+        let place = place ?? NSPoint(x: window.frame.width / 2, y: window.frame.height / 2)
+        event.setIntegerValueField(windowNumberField, value: Int64(window.windowNumber))
+        setWindowLocation(event, CGPoint(x: place.x, y: window.frame.height - place.y))
+        guard let event = NSEvent(cgEvent: event), event.window === window else {
+            Issue.record("the scroll event has no window")
+            return
+        }
+        NSApplication.shared.sendEvent(event)
+    }
+}
+
+extension NSScrollView {
+    // See docs/notes/implementation-notes.md#following-the-thread
+    func readerMovesOutsideAPhase(by distance: CGFloat) {
+        contentView.scroll(to: NSPoint(x: 0, y: contentView.bounds.minY + distance))
+        reflectScrolledClipView(contentView)
+        NotificationCenter.default.post(name: NSScrollView.didLiveScrollNotification, object: self)
+    }
+}
 
 /// The thread above a bottom area laid out as `MainWindow` lays out the composer, driven by real events.
 @MainActor
@@ -55,11 +110,21 @@ import Testing
         }
     }
 
+    /// Can drop a scroll event after the app's event monitors saw it.
+    final class Window: NSWindow {
+        var dropsScrolls = false
+
+        override func sendEvent(_ event: NSEvent) {
+            if dropsScrolls, event.type == .scrollWheel { return }
+            super.sendEvent(event)
+        }
+    }
+
     @MainActor final class Thread {
         let controller: SessionController
         let bottom: BottomArea
         let panel = Panel()
-        let window: NSWindow
+        let window: Window
         private var text = "Start. "
 
         init(turns: Int, withWork: Bool = false, lastTurn: [EngineEvent] = [], windowHeight: CGFloat = 700,
@@ -85,8 +150,8 @@ import Testing
                 lastTurn.forEach(model.apply)
                 model.apply(.turnFinished(Self.usage))
             }
-            window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width ?? 800, height: windowHeight), styleMask: [.titled, .fullSizeContentView],
-                              backing: .buffered, defer: false)
+            window = Window(contentRect: NSRect(x: 0, y: 0, width: width ?? 800, height: windowHeight),
+                            styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
             let host = width == nil
                 ? NSHostingView(rootView: AnyView(Harness(controller: controller, bottom: bottom)))
@@ -115,12 +180,20 @@ import Testing
             controller.model.apply(.turnStarted(.agent))
         }
 
-        func stream(_ count: Int = 1) async {
+        func stream(_ count: Int = 1, pause: Double = 0.06) async {
             for _ in 0..<count {
                 text += "More streamed words here that wrap the line. "
                 controller.model.apply(.assistantText(messageID: "live#0", text: text))
-                await settle(0.06)
+                await settle(pause)
             }
+        }
+
+        /// Streams two lines, as one may be on its way already, then long enough for a scroll to the end to land.
+        func streamTwoLines() async {
+            let height = scrollView.documentView!.frame.height + 40
+            for _ in 0..<40 where scrollView.documentView!.frame.height < height { await stream() }
+            #expect(scrollView.documentView!.frame.height >= height)
+            await stream(2)
         }
 
         private(set) lazy var scrollView: NSScrollView = Self.scrollViews(in: window.contentView!)[0]
@@ -130,7 +203,11 @@ import Testing
             Self.scrollViews(in: window.contentView!).filter { $0 !== scrollView }
         }
 
-        private static func scrollViews(in view: NSView) -> [NSScrollView] {
+        fileprivate static func views<V: NSView>(_ type: V.Type, in view: NSView) -> [V] {
+            (view as? V).map { [$0] } ?? view.subviews.flatMap { views(type, in: $0) }
+        }
+
+        fileprivate static func scrollViews(in view: NSView) -> [NSScrollView] {
             if let scroll = view as? NSScrollView { return [scroll] }
             return view.subviews.flatMap(scrollViews(in:))
         }
@@ -152,10 +229,19 @@ import Testing
             return false
         }
 
-        func wheel(lines: Int32) {
-            let event = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: lines, wheel2: 0,
-                                wheel3: 0)!
-            scrollView.scrollWheel(with: NSEvent(cgEvent: event)!)
+        func wheel(lines: Int32, at place: NSPoint? = nil) {
+            WheelEvents.send(lines: lines, to: window, at: place)
+        }
+
+        /// Turns the wheel down until the end is in view, since a click may be dropped.
+        func wheelsToTheEnd() async -> Bool {
+            for _ in 0..<20 {
+                let isAtTheEnd = distanceFromBottom < 1
+                wheel(lines: -30)
+                if isAtTheEnd { return await reachesTheEnd() }
+                await settle(0.15)
+            }
+            return false
         }
 
         /// Clicks up the thread's left column from the bottom area until a row grows; returns where.
@@ -200,6 +286,119 @@ import Testing
             await thread.stream(5)
             #expect(thread.distanceFromBottom > 1)
         }
+    }
+
+    @Test func aMovementUpOutsideAPhaseStopsFollowing() async {
+        let thread = Thread(turns: 12)
+        defer { thread.close() }
+        thread.startStreaming()
+        await thread.stream(3)
+        #expect(await thread.reachesTheEnd(), "\(thread.distanceFromBottom) pt away")
+        thread.scrollView.readerMovesOutsideAPhase(by: -10)
+        await thread.streamTwoLines()
+        #expect(thread.distanceFromBottom > 1)
+    }
+
+    /// Shuttle's own scroll to the end can land between a wheel click and the movement it makes.
+    @Test func aClickUpJustBeforeShuttleScrollsStopsFollowing() async {
+        let thread = Thread(turns: 12)
+        defer { thread.close() }
+        thread.startStreaming()
+        await thread.stream(3)
+        for delay in stride(from: 0.032, through: 0.053, by: 0.004) {
+            #expect(await thread.wheelsToTheEnd(), "\(thread.distanceFromBottom) pt away")
+            await thread.stream(1, pause: delay)
+            thread.wheel(lines: 1)
+            await thread.streamTwoLines()
+            #expect(thread.distanceFromBottom > 1, "clicked \(delay) s after a piece")
+        }
+    }
+
+    /// SwiftUI's scroll view may drop a click when the main thread is held up; here the click never reaches it.
+    @Test func aClickUpThatMovesNothingStopsFollowing() async {
+        let thread = Thread(turns: 12)
+        defer { thread.close() }
+        thread.startStreaming()
+        await thread.stream(3)
+        #expect(await thread.reachesTheEnd(), "\(thread.distanceFromBottom) pt away")
+        let offset = thread.offset
+        thread.window.dropsScrolls = true
+        thread.wheel(lines: 1)
+        thread.window.dropsScrolls = false
+        await thread.streamTwoLines()
+        #expect(thread.offset == offset)
+        #expect(thread.distanceFromBottom > 1)
+    }
+
+    /// The pointer over text, over the margin beside it, and over a code block that scrolls sideways.
+    @Test func aClickUpCountsWhereverThePointerIs() async throws {
+        let long = String(repeating: "let words = a line that is wider than the thread; ", count: 6)
+        let code = "```swift\n" + Array(repeating: long, count: 40).joined(separator: "\n") + "\n```"
+        let thread = Thread(turns: 12, lastTurn: [.assistantText(messageID: "code#0", text: code)])
+        defer { thread.close() }
+        await Self.settle()
+        let block = try #require(Thread.scrollViews(in: thread.scrollView.documentView!).first)
+        #expect(block.convert(block.bounds, to: nil).contains(NSPoint(x: 400, y: 350)))
+        for x: CGFloat in [400, 20, 780] {
+            #expect(await thread.wheelsToTheEnd(), "\(thread.distanceFromBottom) pt away")
+            var scrolls: [ReaderScroll] = []
+            let observer = try #require(Thread.views(ReaderScrollView.self, in: thread.window.contentView!).first)
+            let onScroll = observer.onScroll
+            observer.onScroll = { scrolls.append($0); onScroll($0) }
+            thread.wheel(lines: 1, at: NSPoint(x: x, y: 350))
+            observer.onScroll = onScroll
+            #expect(scrolls.first == .wheel(up: true), "at \(x)")
+            await Self.settle()
+        }
+    }
+
+    private struct LateThread: View {
+        let controller: SessionController
+        let shown: BottomArea
+
+        var body: some View {
+            if shown.height > 0 { ThreadView(controller: controller, density: .full) } else { Color.clear }
+        }
+    }
+
+    /// As when the reader opens a session in a window that is already on screen.
+    @Test func aThreadShownLaterStopsFollowingToo() async throws {
+        let thread = Thread(turns: 12)
+        defer { thread.close() }
+        let shown = BottomArea()
+        shown.height = 0
+        let host = NSHostingView(rootView: LateThread(controller: thread.controller, shown: shown))
+        host.sizingOptions = []
+        thread.window.contentView = host
+        await Self.settle()
+        for _ in 0..<2 {
+            shown.height = 1
+            await Self.settle()
+            let scrollView = try #require(Thread.scrollViews(in: host).first)
+            var distance: CGFloat { scrollView.documentView!.frame.height - scrollView.contentView.bounds.maxY }
+            #expect(distance < 1)
+            thread.wheel(lines: 1)
+            await Self.settle()
+            thread.startAgentTurn()
+            await thread.stream(5)
+            #expect(distance > 1)
+            shown.height = 0
+            await Self.settle()
+        }
+    }
+
+    @Test func restingTwoFingersKeepsFollowing() async {
+        let thread = Thread(turns: 12)
+        defer { thread.close() }
+        thread.startStreaming()
+        await thread.stream(3)
+        #expect(await thread.reachesTheEnd(), "\(thread.distanceFromBottom) pt away")
+        for (points, phase) in [(0, WheelEvents.FingerPhase.began), (0, .changed), (1, .changed), (0, .ended)] {
+            WheelEvents.send(points: Int32(points), phase: phase, to: thread.window)
+            await Self.settle(0.02)
+        }
+        await thread.stream(5)
+        #expect(await thread.reachesTheEnd(), "\(thread.distanceFromBottom) pt away")
     }
 
     /// Each second's redraw of the elapsed time must not make the lazy stack estimate its rows again.
@@ -414,5 +613,228 @@ import Testing
             await Self.settle()
             #expect(abs(thread.distanceFromBottom) < 1)
         }
+    }
+
+    // MARK: - The reader's own scrolling
+
+    @Test func aClickUpCountsBeforeAnythingMoves() {
+        var follow = ScrollFollow()
+        follow.readerScrolled(.wheel(up: true))
+        follow.readerScrolled(.ended)
+        #expect(!follow.isFollowing)
+        follow.readerScrolled(.wheel(up: false))
+        follow.readerScrolled(.ended)
+        #expect(follow.isFollowing)
+    }
+
+    @Test func aWheelDownWithTheEndInViewFollowsAtOnce() {
+        var follow = ScrollFollow()
+        follow.readerScrolled(.wheel(up: true))
+        follow.readerScrolled(.moved(by: -10, distanceFromBottom: 10))
+        follow.readerScrolled(.wheel(up: false))
+        #expect(!follow.isFollowing)
+        let clamped = ScrollMetrics(contentHeight: 1_400, containerHeight: 600, offset: 800, distanceFromBottom: 0)
+        _ = follow.scrolled(to: clamped)
+        #expect(!follow.isFollowing)
+        follow.readerScrolled(.wheel(up: false))
+        #expect(follow.isFollowing)
+    }
+
+    @Test func aScrollThatMovesNothingKeepsFollowing() {
+        var follow = ScrollFollow()
+        follow.readerScrolled(.moved(by: 0, distanceFromBottom: 0))
+        follow.readerScrolled(.ended)
+        #expect(follow.isFollowing)
+    }
+
+    @Test func shuttlesOwnScrollAfterAClickUpDoesNotFollowAgain() {
+        var follow = ScrollFollow()
+        follow.readerScrolled(.wheel(up: true))
+        let atTheEnd = ScrollMetrics(contentHeight: 1_500, containerHeight: 600, offset: 900, distanceFromBottom: 0)
+        let scrolls = follow.scrolled(to: atTheEnd)
+        follow.readerScrolled(.moved(by: -10, distanceFromBottom: 10))
+        follow.readerScrolled(.ended)
+        #expect(!scrolls && !follow.isFollowing)
+    }
+
+    @Test func theReaderComingBackNearTheEndFollowsAgain() {
+        var follow = ScrollFollow()
+        follow.readerScrolled(.wheel(up: true))
+        follow.readerScrolled(.moved(by: -300, distanceFromBottom: 300))
+        follow.readerScrolled(.wheel(up: false))
+        follow.readerScrolled(.moved(by: 100, distanceFromBottom: 200))
+        #expect(!follow.isFollowing)
+        follow.readerScrolled(.moved(by: 100, distanceFromBottom: 100))
+        #expect(follow.isFollowing)
+    }
+
+    /// A held-up scroll view may still owe the movement of a click the other way.
+    @Test func whatIsLeftOfTheOtherDirectionChangesNothing() {
+        var follow = ScrollFollow()
+        follow.readerScrolled(.wheel(up: true))
+        follow.readerScrolled(.moved(by: 126, distanceFromBottom: 0))
+        follow.readerScrolled(.ended)
+        #expect(!follow.isFollowing)
+        follow.readerScrolled(.wheel(up: false))
+        follow.readerScrolled(.moved(by: -10, distanceFromBottom: 10))
+        #expect(follow.isFollowing)
+        follow.readerScrolled(.ended)
+        follow.readerScrolled(.moved(by: -10, distanceFromBottom: 20))
+        #expect(!follow.isFollowing)
+    }
+
+    @Test func aScrollKeyEndsTheWheelsDirection() {
+        var follow = ScrollFollow()
+        follow.readerScrolled(.wheel(up: false))
+        follow.readerScrolled(.key)
+        #expect(follow.isFollowing)
+        follow.readerScrolled(.moved(by: -500, distanceFromBottom: 500))
+        #expect(!follow.isFollowing)
+    }
+
+    @Test func aBouncingDocumentThatFitsCannotMoveUp() {
+        final class Flipped: NSView { override var isFlipped: Bool { true } }
+        let scrollView = NSScrollView(frame: NSRect(x: 0, y: 0, width: 400, height: 500))
+        scrollView.documentView = Flipped(frame: NSRect(x: 0, y: 0, width: 400, height: 200))
+        scrollView.contentView.setBoundsOrigin(NSPoint(x: 0, y: 30))
+        #expect(!scrollView.canMove(up: true) && !scrollView.canMove(up: false))
+        scrollView.documentView?.setFrameSize(NSSize(width: 400, height: 2_000))
+        scrollView.contentView.setBoundsOrigin(NSPoint(x: 0, y: 30))
+        #expect(scrollView.canMove(up: true) && scrollView.canMove(up: false))
+        scrollView.contentView.setBoundsOrigin(.zero)
+        #expect(!scrollView.canMove(up: true) && scrollView.canMove(up: false))
+    }
+
+    @MainActor private static func press(_ key: Int, in window: NSWindow) throws {
+        let character = String(UnicodeScalar(NSPageUpFunctionKey)!)
+        NSApp.sendEvent(try #require(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: .function, timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: window.windowNumber, context: nil, characters: character,
+            charactersIgnoringModifiers: character, isARepeat: false, keyCode: UInt16(key))))
+    }
+
+    @Test func pageUpRightAfterAWheelDownStopsFollowing() async throws {
+        let nested = try await NestedWindow()
+        defer { nested.close() }
+        nested.scrollInner(to: 500)
+        WheelEvents.send(lines: -1, to: nested.window)
+        await Self.settle(0.05)
+        try Self.press(kVK_PageUp, in: nested.window)
+        nested.outer.pageUp(nil)
+        await Self.settle(0.6)
+        #expect(!nested.follow.isFollowing)
+    }
+
+    /// SwiftUI may land an earlier scroll to the end once more after the reader moved up.
+    @Test func aSecondLandingAtTheEndDoesNotFollowAgain() {
+        var follow = ScrollFollow()
+        follow.readerScrolled(.wheel(up: true, isSlight: true))
+        #expect(follow.isFollowing)
+        follow.readerScrolled(.moved(by: -10, distanceFromBottom: 10))
+        let end = ScrollMetrics(contentHeight: 1_400, containerHeight: 600, offset: 800, distanceFromBottom: 0)
+        _ = follow.scrolled(to: end)
+        follow.readerScrolled(.ended)
+        #expect(!follow.isFollowing)
+    }
+
+    @Test func aSendOrAToggleEndsTheWheelsDirection() {
+        var sent = ScrollFollow()
+        sent.readerScrolled(.wheel(up: true))
+        sent.readerSent()
+        sent.readerScrolled(.ended)
+        #expect(sent.isFollowing)
+        for expanding in [true, false] {
+            var toggled = ScrollFollow()
+            toggled.readerScrolled(.wheel(up: false))
+            let toggle = toggled.readerToggledRow(expanding: expanding)
+            toggled.readerScrolled(.moved(by: -500, distanceFromBottom: 500))
+            toggled.toggleSettled(toggle)
+            #expect(!toggled.isFollowing)
+        }
+    }
+
+    /// A thread that ends with a long output, which scrolls by itself.
+    @MainActor private final class NestedWindow {
+        private(set) var scrolls: [ReaderScroll] = []
+        private(set) var follow = ScrollFollow()
+        let window: NSWindow
+        let outer: NSScrollView
+        let inner: NSScrollView
+
+        private struct Content: View {
+            let onScroll: (ReaderScroll) -> Void
+
+            var body: some View {
+                ScrollView {
+                    VStack(spacing: 0) {
+                        Color.gray.frame(height: 3_000)
+                        ScrollView { Color.blue.frame(height: 900) }
+                            .frame(height: 400)
+                    }
+                    .background { ReaderScrollObserver(onScroll: onScroll) }
+                }
+                .defaultScrollAnchor(.bottom)
+            }
+        }
+
+        init() async throws {
+            window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 400), styleMask: [.titled],
+                              backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            var report: (ReaderScroll) -> Void = { _ in }
+            let host = NSHostingView(rootView: Content { report($0) })
+            host.sizingOptions = []
+            window.contentView = host
+            window.orderFront(nil)
+            await settle()
+            outer = try #require(Thread.scrollViews(in: host).first)
+            inner = try #require(Thread.scrollViews(in: outer.documentView!).first)
+            report = { [weak self] in
+                self?.scrolls.append($0)
+                self?.follow.readerScrolled($0)
+            }
+        }
+
+        func scrollInner(to y: CGFloat) {
+            inner.contentView.scroll(to: NSPoint(x: 0, y: y))
+            inner.reflectScrolledClipView(inner.contentView)
+        }
+
+        func wheel(lines: Int32) async {
+            WheelEvents.send(lines: lines, to: window)
+            await settle()
+        }
+
+        func close() { window.orderOut(nil) }
+    }
+
+    /// A long output inside the thread scrolls by itself until it is at its own top or end.
+    @Test func aWheelInsideALongOutputIsNotTheThreads() async throws {
+        let nested = try await NestedWindow()
+        defer { nested.close() }
+        nested.scrollInner(to: 300)
+        await nested.wheel(lines: 1)
+        await nested.wheel(lines: -1)
+        #expect(nested.scrolls.isEmpty)
+        nested.scrollInner(to: 500)
+        await nested.wheel(lines: -1)
+        #expect(nested.scrolls.first == .wheel(up: false))
+        nested.scrollInner(to: 0)
+        await nested.wheel(lines: 1)
+        #expect(nested.scrolls.contains(.wheel(up: true)))
+    }
+
+    /// With the output at its top, and with both at their ends, where nothing can move.
+    @Test(arguments: [CGFloat(0), 500])
+    func pageUpAfterAWheelDownInALongOutputStopsFollowing(output: CGFloat) async throws {
+        let nested = try await NestedWindow()
+        defer { nested.close() }
+        nested.scrollInner(to: output)
+        await nested.wheel(lines: -1)
+        #expect(nested.follow.isFollowing)
+        nested.outer.pageUp(nil)
+        await Self.settle(0.6)
+        #expect(nested.outer.documentView!.frame.height - nested.outer.contentView.bounds.maxY > 100)
+        #expect(!nested.follow.isFollowing)
     }
 }

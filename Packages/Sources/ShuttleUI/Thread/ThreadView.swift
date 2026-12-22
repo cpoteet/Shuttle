@@ -52,19 +52,19 @@ public struct ThreadView: View {
             .padding(.horizontal, 24)
             .frame(maxWidth: .infinity)
             .padding(.vertical, 28)
+            .background { ReaderScrollObserver { follow.readerScrolled($0) } }
         }
         .onGeometryChange(for: CGSize.self) { $0.size } action: { viewport = $0 }
         .scrollPosition($scrollPosition)
         .defaultScrollAnchor(.bottom, for: .initialOffset)
         .defaultScrollAnchor(.top, for: .alignment)
         .defaultScrollAnchor(.top, for: .sizeChanges)
-        .onScrollPhaseChange { _, phase in follow.phaseChanged(to: phase) }
         .onScrollGeometryChange(for: ScrollMetrics.self) { geometry in
             ScrollMetrics(contentHeight: geometry.contentSize.height, containerHeight: geometry.containerSize.height,
                           offset: geometry.contentOffset.y + geometry.contentInsets.top,
                           distanceFromBottom: geometry.contentSize.height - geometry.visibleRect.maxY)
-        } action: { old, new in
-            if follow.scrolled(from: old, to: new) { scrollToBottomSoon() }
+        } action: { _, new in
+            if follow.scrolled(to: new) { scrollToBottomSoon() }
         }
         .onChange(of: ScrollTrigger(rows: rows, model: model, running: running)) {
             if follow.isFollowing { scrollToBottomSoon() }
@@ -298,7 +298,8 @@ nonisolated struct ScrollFollow: Equatable {
 
     private(set) var isFollowing = true
     private(set) var offset: CGFloat?
-    private var isReaderScrolling = false
+    /// Which way the reader last turned the wheel in the scroll under way; it counts even when nothing moves.
+    private var isWheelTurnedUp: Bool?
     private var distanceFromBottom: CGFloat = 0
     private var toggleCount = 0
     /// Set while a reader's toggle settles: whether the thread follows if the end is then in view.
@@ -306,38 +307,46 @@ nonisolated struct ScrollFollow: Equatable {
 
     private var isAtTheEnd: Bool { distanceFromBottom <= Self.bottomSlack }
 
-    mutating func phaseChanged(to phase: ScrollPhase) {
-        switch phase {
-        case .tracking, .interacting, .decelerating:
-            isReaderScrolling = true
-        case .idle, .animating:
-            if isReaderScrolling, isAtTheEnd { follow() }
-            isReaderScrolling = false
+    mutating func readerScrolled(_ scroll: ReaderScroll) {
+        switch scroll {
+        case .wheel(let isUp, let isSlight):
+            isWheelTurnedUp = isUp
+            if isUp, !isSlight { stopFollowing() }
+            if !isUp, isAtTheEnd { follow() }
+        case .key:
+            isWheelTurnedUp = nil
+        case .moved(let delta, let distance):
+            distanceFromBottom = distance
+            let isUp = delta < 0
+            guard delta != 0, isWheelTurnedUp ?? isUp == isUp else { return }
+            followsIfToggleEndsAtTheEnd = nil
+            if isUp, !isAtTheEnd {
+                isFollowing = false
+            } else if !isUp, distance < Self.threshold {
+                isFollowing = true
+            }
+        case .ended:
+            if isWheelTurnedUp != true, isAtTheEnd { follow() }
+            isWheelTurnedUp = nil
         }
     }
 
     /// Returns whether the thread should scroll to its end.
-    mutating func scrolled(from old: ScrollMetrics, to new: ScrollMetrics) -> Bool {
-        offset = new.offset
-        distanceFromBottom = new.distanceFromBottom
-        if isReaderScrolling, new.offset != old.offset {
-            followsIfToggleEndsAtTheEnd = nil
-            if new.offset < old.offset, !isAtTheEnd {
-                isFollowing = false
-            } else if new.offset > old.offset, new.distanceFromBottom < Self.threshold {
-                isFollowing = true
-            }
-        }
+    mutating func scrolled(to metrics: ScrollMetrics) -> Bool {
+        offset = metrics.offset
+        distanceFromBottom = metrics.distanceFromBottom
         return isFollowing && !isAtTheEnd
     }
 
     mutating func readerSent() {
+        isWheelTurnedUp = nil
         follow()
     }
 
     /// Returns the toggle to pass to `toggleSettled` once the row has its new height.
     mutating func readerToggledRow(expanding: Bool) -> Int {
         toggleCount += 1
+        isWheelTurnedUp = nil
         let wasFollowing = isFollowing || followsIfToggleEndsAtTheEnd == true
         if expanding {
             followsIfToggleEndsAtTheEnd = wasFollowing
@@ -359,6 +368,11 @@ nonisolated struct ScrollFollow: Equatable {
     private mutating func follow() {
         followsIfToggleEndsAtTheEnd = nil
         isFollowing = true
+    }
+
+    private mutating func stopFollowing() {
+        followsIfToggleEndsAtTheEnd = nil
+        isFollowing = false
     }
 }
 

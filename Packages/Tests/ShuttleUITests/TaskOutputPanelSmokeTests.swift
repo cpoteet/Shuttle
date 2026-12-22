@@ -244,12 +244,22 @@ import Testing
 
         func wheel(lines: Int32, times: Int) async {
             for _ in 0..<times {
-                let event = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: lines,
-                                    wheel2: 0, wheel3: 0)!
-                scrollView?.scrollWheel(with: NSEvent(cgEvent: event)!)
+                WheelEvents.send(lines: lines, to: window)
                 await settle(0.05)
             }
             await settle()
+        }
+
+        /// As if the reader's scroll reached the log without moving it.
+        func readerScrolls(_ scroll: ReaderScroll) {
+            func observer(in view: NSView) -> ReaderScrollView? {
+                view as? ReaderScrollView ?? view.subviews.lazy.compactMap(observer(in:)).first
+            }
+            guard let observer = observer(in: window.contentView!) else {
+                Issue.record("no reader scroll observer")
+                return
+            }
+            observer.onScroll(scroll)
         }
 
         var scrollView: NSScrollView? { Self.scrollView(in: window.contentView!) }
@@ -342,6 +352,92 @@ import Testing
             return
         }
         #expect(end.hasSuffix("file number \(lineCount + 99) of the package"))
+    }
+
+    // See docs/notes/implementation-notes.md#detail-panel
+    @Test func aClickUpWhileTheLogGrowsStopsFollowing() async throws {
+        var movedClicks = 0
+        for delay in stride(from: 0.01, through: 0.03, by: 0.005) {
+            let url = try Self.temporaryLog(Self.lines(0..<200))
+            defer { try? FileManager.default.removeItem(at: url) }
+            let window = Window(output: .log(url), kind: .command)
+            defer { window.close() }
+            await Self.settle()
+            #expect(abs(window.distanceFromBottom) < 1)
+            var clickMoved = false
+            let token = NotificationCenter.default.addObserver(forName: NSScrollView.didLiveScrollNotification,
+                                                               object: window.scrollView, queue: nil) { _ in
+                MainActor.assumeIsolated { clickMoved = true }
+            }
+            defer { NotificationCenter.default.removeObserver(token) }
+            try Self.append(Self.lines(200..<210), to: url)
+            await Self.settle(delay)
+            await window.wheel(lines: 1, times: 1)
+            try Self.append(Self.lines(210..<220), to: url)
+            await Self.settle()
+            #expect(!clickMoved || window.distanceFromBottom > 1, "clicked \(delay) s after the log grew")
+            if clickMoved { movedClicks += 1 }
+        }
+        #expect(movedClicks > 0)
+    }
+
+    /// Page Up has no wheel event, so only its movement says that the reader went up.
+    @Test func pageUpInAGrowingLogStaysUp() async throws {
+        for delay in stride(from: 0, through: 0.03, by: 0.01) {
+            let url = try Self.temporaryLog(Self.lines(0..<200))
+            defer { try? FileManager.default.removeItem(at: url) }
+            let window = Window(output: .log(url), kind: .command)
+            defer { window.close() }
+            await Self.settle(0.2)
+            try Self.append(Self.lines(200..<210), to: url)
+            await Self.settle(0.2)
+            #expect(abs(window.distanceFromBottom) < 1)
+            try Self.append(Self.lines(210..<220), to: url)
+            await Self.settle(delay)
+            window.scrollView?.pageUp(nil)
+            for step in 22..<27 {
+                try Self.append(Self.lines(step * 10..<(step + 1) * 10), to: url)
+                await Self.settle(0.05)
+            }
+            await Self.settle(0.2)
+            #expect(window.distanceFromBottom > 500, "paged up \(delay) s after the log grew")
+            #expect(window.loader.readerIsAway)
+        }
+    }
+
+    /// SwiftUI may land the log's scroll to the end once more after the reader moved up.
+    @Test func aSecondLandingAtTheEndLeavesTheLogsReaderAway() async throws {
+        let url = try Self.temporaryLog(Self.lines(0..<200))
+        defer { try? FileManager.default.removeItem(at: url) }
+        let window = Window(output: .log(url), kind: .command)
+        defer { window.close() }
+        await Self.settle()
+        window.readerScrolls(.wheel(up: true))
+        window.readerScrolls(.moved(by: -10, distanceFromBottom: 10))
+        window.readerScrolls(.moved(by: 0, distanceFromBottom: 0))
+        window.readerScrolls(.ended)
+        await Self.settle()
+        #expect(window.loader.readerIsAway)
+    }
+
+    /// Otherwise a log longer than the panel shows would stand still with its end in view.
+    @Test func aClickUpThatMovesNothingKeepsTheLogReading() async throws {
+        let url = try Self.temporaryLog(Self.lines(0..<7_000))
+        defer { try? FileManager.default.removeItem(at: url) }
+        let window = Window(output: .log(url), kind: .command)
+        defer { window.close() }
+        await Self.settle(1)
+        window.readerScrolls(.wheel(up: true))
+        window.readerScrolls(.ended)
+        try Self.append(Self.lines(7_000..<7_100), to: url)
+        await Self.settle(1)
+        #expect(!window.loader.readerIsAway)
+        guard case .log(let shown) = window.loader.content else {
+            Issue.record("\(window.loader.content)")
+            return
+        }
+        #expect(shown.hasSuffix("file number 7099 of the package"))
+        #expect(abs(window.distanceFromBottom) < 1)
     }
 
     private static func longTranscript(_ load: Int) -> SessionController {

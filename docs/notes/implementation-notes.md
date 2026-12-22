@@ -1639,13 +1639,28 @@ every update with no cache.
 `ThreadView` follows the end of the thread while the reader is there, and only the reader's own actions change
 that. `ScrollFollow` (a pure type) decides from intent, not from geometry alone:
 
-- **Reader scrolls.** A geometry change counts as the reader's only while the scroll phase is `tracking`,
-  `interacting` or `decelerating`; a wheel tick, a scroller drag and Page Up/Down all report `interacting` (checked
-  with real events in a hosted window), and a wheel tick reports it even at the end, where nothing moves. Any upward
-  move by the reader that ends more than 1 pt above the end stops following at once, however small (Plan 3 ruling
-  T89e). A downward move by the reader that ends within 120 pt of the end follows again, and so does a reader scroll
-  phase that ends with the end in view (a wheel-down at the end after a collapse or a clamp left it there). A move back
-  from beyond the end (a bounce) changes nothing.
+- **Reader scrolls.** `ReaderScrollObserver` sits behind the thread's content and listens to the `NSScrollView` around
+  it, since AppKit posts `didLiveScroll` for every movement the reader makes (wheel, trackpad, scroller drag, Page
+  Up/Down) and for none that Shuttle or a layout makes (checked with real events in a hosted window). SwiftUI's scroll
+  phase can't tell them apart: a `scrollTo` ends the phase while the reader's scroll goes on, so a click up just
+  before Shuttle's own scroll moved the thread in no phase, and the reader was pulled back. Any upward move by the
+  reader that ends more than 1 pt above the end stops following at once, however small (Plan 3 ruling T89e). A
+  downward move by the reader that ends within 120 pt of the end follows again, and so does a reader's scroll that
+  ends with the end in view, unless they last turned the wheel up. A move back from beyond the end (a bounce) changes
+  nothing.
+- **A wheel or trackpad event up** stops following before anything moves, because SwiftUI's scroll view drops a click
+  now and then when the main thread is held up for 100 ms or more right after it (a bare `ScrollView` does too, a
+  plain `NSScrollView` doesn't). A local event monitor sees it. It doesn't count when it is mostly sideways or when
+  the thread is at its top. Two resting fingers send no distance, or drift by 1 pt or less at a time, and that stops
+  nothing by itself. A thread that fits its window can't move up either, also while it bounces
+  under the fingers. Up or down, an event over a long output inside the thread that can still scroll that way itself
+  isn't the thread's. A dropped click's movement may still come with the next one, so until the scroll ends only
+  movement the way the wheel was last turned counts. Page Up and Down post no end of scroll, so a direction left over
+  would hide them: only an event that is the thread's own sets one, and a key that scrolls, a send or a toggled row
+  clears it. A wheel
+  turned down with the end in view follows at once: nothing can move then (a collapse or a clamp left the end there),
+  and by the end of the scroll a reply may have grown past it. In a thread that nothing has scrolled yet, the initial
+  anchor below still holds the end after a dropped click; the next click works.
 - **Everything else** (content growth, a viewport resize from the message box, its attachment strip or an approval
   card, Shuttle's own `scrollTo`, the scroll view clamping after a `LazyVStack` corrects its estimated height) never
   changes the flag, and while following any such change that leaves the end out of view requests a scroll to the end.
@@ -2970,10 +2985,13 @@ the view's `.task`, so it ends when the detail closes or the session changes.
   The content changes only when the text did. A missing or unreadable file shows "The output is no longer
   available." The log follows its end by the thread's own rule (`ScrollFollow`, see
   [Following the thread](#following-the-thread)): new output scrolls to the end while the reader is there, an upward
-  move stops that, and coming back to the end starts it again. Text added below never moves a reader who scrolled up,
-  but past 256 KB every read also drops the oldest lines, which would slide the text under them while the offset
-  stays the same. So while the reader is away and the file is longer than the panel shows, the loader holds back what
-  it read and reads again when they return to the end.
+  move stops that, and coming back to the end starts it again. Here only a movement stops it, not a wheel event that
+  moves nothing: with the end still in view the reader would count as away, and a long log would stand still. The log
+  scrolls to its end 50 ms after it grew, as the thread does: at once, it would scroll before AppKit reports the first
+  movement of a Page Up, and pull the reader back. Text added below never moves a reader who scrolled up, but past 256
+  KB every read also drops the oldest lines, which would slide the text under them while the offset stays the same. So
+  while the reader is away and the file is longer than the panel shows, the loader holds back what it read and reads
+  again when they return to the end.
 - **Transcript** (`.transcript`, a file, or `.conversation`, the agent's own id): `loadTranscript` returns a
   read-only `SessionController` (closed from the start, nothing to undo: no composer, no Undo, no undo footnotes) and
   the panel shows it in a `ThreadView` in Full density, whose changed files are pushed on top of it.

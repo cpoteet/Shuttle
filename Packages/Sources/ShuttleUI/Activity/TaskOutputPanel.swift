@@ -100,6 +100,7 @@ private struct TaskLogView: View {
 
     @State private var position = ScrollPosition()
     @State private var follow = ScrollFollow()
+    @State private var throttle = ScrollThrottle()
 
     var body: some View {
         ScrollView {
@@ -109,16 +110,34 @@ private struct TaskLogView: View {
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(16)
+                .background { ReaderScrollObserver(onScroll: readerScrolled) }
         }
         .scrollPosition($position)
         .defaultScrollAnchor(.bottom, for: .initialOffset)
         .defaultScrollAnchor(.top, for: .sizeChanges)
-        .onScrollPhaseChange { _, phase in follow.phaseChanged(to: phase) }
-        .onScrollGeometryChange(for: ScrollMetrics.self) { ScrollMetrics($0) } action: { old, new in
-            if follow.scrolled(from: old, to: new) { position.scrollTo(edge: .bottom) }
+        .onScrollGeometryChange(for: ScrollMetrics.self) { ScrollMetrics($0) } action: { _, new in
+            if follow.scrolled(to: new) { scrollToTheEndSoon() }
         }
         .onChange(of: follow.isFollowing) { _, isFollowing in onReaderAway(!isFollowing) }
         .background(ActivityPalette.logBox)
+    }
+
+    // See docs/notes/implementation-notes.md#detail-panel
+    private func readerScrolled(_ scroll: ReaderScroll) {
+        if case .wheel(let isUp, _) = scroll {
+            follow.readerScrolled(.wheel(up: isUp, isSlight: true))
+        } else {
+            follow.readerScrolled(scroll)
+        }
+    }
+
+    private func scrollToTheEndSoon() {
+        guard throttle.request() else { return }
+        Task {
+            try? await Task.sleep(for: .milliseconds(50))
+            throttle.fired()
+            if follow.isFollowing { position.scrollTo(edge: .bottom) }
+        }
     }
 }
 
