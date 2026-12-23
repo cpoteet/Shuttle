@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 @testable import ShuttleCore
 
@@ -30,6 +31,62 @@ struct SessionModelTests {
 
     private func fixedClockModel() -> SessionModel {
         SessionModel(now: { Self.fixedNow })
+    }
+
+    private func movableClock() -> (SessionModel, (TimeInterval) -> Void) {
+        let time = Mutex(Date(timeIntervalSince1970: 0))
+        let model = SessionModel(now: { time.withLock { $0 } })
+        return (model, { seconds in time.withLock { $0 = Date(timeIntervalSince1970: seconds) } })
+    }
+
+    @Test func waitingSinceIsTheFirstOpenRequest() {
+        let (model, setTime) = movableClock()
+        #expect(model.waitingSince == nil)
+        setTime(100)
+        model.apply(.approvalRequested(toolApproval("a1")))
+        setTime(200)
+        model.apply(.approvalRequested(toolApproval("a2")))
+        #expect(model.waitingSince == Date(timeIntervalSince1970: 100))
+        model.apply(.approvalWithdrawn(id: "a1"))
+        #expect(model.waitingSince == Date(timeIntervalSince1970: 100))
+        model.removeApproval(id: "a2")
+        #expect(model.waitingSince == nil)
+        setTime(300)
+        model.apply(.approvalRequested(toolApproval("a3")))
+        #expect(model.waitingSince == Date(timeIntervalSince1970: 300))
+        model.apply(.ended(exitCode: 0))
+        #expect(model.waitingSince == nil)
+    }
+
+    @Test func workingSinceIsTheEarliestRunningThing() {
+        let (model, setTime) = movableClock()
+        #expect(model.workingSince == nil)
+        setTime(100)
+        model.apply(.turnStarted(.user))
+        setTime(150)
+        model.apply(.taskStarted(snapshot("t1")))
+        #expect(model.workingSince == Date(timeIntervalSince1970: 100))
+        setTime(200)
+        model.apply(.turnFinished(usage()))
+        #expect(model.workingSince == Date(timeIntervalSince1970: 150))
+        model.apply(.taskFinished(id: "t1", status: .completed, outputFile: nil, summary: nil))
+        #expect(model.workingSince == nil)
+    }
+
+    @Test func currentStepFollowsTheTurn() {
+        let model = SessionModel()
+        model.apply(.turnStarted(.user))
+        #expect(model.currentStep == nil)
+        model.apply(.toolCall(call("c1", summary: "swift test")))
+        #expect(model.currentStep == "swift test")
+        model.apply(.toolCall(call("c2", name: "Read", summary: "")))
+        #expect(model.currentStep == "Read")
+        model.apply(.turnFinished(usage()))
+        #expect(model.currentStep == nil)
+        model.apply(.turnStarted(.user))
+        model.apply(.toolCall(call("c3")))
+        model.apply(.ended(exitCode: 0))
+        #expect(model.currentStep == nil)
     }
 
     @Test func followUpTurnStaysInSession() {

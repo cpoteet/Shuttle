@@ -59,6 +59,8 @@ final class SuspendFakeSession: LiveSession {
     var isHoldingControl: Bool { state.withLock { !$0.controlWaiters.isEmpty } }
 
     func emit(_ event: EngineEvent) { continuation.yield(event) }
+    /// As when the process goes without saying it ended.
+    func finishEvents() { continuation.finish() }
 
     func send(_ input: UserInput) async throws {
         if let sendError { throw sendError }

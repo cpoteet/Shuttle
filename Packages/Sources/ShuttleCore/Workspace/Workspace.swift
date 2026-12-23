@@ -81,8 +81,18 @@ public final class Workspace {
             if selection != nil { notifiedSelection = nil }
             save()
             dropUnstartedControllers()
+            noteViewed(keepingManual: false)
         }
     }
+    /// Whether the user has the main window in front of them.
+    @ObservationIgnored public var isInFront = false {
+        didSet { if isInFront && !oldValue { noteViewed(keepingManual: true) } }
+    }
+    // See docs/notes/implementation-notes.md#session-status
+    var marks: [String: SessionMark]
+    @ObservationIgnored private(set) var isTerminating = false
+    /// By session id, for the thread that opens next.
+    @ObservationIgnored var errorsToShow: [String: String] = [:]
 
     private struct SessionKey: Hashable {
         let engine: EngineID
@@ -246,6 +256,7 @@ public final class Workspace {
         titles = state.titles
         generatedTitles = state.generatedTitles
         titlesGivenUp = state.titlesGivenUp
+        marks = state.marks
         undone = state.undone.mapValues(Set.init)
         sessionSettings = state.sessionSettings
         sessionDefaults = state.defaults
@@ -305,6 +316,10 @@ public final class Workspace {
             sideChats[key] = nil
         }
         let closes = beginClosing(matching.values.map(\.controller))
+        let elsewhere = sessions.filter { $0.key != id }.values.joined().map(\.ref.sessionID)
+        for sessionID in Set((sessions[id] ?? []).map(\.ref.sessionID)).subtracting(elsewhere) {
+            marks[sessionID] = nil
+        }
         projects.removeAll { $0.id == id }
         summaries = summaries.filter { $0.key.project != id }
         refreshGenerations = refreshGenerations.filter { $0.key.project != id }
@@ -425,6 +440,7 @@ public final class Workspace {
                 return await openElsewhere(ref, agent: agent, folder: folder, hostedIn: hosted.ref.projectID)
             } else {
                 await hosted.historyLoaded?.value
+                showError(of: ref, in: hosted.controller)
                 return hosted.controller
             }
         }
@@ -447,6 +463,7 @@ public final class Workspace {
         controllers[SessionKey(ref)] = Hosted(controller: controller, ref: ref, createdAt: now(), fromHistory: true,
                                               historyLoaded: historyLoaded)
         await historyLoaded.value
+        showError(of: ref, in: controller)
         return controller
     }
 
@@ -454,7 +471,7 @@ public final class Workspace {
     public func selectNotified(_ ref: SessionRef) {
         guard sections.contains(where: { $0.id == ref.projectID }) else { return }
         if isHostedOrListed(ref) {
-            selection = ref
+            open(ref)
         } else if summaries[ListingKey(ref)] == nil {
             notifiedSelection = ref
         }
@@ -545,6 +562,7 @@ public final class Workspace {
         titles[ref.sessionID] = nil
         generatedTitles[ref.sessionID] = nil
         titlesGivenUp.remove(ref.sessionID)
+        marks[ref.sessionID] = nil
         undone[ref.sessionID] = nil
         sessionSettings[ref.sessionID] = nil
         aliases[ref.sessionID] = nil
@@ -572,6 +590,7 @@ public final class Workspace {
 
     // See docs/notes/implementation-notes.md#quitting-the-app
     public func terminateAllNow() {
+        isTerminating = true
         stopIdleShutdown()
         for key in Array(taskSaves.keys) { saveTasksNow(key, dropping: false) }
         for hosted in controllers.values { hosted.controller.terminateNow() }
@@ -868,6 +887,7 @@ public final class Workspace {
         titles[ref.sessionID] = nil
         generatedTitles[ref.sessionID] = nil
         titlesGivenUp.remove(ref.sessionID)
+        marks[ref.sessionID] = nil
         undone[ref.sessionID] = nil
         sessionSettings[ref.sessionID] = nil
         aliases[ref.sessionID] = nil
@@ -925,14 +945,24 @@ public final class Workspace {
             guard let self, let controller, hosts(controller, as: ref) else { return }
             tasksChanged(SessionKey(ref))
         }
+        controller.onTurnStarted = { [weak self, weak controller] in
+            guard let self, let controller, hosts(controller, as: ref) else { return }
+            errorsToShow[ref.sessionID] = nil
+            setMark(nil, of: ref)
+        }
         controller.onNotice = { [weak self, weak controller] notice in
             guard let self, let controller, hosts(controller, as: ref) else { return }
+            switch notice {
+            case .replyFinished(let failed, _): noteReplyFinished(in: ref, failed: failed)
+            case .taskFinished: noteTaskFinished(in: ref)
+            case .waiting: break
+            }
             onNotice?(SessionNoticeEvent(ref: ref, sessionTitle: title(of: ref), agentName: controller.agentName,
                                          notice: notice))
         }
     }
 
-    private func title(of ref: SessionRef) -> String {
+    public func title(of ref: SessionRef) -> String {
         sessions[ref.projectID]?.first { $0.ref == ref }?.title ?? name(of: ref.sessionID, listedAs: nil)
     }
 
@@ -1023,7 +1053,10 @@ public final class Workspace {
         activityStore.saveTasks(ActivityStore.kept(tasks), of: key.sessionID)
     }
 
-    /// For tests.
+    var hostedRefs: [SessionRef] { controllers.values.map(\.ref) }
+
+    func hasFinished(_ ref: SessionRef) -> Bool { controllers[SessionKey(ref)]?.hasFinished ?? false }
+
     func hostedController(for ref: SessionRef) -> SessionController? {
         controllers[SessionKey(ref)]?.controller
     }
@@ -1130,7 +1163,7 @@ public final class Workspace {
     func selectNotifiedOnceListed() {
         guard let notified = notifiedSelection, summaries[ListingKey(notified)] != nil else { return }
         notifiedSelection = nil
-        if isHostedOrListed(notified) { selection = notified }
+        if isHostedOrListed(notified) { open(notified) }
     }
 
     private func isHostedOrListed(_ ref: SessionRef) -> Bool {
@@ -1179,6 +1212,7 @@ public final class Workspace {
         state.titles = titles
         state.generatedTitles = generatedTitles
         state.titlesGivenUp = titlesGivenUp
+        state.marks = marks
         state.selection = selection
         state.undone = undone.mapValues { $0.sorted { $0.uuidString < $1.uuidString } }
         state.sessionSettings = sessionSettings

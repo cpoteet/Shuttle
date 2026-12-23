@@ -6,6 +6,7 @@ import SwiftUI
 // See docs/notes/implementation-notes.md#main-window
 struct MainWindow: View {
     let workspace: Workspace
+    let notices: InAppNotices
     let intake: AttachmentIntake
     /// Owned by the app delegate: a window's `nextResponder` doesn't retain it.
     let pasteFallback: ComposerPasteFallback
@@ -30,8 +31,8 @@ struct MainWindow: View {
 
     var body: some View {
         NavigationSplitView {
-            SidebarView(workspace: workspace, advisories: advisories, onDeleteFinished: { reload &+= 1 },
-                        onSettings: { openSettings() })
+            SidebarView(workspace: workspace, notices: notices, advisories: advisories,
+                        onDeleteFinished: { reload &+= 1 }, onSettings: { openSettings() })
                 .navigationSplitViewColumnWidth(min: 200, ideal: 256, max: 400)
         } detail: {
             detail
@@ -48,7 +49,10 @@ struct MainWindow: View {
             pasteFallback.target = pasteTarget
         })
         .task { await workspace.refresh() }
-        .onChange(of: workspace.selection) { details.closeAll() }
+        .onChange(of: workspace.selection) { _, selection in
+            details.closeAll()
+            if let selection { notices.dismiss(selection) }
+        }
         .task(id: LoadKey(ref: workspace.selection, reload: reload)) {
             await load(workspace.selection)
         }
@@ -57,14 +61,15 @@ struct MainWindow: View {
     @ViewBuilder
     private var detail: some View {
         if let shown, shown.ref == workspace.selection {
-            SessionDetail(workspace: workspace, ref: shown.ref, controller: shown.controller, density: density,
-                          drafts: drafts, details: details, intake: intake,
+            SessionDetail(workspace: workspace, notices: notices, ref: shown.ref, controller: shown.controller,
+                          density: density, drafts: drafts, details: details, intake: intake,
                           engines: workspace.engineDescriptors)
                 .id(shown.ref)
         } else if workspace.selection == nil {
             Text("Choose a session or press ⌘N.")
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .overlay(alignment: .top) { NoticePill(notices: notices, workspace: workspace) }
         } else {
             Color.clear
         }
@@ -128,6 +133,7 @@ private let activityPanelKey = "activityPanelShown"
 
 private struct SessionDetail: View {
     let workspace: Workspace
+    let notices: InAppNotices
     let ref: SessionRef
     let controller: SessionController
     let density: ThreadDensity
@@ -160,6 +166,7 @@ private struct SessionDetail: View {
             ThreadView(controller: controller, density: density, skillNames: catalog.mentionableNames,
                        onShowTask: showTask,
                        onOpenFile: { details.show(.file($0, folder: controller.request.folder)) })
+                .overlay(alignment: .top) { NoticePill(notices: notices, workspace: workspace) }
         } composer: {
             composer
         } panel: {

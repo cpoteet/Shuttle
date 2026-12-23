@@ -71,6 +71,8 @@ struct WorkspaceState: Codable, Equatable {
     var generatedTitles: [String: String] = [:]
     /// Session ids that got no title in two tries.
     var titlesGivenUp: Set<String> = []
+    /// By session id.
+    var marks: [String: SessionMark] = [:]
 
     init() {}
 
@@ -89,6 +91,7 @@ struct WorkspaceState: Codable, Equatable {
         updatesCheckedAt = try? container.decodeIfPresent(Date.self, forKey: .updatesCheckedAt)
         generatedTitles = (try? container.decodeIfPresent([String: String].self, forKey: .generatedTitles)) ?? [:]
         titlesGivenUp = (try? container.decodeIfPresent(Set<String>.self, forKey: .titlesGivenUp)) ?? []
+        marks = (try? container.decodeIfPresent([String: SessionMark].self, forKey: .marks)) ?? [:]
     }
 }
 

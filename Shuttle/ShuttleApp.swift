@@ -34,7 +34,7 @@ private struct MainWindowRoot: View {
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        MainWindow(workspace: appDelegate.workspace, intake: appDelegate.intake,
+        MainWindow(workspace: appDelegate.workspace, notices: appDelegate.notices, intake: appDelegate.intake,
                    pasteFallback: appDelegate.pasteFallback)
             .onAppear {
                 appDelegate.openMainWindow = { openWindow(id: AppDelegate.mainWindowID) }
@@ -92,6 +92,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let pasteFallback = ComposerPasteFallback()
     var openMainWindow: (() -> Void)?
     let notifications = NotificationService()
+    let notices = InAppNotices()
+    private lazy var dockBadge = DockBadge(workspace: workspace)
     private let launchDate = Date()
 
     override init() {
@@ -109,7 +111,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillFinishLaunching(_ notification: Notification) {
         notifications.install()
         notifications.onOpen = { [weak self] ref in self?.open(ref) }
-        workspace.onNotice = { [weak self] event in self?.notifications.post(event) }
+        workspace.onNotice = { [weak self] event in self?.announce(event) }
+        followMainWindow()
+        dockBadge.start()
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -154,6 +158,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         workspace.stopWatchingHistory()
         workspace.terminateAllNow()
         drift.flush()
+    }
+
+    private func announce(_ event: SessionNoticeEvent) {
+        notifications.post(event)
+        notices.show(event, status: workspace.status(of: event.ref), viewed: workspace.viewed,
+                     isInFront: workspace.isInFront, choices: NoticeStorage.choices(in: .standard))
+    }
+
+    // See docs/notes/implementation-notes.md#session-status
+    private func followMainWindow() {
+        let names = [NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification,
+                     NSWindow.didBecomeKeyNotification, NSWindow.willCloseNotification,
+                     NSWindow.didMiniaturizeNotification, NSWindow.didDeminiaturizeNotification]
+        for name in names {
+            NotificationCenter.default.addObserver(self, selector: #selector(windowsChanged), name: name, object: nil)
+        }
+    }
+
+    /// In the next turn of the main loop, since a closing window still counts as visible.
+    @objc private func windowsChanged(_ notification: Notification) {
+        Task { workspace.isInFront = NSApp.isActive && showsMainWindow }
+    }
+
+    private var showsMainWindow: Bool {
+        NSApp.windows.contains {
+            $0.identifier?.rawValue == Self.mainWindowID && $0.isVisible && !$0.isMiniaturized
+        }
     }
 
     private func open(_ ref: SessionRef) {

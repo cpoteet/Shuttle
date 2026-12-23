@@ -343,6 +343,95 @@ struct SessionNoticeTests {
         #expect(turnEnds == 0)
     }
 
+    @Test(arguments: [true, false]) func anAgentThatDiesMidReplyGivesAnErrorNotice(saysSo: Bool) async {
+        let (controller, session, log) = await liveController()
+        session.emit(.turnStarted(.user))
+        await waitFor { controller.model.isTurnRunning }
+        if saysSo { session.emit(.ended(exitCode: 1)) } else { session.finishEvents() }
+        await waitFor { !controller.model.isTurnRunning && !log.notices.isEmpty }
+        #expect(log.notices == [.replyFinished(failed: true, followsTask: false)])
+        await controller.close()
+    }
+
+    @Test func anAgentThatDiesWithABackgroundTaskGivesAnErrorNotice() async {
+        let (controller, session, log) = await liveController()
+        session.emit(.turnStarted(.user))
+        session.emit(backgroundTask("t1", "Build"))
+        session.emit(finished(.completed))
+        session.emit(.ended(exitCode: 1))
+        await waitFor { log.notices.count == 2 }
+        #expect(log.notices == [.replyFinished(failed: false, followsTask: false),
+                                .replyFinished(failed: true, followsTask: false)])
+        await controller.close()
+    }
+
+    @Test func aMessageThatNeverReachesTheAgentGivesAnErrorNotice() async {
+        let engine = SuspendFakeEngine(openError: { _ in CocoaError(.fileNoSuchFile) })
+        let unopened = SessionController(engine: engine, request: SessionRequest(folder: suspendFolder))
+        let log = NoticeLog()
+        unopened.onNotice = { log.notices.append($0) }
+        await unopened.send("Hello")
+        await waitFor { !log.notices.isEmpty }
+        #expect(log.notices == [.replyFinished(failed: true, followsTask: false)])
+
+        let refusing = SuspendFakeEngine { _ in
+            SuspendFakeSession(emitting: [.sessionStarted(id: "s1", model: nil)],
+                               sendError: CocoaError(.fileNoSuchFile))
+        }
+        let rejected = SessionController(engine: refusing, request: SessionRequest(folder: suspendFolder))
+        let second = NoticeLog()
+        rejected.onNotice = { second.notices.append($0) }
+        await rejected.start()
+        await rejected.send("Hello")
+        await waitFor { !second.notices.isEmpty }
+        #expect(second.notices == [.replyFinished(failed: true, followsTask: false)])
+        await rejected.close()
+    }
+
+    @Test func anOpenThatFailsWithoutAMessageGivesNoNotice() async {
+        let engine = SuspendFakeEngine(openError: { _ in CocoaError(.fileNoSuchFile) })
+        let controller = SessionController(engine: engine, request: SessionRequest(folder: suspendFolder))
+        let log = NoticeLog()
+        controller.onNotice = { log.notices.append($0) }
+        await controller.start()
+        #expect(controller.model.lastError != nil)
+        #expect(log.notices.isEmpty)
+    }
+
+    @Test func aCloseMidReplyGivesNoNotice() async {
+        let (controller, session, log) = await liveController()
+        session.emit(.turnStarted(.user))
+        await waitFor { controller.model.isTurnRunning }
+        await controller.close()
+        await waitFor { !controller.model.isTurnRunning }
+        #expect(!controller.model.isTurnRunning)
+        #expect(log.notices.isEmpty)
+    }
+
+    @Test func aReportedFailureThenAnExitNotifiesOnce() async {
+        let (controller, session, log) = await liveController()
+        session.emit(.turnStarted(.user))
+        session.emit(finished(.failed(message: "Overloaded")))
+        session.emit(.ended(exitCode: 1))
+        await waitFor { controller.model.hasEnded }
+        #expect(log.notices == [.replyFinished(failed: true, followsTask: false)])
+        await controller.close()
+    }
+
+    @Test func turnStartedIsReportedOncePerTurn() async {
+        let (controller, session, _) = await liveController()
+        var starts = 0
+        controller.onTurnStarted = { starts += 1 }
+        session.emit(.turnStarted(.user))
+        session.emit(.assistantText(messageID: "m1", text: "Hi"))
+        session.emit(finished(.completed))
+        session.emit(.turnStarted(.agent))
+        session.emit(finished(.completed))
+        await waitFor { controller.model.turns.count == 2 && !controller.model.isTurnRunning }
+        #expect(starts == 2)
+        await controller.close()
+    }
+
     @Test func historyLoadGivesNoNotices() async {
         let history: [HistoryEntry] = [
             .userMessage(UserMessage(id: UUID(), text: "hi", attachments: [], isCommand: false)),

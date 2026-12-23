@@ -287,12 +287,14 @@ the model history showed, but the request takes it, and `onRequestChanged` saves
 from live events the controller applies, never from a history load, and never while suspending.
 
 - `replyFinished(failed:followsTask:)`: a running turn finishes `completed` (false) or `failed` (true). An interrupted
-  turn gives none. `followsTask` is true when the agent opened the turn itself (`.agent` origin) and a `taskFinished`
-  notice was reported since the last user turn started: the reply is the agent's follow-up to that task. The mark stays
-  until the next user turn, because two tasks ending together give two follow-ups. A stopped task gives no notice, so
-  its follow-up is an ordinary reply. A user message that starts inside an agent's turn (`.userMessage` with `.started`)
-  joins that reply and opens no user turn, so it clears the mark too: the reply also answers the user and is announced
-  as an ordinary one. That holds for the whole turn; a task notice after the message marks only the turns that follow.
+  turn gives none. An agent that goes while a turn or a task runs, with `.ended` or without a word, gives a failed one,
+  unless Shuttle closed or suspended it. `followsTask` is true when the agent opened the turn itself (`.agent` origin)
+  and a `taskFinished` notice was reported since the last user turn started: the reply is the agent's follow-up to that
+  task. The mark stays until the next user turn, because two tasks ending together give two follow-ups. A stopped task
+  gives no notice, so its follow-up is an ordinary reply. A user message that starts inside an agent's turn
+  (`.userMessage` with `.started`) joins that reply and opens no user turn, so it clears the mark too: the reply also
+  answers the user and is announced as an ordinary one. That holds for the whole turn; a task notice after the message
+  marks only the turns that follow.
 - `taskFinished(title:failed:)`: a background row that was running moves to `completed` or `failed` on a
   `taskUpdated` or `taskFinished`; the title is the row's description. A foreground row, a row the user asked to stop
   (in `stoppingTaskIDs` before the event), a row ending as `stopped` or `ended` (a list, the session's end) and a row
@@ -2068,7 +2070,8 @@ id the user message ids whose replies were undone and the session's settings (se
 settings](#session-settings)), the recent folders, the agent-assigned ids (`aliases`, see [Agent-assigned session
 ids](#agent-assigned-session-ids)), the last-used engine (`lastUsedEngine`, see [One agent per
 session](#one-agent-per-session)), the defaults (see [Session defaults](#session-defaults)) and the generated titles
-with the sessions that got none (see [Session titles](#session-titles)), written atomically after each change. A file
+with the sessions that got none (see [Session titles](#session-titles)) and the marks (see [Session
+status](#session-status)), written atomically after each change. A file
 that cannot be read or decoded is renamed `workspace.json.unreadable` (replacing an older
 one) and the workspace starts empty; a missing file just starts empty. An `aliases` or `lastUsedEngine` or `defaults`
 or title entry of another type reads as empty and costs nothing else. A saved selection whose project or engine is
@@ -2253,6 +2256,26 @@ and a raised limit. Limits are view state by project id, held by `SidebarView` s
 not saved. While searching, every match shows and neither row does. Each section's rows are their own view
 (`SectionRows`), which alone reads the sessions' activity, so a session that starts working redraws one section.
 Neither row can be selected, so the arrow keys pass over them.
+
+`StatusArea` is the list's first content, so it scrolls with the folders; it is gone while nothing happens and while
+searching. Its rows are buttons that can't be selected: a session shown twice under one selection value would make the
+list pick either row, and the arrow keys would walk through the area. A click goes through `Workspace.open`, which also
+counts a session that was selected already as seen. "Finished" uses `SidebarSessions` for its length. The current step
+is read in `StatusDetail` alone, so a new step redraws one line; a change in a task's row works out the groups again.
+Every folder row keeps room for the status icon, so titles line up.
+
+## Sidebar measures
+
+The sidebar follows the status area's mockup (link in `docs/superpowers/specs/2026-12-23-status-area-design.md`), whose
+290 px sidebar is 256 pt here, so its measures are times 0.88: status rows 43 pt, folder rows 28, icons in a 14 pt
+column, small text 11.5. Titles stay at 13, the size of the rest of the sidebar. Icons, chevrons, titles and folder names
+share two left edges, which `DisclosureGroup` can't do, as the list places its chevron and indents its rows; the folder
+headings are therefore plain rows with a button. The list's `sidebarRowSize` is small, because a medium row is never
+under 32 pt. It keeps 6 pt of its selection's width on each side, which `SidebarRowModifier` counts in. Even a small row
+is at least 28 pt, so the line under the status area belongs to the first folder's heading.
+
+A status row's identity (`StatusRow.ID`) differs from its session's: with the same one the list drew the folder's row as
+a second status row.
 
 ## Agent-assigned session ids
 
@@ -2763,6 +2786,13 @@ selection moved is discarded: that controller was closed when the selection move
 controller is fetched again, since a delete closes the session's controllers and a failed one leaves the selection on
 a closed controller. The session list refreshes itself when any session's turn ends (see [Workspace](#workspace)).
 
+**Notices in the window.** The app delegate hands every notice to `NotificationService` and to `InAppNotices`, which
+covers what the first leaves out: Shuttle in front with another session open. It lights the session's row in the status
+area for 5 seconds and, when the session needs the user and the notification switches want it, shows `NoticePill` over
+the thread for as long. The pill reads the session's status itself, so it goes once nothing is asked any more. With
+Shuttle active but its window closed or minimized neither shows; `DockBadge` counts the session all the same, as it
+observes the workspace and no view.
+
 **Minimum width.** The window's minimum width is 900. The split view keeps the sidebar at the width it has (256
 unless dragged, up to 400) and does not shrink it for the detail, so the detail can be as narrow as 900 − 400 = 500.
 When the detail's content is wider than its column, SwiftUI centres it and the window clips both outer edges (the
@@ -2875,6 +2905,30 @@ versions, rereads the models that are due (see [Catalog](#catalog)) and checks f
 [Update notice](#update-notice)). macOS calls it at launch too, beside the launch reading, which costs one more
 `--version` per CLI and no second check for updates.
 
+## Session status
+
+`Workspace.status(of:)` says where a session stands: waiting for an approval or an answer, stopped with an error,
+working, finished unseen, or idle, the first that applies in that order. Waiting and working are read from the hosted
+model, so they can't outlive the process. A finished reply or an error is a `SessionMark`, saved by session id in
+`workspace.json`, because it matters until the user has seen it, also after a relaunch. A session that finished and
+still runs a background task is working; its mark shows once the task ends.
+
+A mark is set by the `replyFinished` notice unless the session is `viewed`: selected, with `isInFront` true, which the
+app keeps to "the app is active and its main window is on screen". It goes when the session is opened, when Shuttle
+comes back in front with it selected, when a new turn starts, with Mark as Read or Clear, and with its session. A mark
+set with Mark as Unread (`isManual`) stays when Shuttle comes back in front, since the user set it with the session
+open. After `terminateAllNow()` nothing is marked: the agents end because Shuttle quits. The marks of a session deleted
+outside Shuttle stay in the file and show nowhere, as a mark without a listed session gives no row.
+
+An error's mark keeps the message. The controller that had it is often gone when the user looks (replaced by one from
+history, or by a relaunch), and the saved history doesn't say why a reply was cut off. So seeing the mark hands the
+message to the thread that opens (`errorsToShow`), and a new turn forgets it. A message that never reached the agent
+counts as an error too, as nothing else would say so. A finished mark takes the time of its last task's end, so the
+session lists as finished from then on.
+
+`statusGroups` starts from the hosted sessions and the marks rather than from every listed session, and has one row per
+session even when two projects list it.
+
 ## Notifications
 
 `NotificationService` (owned by the app delegate, the notification center's delegate from launch) receives
@@ -2887,12 +2941,14 @@ has a question." for a wait. Each has its own identifier, so a task notice and a
 show.
 
 `NoticeQueue` delivers them one after another, since each needs two answers from the notification center and side by
-side a "finished" could overtake the "needs your approval" before it. Authorization (alert, sound) is asked for the
-first time there is something to post, not at launch. While that request is unanswered, later notices are dropped
-rather than queued, those already waiting behind it too, so an ignored prompt can't release a burst of old notices
-once answered. Denied: nothing is posted, and Settings says so; the authorization is read again before each delivery
-and whenever the Settings window becomes active, which covers coming back from System Settings. `userInfo` holds the
-JSON-encoded `SessionRef`; clicking a notification activates the app, opens the window and calls
+side a "finished" could overtake the "needs your approval" before it. Authorization (alert, sound, badge) is asked for
+the first time there is something to post, not at launch. macOS draws `dockTile.badgeLabel` only for an app that asked
+for badges. A Shuttle allowed before it did asks again at launch: macOS shows no prompt and adds the switch "Badge
+application icon" to its page in System Settings, off, so there the user turns it on. While that request is unanswered,
+later notices are dropped rather than queued, those already waiting behind it too, so an ignored prompt can't release a
+burst of old notices once answered. Denied: nothing is posted, and Settings says so; the authorization is read again
+before each delivery and whenever the Settings window becomes active, which covers coming back from System Settings.
+`userInfo` holds the JSON-encoded `SessionRef`; clicking a notification activates the app, opens the window and calls
 `Workspace.selectNotified`, which selects the session only while its project exists and the session is still hosted or
 listed, so one deleted since is not reopened as an empty thread. On a cold launch its agent may not have listed the
 project yet: the ref then waits, and that agent's first listing of the project selects it if it is there. Another

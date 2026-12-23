@@ -13,6 +13,8 @@ nonisolated enum ActivityPalette {
     static let sidebarButton = dynamic(0xF9F9FA, 0x36363A)
     static let searchField = Color.primary.opacity(0.065)
     static let hover = dynamic(0xEDEDF0, 0x303035)
+    static let sidebarHover = dynamic(0xE6E6EB, 0x303035)
+    static let sidebarOpen = dynamic(0xDCDCE3, 0x3D3D44)
     static let taskChip = dynamic(0xEEF1FD, 0x232A45)
     static let bubble = dynamic(0xEFEFF2, 0x2D2D31)
 
@@ -38,6 +40,8 @@ nonisolated enum ActivityPalette {
     static let completed = dynamic(0x2F7D4F, 0x46A56E)
     static let failed = dynamic(0xB42318, 0xEE6A5F)
     static let warning = dynamic(0xC2410C, 0xE07B3C)
+    static let waiting = dynamic(0xB23A0A, 0xEE8F54)
+    static let finished = dynamic(0x2A7247, 0x5CBA84)
     static let taskChipText = dynamic(0x23389A, 0xB9C6F9)
     static let taskChipElapsed = dynamic(0x4A5BA8, 0x97A5E0)
 

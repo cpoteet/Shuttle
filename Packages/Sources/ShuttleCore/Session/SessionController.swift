@@ -104,6 +104,7 @@ public final class SessionController {
     var onCatalog: ((EngineCatalog) -> Void)?
     // See docs/notes/implementation-notes.md#session-notices
     var onNotice: ((SessionNotice) -> Void)?
+    var onTurnStarted: (() -> Void)?
     var onPlanUsage: ((PlanUsage) -> Void)?
     var onTasksChanged: (() -> Void)?
     /// Both start over when the process goes; see docs/notes/implementation-notes.md#session-titles
@@ -283,6 +284,7 @@ public final class SessionController {
             waitingWork = []
             settingsWhileOpening = []
             settingsBeforeMessages = 0
+            if hasUnsentMessages { onNotice?(.replyFinished(failed: true, followsTask: false)) }
         case .success(let live):
             let queued = queuedWhileOpening
             let settings = settingsWhileOpening
@@ -450,6 +452,7 @@ public final class SessionController {
         } catch {
             unanswered.remove(input.id)
             report(error)
+            if !isClosed && !sessionEnded { onNotice?(.replyFinished(failed: true, followsTask: false)) }
         }
     }
 
@@ -1230,10 +1233,12 @@ public final class SessionController {
             // Finished or cancelled without `.ended`: close out so nothing reads as still running.
             if !sawEnded {
                 let wasRunning = model.isTurnRunning
+                let wasWorking = self?.isModelWorking ?? false
                 let tasks = model.tasks
                 let suspending = self?.isSuspending ?? false
                 model.applyStreamEndWithoutExit(closedByUser: (self?.isClosed ?? false) || suspending)
                 if wasRunning && !model.isTurnRunning && !suspending { self?.onTurnEnded?() }
+                if !suspending, let self, let notice = diedWorking(wasWorking: wasWorking) { onNotice?(notice) }
                 if model.tasks != tasks { self?.onTasksChanged?() }
             }
             self?.markSessionEnded()
@@ -1248,7 +1253,7 @@ public final class SessionController {
         }
     }
 
-    private func receive(_ event: EngineEvent) {
+    func receive(_ event: EngineEvent) {
         apply(held.coalescer.add(event))
         if !held.coalescer.hasPending {
             scheduledFlush?.cancel()
@@ -1284,11 +1289,14 @@ public final class SessionController {
                                                                       modes: noFolderModes))
             }
             let wasRunning = model.isTurnRunning
+            let wasWorking = isModelWorking
             let watched = backgroundRowThatMayFinish(on: event)
             model.apply(event)
+            if !wasRunning && model.isTurnRunning { onTurnStarted?() }
             if wasRunning && !model.isTurnRunning && !isSuspending { onTurnEnded?() }
             if !isSuspending {
-                for notice in notices(after: event, wasRunning: wasRunning, watched: watched) { onNotice?(notice) }
+                for notice in notices(after: event, wasRunning: wasRunning, wasWorking: wasWorking,
+                                      watched: watched) { onNotice?(notice) }
             }
             switch event {
             case .userMessage(let id, _): unanswered.remove(id)
@@ -1343,7 +1351,8 @@ public final class SessionController {
     }
 
     // See docs/notes/implementation-notes.md#session-notices
-    private func notices(after event: EngineEvent, wasRunning: Bool, watched: String?) -> [SessionNotice] {
+    private func notices(after event: EngineEvent, wasRunning: Bool, wasWorking: Bool, watched: String?)
+        -> [SessionNotice] {
         switch event {
         case .turnStarted(.agent):
             turnAnswersUser = false
@@ -1363,6 +1372,8 @@ public final class SessionController {
             case .failed: return [.replyFinished(failed: true, followsTask: followsTask)]
             case .interrupted: return []
             }
+        case .ended:
+            return diedWorking(wasWorking: wasWorking).map { [$0] } ?? []
         case .taskUpdated, .taskFinished:
             guard let watched, let row = model.tasks.first(where: { $0.id == watched }),
                   row.status == .completed || row.status == .failed else { return [] }
@@ -1375,6 +1386,13 @@ public final class SessionController {
         default:
             return []
         }
+    }
+
+    private var isModelWorking: Bool { model.isTurnRunning || !model.runningTasks.isEmpty }
+
+    private func diedWorking(wasWorking: Bool) -> SessionNotice? {
+        guard wasWorking, model.lastError != nil, !model.isUserCloseRequested, !isClosed else { return nil }
+        return .replyFinished(failed: true, followsTask: taskNoticeSinceUserTurn && !turnAnswersUser)
     }
 
     /// Cancels the loop after `timeout`, but returns only once it has finished.

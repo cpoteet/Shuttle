@@ -15,6 +15,7 @@ extension FocusedValues {
 
 public struct SidebarView: View {
     private let workspace: Workspace
+    private let notices: InAppNotices
     private let advisories: [String]
     private let onDeleteFinished: () -> Void
     private let onSettings: () -> Void
@@ -24,6 +25,7 @@ public struct SidebarView: View {
     @State private var searchText = ""
     @State private var searchFocusRequest = 0
     @State private var limits: [UUID: Int] = [:]
+    @State private var finishedLimit = SidebarSessions.short
     @State private var renaming: SidebarSession?
     @State private var renameText = ""
     @State private var deleting: SidebarSession?
@@ -31,9 +33,10 @@ public struct SidebarView: View {
     @State private var failure: String?
     @State private var lastAddedProjectID: UUID?
 
-    public init(workspace: Workspace, advisories: [String] = [], onDeleteFinished: @escaping () -> Void = {},
-                onSettings: @escaping () -> Void = {}) {
+    public init(workspace: Workspace, notices: InAppNotices = InAppNotices(), advisories: [String] = [],
+                onDeleteFinished: @escaping () -> Void = {}, onSettings: @escaping () -> Void = {}) {
         self.workspace = workspace
+        self.notices = notices
         self.advisories = advisories
         self.onDeleteFinished = onDeleteFinished
         self.onSettings = onSettings
@@ -133,27 +136,34 @@ public struct SidebarView: View {
             : workspace.sections
 
         return List(selection: selectionBinding) {
+            if !searching {
+                StatusArea(workspace: workspace, notices: notices, finishedLimit: finishedLimit,
+                           onFinishedLimit: { finishedLimit = $0 }, menu: sessionContextMenu)
+            }
             if searching && visibleSections.isEmpty {
                 Text("No matching sessions")
                     .foregroundStyle(.secondary)
                     .selectionDisabled()
             }
             ForEach(visibleSections) { project in
-                DisclosureGroup(isExpanded: expansionBinding(for: project.id, forced: searching)) {
+                let isExpanded = searching || expandedProjects.contains(project.id)
+                SectionHeader(project: project, workspace: workspace, isExpanded: isExpanded,
+                              followsStatusArea: !searching && project.id == visibleSections.first?.id,
+                              onToggle: { if !searching { toggleExpanded(project.id) } },
+                              onNewSession: { startSession(in: project.id) })
+                    .selectionDisabled()
+                    .contextMenu { projectContextMenu(project) }
+                if isExpanded {
                     SectionRows(sessions: grouped[project.id] ?? [], workspace: workspace, searching: searching,
                                 limit: limits[project.id] ?? SidebarSessions.short,
                                 onLimit: { limits[project.id] = $0 },
                                 menu: sessionContextMenu)
-                } label: {
-                    SectionHeader(project: project,
-                                  onToggle: { toggleExpanded(project.id) },
-                                  onNewSession: { startSession(in: project.id) })
-                        .selectionDisabled()
-                        .contextMenu { projectContextMenu(project) }
                 }
             }
         }
         .listStyle(.sidebar)
+        .environment(\.defaultMinListRowHeight, 1)
+        .environment(\.sidebarRowSize, .small)
         .scrollContentBackground(.hidden)
     }
 
@@ -164,6 +174,11 @@ public struct SidebarView: View {
         Button("Rename") {
             renameText = session.title
             renaming = session
+        }
+        switch workspace.status(of: session.ref) {
+        case .finished, .failed: Button("Mark as Read") { workspace.markRead(session.ref) }
+        case .idle: Button("Mark as Unread") { workspace.markUnread(session.ref) }
+        case .approval, .question, .working: EmptyView()
         }
         if let (app, url) = workspace.companionLink(to: session.ref),
            NSWorkspace.shared.urlForApplication(toOpen: url) != nil {
@@ -310,17 +325,6 @@ public struct SidebarView: View {
             setExpanded(id, !expandedProjects.contains(id))
         }
     }
-
-    /// While searching, every project with matches shows expanded without changing the saved state.
-    private func expansionBinding(for id: UUID, forced: Bool) -> Binding<Bool> {
-        Binding(
-            get: { forced || expandedProjects.contains(id) },
-            set: { newValue in
-                guard !forced else { return }
-                setExpanded(id, newValue)
-            }
-        )
-    }
 }
 
 // MARK: - Section rows
@@ -341,7 +345,11 @@ private struct SectionRows<RowMenu: View>: View {
 
         if sessions.isEmpty {
             Text("No sessions yet")
+                .font(.system(size: 13))
                 .foregroundStyle(.secondary)
+                .padding(.leading, SidebarMetrics.icon + SidebarMetrics.iconGap)
+                .frame(height: SidebarMetrics.folderRow)
+                .sidebarRow()
                 .selectionDisabled()
         }
         ForEach(list.rows) { session in
@@ -349,6 +357,15 @@ private struct SectionRows<RowMenu: View>: View {
                 .tag(session.ref)
                 .contextMenu { menu(session) }
         }
+        LengthRows(list: list, onLimit: onLimit)
+    }
+}
+
+struct LengthRows: View {
+    let list: SidebarSessions
+    let onLimit: (Int) -> Void
+
+    var body: some View {
         if let more = list.moreLimit {
             lengthRow("Show more") { onLimit(more) }
         }
@@ -362,10 +379,12 @@ private struct SectionRows<RowMenu: View>: View {
             Text(title)
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.leading, SidebarMetrics.icon + SidebarMetrics.iconGap)
+                .frame(maxWidth: .infinity, minHeight: SidebarMetrics.folderRow, alignment: .leading)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .sidebarRow()
         .selectionDisabled()
     }
 }
@@ -374,6 +393,9 @@ private struct SectionRows<RowMenu: View>: View {
 
 private struct SectionHeader: View {
     let project: Project
+    let workspace: Workspace
+    let isExpanded: Bool
+    let followsStatusArea: Bool
     let onToggle: () -> Void
     let onNewSession: () -> Void
 
@@ -389,12 +411,36 @@ private struct SectionHeader: View {
     }
 
     private func header(newSession: String) -> some View {
+        VStack(spacing: 0) {
+            if followsStatusArea { StatusAreaDivider(workspace: workspace) }
+            row(newSession: newSession)
+                .padding(.top, SidebarMetrics.folderGap)
+        }
+        .sidebarRow()
+    }
+
+    private func row(newSession: String) -> some View {
         HStack(spacing: 4) {
-            Text(verbatim: project.name)
-                .fontWeight(.semibold)
-                .lineLimit(1)
-                .truncationMode(.tail)
-            Spacer(minLength: 4)
+            Button(action: onToggle) {
+                HStack(spacing: SidebarMetrics.iconGap) {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .semibold))
+                        .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                        .frame(width: SidebarMetrics.icon)
+                        .accessibilityHidden(true)
+                    Text(verbatim: project.name)
+                        .font(.system(size: 13, weight: .semibold))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Spacer(minLength: 4)
+                    if !isExpanded { ClosedSectionCount(workspace: workspace, projectID: project.id) }
+                }
+                .foregroundStyle(ActivityPalette.text)
+                .frame(maxHeight: .infinity)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(isExpanded ? "Expanded" : "Collapsed")
             Button(action: onNewSession) {
                 Image(systemName: "plus")
                     .foregroundStyle(.secondary)
@@ -404,9 +450,21 @@ private struct SectionHeader: View {
             .accessibilityLabel(newSession)
             .opacity(isHovering ? 1 : 0)
         }
-        .contentShape(Rectangle())
-        .onTapGesture(perform: onToggle)
+        .frame(height: SidebarMetrics.folderRow)
         .onHover { isHovering = $0 }
+    }
+}
+
+private struct ClosedSectionCount: View {
+    let workspace: Workspace
+    let projectID: UUID
+
+    var body: some View {
+        if let text = StatusLook.folderCount(workspace.needsYouCount(in: projectID)) {
+            Text(verbatim: text)
+                .font(.system(size: SidebarMetrics.small))
+                .foregroundStyle(ActivityPalette.waiting)
+        }
     }
 }
 

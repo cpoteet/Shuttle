@@ -99,7 +99,20 @@ public final class SessionModel {
     public internal(set) var checklist: Checklist?
     public internal(set) var contextUsage: ContextUsage?
     public internal(set) var lastError: String?
-    public internal(set) var pendingApprovals: [ApprovalRequest] = []
+    public internal(set) var pendingApprovals: [ApprovalRequest] = [] {
+        didSet {
+            if pendingApprovals.isEmpty {
+                if waitingSince != nil { waitingSince = nil }
+            } else if waitingSince == nil {
+                waitingSince = now()
+            }
+        }
+    }
+    public private(set) var waitingSince: Date?
+    /// Its own property: `turns` changes with every item.
+    private var turnStartedAt: Date?
+    /// The running turn's latest tool call, in a few words.
+    public private(set) var currentStep: String?
     public internal(set) var queuedMessageIDs: Set<UUID> = []
     public internal(set) var stoppingTaskIDs: Set<String> = []
     public internal(set) var hasEnded = false
@@ -115,6 +128,8 @@ public final class SessionModel {
     @ObservationIgnored private var listedTaskIDs: Set<String> = []
     // See docs/notes/implementation-notes.md#turns-in-the-model
     @ObservationIgnored private var openTurnIndex: Int?
+    /// For running tasks whose start the engine did not report.
+    @ObservationIgnored private var taskFirstSeen: [String: Date] = [:]
     // See docs/notes/implementation-notes.md#loading-history-into-the-model
     @ObservationIgnored private var itemIndexes: [String: Int] = [:]
 
@@ -131,6 +146,13 @@ public final class SessionModel {
 
     public var runningTasks: [TaskItem] {
         tasks.filter { $0.status == .running }
+    }
+
+    /// The earliest start among the running turn and tasks.
+    public var workingSince: Date? {
+        var starts = runningTasks.compactMap { $0.startedAt ?? taskFirstSeen[$0.id] }
+        if isTurnRunning, let turnStartedAt { starts.append(turnStartedAt) }
+        return starts.min()
     }
 
     /// A running turn counts once unless a running foreground task already stands for it.
@@ -173,6 +195,7 @@ public final class SessionModel {
         sessionID = seededSessionID
         openTurnIndex = nil
         isTurnRunning = false
+        setCurrentStep(nil)
         isLive = false
         hasEnded = false
         for index in tasks.indices where tasks[index].status == .running {
@@ -243,8 +266,11 @@ public final class SessionModel {
 
         case .turnStarted(let origin):
             isTurnRunning = true
-            turns.append(TurnRecord(id: "turn-\(turns.count + 1)", origin: origin, startedAt: now()))
+            let start = now()
+            turnStartedAt = start
+            turns.append(TurnRecord(id: "turn-\(turns.count + 1)", origin: origin, startedAt: start))
             openTurnIndex = turns.count - 1
+            setCurrentStep(nil)
 
         case .assistantText(let messageID, let text):
             upsert(.assistant(id: messageID, text: text))
@@ -253,6 +279,7 @@ public final class SessionModel {
             upsert(.thinking(id: id, text: text, durationMs: durationMs))
 
         case .toolCall(let call):
+            if isTurnRunning { setCurrentStep(call.summary.isEmpty ? call.name : call.summary) }
             let item = ThreadItem.tool(call: call, result: nil)
             if let index = itemIndexes[item.id], case .tool(_, let result) = items[index] {
                 items[index] = .tool(call: call, result: result)
@@ -276,6 +303,7 @@ public final class SessionModel {
 
         case .turnFinished(let usage):
             isTurnRunning = false
+            setCurrentStep(nil)
             if usage.tokensKnown {
                 stats.inputTokens += usage.inputTokens
                 stats.outputTokens += usage.outputTokens
@@ -441,6 +469,7 @@ public final class SessionModel {
             upsert(.notice(id: id, kind: .reviewBlocked(canAllow: false), text: text))
         }
         isTurnRunning = false
+        setCurrentStep(nil)
         openTurnIndex = nil
         isLive = false
         if !isSuspending { hasEnded = true }
@@ -479,9 +508,14 @@ public final class SessionModel {
         if kept != stoppingTaskIDs { stoppingTaskIDs = kept }
     }
 
+    private func setCurrentStep(_ step: String?) {
+        if currentStep != step { currentStep = step }
+    }
+
     /// Creates an unknown-kind row for an unseen `id`.
     private func taskIndex(_ id: String) -> Int {
         if let index = tasks.firstIndex(where: { $0.id == id }) { return index }
+        taskFirstSeen[id] = now()
         tasks.append(TaskItem(id: id, kind: .other, description: "", status: .running))
         return tasks.count - 1
     }
@@ -507,6 +541,7 @@ public final class SessionModel {
             tasks[index].isBackground = snapshot.isBackground
             tasks[index].canStop = snapshot.canStop
         } else {
+            taskFirstSeen[snapshot.id] = now()
             tasks.append(TaskItem(id: snapshot.id, kind: snapshot.kind, description: snapshot.description,
                                   status: .running, toolCallID: snapshot.toolCallID, startedAt: snapshot.startedAt,
                                   isBackground: snapshot.isBackground, canStop: snapshot.canStop))

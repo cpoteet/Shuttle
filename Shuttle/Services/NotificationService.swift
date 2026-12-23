@@ -12,9 +12,18 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
     private let gate = NoticeGate()
     private lazy var queue = makeQueue()
     nonisolated private static let refKey = "sessionRef"
+    nonisolated private static let options: UNAuthorizationOptions = [.alert, .sound, .badge]
 
     func install() {
         center.delegate = self
+        Task { await addBadgePermission() }
+    }
+
+    // See docs/notes/implementation-notes.md#notifications
+    private func addBadgePermission() async {
+        let settings = await center.notificationSettings()
+        guard settings.authorizationStatus == .authorized, settings.badgeSetting == .notSupported else { return }
+        _ = try? await center.requestAuthorization(options: Self.options)
     }
 
     func post(_ event: SessionNoticeEvent) {
@@ -65,7 +74,7 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
     private func makeQueue() -> NoticeQueue<UNNotificationRequest> {
         NoticeQueue(authorization: { [weak self] in await self?.authorization() ?? .blocked },
                     ask: { [center] in
-                        (try? await center.requestAuthorization(options: [.alert, .sound])) ?? false
+                        (try? await center.requestAuthorization(options: Self.options)) ?? false
                     },
                     add: { [center] request in try? await center.add(request) })
     }

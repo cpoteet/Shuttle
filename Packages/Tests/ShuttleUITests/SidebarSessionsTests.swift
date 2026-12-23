@@ -144,8 +144,9 @@ struct SidebarListTests {
         let waiting = await workspace.controller(for: newestFirst[8])
         waiting.model.apply(.approvalRequested(ApprovalRequest(id: "r", toolCallID: nil, kind: .tool(
             name: "Run", summary: "ls", detail: nil, sessionRule: nil, switchMode: nil))))
-        await until { table.numberOfRows == 10 }
-        #expect(table.numberOfRows == 10)
+        // Its own row, and the status area: heading, row.
+        await until { table.numberOfRows == 12 }
+        #expect(table.numberOfRows == 12)
         #expect(defaults.string(forKey: "sidebarExpandedProjects") != nil)
     }
 
