@@ -131,6 +131,8 @@ servers beyond their count.
 | Steering a running turn | | `liveAnswerReachesTheRunningTurn` |
 | Command approvals: allow, and decline with a note | | `noFolderAsksThenSaves`, `noFolderSaveElsewhere` |
 | Approvals from a subagent | | `liveSubagentApproval` |
+| Computer use: asking for an app, remembered for the session (needs the ChatGPT app) | Codex schema (`mcpServer/elicitation/request`) | `liveComputerUseAsksOnceForASession` |
+| Full access asks instead of refusing | `fullAccessLetsAppRequestsThrough` | |
 | Extra folders | | `liveRemoveFolder`, `liveRemovedFolderStaysAway` |
 | Image attachment | | `liveImageIsSeen` |
 | Running skills, several in one message, and the typed `/name` in saved history | | `liveTwoSkillsInOneMessage` |

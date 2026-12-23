@@ -20,7 +20,7 @@ enum CodexWireDrift {
 
     static let handledRequests: Set<String> = [
         "item/commandExecution/requestApproval", "item/fileChange/requestApproval",
-        "item/permissions/requestApproval",
+        "item/permissions/requestApproval", "mcpServer/elicitation/request",
     ]
 
     static let handledItems: Set<String> = [

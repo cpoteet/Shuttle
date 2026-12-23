@@ -52,7 +52,9 @@ import Testing
 
         try await session.send(Self.message("hi"))
         let turn = try #require(await Self.written(transport, "turn/start").first)
-        #expect(turn.keys == ["threadId", "input", "clientUserMessageId"])
+        #expect(turn.keys == ["threadId", "input", "clientUserMessageId", "sandboxPolicy", "approvalPolicy",
+                              "approvalsReviewer", "collaborationMode"])
+        #expect(turn["approvalPolicy"] == CodexModes.fullAccessPolicy)
         await session.close()
     }
 

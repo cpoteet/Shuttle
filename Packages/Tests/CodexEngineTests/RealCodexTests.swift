@@ -169,4 +169,18 @@ struct RealCodexTests {
         }
         print("REAL CLI codex no folder: opens read-only and asking, also under Plan, instruction read")
     }
+
+    /// Refused or read back as another mode, Full access would be unusable or shown as a custom one.
+    @Test(.timeLimit(.minutes(2)))
+    func fullAccessLetsAppRequestsThrough() async throws {
+        var params = try #require(CodexModes.openFields(for: CodexModes.fullAccess, profiles: nil))
+        params["cwd"] = .string(Self.home.path)
+        params["ephemeral"] = true
+        let opened = params
+        let answer = try await Self.withConnection { try await $0.request("thread/start", .object(opened)) }
+        let settings = CodexSettings(answer)
+        try #require(CodexModes.hasFullAccessPolicy(settings), "the server reports another approval policy")
+        try #require(CodexModes.id(for: settings) == CodexModes.fullAccess)
+        print("REAL CLI codex app requests: Full access takes and reports the policy that asks instead of refusing")
+    }
 }

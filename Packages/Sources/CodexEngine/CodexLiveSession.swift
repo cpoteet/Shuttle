@@ -482,6 +482,11 @@ actor CodexLiveSession: LiveSession {
         case .permissions(let rpcID, let requested):
             try await answer(rpcID, Self.grant(requested, decision), decision)
             if case .deny(_, interrupt: true) = decision { try await interrupt() }
+        case .elicitation(let rpcID, let elicitation) where elicitation.isForm:
+            try await connection.respond(to: rpcID, result: elicitation.answer(decision))
+        case .elicitation(let rpcID, let elicitation):
+            try await answer(rpcID, elicitation.answer(decision), decision)
+            if case .deny(_, interrupt: true) = decision { try await interrupt() }
         case .plan, .questions:
             startsInFlight += 1
             defer { startEnded() }
@@ -791,7 +796,7 @@ actor CodexLiveSession: LiveSession {
 
     private func emit(_ events: [EngineEvent]) {
         for event in events {
-            if case .approvalRequested(let request) = event {
+            if case .approvalRequested(let request) = event, !mapper.isElicitation(request.id) {
                 switch request.kind {
                 case .plan, .questions: openCards[request.id] = request
                 case .tool: break
@@ -971,6 +976,16 @@ struct CodexPendingSettings: Equatable {
            CodexModes.overrides(for: modeUnderPlan, current: opened, profiles: profiles) != nil {
             self.mode = CodexModes.plan
             self.modeUnderPlan = modeUnderPlan
+        }
+        // See docs/notes/implementation-notes.md#codex-app-access
+        if settings.policyName == "never", CodexModes.id(for: settings, ignoringPlan: true) == CodexModes.fullAccess {
+            switch mode ?? CodexModes.id(for: settings) {
+            case CodexModes.fullAccess: mode = CodexModes.fullAccess
+            case CodexModes.plan where self.modeUnderPlan == nil:
+                mode = CodexModes.plan
+                self.modeUnderPlan = CodexModes.fullAccess
+            default: break
+            }
         }
         let roots = Set((settings.runtimeWorkspaceRoots ?? []).map(CodexModes.resolved))
         if !request.extraFolders.allSatisfy({ roots.contains(CodexModes.resolved($0.path)) }) {

@@ -49,6 +49,28 @@ import UniformTypeIdentifiers
         }
     }
 
+    /// Opens Calculator in the background; needs the ChatGPT app's computer use plugin.
+    @Test(.enabled(if: LiveCodex.enabled), .timeLimit(.minutes(3)))
+    func liveComputerUseAsksOnceForASession() async throws {
+        try await LiveCodex.withSession("computer-use", mode: CodexModes.readOnly) { live in
+            try await live.session.send(UserInput(text: "Make exactly two calls of the cua_repl js tool, then reply "
+                + "with the second call's output or its error. Do not retry.\n"
+                + "First: let app = await cua.getApp(\"Calculator\");\n"
+                + "Second: for (let i = 0; i < 12; i++) { await app.getAXState({ disableDiffing: true }); } "
+                + "nodeRepl.write(\"walnut-comet\");"))
+            let card = try await LiveCodex.first(live.log, within: .seconds(60), "app request") { $0.approval }
+            guard case .tool(_, _, _, "everything in Calculator", _) = card.kind else {
+                throw LiveTestFailure(description: "another card: \(card.kind)")
+            }
+            try await live.session.respond(to: card.id, with: .allowForSession)
+            let end = try await LiveCodex.first(live.log, within: .seconds(90), "turnFinished") { $0.turnFinished }
+            #expect(end.outcome == .completed)
+            let events = await live.log.events
+            #expect(events.compactMap(\.approval).count == 1, "the session's yes was not remembered")
+            #expect(events.compactMap(\.assistantText).last?.1.contains("walnut-comet") == true)
+        }
+    }
+
     @Test(.enabled(if: LiveCodex.enabled), .timeLimit(.minutes(3)))
     func liveChecklistAppears() async throws {
         try await LiveCodex.withSession("checklist", mode: CodexModes.readOnly) { live in

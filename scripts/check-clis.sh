@@ -195,6 +195,7 @@ REAL CLI codex thread|RealCodexTests/aNewThreadReportsUsageAndTakesSettings
 REAL CLI codex defaults|RealCodexTests/defaultsInEffectAreReadable
 REAL CLI codex title thread|RealCodexTests/theTitleThreadIsIsolated
 REAL CLI codex no folder|RealCodexTests/aNoFolderThreadOpensReadOnly
+REAL CLI codex app requests|RealCodexTests/fullAccessLetsAppRequestsThrough
 REAL SCHEMA requests, installed summary|CodexSchemaTests/everyRequestShuttleSendsIsInTheSchema
 REAL SCHEMA messages, installed summary|CodexSchemaTests/everyMessageShuttleHandlesIsInTheSchema
 REAL HISTORY claude|RealHistoryTests/newestSessionsOpen

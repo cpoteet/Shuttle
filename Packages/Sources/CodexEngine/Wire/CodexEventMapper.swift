@@ -5,6 +5,7 @@ enum CodexPendingRequest: Equatable, Sendable {
     case command(rpcID: JSONValue)
     case fileChange(rpcID: JSONValue)
     case permissions(rpcID: JSONValue, requested: JSONValue)
+    case elicitation(rpcID: JSONValue, CodexElicitation)
     case plan(text: String)
     case questions([AgentQuestion])
 }
@@ -86,6 +87,11 @@ struct CodexEventMapper {
     /// Puts back a request whose answer the server did not take.
     mutating func restore(_ request: CodexPendingRequest, requestID: String) {
         pending[requestID] = request
+    }
+
+    /// The server waits for its answer, so a message can't stand in for one.
+    func isElicitation(_ id: String) -> Bool {
+        if case .elicitation = pending[id] { true } else { false }
     }
 
     func pendingRequest(_ id: String) -> CodexPendingRequest? {
@@ -200,7 +206,7 @@ struct CodexEventMapper {
     private mutating func requestResolved(_ params: JSONValue) -> [EngineEvent] {
         guard let id = params["requestId"].map(Self.requestKey), let request = pending[id] else { return [] }
         switch request {
-        case .command, .fileChange, .permissions:
+        case .command, .fileChange, .permissions, .elicitation:
             noteAnswered(requestID: id)
             return [.approvalWithdrawn(id: id)]
         case .plan, .questions:
@@ -540,6 +546,15 @@ struct CodexEventMapper {
             kind = .tool(name: "Permissions", summary: Self.permissionsSummary(requested), detail: reason,
                          sessionRule: nil, switchMode: nil)
             pending[id] = .permissions(rpcID: rpcID, requested: requested)
+        case "mcpServer/elicitation/request":
+            guard let elicitation = CodexElicitation(params) else {
+                let asked = (params["title"] ?? params["message"])?.stringValue ?? "something"
+                return [.failure(message: "Codex asked for \u{201C}\(asked)\u{201D}, which Shuttle can't show, "
+                    + "so it went unanswered.")]
+            }
+            toolKind = .other
+            kind = elicitation.card
+            pending[id] = .elicitation(rpcID: rpcID, elicitation)
         default:
             return []
         }

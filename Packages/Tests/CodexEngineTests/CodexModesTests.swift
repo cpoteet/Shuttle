@@ -16,7 +16,7 @@ import Testing
             PermissionModeOption(id: "auto-review", name: "Auto-review",
                                  summary: "Edits in the workspace; an automatic review approves other actions"),
             PermissionModeOption(id: "full-access", name: "Full access",
-                                 summary: "Edits anywhere and uses the internet without asking"),
+                                 summary: "Edits anywhere and uses the internet; asks only about risky actions"),
             PermissionModeOption(id: "plan", name: "Plan", summary: "Explores and proposes a plan before editing"),
         ])
     }
@@ -177,7 +177,20 @@ import Testing
             == ["type": "readOnly"])
         let full = CodexModes.overrides(for: "full-access", current: Self.workspaceCurrent)
         #expect(full?["sandboxPolicy"] == ["type": "dangerFullAccess"])
-        #expect(full?["approvalPolicy"] == "never")
+        #expect(full?["approvalPolicy"] == CodexModes.fullAccessPolicy)
+    }
+
+    @Test func fullAccessReadsBackWithEitherPolicy() {
+        func id(_ policy: JSONValue) -> String {
+            CodexModes.id(for: ["sandbox": ["type": "dangerFullAccess"], "approvalPolicy": policy])
+        }
+        #expect(id("never") == CodexModes.fullAccess)
+        #expect(id(CodexModes.fullAccessPolicy) == CodexModes.fullAccess)
+        #expect(id(["granular": ["mcp_elicitations": true, "rules": false, "sandbox_approval": true,
+                                 "request_permissions": true, "skill_approval": true]])
+            == "custom:dangerFullAccess:granular")
+        #expect(CodexModes.openFields(for: CodexModes.fullAccess, profiles: nil)?["approvalPolicy"]
+            == CodexModes.fullAccessPolicy)
     }
 
     static let readOnlyCurrent: JSONValue = [

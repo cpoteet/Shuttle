@@ -3283,7 +3283,8 @@ the five built-in modes with the TUI's wording (C18). An option is offered when 
 
 Read-back: collaboration mode `plan` is Plan; a non-built-in active profile is that profile; otherwise the triple
 sandbox type, approval policy and reviewer: `readOnly`/`on-request`/`user` Read only, `workspaceWrite`/`on-request`/
-`user` Workspace, the same with `auto_review` Auto-review, `dangerFullAccess`/`never` Full access. Anything else is
+`user` Workspace, the same with `auto_review` Auto-review, `dangerFullAccess` with `never` or with
+`CodexModes.fullAccessPolicy` ("Codex app access") Full access. Anything else is
 `custom:<sandbox>:<policy>`, shown as "Custom (from config)" with its values and marked `isReportedOnly`, so it is
 never offered as a default. The mode before Plan is the same read-back ignoring the collaboration mode, since Plan
 changes only that; with no snapshot yet it is Workspace.
@@ -3537,6 +3538,33 @@ could be reversed.
 - **A normal message** answers whatever plan or question cards are open: they are withdrawn and the message is sent.
 - **Anything else** the server asks (the approval of a thread this session does not know, such as a subagent's own
   subagent, a method Shuttle has no card for) gets a `-32601` error, so the server never waits.
+
+## Codex app access
+
+Codex's computer use is the `cua_repl` tool server that the ChatGPT app installs; Shuttle doesn't start or ship it. It
+asks for each app with `mcpServer/elicitation/request`, as does any other tool server whose call needs a yes. The Claude
+CLI has no computer use under `-p` (spike Q7).
+
+- **The card** (`CodexElicitation`) names the tool server that asks, by the name Codex gives it, since the message is
+  the server's own text. The message is the title, and the call's parameters when it is not
+  about an app. Allow is `accept` with empty content, no is `decline`, and allow for session adds
+  `_meta.persist: "session"`. Codex then remembers that app (checked: reads and clicks in it, not other apps).
+  `always` is not offered: it outlives the session.
+- **A plain Allow covers one action.** Every read and click asks again, and Codex gives up on a call after ten rounds
+  ("input_required did not complete within 10 MRTR rounds"), so a longer batch only works with allow for session.
+- **Links and forms.** A link is shown in full on a card, for the user to open before choosing Allow. A form's required
+  fields become a question card, and its optional ones are left out of the answer. A message withdraws neither: the
+  server waits for its answer.
+- **Nothing is refused unseen.** Full access sends the granular policy `CodexModes.fullAccessPolicy`, with every kind of
+  approval on, in place of `never`, under which Codex refuses app requests and commands it finds dangerous (`rm -rf`)
+  without a word. With it Codex 0.179.0 asked about `rm -rf` and ran edits outside the folder, `curl` and `git` unasked.
+- **Nothing is approved unseen either.** App requests get a card in Full access too; allow for session makes that one card
+  per app. A request Shuttle can't show, such as a confirmation with this device, is reported in the thread and answered
+  with the `-32601` error.
+- **A thread opened with `never`** (from the user's config, or an older session) is Full access already, so the new
+  policy is a pending pick that goes with its first turn, also under Plan.
+- **The app** declares `NSAppleEventsUsageDescription` and the Apple Events entitlement, since macOS counts what Codex's
+  helper does as Shuttle's. Without them it can't remove its on-screen pointer after a turn.
 
 ## Codex engine
 

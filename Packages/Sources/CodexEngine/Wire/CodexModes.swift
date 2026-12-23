@@ -83,6 +83,12 @@ enum CodexModes {
     static let fullAccess = "full-access"
     static let plan = "plan"
 
+    // See docs/notes/implementation-notes.md#codex-app-access
+    static let fullAccessPolicy: JSONValue = ["granular": [
+        "mcp_elicitations": true, "rules": true, "sandbox_approval": true, "request_permissions": true,
+        "skill_approval": true,
+    ]]
+
     private static let customPrefix = "custom:"
     private static let profilePrefix = "profile:"
 
@@ -94,7 +100,7 @@ enum CodexModes {
         PermissionModeOption(id: autoReview, name: "Auto-review",
                              summary: "Edits in the workspace; an automatic review approves other actions"),
         PermissionModeOption(id: fullAccess, name: "Full access",
-                             summary: "Edits anywhere and uses the internet without asking"),
+                             summary: "Edits anywhere and uses the internet; asks only about risky actions"),
         PermissionModeOption(id: plan, name: "Plan", summary: "Explores and proposes a plan before editing"),
     ]
 
@@ -143,8 +149,16 @@ enum CodexModes {
         case ("workspaceWrite", "on-request", "user"): return workspace
         case ("workspaceWrite", "on-request", "auto_review"): return autoReview
         case ("dangerFullAccess", "never", _): return fullAccess
+        case (_, "granular", _) where hasFullAccessPolicy(settings): return fullAccess
         default: return "\(customPrefix)\(sandbox):\(policy)"
         }
+    }
+
+    /// The server may add approval kinds of its own.
+    static func hasFullAccessPolicy(_ settings: CodexSettings) -> Bool {
+        guard settings.sandboxType == "dangerFullAccess", let kinds = settings.approvalPolicy?["granular"],
+              let sent = fullAccessPolicy["granular"]?.objectValue else { return false }
+        return sent.keys.allSatisfy { kinds[$0] == true }
     }
 
     static func isCustom(_ id: String) -> Bool { id.hasPrefix(customPrefix) }
@@ -190,7 +204,7 @@ enum CodexModes {
         case readOnly: (sandbox, policy) = ("readOnly", "on-request")
         case workspace: (sandbox, policy) = ("workspaceWrite", "on-request")
         case autoReview: (sandbox, policy, reviewer) = ("workspaceWrite", "on-request", "auto_review")
-        case fullAccess: (sandbox, policy) = ("dangerFullAccess", "never")
+        case fullAccess: (sandbox, policy) = ("dangerFullAccess", fullAccessPolicy)
         default:
             guard isCustom(id) else { return nil }
             let parts = customParts(id)
