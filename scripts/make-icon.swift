@@ -18,8 +18,8 @@ struct Layout {
     let turn: CGFloat
 
     static func full(_ pixels: Int, tile: CGFloat) -> Layout {
-        Layout(pixels: pixels, tile: tile, radius: tile * 0.15, band: tile * 0.23,
-               stripes: [0, 1, 2, 3, 4], turn: tile * 0.08)
+        Layout(pixels: pixels, tile: tile, radius: tile * 0.125, band: tile * 0.17,
+               stripes: [0, 1, 2, 3, 4], turn: tile * 0.09)
     }
 }
 
@@ -33,8 +33,8 @@ let palettes = [
 // Small sizes use fewer stripes, fitted to whole pixels.
 let layouts = [
     Layout(pixels: 16, tile: 14, radius: 2, band: 2, stripes: [0, 4], turn: 1),
-    Layout(pixels: 32, tile: 28, radius: 4, band: 6, stripes: [0, 2, 4], turn: 2),
-    Layout(pixels: 64, tile: 52, radius: 7.5, band: 12, stripes: [0, 2, 4], turn: 4),
+    Layout(pixels: 32, tile: 28, radius: 3.5, band: 4, stripes: [0, 4], turn: 2.5),
+    Layout(pixels: 64, tile: 52, radius: 6.5, band: 10, stripes: [0, 1, 2, 3, 4], turn: 5),
     .full(128, tile: 104),
     .full(256, tile: 206),
     .full(512, tile: 412),
