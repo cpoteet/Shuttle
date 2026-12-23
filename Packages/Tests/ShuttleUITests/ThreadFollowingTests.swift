@@ -291,12 +291,11 @@ extension NSScrollView {
         let document = try #require(thread.scrollView.documentView)
         let height = document.frame.height
         #expect(height > 5_000)
-        while thread.offset > 1 {
-            let before = thread.offset
+        // AppKit may hold a click until the next one, so a click that moves nothing isn't the top.
+        for _ in 0..<80 where thread.offset > 1 {
             thread.wheel(lines: 40)
             await Self.settle(0.12)
             #expect(abs(document.frame.height - height) < 1)
-            if thread.offset >= before { break }
         }
         #expect(thread.offset < 400)
     }

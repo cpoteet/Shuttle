@@ -270,6 +270,15 @@ import Testing
             return document.frame.height - scrollView.contentView.bounds.maxY
         }
 
+        /// Waits for new output to be read and scrolled to; other suites' tests can hold up the main actor for long.
+        func reachesTheEnd(past start: CGFloat) async -> Bool {
+            for _ in 0..<150 {
+                if offset > start, abs(distanceFromBottom) < 1 { return true }
+                await settle(0.02)
+            }
+            return false
+        }
+
         var shownItemCount: Int? {
             if case .transcript(let shown) = loader.content { shown.model.items.count } else { nil }
         }
@@ -300,22 +309,21 @@ import Testing
         defer { try? FileManager.default.removeItem(at: url) }
         let window = Window(output: .log(url), kind: .command)
         defer { window.close() }
-        await Self.settle()
-        #expect(abs(window.distanceFromBottom) < 1)
+        #expect(await window.reachesTheEnd(past: 0))
         let first = window.offset
         for step in 1...3 {
+            let end = window.offset
             try Self.append(Self.lines(step * 200..<(step + 1) * 200), to: url)
-            await Self.settle()
-            #expect(abs(window.distanceFromBottom) < 1)
+            #expect(await window.reachesTheEnd(past: end))
         }
         #expect(window.offset > first + 1_000)
 
         await window.wheel(lines: 3, times: 10)
         #expect(window.distanceFromBottom > 150)
         await window.wheel(lines: -10, times: 10)
+        let end = window.offset
         try Self.append(Self.lines(800..<1_000), to: url)
-        await Self.settle()
-        #expect(abs(window.distanceFromBottom) < 1)
+        #expect(await window.reachesTheEnd(past: end))
     }
 
     /// Past the size the panel shows, new output pushes the oldest lines out from above the reader.

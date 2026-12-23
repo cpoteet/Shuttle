@@ -2884,13 +2884,16 @@ take over the screen. It is optional and nothing else depends on it.
   else goes in `~/shuttle-vm-test`.
 - **One language.** The script sets the VM's language list to `en-US`. A new VM can list dozens, and with Thai or Arabic
   among them AppKit makes lines taller, which fails `settingsRender`.
+- **Display on.** macOS scrolls nothing while the display is off, and the VM's sleeps after 10 idle minutes: every test
+  that turns the wheel then fails, also when run alone. The script turns the display on and keeps it on for the run.
 - **Turns.** A lock in `~/Library/Caches` makes a second run wait. The script suspends the VM after a test run only if
   it started it, so a run doesn't end another thread's session with the app. `--app` leaves it running, and the lock
   doesn't cover that session.
 - **What it doesn't cover.** Live and real-history tests skip themselves, since none of their variables are passed on.
-- **Timing.** The VM has fewer cores than the Mac, so UI tests that wait a fixed time can fail while the whole suite
-  runs. `logFollowsAtTheEnd` does this in the VM and never has on the Mac. The script runs the failures of a bundle once
-  more, alone, and names the ones that passed only that way. A crash isn't run again.
+- **Timing.** UI tests that expect a scroll within a fixed time can fail in the VM while the whole suite runs. The
+  scroll is late, or AppKit holds a simulated wheel click until the next one, so such a test waits for the result, or
+  turns the wheel again. The script runs the failures of a bundle once more, alone, and names the ones that passed only
+  that way. A crash isn't run again.
 
 `vmpal_tree` reads Shuttle's controls once the VM allows it: System & App Protection Override, VMPal Tools, Shuttle,
 Always.

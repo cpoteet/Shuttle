@@ -125,7 +125,9 @@ in_vm 'set -e
 
 # MARK: - Run
 
+# macOS scrolls nothing while the display is off, so it is turned on and kept on.
 run_suite='cd "$1/Packages" || exit 2
+caffeinate -du -w $$ > /dev/null 2>&1 &
 base=~/shuttle-vm-test
 bundle=$base/products/$2.xctest/Contents/MacOS/$2
 export DYLD_LIBRARY_PATH=$base/products:$base/frameworks/usr/lib
