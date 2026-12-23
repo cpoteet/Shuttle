@@ -66,7 +66,7 @@ import Testing
         var request = try #require(object["request"] as? [String: Any])
         request["subtype"] = "brand_new"
         object["request"] = request
-        #expect(try Self.findings(object) == Self.unrecognized("control_request:brand_new"))
+        #expect(try Self.findings(object) == [DriftFinding(name: "control_request:brand_new", reason: .refused)])
     }
 
     @Test func newContentBlockIsReportedOnce() throws {
@@ -90,14 +90,6 @@ import Testing
         event["delta"] = nil
         object["event"] = event
         #expect(try Self.findings(object) == Self.unrecognized("stream:brand_new_event"))
-    }
-
-    @Test func unreadablePermissionPromptIsReported() throws {
-        var object = try FixtureLine.object(type: "control_request", fixture: "claude-permission-prompt-write")
-        var request = try #require(object["request"] as? [String: Any])
-        request["tool_name"] = nil
-        object["request"] = request
-        #expect(try Self.findings(object) == [DriftFinding(name: "control_request:can_use_tool", reason: .unreadable)])
     }
 
     @Test func unreadableAssistantLineIsReported() throws {

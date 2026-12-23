@@ -229,7 +229,7 @@ struct ClaudeHistoryReader {
     private mutating func mapThroughMapper(_ line: Data, at timestamp: Date?) {
         let events = mapper.map(line: line).filter {
             switch $0 {
-            case .assistantText, .thinking, .toolCall, .toolResult: true
+            case .assistantText, .thinking, .toolCall, .toolResult, .permissionDenied: true
             default: false
             }
         }

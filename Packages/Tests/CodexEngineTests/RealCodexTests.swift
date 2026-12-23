@@ -183,4 +183,132 @@ struct RealCodexTests {
         try #require(CodexModes.id(for: settings) == CodexModes.fullAccess)
         print("REAL CLI codex app requests: Full access takes and reports the policy that asks instead of refusing")
     }
+
+    /// A tool server of the test's own asks, called directly, and one that can't start.
+    @Test(.timeLimit(.minutes(2)))
+    func toolServerQuestionsAreAnswered() async throws {
+        let server = Self.repository.appendingPathComponent("scripts/cli/question_server.py").path
+        var executable = LiveCodex.executable
+        if executable == nil { executable = await CLILocator.shared.locate("codex") }
+        let folder = try LiveCodex.freshFolder("real-questions")
+        let wrapper = folder.appendingPathComponent("codex-with-servers.sh")
+        try Data("""
+            #!/bin/sh
+            exec '\(try #require(executable).path)' "$@" -c 'mcp_servers.questions.command="/usr/bin/python3"' \\
+                -c 'mcp_servers.questions.args=["-I", "\(server)"]' -c 'mcp_servers.broken.command="/nonexistent/server"'
+            """.utf8).write(to: wrapper)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: wrapper.path)
+        let environment = CodexEngine.serverEnvironment(await CLILocator.shared.environment(),
+                                                        codexHome: CodexEngine.defaultCodexHome)
+        let connection = CodexConnection(transport: try ProcessTransport(executable: wrapper, environment: environment,
+                                                                         folder: folder))
+        let session = try await CodexLiveSession.open(SessionRequest(folder: folder, model: LiveCodex.model,
+                                                                     permissionMode: CodexModes.readOnly),
+                                                      connection: connection)
+        let log = EventLog(session)
+        var failure: (any Error)?
+        do {
+            let thread = try await LiveCodex.first(log, within: .seconds(10), "sessionStarted") {
+                if case .sessionStarted(let id, _) = $0 { id } else { nil }
+            }
+            func ask(_ tool: String, _ answer: (ApprovalRequest) -> ApprovalDecision) async throws -> String {
+                let known = Set(await log.events.compactMap(\.approval).map(\.id))
+                async let result = connection.request("mcpServer/tool/call", [
+                    "threadId": .string(thread), "server": "questions", "tool": .string(tool), "arguments": [:],
+                ])
+                try #require(await log.wait(timeout: .seconds(30)) {
+                    $0.compactMap(\.approval).contains { !known.contains($0.id) }
+                }, "\(tool): no card")
+                let card = try #require(await log.events.compactMap(\.approval).last)
+                try await session.respond(to: card.id, with: answer(card))
+                return try await result["content"]?[0]?["text"]?.stringValue ?? ""
+            }
+            let form = try await ask("form") { card in
+                guard case .questions(let fields) = card.kind else { return .deny(message: nil, interrupt: false) }
+                return .answer([fields[0].question: ["Ann"]])
+            }
+            try #require(form == #"GOT {"action": "accept", "content": {"name": "Ann"}}"#, "form: \(form)")
+            let confirmed = try await ask("confirm") { _ in .allow }
+            try #require(confirmed.contains(#""action": "accept""#), "confirm: \(confirmed)")
+            let link = try await ask("link") { $0.link == nil ? .deny(message: nil, interrupt: false) : .allow }
+            try #require(link.contains(#""action": "accept""#), "link: \(link)")
+            let declined = try await ask("form") { _ in .deny(message: nil, interrupt: false) }
+            try #require(declined.contains(#""action": "decline""#), "declined: \(declined)")
+            print("REAL CLI codex tool questions: form, yes or no, link and a no answered")
+        } catch {
+            failure = error
+        }
+        await session.close()
+        if let failure { throw failure }
+    }
+
+    @Test(.timeLimit(.minutes(2)))
+    func aServerThatCannotStartIsReported() async throws {
+        let events = try await Self.withConnection { connection in
+            _ = try await connection.request("thread/start", [
+                "cwd": .string(Self.home.path), "ephemeral": true, "sandbox": "read-only",
+                "config": ["mcp_servers": ["shuttle_broken": ["command": "/nonexistent/server"]]],
+            ])
+            let reading = Task { () -> [EngineEvent] in
+                var mapper = CodexEventMapper(threadID: "")
+                _ = mapper.map(.notification(method: "turn/started", params: ["turn": ["id": "t"]]))
+                for await item in connection.incoming {
+                    guard case .notification("mcpServer/startupStatus/updated", let params) = item,
+                          params["name"] == "shuttle_broken" else { continue }
+                    let events = mapper.map(.notification(method: "mcpServer/startupStatus/updated", params: params))
+                    if !events.isEmpty { return events }
+                }
+                return []
+            }
+            let timer = Task {
+                try? await Task.sleep(for: .seconds(30))
+                reading.cancel()
+            }
+            defer { timer.cancel() }
+            return await reading.value
+        }
+        guard case .notice("server-shuttle_broken", .toolServer, _)? = events.first else {
+            throw LiveTestFailure(description: "no notice: \(events)")
+        }
+        print("REAL CLI codex failed server: reported by name")
+    }
+
+    /// Made-up ids: the server only reads the record, so this checks its fields and not what it leads to.
+    @Test(.timeLimit(.minutes(2)))
+    func theRecordOfABlockIsReadable() async throws {
+        let actions: [JSONValue] = [
+            ["type": "command", "source": "unifiedExec", "command": "ls", "cwd": "/tmp"],
+            ["type": "execve", "source": "unifiedExec", "program": "/bin/ls", "argv": ["ls"], "cwd": "/tmp"],
+            ["type": "applyPatch", "cwd": "/tmp", "files": ["/tmp/a"]],
+            ["type": "networkAccess", "target": "https://x.com:443", "host": "x.com", "protocol": "https", "port": 443],
+            ["type": "networkAccess", "target": "x.com:1080", "host": "x.com", "protocol": "socks5Tcp", "port": 1080],
+            ["type": "mcpToolCall", "server": "s", "toolName": "t", "connectorId": nil],
+            ["type": "requestPermissions", "reason": nil, "permissions": ["network": ["enabled": true], "fileSystem": nil]],
+            ["type": "requestPermissions", "permissions": ["fileSystem": [
+                "entries": nil, "read": nil, "write": ["/tmp/a"], "globScanMaxDepth": 1,
+            ]]],
+            ["type": "requestPermissions", "permissions": ["fileSystem": [
+                "read": nil, "write": nil, "globScanMaxDepth": nil,
+                "entries": [["access": "write", "path": ["type": "path", "path": "/tmp/a"]]],
+            ]]],
+        ]
+        try await Self.withConnection { connection in
+            let answer = try await connection.request("thread/start", ["cwd": .string(Self.home.path), "ephemeral": true])
+            let thread = try #require(answer["thread"]?["id"])
+            for action in actions {
+                let review = try #require(CodexReview([
+                    "reviewId": "r", "targetItemId": "e", "turnId": "t", "startedAtMs": 1, "completedAtMs": 2,
+                    "decisionSource": "agent", "action": action,
+                    "review": ["status": "denied", "riskLevel": "high", "userAuthorization": "low", "rationale": "x"],
+                ]))
+                #expect(review.canBeAllowed)
+                _ = try await connection.request("thread/approveGuardianDeniedAction",
+                                                 ["threadId": thread, "event": review.event])
+            }
+        }
+        print("REAL CLI codex blocked action: the record of \(actions.count) kinds of action is taken back")
+    }
+
+    private static let repository = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
 }

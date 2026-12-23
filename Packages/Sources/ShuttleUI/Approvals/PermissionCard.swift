@@ -8,12 +8,14 @@ struct PermissionCard: View {
     let detail: String?
     let sessionRule: String?
     let switchMode: ModeSwitch?
-    /// Set when another agent than the session's own asks; a note would not reach it.
+    /// Set when another agent than the session's own asks.
     let requester: String?
     let call: ToolCall?
     let agentName: String
     let keys: ApprovalKeyRouter?
     let place: SavePlace?
+    let link: URL?
+    let takesNote: Bool
     let chooseFolder: () async -> URL?
     let respond: (ApprovalDecision) -> Void
 
@@ -35,11 +37,12 @@ struct PermissionCard: View {
     /// Set from the choice until the panel closes; the card takes no other answer meanwhile.
     @State private var folderPick: FolderPick?
     @Environment(\.heldKey) private var heldKey
+    @Environment(\.openURL) private var openURL
     @FocusState private var focus: Field?
 
     private var choices: [ApprovalChoice] {
         ApprovalChoices.forTool(name: name, sessionRule: sessionRule, switchMode: switchMode,
-                                takesNote: requester == nil, place: place)
+                                takesNote: takesNote, place: place)
     }
 
     private var isCommand: Bool {
@@ -73,6 +76,10 @@ struct PermissionCard: View {
                 }
             }
             if summary != name { summaryBlock }
+            if let link {
+                Button("Open in Browser") { openURL(link) }
+                    .help(link.absoluteString)
+            }
             if let fullInput { inputDisclosure(fullInput) }
             if place == .ownFolder {
                 Text("No folder chosen yet").font(ApprovalLook.bodyFont.weight(.medium))

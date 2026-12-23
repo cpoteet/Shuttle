@@ -7,7 +7,9 @@ enum ClaudeWireEvent {
     /// The session's full command list, sent when the CLI's commands or skills change.
     case commandsChanged(JSONValue)
     case status(permissionMode: String)
-    case permissionDenied(toolUseID: String?, toolName: String, message: String)
+    case permissionDenied(toolUseID: String?, toolName: String, message: String, agentID: String?)
+    /// `reason` is the line's subtype.
+    case modelSwitched(reason: String, from: String?, to: String?)
     case taskStarted(WireTaskStarted)
     case taskUpdated(WireTaskUpdated)
     case taskNotification(WireTaskNotification)
@@ -24,6 +26,9 @@ enum ClaudeWireEvent {
     case rateLimit([WireRateLimitWindow], writtenAt: Date?)
     case controlResponse(requestID: String, reply: ClaudeControlReply)
     case permissionPrompt(WirePermissionPrompt)
+    case elicitation(requestID: String, JSONValue)
+    /// Any other request, or one that can't be read; the CLI waits for an answer to it too.
+    case unhandledRequest(requestID: String, subtype: String)
     case promptWithdrawn(requestID: String)
     case commandLifecycle(commandID: String, state: String)
     case compactBoundary
@@ -43,8 +48,12 @@ enum ClaudeWireEvent {
                 }
             case "permission_denied":
                 return (try? decoder.decode(WirePermissionDenied.self, from: line)).map {
-                    .permissionDenied(toolUseID: $0.tool_use_id, toolName: $0.tool_name, message: $0.message ?? "")
+                    .permissionDenied(toolUseID: $0.tool_use_id, toolName: $0.tool_name, message: $0.message ?? "",
+                                      agentID: $0.agent_id)
                 }
+            case "model_fallback", "model_refusal_fallback", "model_consent_fallback":
+                let wire = try? decoder.decode(WireModelSwitch.self, from: line)
+                return .modelSwitched(reason: head.subtype ?? "", from: wire?.original_model, to: wire?.fallback_model)
             case "compact_boundary": return .compactBoundary
             case "commands_changed":
                 return (try? decoder.decode(WireCommandsChanged.self, from: line))?.commands.map { .commandsChanged($0) }
@@ -94,9 +103,13 @@ enum ClaudeWireEvent {
             return (try? decoder.decode(WireControlResponse.self, from: line))
                 .map { .controlResponse(requestID: $0.requestID, reply: $0.reply) }
         case "control_request":
-            let head = try? decoder.decode(WireControlRequestHead.self, from: line)
-            guard head?.request.subtype == "can_use_tool" else { return nil }
-            return (try? decoder.decode(WirePermissionPrompt.self, from: line)).map { .permissionPrompt($0) }
+            guard let head = try? decoder.decode(WireControlRequestHead.self, from: line) else { return nil }
+            let subtype = head.request["subtype"]?.stringValue ?? "unnamed"
+            if subtype == "can_use_tool", let prompt = try? decoder.decode(WirePermissionPrompt.self, from: line) {
+                return .permissionPrompt(prompt)
+            }
+            if subtype == "elicitation" { return .elicitation(requestID: head.request_id, head.request) }
+            return .unhandledRequest(requestID: head.request_id, subtype: subtype)
         case "control_cancel_request":
             return (try? decoder.decode(WireCancelRequest.self, from: line)).map {
                 .promptWithdrawn(requestID: $0.request_id)
@@ -172,6 +185,11 @@ private struct Head: Decodable {
     enum CodingKeys: String, CodingKey { case type, subtype, parent_tool_use_id, isReplay }
 }
 
+struct WireServerState: Decodable {
+    let name: String
+    let status: String
+}
+
 /// Each field is nil when missing or unreadable.
 struct WireInit: Decodable {
     var session_id: String?
@@ -182,6 +200,7 @@ struct WireInit: Decodable {
     var additional_directories: [String]?
     var slash_commands: [String]?
     var claude_code_version: String?
+    var mcp_servers: [WireServerState]?
     init() {}
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -193,10 +212,11 @@ struct WireInit: Decodable {
         additional_directories = container.lossyArray(of: String.self, forKey: .additional_directories)?.elements
         slash_commands = container.lossyArray(of: String.self, forKey: .slash_commands)?.elements
         claude_code_version = container.lenient(String.self, forKey: .claude_code_version)
+        mcp_servers = container.lossyArray(of: WireServerState.self, forKey: .mcp_servers)?.elements
     }
     enum CodingKeys: String, CodingKey {
         case session_id, model, permissionMode, fast_mode_state, fast_mode_disabled_reason, additional_directories,
-             slash_commands, claude_code_version
+             slash_commands, claude_code_version, mcp_servers
     }
 }
 
@@ -221,18 +241,31 @@ private struct WirePermissionDenied: Decodable {
     let tool_name: String
     let tool_use_id: String?
     let message: String?
+    let agent_id: String?
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
+        agent_id = container.lenient(String.self, forKey: .agent_id)
         tool_name = try container.decode(String.self, forKey: .tool_name)
         tool_use_id = container.lenient(String.self, forKey: .tool_use_id)
         message = container.lenient(String.self, forKey: .message)
     }
-    enum CodingKeys: String, CodingKey { case tool_name, tool_use_id, message }
+    enum CodingKeys: String, CodingKey { case tool_name, tool_use_id, message, agent_id }
 }
 
 private struct WireControlRequestHead: Decodable {
-    struct Body: Decodable { let subtype: String }
-    let request: Body
+    let request_id: String
+    let request: JSONValue
+}
+
+private struct WireModelSwitch: Decodable {
+    let original_model: String?
+    let fallback_model: String?
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        original_model = container.lenient(String.self, forKey: .original_model)
+        fallback_model = container.lenient(String.self, forKey: .fallback_model)
+    }
+    enum CodingKeys: String, CodingKey { case original_model, fallback_model }
 }
 
 private struct WireCancelRequest: Decodable { let request_id: String }

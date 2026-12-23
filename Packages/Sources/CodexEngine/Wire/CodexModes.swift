@@ -365,7 +365,7 @@ enum CodexModes {
 
     private static func policyLabel(_ policy: String) -> String {
         switch policy {
-        case "never": "never asks"
+        case "never": "never asks: Codex refuses what it finds risky by itself"
         case "on-request": "asks when needed"
         case "untrusted": "asks before untrusted commands"
         case "granular": "custom approvals"

@@ -82,6 +82,7 @@ public struct ClaudeEngine: AgentEngine {
         self.projectsRoot = projectsRoot
         self.tasksRoot = tasksRoot
         self.drift = drift
+        drift?.learn(ClaudeWireDrift.handled.union(ClaudeWireDrift.ignored), of: .claude)
         self.trash = trash
     }
 

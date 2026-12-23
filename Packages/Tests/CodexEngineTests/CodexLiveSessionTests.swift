@@ -983,53 +983,37 @@ import Testing
         try await Harness.open(SessionRequest(folder: URL(fileURLWithPath: Harness.folder), hasNoFolder: true))
     }
 
-    /// One Allow must never let a later save through unasked.
-    @Test func noFolderNeverGrantsWriting() async throws {
+    /// The card says that writing is allowed for the whole reply; no answer covers more than that.
+    @Test func noFolderNeverGrantsWritingForTheSession() async throws {
         let harness = try await Self.openWithoutFolder()
-        let network: JSONValue = ["enabled": true]
-        let write: JSONValue = ["access": "write", "path": ["type": "path", "path": "/tmp/w"]]
-        let asked: [JSONValue] = [["network": network, "fileSystem": ["write": ["/tmp/w"]]],
-                                  ["network": network, "fileSystem": ["entries": [write]]]]
-        for (id, permissions) in asked.enumerated() {
-            for (offset, decision) in [ApprovalDecision.allow, .allowForSession].enumerated() {
-                let id = id * 2 + offset
-                harness.request(id: .number(Double(id)), "item/permissions/requestApproval",
-                                ["permissions": permissions])
-                #expect(await harness.card { $0.id == String(id) } == String(id))
-                try await harness.session.respond(to: String(id), with: decision)
-                #expect(await harness.reply(to: .number(Double(id)))?["result"]
-                    == ["permissions": ["network": network], "scope": "turn"])
+        let asked: JSONValue = ["network": ["enabled": true], "fileSystem": ["write": ["/tmp/w"]]]
+        for (id, decision) in [ApprovalDecision.allow, .allowForSession].enumerated() {
+            harness.request(id: .number(Double(id)), "item/permissions/requestApproval", ["permissions": asked])
+            #expect(await harness.card { $0.id == String(id) } == String(id))
+            try await harness.session.respond(to: String(id), with: decision)
+            #expect(await harness.reply(to: .number(Double(id)))?["result"] == ["permissions": asked, "scope": "turn"])
+        }
+        for request in await harness.log.events.compactMap(\.approval) {
+            guard case .tool("Permissions", "Network access; Write /tmp/w", CodexEventMapper.writingCoverage, nil, nil)
+                = request.kind else {
+                Issue.record("not what writing covers: \(request.kind)")
+                continue
             }
         }
     }
 
-    @Test func aRequestForWritingAloneIsAnsweredNoAtOnce() async throws {
-        let harness = try await Self.openWithoutFolder()
-        harness.request(id: 5, "item/permissions/requestApproval",
-                        ["permissions": ["fileSystem": ["write": ["/tmp/w"]]]])
-        #expect(await harness.reply(to: 5)?["result"] == ["permissions": [:], "scope": "turn"])
-        harness.request(id: 6, "item/permissions/requestApproval",
-                        ["threadId": "another-thread", "permissions": ["fileSystem": ["write": ["/tmp/w"]]]])
-        #expect(await harness.reply(to: 6)?["error"]?["code"] == -32601)
-        #expect(await harness.log.events.compactMap(\.approval).isEmpty)
-        #expect(await harness.transport.written.filter { $0["method"] == nil && $0["id"] == 5 }.count == 1)
-        await #expect(throws: ApprovalNotPending.self) { try await harness.session.respond(to: "5", with: .allow) }
-    }
-
     /// `grantRoot` asks for writes under it for the rest of the session.
-    @Test func aFileChangeThatAsksForMoreIsDeclinedAtOnce() async throws {
-        let method = "item/fileChange/requestApproval"
-        let without = try await Self.openWithoutFolder()
-        without.request(id: 5, method, ["itemId": "exec-1", "grantRoot": "/tmp/w"])
-        #expect(await without.reply(to: 5)?["result"] == ["decision": "decline"])
-        await #expect(throws: ApprovalNotPending.self) { try await without.session.respond(to: "5", with: .allow) }
-        without.request(id: 6, method, ["itemId": "exec-1", "grantRoot": nil])
-        #expect(await without.card() == "6")
-        #expect(await without.log.events.compactMap(\.approval).map(\.id) == ["6"])
-
-        let with = try await Harness.open()
-        with.request(id: 5, method, ["itemId": "exec-1", "grantRoot": "/tmp/w"])
-        #expect(await with.card() == "5")
+    @Test(arguments: [true, false]) func aFileChangeThatAsksForMoreSaysSo(hasNoFolder: Bool) async throws {
+        let harness = hasNoFolder ? try await Self.openWithoutFolder() : try await Harness.open()
+        harness.request(id: 5, "item/fileChange/requestApproval", ["itemId": "exec-1", "grantRoot": "/tmp/w"])
+        #expect(await harness.card() == "5")
+        guard case .tool("Edit", _, let detail?, _, _) = await harness.log.events.compactMap(\.approval).first?.kind else {
+            Issue.record("no detail")
+            return
+        }
+        #expect(detail == "Allow may let Codex write anywhere in /tmp/w without asking again for the rest of this session.")
+        try await harness.session.respond(to: "5", with: .allowForSession)
+        #expect(await harness.reply(to: 5)?["result"] == ["decision": hasNoFolder ? "accept" : "acceptForSession"])
     }
 
     @Test func aSecondSaveWithoutAFolderAsksAgain() async throws {
@@ -1082,14 +1066,19 @@ import Testing
         #expect(await harness.requests("turn/steer").isEmpty)
     }
 
-    @Test func unknownServerRequestGetsError() async throws {
-        let harness = try await Harness.open()
-        harness.request(id: 7, "item/tool/requestUserInput", [:])
+    @Test func anUnknownServerRequestIsRefusedInTheThread() async throws {
+        let drift = DriftRecorder(file: nil)
+        let harness = try await Harness.open(drift: drift)
+        harness.request(id: 7, "item/tool/call", ["arguments": ["secret": "s"]])
         #expect(await harness.reply(to: 7)?["error"]
-            == ["code": -32601, "message": "Shuttle does not handle item/tool/requestUserInput."])
-        harness.request(id: 8, "item/commandExecution/requestApproval", ["threadId": "another-thread"])
-        #expect(await harness.reply(to: 8)?["error"]?["code"] == -32601)
+            == ["code": -32601, "message": "Shuttle does not handle item/tool/call."])
+        #expect(await harness.log.wait { $0.contains { $0.notice?.kind == .refused } })
+        #expect(await harness.log.events.compactMap(\.notice).map(\.text) == [
+            "Shuttle refused a request from Codex: it asked for something Shuttle can’t show yet (item/tool/call).",
+        ])
         #expect(await harness.log.events.compactMap(\.approval).isEmpty)
+        #expect(drift.entries().map(\.name) == ["request:item/tool/call"])
+        #expect(drift.entries().map(\.reason) == [.refused])
     }
 
     // MARK: - Plans and questions

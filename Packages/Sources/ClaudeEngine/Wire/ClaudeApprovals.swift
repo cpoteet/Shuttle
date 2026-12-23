@@ -11,6 +11,8 @@ struct WirePermissionPrompt: Decodable {
     let suggestions: [JSONValue]
     let toolUseID: String?
     let autoModeOffered: Bool
+    /// Auto mode could not run its safety check, so the user stands in for it.
+    let autoModeUnchecked: Bool
 
     init(from decoder: Decoder) throws {
         let outer = try decoder.container(keyedBy: OuterKeys.self)
@@ -23,11 +25,13 @@ struct WirePermissionPrompt: Decodable {
         suggestions = body.lenient([JSONValue].self, forKey: .permission_suggestions) ?? []
         toolUseID = body.lenient(String.self, forKey: .tool_use_id)
         autoModeOffered = body.lenient(Bool.self, forKey: .auto_mode_offered) ?? false
+        autoModeUnchecked = body.lenient(Bool.self, forKey: .auto_mode_unchecked) ?? false
     }
 
     private enum OuterKeys: String, CodingKey { case request_id, request }
     private enum BodyKeys: String, CodingKey {
-        case tool_name, display_name, input, description, permission_suggestions, tool_use_id, auto_mode_offered
+        case tool_name, display_name, input, description, permission_suggestions, tool_use_id, auto_mode_offered,
+             auto_mode_unchecked
     }
 }
 
@@ -47,6 +51,9 @@ enum ClaudeApprovals {
         + "The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). "
         + "To tell you how to proceed, the user said:"
 
+    static let uncheckedNote = "Auto mode couldn’t run its safety check on this, so it asks you. "
+        + "Allow covers this action only."
+
     static let switchToAcceptEdits = ModeSwitch(title: "Allow and switch to Accept edits", modeID: "acceptEdits")
     static let approveIntoAuto = ModeSwitch(title: "Approve and use Auto", modeID: "auto")
     static let planApprovals = [
@@ -57,7 +64,8 @@ enum ClaudeApprovals {
     static func request(from prompt: WirePermissionPrompt,
                         summary: (String, JSONValue?) -> String) -> (ApprovalRequest, Pending) {
         let input = prompt.input ?? [:]
-        let rules = allowRules(in: prompt.suggestions)
+        // The CLI drops the rules and the mode of an answer to an unchecked call.
+        let rules = prompt.autoModeUnchecked ? [] : allowRules(in: prompt.suggestions)
         let displayName = prompt.displayName.flatMap { $0.isEmpty ? nil : $0 } ?? prompt.toolName
         let call = ClaudeTools.call(id: "", name: prompt.toolName, input: input)
         let kind: ApprovalRequest.Kind
@@ -66,8 +74,10 @@ enum ClaudeApprovals {
         } else if prompt.toolName == "ExitPlanMode", let plan = input["plan"]?.stringValue {
             kind = .plan(text: plan, approvals: (prompt.autoModeOffered ? [approveIntoAuto] : []) + planApprovals)
         } else {
-            let editsFiles = call.kind == .edit
-            kind = .tool(name: displayName, summary: summary(prompt.toolName, input), detail: prompt.description,
+            let editsFiles = call.kind == .edit && !prompt.autoModeUnchecked
+            let detail = [prompt.description, prompt.autoModeUnchecked ? uncheckedNote : nil].compactMap { $0 }
+            kind = .tool(name: displayName, summary: summary(prompt.toolName, input),
+                         detail: detail.isEmpty ? nil : detail.joined(separator: "\n"),
                          sessionRule: sessionRuleText(rules, toolName: prompt.toolName, displayName: displayName),
                          switchMode: editsFiles ? switchToAcceptEdits : nil)
         }
@@ -109,15 +119,7 @@ enum ClaudeApprovals {
             input["answers"] = .object(answers.mapValues { .string($0.joined(separator: answerSeparator)) })
             response = ["behavior": "allow", "updatedInput": .object(input)]
         }
-        let envelope: JSONValue = [
-            "type": "control_response",
-            "response": ["subtype": "success", "request_id": .string(requestID), "response": response],
-        ]
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        guard var line = try? encoder.encode(envelope) else { return nil }
-        line.append(0x0A)
-        return line
+        return try? ClaudeControl.answerLine(to: requestID, response)
     }
 
     private static func denyText(_ note: String?, pending: Pending) -> String {

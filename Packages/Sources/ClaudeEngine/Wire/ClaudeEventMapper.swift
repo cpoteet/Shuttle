@@ -19,6 +19,10 @@ struct ClaudeEventMapper {
     private var interruptSent = false
     private var sentMessageIDs: Set<String> = []
     private var pendingPrompts: [String: ClaudeApprovals.Pending] = [:]
+    private var pendingQuestions: [String: ServerQuestion] = [:]
+    /// What each subagent was started for, by its task id.
+    private var subagentNames: [String: String] = [:]
+    private var notedServers: Set<String> = []
     /// Calls waiting for their result, which names neither the tool nor its input.
     private var openCalls: [String: (name: String, input: JSONValue?)] = [:]
 
@@ -117,8 +121,18 @@ struct ClaudeEventMapper {
 
     func isPlan(_ requestID: String) -> Bool { pendingPrompts[requestID]?.isPlan == true }
 
+    /// Declining a form is an answer to the tool server, not a stop.
+    func isForm(_ requestID: String) -> Bool { pendingQuestions[requestID]?.isForm == true }
+
+    func isPending(_ requestID: String) -> Bool {
+        pendingPrompts[requestID] != nil || pendingQuestions[requestID] != nil
+    }
+
     /// nil when the request is not pending; a reply is built at most once per request.
     mutating func reply(to requestID: String, with decision: ApprovalDecision) -> Data? {
+        if let question = pendingQuestions.removeValue(forKey: requestID) {
+            return try? ClaudeControl.answerLine(to: requestID, .object(question.answer(decision)))
+        }
         guard let pending = pendingPrompts.removeValue(forKey: requestID) else { return nil }
         return ClaudeApprovals.replyLine(requestID: requestID, pending: pending, decision: decision)
     }
@@ -150,8 +164,26 @@ struct ClaudeEventMapper {
         case let .status(mode):
             return [.permissionModeChanged(mode)]
 
-        case let .permissionDenied(toolUseID, toolName, message):
-            return [.permissionDenied(toolCallID: toolUseID, toolName: toolName, message: message)]
+        case let .permissionDenied(toolUseID, toolName, message, agentID):
+            let requester = agentID.map { id in subagentNames[id].map { "the subagent “\($0)”" } ?? "a subagent" }
+            return [.permissionDenied(toolCallID: toolUseID, toolName: toolName, message: message,
+                                      requester: requester)]
+
+        case let .modelSwitched(reason, old, new):
+            return [.notice(id: "model-" + UUID().uuidString, kind: .modelSwitched,
+                            text: Self.modelSwitch(reason, from: old, to: new))]
+
+        case let .elicitation(requestID, request):
+            guard let question = ClaudeElicitation.question(in: request) else {
+                return [Self.refusal(of: "a tool server asked for something Shuttle can’t show yet.")]
+            }
+            pendingQuestions[requestID] = question
+            return [.approvalRequested(ApprovalRequest(id: requestID, toolCallID: nil, kind: question.card,
+                                                       toolKind: .other, link: question.link, takesNote: false))]
+
+        case let .unhandledRequest(_, subtype):
+            return [Self.refusal(of: subtype == "can_use_tool" ? "it asked to use a tool in a way Shuttle can’t read."
+                : "it asked for something Shuttle can’t show yet (\(subtype)).")]
 
         case let .permissionPrompt(prompt):
             let (request, pending) = ClaudeApprovals.request(from: prompt, summary: Self.summary(name:input:))
@@ -159,7 +191,8 @@ struct ClaudeEventMapper {
             return [.approvalRequested(request)]
 
         case let .promptWithdrawn(requestID):
-            guard pendingPrompts.removeValue(forKey: requestID) != nil else { return [] }
+            guard pendingPrompts.removeValue(forKey: requestID) != nil
+                || pendingQuestions.removeValue(forKey: requestID) != nil else { return [] }
             return [.approvalWithdrawn(id: requestID)]
 
         case let .commandLifecycle(commandID, state):
@@ -199,7 +232,8 @@ struct ClaudeEventMapper {
             return stream(event)
 
         case let .user(line):
-            return toolResults(line).map { .toolResult($0) } + backgroundOutput(line)
+            let blocks = savedBlocks(line)
+            return toolResults(line).map { .toolResult($0) } + blocks + backgroundOutput(line)
 
         case let .subagentTools(calls, resultIDs):
             subagentCalls.merge(calls) { _, new in new }
@@ -271,6 +305,7 @@ struct ClaudeEventMapper {
 
     private mutating func taskStarted(_ task: WireTaskStarted) -> [EngineEvent] {
         let kind = Self.kind(task.task_type)
+        if kind == .subagent, let name = task.description, !name.isEmpty { subagentNames[task.task_id] = name }
         let isBackground = task.is_backgrounded ?? true
         if task.owned_by_subagent == true || !(task.parent_task_id ?? "").isEmpty
             || (task.task_type == "local_bash" && !isBackground) {
@@ -373,7 +408,38 @@ struct ClaudeEventMapper {
             events += replaceCommands(ClaudeInitialize.commands(named: names, over: catalog.commands,
                                                                 synced: syncedNames))
         }
-        return events
+        return events + serverNotices(line.mcp_servers ?? [])
+    }
+
+    // See docs/notes/implementation-notes.md#tool-server-notices
+    private mutating func serverNotices(_ servers: [WireServerState]) -> [EngineEvent] {
+        func names(_ status: String) -> [String] {
+            servers.filter { $0.status == status && notedServers.insert($0.name).inserted }.map {
+                $0.name.hasPrefix("plugin:") ? $0.name.split(separator: ":").last.map(String.init) ?? $0.name : $0.name
+            }
+        }
+        func notice(_ names: [String], _ text: String) -> [EngineEvent] {
+            let list = names.joined(separator: ", ")
+            return names.isEmpty ? [] : [.notice(id: "server-" + list, kind: .toolServer, text: text + list)]
+        }
+        return notice(names("failed"), "Tool servers that didn’t start: ")
+            + notice(names("needs-auth"),
+                     "Tool servers that need you to sign in (run “claude” in Terminal, then /mcp): ")
+    }
+
+    private static func modelSwitch(_ reason: String, from old: String?, to new: String?) -> String {
+        let models = (old.map { "from \($0) " } ?? "") + "to \(new ?? "another model")"
+        return switch reason {
+        case "model_refusal_fallback":
+            "Claude switched \(models) for this reply, because the first model declined the request."
+        case "model_fallback": "Claude switched \(models) for this reply, because the first model wasn’t available."
+        default: "Claude switched this session \(models)."
+        }
+    }
+
+    private static func refusal(of what: String) -> EngineEvent {
+        .notice(id: "refused-" + UUID().uuidString, kind: .refused,
+                text: "Shuttle refused a request from Claude: \(what)")
     }
 
     private mutating func replaceCommands(_ commands: [SlashCommand]) -> [EngineEvent] {
@@ -473,6 +539,14 @@ struct ClaudeEventMapper {
         }
     }
 
+    /// Live, a line of its own says this; a saved session keeps only the decision, on the result.
+    private func savedBlocks(_ line: WireToolResults) -> [EngineEvent] {
+        guard line.results.count == 1, let result = line.results.first, let call = openCalls[result.toolUseID],
+              ClaudeTools.refuser(toolCallID: result.toolUseID, meta: nil, saved: line.permissionDecision) == .agent,
+              let message = ClaudeTools.resultText(result.content) else { return [] }
+        return [.permissionDenied(toolCallID: result.toolUseID, toolName: call.name, message: message)]
+    }
+
     /// The line's own fields describe its result only when it has just one.
     private mutating func toolResults(_ line: WireToolResults) -> [ToolResult] {
         let single = line.results.count == 1
@@ -486,9 +560,8 @@ struct ClaudeEventMapper {
                 : nil
             return ToolResult(toolCallID: wire.toolUseID, isError: wire.isError,
                               text: Self.shownText(ClaudeTools.resultText(wire.content), isError: wire.isError),
-                              deniedByUser: single
-                                  && ClaudeTools.deniedByUser(toolCallID: wire.toolUseID, meta: line.meta,
-                                                              saved: line.permissionDecision),
+                              refusedBy: single ? ClaudeTools.refuser(toolCallID: wire.toolUseID, meta: line.meta,
+                                                                      saved: line.permissionDecision) : nil,
                               fileChange: fileChange)
         }
     }

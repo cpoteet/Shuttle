@@ -76,6 +76,7 @@ public struct ThreadView: View {
             scrollToBottomSoon()
         }
         .environment(\.rowToggleRelay, rowToggles)
+        .environment(\.programName, controller.programName)
         .onAppear { rowToggles.onToggle = readerToggledRow }
         .onChange(of: ObjectIdentifier(controller)) {
             undo = UndoFlow()
@@ -113,7 +114,8 @@ public struct ThreadView: View {
                       undo: undoState(of: row),
                       actions: ThreadRowActions(bytes: bytes(of:), openImage: open, openFile: onOpenFile,
                                                 showTask: onShowTask,
-                                                undo: { undo.start(turnID: $0, controller: controller) }))
+                                                undo: { undo.start(turnID: $0, controller: controller) },
+                                                allowBlocked: { id in Task { await controller.allowBlocked(id) } }))
             .equatable()
     }
 
@@ -215,6 +217,7 @@ private struct ThreadRowActions {
     let openFile: (FileChange) -> Void
     let showTask: (String) -> Void
     let undo: (String) -> Void
+    let allowBlocked: (String) -> Void
 }
 
 /// Equatable, so an update of the thread builds only the rows it changed. The actions are the same for one thread.
@@ -250,8 +253,8 @@ private struct ThreadRowView: View, Equatable {
                              ranCommands: ranCommands, isUndoing: undo?.isUndoing ?? false,
                              undoLocked: undo?.isLocked ?? false, error: undo?.error,
                              onUndo: { actions.undo(turnID) }, onOpen: actions.openFile)
-        case .notice(_, let kind, let text):
-            NoticeRowView(kind: kind, text: text)
+        case .notice(let id, let kind, let text):
+            NoticeRowView(kind: kind, text: text) { actions.allowBlocked(id.replacing(/^notice-/, with: "")) }
         case .commandOutput(_, let text):
             CommandOutputView(text: text)
         case .taskChips(_, let chips):
@@ -269,8 +272,8 @@ private struct ThreadRowView: View, Equatable {
             ThinkingRowView(text: text, durationMs: durationMs, isStreaming: streamingItemID == item.id)
         case .tool(let call, let result):
             ToolRowView(call: call, result: result, isRunning: isRunning)
-        case .notice(_, let kind, let text):
-            NoticeRowView(kind: kind, text: text)
+        case .notice(let id, let kind, let text):
+            NoticeRowView(kind: kind, text: text) { actions.allowBlocked(id) }
         case .commandOutput(_, let text):
             CommandOutputView(text: text)
         case .user(let message):

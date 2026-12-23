@@ -186,7 +186,7 @@ private struct TurnPlan {
         case .thinking:
             return work
         case .tool(let call, let result):
-            if let result, result.isError || result.deniedByUser { return .show }
+            if let result, result.isError || result.refusedBy != nil { return .show }
             if call.kind == .question || call.kind == .plan { return .show }
             return work
         }

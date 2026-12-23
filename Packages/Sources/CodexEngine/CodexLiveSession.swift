@@ -367,6 +367,7 @@ actor CodexLiveSession: LiveSession {
 
     // See docs/notes/implementation-notes.md#codex-sessions
     private func interrupt() async throws {
+        mapper.noteInterrupted()
         var failure: (any Error)?
         do {
             if let turnID = runningTurnID { try await interrupt(turnID, of: threadID) }
@@ -471,6 +472,7 @@ actor CodexLiveSession: LiveSession {
         guard let request = mapper.pendingRequest(requestID) else { throw ApprovalNotPending() }
         var decision = mapper.isFromSubagent(requestID) ? Self.forSubagent(decision) : decision
         if hasNoFolder, decision == .allowForSession { decision = .allow }
+        if case .deny = decision { mapper.noteDeclined(requestID: requestID, by: .user) }
         // Before the reply is written, or a fast `serverRequest/resolved` would withdraw an answered card.
         mapper.noteAnswered(requestID: requestID)
         let card = openCards.removeValue(forKey: requestID)
@@ -487,6 +489,11 @@ actor CodexLiveSession: LiveSession {
         case .elicitation(let rpcID, let elicitation):
             try await answer(rpcID, elicitation.answer(decision), decision)
             if case .deny(_, interrupt: true) = decision { try await interrupt() }
+        case .userInput(let rpcID, let input):
+            try await connection.respond(to: rpcID, result: input.answer(decision))
+            if case .deny(_, interrupt: true) = decision, input.isBlocking { try await interrupt() }
+        case .blocked(let review):
+            try await allow(review)
         case .plan, .questions:
             startsInFlight += 1
             defer { startEnded() }
@@ -504,6 +511,28 @@ actor CodexLiveSession: LiveSession {
             }
         }
     }
+
+    // See docs/notes/implementation-notes.md#codex-auto-review
+    private func allow(_ review: CodexReview) async throws {
+        let id = CodexEventMapper.noticeID(of: review)
+        func notice(canAllow: Bool, _ text: String) -> [EngineEvent] {
+            [.notice(id: id, kind: .reviewBlocked(canAllow: canAllow), text: text)]
+        }
+        emit(notice(canAllow: false, "You allowed “\(review.action)” once, after Codex’s Auto-review blocked it."))
+        startsInFlight += 1
+        defer { startEnded() }
+        do {
+            _ = try await connection.request("thread/approveGuardianDeniedAction",
+                                             ["threadId": .string(threadID), "event": review.event])
+        } catch {
+            mapper.restore(.blocked(review), requestID: id)
+            emit(notice(canAllow: true, review.text(requester: nil)))
+            throw error
+        }
+        try await deliver([["type": "text", "text": .string(Self.retryBlocked)]])
+    }
+
+    static let retryBlocked = "I allowed the action that Auto-review blocked. Try it once more, exactly as it was."
 
     private func answerQuestions(_ questions: [AgentQuestion], requestID: String, _ decision: ApprovalDecision)
         async throws {
@@ -722,15 +751,15 @@ actor CodexLiveSession: LiveSession {
             if isMine, method == "thread/settings/updated", noteCustomMode() { emitCatalog() }
             if isMine, method == "turn/completed" { turnCompleted(params["turn"]?["id"]?.stringValue) }
             if method == "skills/changed" { refreshSkills() }
-        case .serverRequest(let id, let method, _):
+        case .serverRequest(let id, let method, let params):
             emit(mapper.map(item))
             let key = CodexEventMapper.requestKey(id)
             let connection = connection
-            if let refusal = mapper.takeRefusal(key) {
-                Task { try? await connection.respond(to: id, result: refusal) }
-                return
-            }
             guard mapper.pendingRequest(key) == nil else { return }
+            if CodexWireDrift.handledRequests.contains(method) {
+                let mode = params["mode"]?.stringValue.map { " " + $0 } ?? ""
+                drift?.note(engine: .codex, name: "request:\(method)\(mode)", reason: .refused, cliVersion: cliVersion)
+            }
             Task {
                 try? await connection.respondError(to: id, code: -32601, message: "Shuttle does not handle \(method).")
             }
@@ -796,7 +825,7 @@ actor CodexLiveSession: LiveSession {
 
     private func emit(_ events: [EngineEvent]) {
         for event in events {
-            if case .approvalRequested(let request) = event, !mapper.isElicitation(request.id) {
+            if case .approvalRequested(let request) = event, !mapper.isAwaitedByServer(request.id) {
                 switch request.kind {
                 case .plan, .questions: openCards[request.id] = request
                 case .tool: break

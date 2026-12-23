@@ -16,6 +16,8 @@ struct QuestionDraft {
         guard questions.indices.contains(question) else { return }
         if questions[question].allowsMultiple {
             if picks[question].contains(label) { picks[question].remove(label) } else { picks[question].insert(label) }
+        } else if questions[question].isOptional, picks[question].contains(label) {
+            picks[question] = []
         } else {
             picks[question] = [label]
             others[question] = ""
@@ -38,6 +40,9 @@ struct QuestionDraft {
 
     func answer(in question: Int) -> [String] {
         guard questions.indices.contains(question) else { return [] }
+        if questions[question].isSecret, picks[question].isEmpty {
+            return others[question].isEmpty ? [] : [others[question]]
+        }
         let labels = questions[question].options.map(\.label).filter { picks[question].contains($0) }
         let other = others[question].trimmingCharacters(in: .whitespacesAndNewlines)
         return other.isEmpty ? labels : labels + [other]
@@ -45,11 +50,20 @@ struct QuestionDraft {
 
     func isAnswered(_ question: Int) -> Bool { !answer(in: question).isEmpty }
 
-    var isComplete: Bool { questions.indices.allSatisfy(isAnswered) }
+    var isComplete: Bool { questions.indices.allSatisfy { isAnswered($0) || questions[$0].isOptional } }
+
+    /// The answer as the card may show it.
+    func shownAnswer(in question: Int) -> String {
+        let answer = answer(in: question)
+        guard questions.indices.contains(question), questions[question].isSecret else {
+            return answer.joined(separator: ", ")
+        }
+        return answer.isEmpty ? "" : "••••••"
+    }
 
     var decision: ApprovalDecision? {
         guard isComplete else { return nil }
-        return .answer(Dictionary(questions.indices.map { (questions[$0].question, answer(in: $0)) },
+        return .answer(Dictionary(questions.indices.filter(isAnswered).map { (questions[$0].question, answer(in: $0)) },
                                   uniquingKeysWith: { first, _ in first }))
     }
 
@@ -80,7 +94,7 @@ struct QuestionFlow {
     mutating func choose(_ label: String) -> ApprovalDecision? {
         guard !isOnSubmitStep, questions.indices.contains(step) else { return nil }
         draft.pick(label, in: step)
-        return questions[step].allowsMultiple ? nil : advance()
+        return questions[step].allowsMultiple || !draft.isAnswered(step) ? nil : advance()
     }
 
     mutating func setOther(_ text: String, in question: Int) {
@@ -111,11 +125,13 @@ struct QuestionFlow {
         case .digit(let digit):
             guard ApprovalChoices.key(for: digit) != nil else { return .ignored }
             let options = questions[step].options
-            if digit == options.count + 1 { return .openNote }
+            if digit == options.count + 1 { return questions[step].allowsOther ? .openNote : .ignored }
             guard options.indices.contains(digit - 1) else { return .ignored }
             return choose(options[digit - 1].label).map(ApprovalKeyOutcome.respond) ?? .handled
         case .confirm:
-            guard questions[step].allowsMultiple || draft.isAnswered(step) else { return .ignored }
+            guard questions[step].allowsMultiple || questions[step].isOptional || draft.isAnswered(step) else {
+                return .ignored
+            }
             guard hasSubmitStep || draft.isComplete else { return .ignored }
             return advance().map(ApprovalKeyOutcome.respond) ?? .handled
         case .previous:

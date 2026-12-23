@@ -104,7 +104,7 @@ import Testing
             if case .event(.toolResult(let result)) = $0 { result } else { nil }
         }
         #expect(results == [ToolResult(toolCallID: "toolu_made_up", isError: true, text: "Not that one.",
-                                       deniedByUser: true)])
+                                       refusedBy: .user)])
     }
 
     // MARK: - Rows

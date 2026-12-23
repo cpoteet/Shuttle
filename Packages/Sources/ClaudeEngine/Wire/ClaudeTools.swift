@@ -73,10 +73,15 @@ enum ClaudeTools {
     }
 
     /// The live stream lists decisions in `meta`; a saved line holds its own in `saved`.
-    static func deniedByUser(toolCallID: String, meta: JSONValue?, saved: JSONValue?) -> Bool {
+    static func refuser(toolCallID: String, meta: JSONValue?, saved: JSONValue?) -> Refuser? {
         let entry = meta?.arrayValue?.first { $0["id"]?.stringValue == toolCallID }
-        return [entry?["permission_decision"], saved].contains {
-            $0?["decision"]?.stringValue == "reject" && $0?["source"]?.stringValue == "user_reject"
+        guard let decision = entry?["permission_decision"] ?? saved,
+              decision["decision"]?.stringValue == "reject" else { return nil }
+        return switch decision["source"]?.stringValue {
+        case "user_reject": .user
+        case "config": .agent
+        case "hook": .hook
+        default: .unknown
         }
     }
 

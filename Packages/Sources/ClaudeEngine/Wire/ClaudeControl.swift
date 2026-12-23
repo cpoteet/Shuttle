@@ -29,7 +29,22 @@ enum ClaudeControl {
 
     /// Always a single line, ending in a newline.
     static func requestLine(id: String, request: JSONValue) throws -> Data {
-        let envelope: JSONValue = ["type": "control_request", "request_id": .string(id), "request": request]
+        try line(["type": "control_request", "request_id": .string(id), "request": request])
+    }
+
+    /// The answer to a request of the CLI's own.
+    static func answerLine(to requestID: String, _ response: JSONValue) throws -> Data {
+        try line(["type": "control_response",
+                  "response": ["subtype": "success", "request_id": .string(requestID), "response": response]])
+    }
+
+    static func refusalLine(to requestID: String) throws -> Data {
+        try line(["type": "control_response", "response": [
+            "subtype": "error", "request_id": .string(requestID), "error": "Shuttle does not handle this request.",
+        ]])
+    }
+
+    private static func line(_ envelope: JSONValue) throws -> Data {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         var line = try encoder.encode(envelope)

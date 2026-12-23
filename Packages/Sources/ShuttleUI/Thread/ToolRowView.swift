@@ -10,6 +10,7 @@ struct ToolRowView: View {
 
     @State private var isExpanded: Bool
     @Environment(\.rowToggleRelay) private var rowToggles
+    @Environment(\.programName) private var programName
 
     init(call: ToolCall, result: ToolResult?, isRunning: Bool, expanded: Bool = false) {
         self.call = call
@@ -21,7 +22,7 @@ struct ToolRowView: View {
     private var input: String? { Self.nonEmpty(call.input) }
     private var output: String? { Self.nonEmpty(result?.text) }
     private var isError: Bool { result?.isError == true }
-    private var isDenied: Bool { result?.deniedByUser == true }
+    private var isDenied: Bool { result?.refusedBy != nil }
     private var canExpand: Bool { input != nil || output != nil }
 
     var body: some View {
@@ -38,8 +39,8 @@ struct ToolRowView: View {
                 header.accessibilityElement(children: .combine)
             }
 
-            if isDenied {
-                Text("You denied this")
+            if let refuser = result?.refusedBy {
+                Text(verbatim: Self.refusal(by: refuser, programName: programName))
                     .font(.system(size: 12))
                     .foregroundStyle(ShuttleTheme.warning)
             }
@@ -105,6 +106,15 @@ struct ToolRowView: View {
             .background(ShuttleTheme.codeBackground, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
     }
 
+    static func refusal(by refuser: Refuser, programName: String) -> String {
+        switch refuser {
+        case .user: "You denied this"
+        case .agent: "Refused by \(programName.isEmpty ? "the agent" : programName)"
+        case .hook: "Refused by a hook"
+        case .unknown: "Declined"
+        }
+    }
+
     private static func nonEmpty(_ text: String?) -> String? {
         guard let text, !text.allSatisfy(\.isWhitespace) else { return nil }
         return text
@@ -128,6 +138,11 @@ struct ToolRowView: View {
         case .other: "wrench.and.screwdriver"
         }
     }
+}
+
+extension EnvironmentValues {
+    /// The program behind the agent of the thread a row is in.
+    @Entry var programName = ""
 }
 
 private struct CappedScrollText: View {

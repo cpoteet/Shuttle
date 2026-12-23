@@ -247,6 +247,66 @@ struct RealClaudeTests {
         }
     }
 
+    /// A tool server of the test's own asks, called directly; the last request is one Shuttle has no card for.
+    @Test(.timeLimit(.minutes(2)))
+    func toolServerQuestionsAreAnswered() async throws {
+        let server = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("scripts/cli/question_server.py").path
+        let config = #"{"mcpServers":{"questions":{"command":"/usr/bin/python3","args":["-I","\#(server)"]}}}"#
+        let engine = ClaudeEngine(executableOverride: LiveClaudeTests.executable,
+                                  extraArguments: ["--strict-mcp-config", "--mcp-config", config])
+        try await withTempFolder { folder in
+            let opened = try await engine.open(SessionRequest(folder: folder, model: "haiku", permissionMode: "default"))
+            let session = try #require(opened as? ClaudeLiveSession)
+            let log = EventLog(session.events)
+            func cards() -> [ApprovalRequest] {
+                log.events.compactMap { if case .approvalRequested(let request) = $0 { request } else { nil } }
+            }
+            func ask(_ tool: String, _ answer: (ApprovalRequest) -> ApprovalDecision) async throws -> String {
+                let known = cards().count
+                async let result = session.sendControl(nil) {
+                    try ClaudeControl.requestLine(id: $0, request: [
+                        "subtype": "mcp_call", "server": "questions", "tool": .string("mcp__questions__" + tool),
+                        "arguments": [:],
+                    ])
+                }
+                for _ in 0..<1000 where cards().count == known { try await Task.sleep(for: .milliseconds(20)) }
+                let card = try #require(cards().dropFirst(known).first, "\(tool): no card")
+                try await session.respond(to: card.id, with: answer(card))
+                return try await result?["content"]?[0]?["text"]?.stringValue ?? ""
+            }
+            var failure: (any Error)?
+            do {
+                for _ in 0..<100 {
+                    let status = try await session.sendControl(nil) {
+                        try ClaudeControl.requestLine(id: $0, request: ["subtype": "mcp_status"])
+                    }
+                    if status?["mcpServers"]?.arrayValue?.contains(where: {
+                        $0["name"] == "questions" && $0["status"] == "connected"
+                    }) == true { break }
+                    try await Task.sleep(for: .milliseconds(100))
+                }
+                let form = try await ask("form") { card in
+                    guard case .questions(let fields) = card.kind else { return .deny(message: nil, interrupt: false) }
+                    return .answer([fields[0].question: ["Ann"]])
+                }
+                try #require(form == #"GOT {"action": "accept", "content": {"name": "Ann"}}"#, "form: \(form)")
+                let confirmed = try await ask("confirm") { _ in .allow }
+                try #require(confirmed.contains(#""action": "accept""#), "confirm: \(confirmed)")
+                let link = try await ask("link") { $0.link == nil ? .deny(message: nil, interrupt: false) : .allow }
+                try #require(link.contains(#""action": "accept""#), "link: \(link)")
+                let declined = try await ask("form") { _ in .deny(message: nil, interrupt: false) }
+                try #require(declined.contains(#""action": "decline""#), "declined: \(declined)")
+            } catch {
+                failure = error
+            }
+            await session.close()
+            if let failure { throw failure }
+            print("REAL CLI claude tool questions: form, yes or no, link and a no answered")
+        }
+    }
+
     // MARK: - Asking the CLI directly
 
     private struct NoAnswer: Error, CustomStringConvertible {

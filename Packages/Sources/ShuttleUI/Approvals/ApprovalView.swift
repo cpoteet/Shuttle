@@ -99,9 +99,12 @@ public struct ApprovalView: View {
             case .tool(let name, let summary, let detail, let sessionRule, let switchMode):
                 PermissionCard(id: request.id, name: name, summary: summary, detail: detail, sessionRule: sessionRule,
                                switchMode: switchMode, requester: request.requester, call: call, agentName: agentName,
-                               keys: keys, place: request.place, chooseFolder: chooseFolder, respond: respond)
+                               keys: keys, place: request.place, link: request.link,
+                               takesNote: request.takesNote && request.requester == nil, chooseFolder: chooseFolder,
+                               respond: respond)
             case .questions(let questions):
-                QuestionCard(id: request.id, questions: questions, keys: keys, respond: respond)
+                QuestionCard(id: request.id, questions: questions, requester: request.requester, keys: keys,
+                             respond: respond)
             case .plan(let text, let approvals):
                 PlanCard(id: request.id, text: text, approvals: approvals, agentName: agentName, keys: keys,
                          respond: respond)
@@ -251,14 +254,21 @@ struct KeyBadge: View {
 struct ApprovalNoteField: View {
     let placeholder: String
     @Binding var text: String
+    var isSecret = false
 
     var body: some View {
-        TextField(placeholder, text: $text)
-            .textFieldStyle(.plain)
-            .font(ApprovalLook.bodyFont)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7)
-            .overlay(ApprovalLook.rowShape.strokeBorder(ApprovalLook.border, lineWidth: 1))
+        Group {
+            if isSecret {
+                SecureField(placeholder, text: $text)
+            } else {
+                TextField(placeholder, text: $text)
+            }
+        }
+        .textFieldStyle(.plain)
+        .font(ApprovalLook.bodyFont)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .overlay(ApprovalLook.rowShape.strokeBorder(ApprovalLook.border, lineWidth: 1))
     }
 }
 

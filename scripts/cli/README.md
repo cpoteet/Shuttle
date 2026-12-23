@@ -8,8 +8,9 @@ one Shuttle runs.
 |---|---|---|
 | `claude_startup.py` | Starts Claude as Shuttle does for a new session in a folder and checks sign-in, models, and skill and command discovery | No |
 | `codex_schema.py` | Lists the methods in the installed Codex schema and what changed since the committed summary | No |
-| `record_claude.py` | Records one situation with Claude | Yes, except `initialize` |
-| `record_codex.py` | Records one situation with Codex | Yes, except `initialize` |
+| `record_claude.py` | Records one situation with Claude | Yes, except `initialize` and `questions` |
+| `record_codex.py` | Records one situation with Codex | Yes, except `initialize` and `questions` |
+| `question_server.py` | A tool server that asks a form, a confirmation and a link; the recorders and the no-cost tests start it | No |
 | `shape_diff.py` | Compares the structure of two recordings, ignoring values | No |
 | `private_check.py` | Refuses a recording that holds something private | No |
 | `test_tools.py` | Tests for the three tools above and the scrubber | No |
@@ -27,7 +28,8 @@ python3 -I scripts/cli/record_claude.py --claude /opt/homebrew/bin/claude --scen
 python3 -I scripts/cli/record_codex.py --codex /opt/homebrew/bin/codex --scenario approval --out build/recordings
 ```
 
-Scenarios: `initialize`, `edit`, `approval`, `interrupt`, `resume`, and for Claude `background-task`. Each runs in a
+Scenarios: `initialize`, `edit`, `approval`, `interrupt`, `resume`, `questions`, for Claude `background-task` and for
+Codex `review-denied`. `questions` uses `question_server.py`, a small tool server that asks, and no plan. Each runs in a
 scratch folder of its own with the session's `CLAUDE*`, `ANTHROPIC*`, `MCP_*`, `CODEX_*` and `OPENAI_*` variables
 unset, on the smallest model (haiku; `gpt-6-luna` at low effort). A Codex thread picks its sandbox before the first
 message and is archived at the end. Claude leaves the scratch session in `~/.claude/projects`, as any session does.

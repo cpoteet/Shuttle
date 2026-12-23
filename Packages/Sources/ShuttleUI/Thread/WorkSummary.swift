@@ -38,7 +38,7 @@ public nonisolated struct WorkSummary: Equatable, Sendable {
             if call.kind == .read {
                 if let path = call.filePath { readPaths.insert(path) } else { unnamedReads += 1 }
             }
-            if let result, result.isError || result.deniedByUser { failures += 1 }
+            if let result, result.isError || result.refusedBy != nil { failures += 1 }
         }
         self.init(durationMs: durationMs, edited: ChangedFiles.collect(items), reads: readPaths.count + unnamedReads,
                   commands: counts[.command] ?? 0, searches: counts[.search] ?? 0, fetches: counts[.fetch] ?? 0,

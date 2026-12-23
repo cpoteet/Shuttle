@@ -47,7 +47,7 @@ import Testing
 
     @Test func newServerRequestIsReported() {
         #expect(CodexWireDrift.findings(in: .serverRequest(id: 7, method: "brand/new", params: [:]))
-            == Self.unrecognized("request:brand/new"))
+            == [DriftFinding(name: "request:brand/new", reason: .refused)])
     }
 
     @Test(arguments: ["item/started", "item/completed"])

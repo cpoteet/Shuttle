@@ -889,8 +889,73 @@ Replies:
 - Answers: allow, with `answers` added to the input, mapping each question to its chosen labels joined by `", "`
   (spike Q10). Free text is one element and goes as typed (spike Q12 §7).
 
+**Every request gets an answer.** The CLI waits on a `control_request` for as long as it takes, so one Shuttle has no
+card for (another subtype, a `can_use_tool` it can't read) gets an error reply at once, a line in the thread and a
+`refused` entry in the drift record.
+
 After a plain plan approval, the CLI reports the new mode in a `system/status` line. The first `init` line's
 `permissionMode`, and every `status` line that names one, report the session's mode.
+
+## Who refused
+
+`ToolResult.refusedBy` says who said no to a call, and the row names them: "You denied this" (`user`), "Refused by
+<agent>" (`agent`), "Refused by a hook" (`hook`) or just "Declined" (`unknown`). It is on the result, so it survives a
+reopen when the agent's records hold it. `<agent>` is the engine's `programName`: the agent is "OpenAI" elsewhere, but
+it is Codex that refuses. Shuttle refuses no tool call by itself, only requests it has no card for.
+
+- **Claude** writes it on the result: `user_reject` is the user, `config` the CLI's own rules, checks and Auto mode,
+  `hook` a hook, anything else unknown. Live, a blocked call also gets a line from `system/permission_denied`; a saved
+  session has no such line, so the mapper makes it from a saved `config` decision. With an `agent_id` the live line
+  names the subagent, by what its task was started for.
+- **Codex** says only `declined`. Live, the mapper knows which items the user said no to; one still being asked when
+  its turn ended, or answered elsewhere, is unknown; the rest Codex refused itself. History can't tell, so
+  there it is "Declined"; a call that Auto-review blocked is missing from it altogether (0.179.0).
+
+A request that was answered no without a card is a line of its own (`NoticeKind.refused`), and Settings lists its name
+([Drift record](#drift-record)). The line isn't saved: after a reopen only the list in Settings is left.
+
+## Tool server questions
+
+A tool server can ask the user something through the agent (MCP's `elicitation/create`). `ServerQuestion` turns it into
+a card and the answer back, for both engines:
+
+- **A form** is a question card, one tab per field, in the server's order where the agent passes it on (Claude's
+  `property_order`), else the required fields first. Fields that aren't required say "Optional" and are left out of the
+  answer when blank. A field's default is shown as "Suggested: …" and not filled in. A field with fixed choices takes
+  no "Other". Declining a form is an answer to the server and leaves the reply running.
+- **A form without fields** is a yes or no, as a tool card. A no stops the reply, as for any tool card.
+- **A link** is shown in full, with a button that opens it in the browser. Only `http` and `https` addresses get the
+  button. Opening it doesn't answer: some servers check at once whether the user is done, so Allow comes after.
+- Anything else, such as Codex's confirmation with this device, is refused with a line.
+
+The card names the server by the name the agent gives it, since the message is the server's own text. Claude's
+elicitation carries no note with a no, so the card offers none (`ApprovalRequest.takesNote`).
+
+Claude CLI 2.1.356 asks without being told that Shuttle can answer, and waits without a limit: with no answer it was
+still waiting after 48 s. An error reply reaches the server as `cancel`.
+
+## Tool server notices
+
+A server that failed to start, or needs a sign-in, is named once per session (`NoticeKind.toolServer`).
+
+- **Claude** lists every server's state in each `system/init`. All that are new in one of them share a line, so an
+  account with several unconnected connectors gets one. The line gives no reason, because `init` has none.
+- **Codex** sends `mcpServer/startupStatus/updated`, twice for a server that can't start and again for each thread, so
+  the mapper goes by name.
+
+Codex starts its servers before the first message. Notices from before a turn wait for the next one, or they would
+stand above the message, and a new session's empty view would be gone.
+
+## Auto mode without its check
+
+Auto mode has a check on each risky call. Where that check can't run, the CLI refuses the call, unless the host sent
+`askWhenAutoModeCannotCheck: true` with `initialize`: then the call comes as a prompt with `auto_mode_unchecked`.
+Shuttle sends it. The card says why it asks and offers no session rule and no mode, because the CLI drops both from the
+answer to such a call. A check that times out or fails is still refused by the CLI, and so is every unchecked call when
+the user has custom block rules.
+
+Not verified against the CLI: `initialize` takes any value for the key without a word, and nothing here can make the
+check unavailable. The name is the one in the Agent SDK's documentation (0.3.339) and in the CLI itself.
 
 ## Approval cards
 
@@ -919,13 +984,16 @@ past the ninth is picked by click.
 
 A tool card whose request has a `requester` (a subagent asks) says "Asked by <requester>" above the detail and takes no
 note: the session's own agent would get it, not the one that asked. Its Deny row has no chevron and always sends the
-bare Deny, and Tab is used up without doing anything, so it types no tab into the message box. Question and plan cards
-don't show a requester.
+bare Deny, and Tab is used up without doing anything, so it types no tab into the message box. A question card says who
+asks the same way; a plan card doesn't.
 
 Question card: one tab per question (its header, else "Question N") with a check once answered, then "Submit".
 Digits pick an option; the digit after the last option opens "Other". A single-choice pick moves to the next tab, and
 with only one question it answers at once. Multi-select digits toggle, and Return or "Next" moves on. On the Submit
 tab, 1 or Return sends `.answer` (question text → picks in option order, then the trimmed Other text), 2 goes back.
+A question without options shows its field at once. An optional question (`isOptional`) can be passed over with Return,
+a second click takes its pick back, and it is missing from the answer when blank. A secret one (`isSecret`) is typed
+hidden and shown as dots on the Submit tab.
 Single-choice: a pick clears Other, non-blank Other clears the pick. Esc or "Decline" sends
 `.deny("The user declined to answer.", interrupt: true)`. ←/→ move between tabs while the card has focus.
 
@@ -2400,7 +2468,7 @@ changed. The drift record makes both visible without touching the decode path. B
   parsed a second time (tool-input deltas, stop events, a subagent's own stream), which is how a new stream or delta
   type gets seen.
 - Codex names: `notification:<method>`, `request:<method>`, and `item:<type>` for `item/started` and
-  `item/completed`. The three notifications `CodexConnection` drops never reach the session.
+  `item/completed`. The two notifications `CodexConnection` drops never reach the session.
 - *Unreadable* is recorded for Claude only, and only for the names in `ClaudeWireDrift.mustDecode`: lines that never
   decode to nothing on purpose (an approval prompt, a main-thread assistant line, task lines, a rate-limit line). Many
   other known lines legitimately decode to nothing (a subagent's own lines, a status with no mode, a replayed user
@@ -2417,15 +2485,20 @@ more when the app quits, so a new event that arrives per token costs one write. 
 failed write is ignored; the record must never fail a session. Claude's version comes from `claude_code_version` on
 `system/init`, Codex's from the `userAgent` in the `initialize` answer.
 
+A request Shuttle answered no without asking anyone is recorded as *refused*, also when Shuttle knows the request but
+couldn't show this one; Codex's elicitations then carry their mode. Names only, like everything here.
+
+At start each engine tells the recorder the names it knows (`learn`), so what an older Shuttle recorded as unrecognized
+is gone from the list as soon as a newer one knows it.
+
 Settings reads the record when its window becomes active and shows, in the agent's block, "2 unrecognized message
-types" with a "Copy List" button, only when there is something to show.
+types" or "1 kind of request refused" with a "Copy List" button, only when there is something to show.
 
 **Adding a name.** `everyFixtureLineIsClassified` (one per engine) fails when a fixture holds a name in neither list.
 That is the point: decide whether Shuttle should use the new message or skip it, then add it to `handled` or
 `ignored`. `CodexSchemaTests` checks the Codex lists against the server's own schema.
 
-An unknown Claude `control_request` gets no reply, so the CLI could wait on it; Codex gets a "does not handle" error.
-None has been seen. If `control_request:<something>` shows up in the record, that is the cue to answer it.
+A `control_request:<something>` or `request:<something>` in the record is the cue to give that request a card.
 
 ## A list with no readable task is skipped
 
@@ -3275,7 +3348,7 @@ the captures show. A line that is not a JSON object is skipped; it never ends th
   `thread/start` result and `thread/started`). A session that needs an order must impose it.
 - **Cancellation.** Cancelling the task that awaits `request` does not cancel the request: it still waits for the
   reply, the timeout or the end of the connection.
-- **Dropped.** `mcpServer/startupStatus/updated`, `turn/moderationMetadata` and `remoteControl/status/changed` never
+- **Dropped.** `turn/moderationMetadata` and `remoteControl/status/changed` never
   reach `incoming`; Shuttle shows none of them. Unknown methods pass through for the mapper to ignore.
 
 `ProcessTransport` runs `codex app-server` with no other arguments, in its own process group (see "Process group on
@@ -3306,14 +3379,20 @@ capture's own answer.
 `historyEntries(turns:)` runs the same item mapping over `thread/turns/list` turns (spike C12: their full items equal
 the live ones).
 
-- **Routing.** A notification or server request whose `threadId` is not the session's produces nothing: no row, turn,
-  usage, settings change or approval. The one exception is a child thread named by a `subAgentActivity` item of this
+- **Routing.** A notification whose `threadId` is not the session's produces no row, turn, usage or settings change. An
+  exception is a child thread named by a `subAgentActivity` item of this
   thread. Its `item/started`/`item/completed` set that subagent's task activity (a command, an edit or the first line
   of a finished message), at most one per second by the notification's `emittedAtMs`; the last one held back is
   reported when the child's turn ends. Its approval requests become cards (see "Codex approvals and questions"), and
   the mapper keeps the child's file changes for them, and its open turn, which Stop needs. Nothing else of a child
   gives an event. Messages without a `threadId` (rate limits) pass. A server request the mapper did not turn into a
-  card is not pending, so the live session rejects it.
+  card is not pending, so the live session rejects it, and the mapper's line says so.
+- **Threads nobody announced.** A connection serves one session, so a request from a thread the mapper doesn't know is
+  from a subagent's own subagent. It gets a card from "a subagent". For such a thread the mapper keeps only the file
+  changes it started, for the card, and takes its cards away at `serverRequest/resolved` and `turn/completed`. Stop
+  doesn't reach it. None has been seen, so this is tested with made-up messages only.
+- **Warnings and model changes.** `warning` and `configWarning` are shown once per text; `model/rerouted` each time.
+  `guardianWarning` repeats what the review itself says, also for every approval, so it is left out.
 - **A child that does not complete.** An interrupted child gets no `subAgentActivity` on the session's thread (spike
   C20), so its own `turn/completed` ends its task: `interrupted` as stopped, `failed` as failed (in no capture).
   Otherwise the row would run forever, and the session with it: a session with a running task is never suspended. Cards
@@ -3615,11 +3694,17 @@ could be reversed.
   every session. A permissions request is granted as asked, for the turn or the session; a no grants nothing.
   A command request's `availableDecisions` leaves `decline` out, but Codex takes it: the published answer type has it,
   and in `codex-approval-command-decline.jsonl` the command is declined and the turn goes on.
-- **Without a folder** no answer covers more than the request it is for. Allow for session is sent as `accept`, or as a
-  grant for the turn. A permissions request keeps only its network access and the reading it asks for, on the card and in
-  the grant: Codex grants for a whole turn at least, so one Allow with writing in it would let later saves through
-  unasked. A request with nothing left gets the empty grant at once and no card. A file change with a `grantRoot`, which
-  asks for writes under that root for the rest of the session, is declined the same way.
+- **Wider writes.** Codex can ask to write somewhere for the rest of a turn (a permissions request, which it never grants
+  for less) or under a folder for the rest of the session (a file change with a `grantRoot`; the schema says it may not
+  be honored). Without a folder one yes then covers later saves too, so the card says what it covers. A part of a request
+  that Shuttle doesn't know counts as writing.
+- **Without a folder** allow for session is sent as `accept`, or as a grant for the turn, so no answer lasts longer than
+  the reply it is for, apart from a `grantRoot`.
+- **Questions that hold up the reply** (`item/tool/requestUserInput`) are a question card. The answer goes by question
+  id; words typed beside a question's options are marked `user_note: `, as Codex's own client does. A message doesn't
+  take the card away, since the server waits for the answer. Declining sends no answers and, when the request says it is
+  blocking, stops the turn. The format
+  is from the schema, marked experimental; none has been seen, so this is tested with made-up requests only.
 - **A subagent's request** arrives under the subagent's thread. Its card names it (`requester`: its nickname, else the
   last part of its `agentPath`) and has no tool call id, since the thread has no such row. Allow for session covers that
   subagent only. Every no is `decline`, without a stop and without its note: `cancel` ends only the subagent's turn and
@@ -3640,8 +3725,27 @@ could be reversed.
 - **A rejected answer.** When the server rejects any request an answer to a plan or question needs, the card is put
   back and shown again, and a rejected plan approval leaves the thread's mode alone.
 - **A normal message** answers whatever plan or question cards are open: they are withdrawn and the message is sent.
-- **Anything else** the server asks (the approval of a thread this session does not know, such as a subagent's own
-  subagent, a method Shuttle has no card for) gets a `-32601` error, so the server never waits.
+- **Anything else** the server asks (a method Shuttle has no card for, questions it can't read) gets a `-32601` error, so
+  the server never waits, and a line in the thread.
+
+## Codex auto-review
+
+In Auto-review mode another model decides on what Codex would ask. `item/autoApprovalReview/completed` says how each
+review ended. `denied` and `timedOut` are shown (`CodexReview`), with the reason for a denial; `approved` is not, since
+nothing was refused, and neither is `aborted`, which comes with a stopped turn.
+
+**Allow anyway** is offered on a denial of the session's own agent, and only when the notice says exactly what would
+be allowed. `thread/approveGuardianDeniedAction` takes Codex's own record of the denial (`GuardianAssessmentEvent`),
+which the schema doesn't describe. It is the notification in snake case; the server names a missing or misspelled
+field, and `theRecordOfABlockIsReadable` checks the kinds of action that get the button. `writeStdin` gets none: the
+server didn't take its record back. Codex then tells its model and the reviewer that the user allowed that one action.
+Nothing is retried by itself, so Shuttle also sends "I allowed the action that Auto-review blocked. Try it once more,
+exactly as it was.", which joins a running turn or starts one. A reopened session shows it as a message. Checked with
+0.179.0 (`codex-review-denied.jsonl`, `liveBlockedActionCanBeAllowed`): the same command then passed.
+
+A subagent's block has no button: the message would go to the session's own agent.
+
+The button works while the session runs. When it ends or is suspended the notice stays without it.
 
 ## Codex app access
 
@@ -3656,15 +3760,16 @@ CLI has no computer use under `-p` (spike Q7).
   `always` is not offered: it outlives the session.
 - **A plain Allow covers one action.** Every read and click asks again, and Codex gives up on a call after ten rounds
   ("input_required did not complete within 10 MRTR rounds"), so a longer batch only works with allow for session.
-- **Links and forms.** A link is shown in full on a card, for the user to open before choosing Allow. A form's required
-  fields become a question card, and its optional ones are left out of the answer. A message withdraws neither: the
-  server waits for its answer.
+- **Links and forms** are in [Tool server questions](#tool-server-questions). A message withdraws neither: the server
+  waits for its answer.
 - **Nothing is refused unseen.** Full access sends the granular policy `CodexModes.fullAccessPolicy`, with every kind of
   approval on, in place of `never`, under which Codex refuses app requests and commands it finds dangerous (`rm -rf`)
   without a word. With it Codex 0.179.0 asked about `rm -rf` and ran edits outside the folder, `curl` and `git` unasked.
 - **Nothing is approved unseen either.** App requests get a card in Full access too; allow for session makes that one card
-  per app. A request Shuttle can't show, such as a confirmation with this device, is reported in the thread and answered
-  with the `-32601` error.
+  per app. A request Shuttle can't show, such as a confirmation with this device, gets a line in the thread and the
+  `-32601` error.
+- **A custom mode with `never`** keeps it: replacing it would override the user's config. Codex then refuses risky
+  actions without asking, and the mode's description says so.
 - **A thread opened with `never`** (from the user's config, or an older session) is Full access already, so the new
   policy is a pending pick that goes with its first turn, also under Plan.
 - **The app** declares `NSAppleEventsUsageDescription` and the Apple Events entitlement, since macOS counts what Codex's

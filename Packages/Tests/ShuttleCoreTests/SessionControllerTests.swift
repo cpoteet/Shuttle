@@ -1277,6 +1277,21 @@ struct SessionControllerTests {
         await controller.close()
     }
 
+    @Test func allowingABlockReachesTheSession() async {
+        let fake = FakeLiveSession(emitting: [
+            .sessionStarted(id: "s1", model: nil),
+            .notice(id: "review-1", kind: .reviewBlocked(canAllow: true), text: "Blocked"),
+        ], finishing: false)
+        let controller = SessionController(engine: FakeEngine(session: fake), request: request)
+        await controller.allowBlocked("review-1")
+        #expect(fake.responses.isEmpty)
+        await controller.start()
+        await waitUntil { controller.model.hasItems }
+        await controller.allowBlocked("review-1")
+        #expect(fake.responses == [RecordedResponse(requestID: "review-1", decision: .allow)])
+        await controller.close()
+    }
+
     @Test func controlsAreNoOpsWhenNotOpen() async {
         let fake = FakeLiveSession(emitting: [.sessionStarted(id: "s1", model: nil), .ended(exitCode: 0)])
         let controller = SessionController(engine: FakeEngine(session: fake), request: request)

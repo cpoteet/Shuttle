@@ -350,9 +350,13 @@ public final class SessionModel {
         case .approvalWithdrawn(let id):
             removeApproval(id: id)
 
-        case .permissionDenied(let toolCallID, let toolName, let message):
+        case .permissionDenied(let toolCallID, let toolName, let message, let requester):
+            let subject = requester.map { "\(toolName), called by \($0), was blocked" } ?? "\(toolName) was blocked"
             upsert(.notice(id: "denied-" + (toolCallID ?? UUID().uuidString), kind: .permissionDenied,
-                           text: "\(toolName) was blocked: \(message)"))
+                           text: "\(subject): \(message)"))
+
+        case .notice(let id, let kind, let text):
+            upsert(.notice(id: id, kind: kind, text: text))
 
         case .permissionModeChanged(let mode):
             permissionMode = mode
@@ -432,6 +436,9 @@ public final class SessionModel {
         for index in tasks.indices where tasks[index].status == .running {
             tasks[index].status = .stopped
             if tasks[index].endedAt == nil { tasks[index].endedAt = now() }
+        }
+        for case .notice(let id, .reviewBlocked(canAllow: true), let text) in items {
+            upsert(.notice(id: id, kind: .reviewBlocked(canAllow: false), text: text))
         }
         isTurnRunning = false
         openTurnIndex = nil

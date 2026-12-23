@@ -185,7 +185,7 @@ import Testing
     @Test func denialIsMarked() throws {
         let result = try #require(try Self.results("claude-permission-prompts-stdio")
             .first { $0.toolCallID == "toolu_01GnPU4PUFrEZfA8EySsMnan" })
-        #expect(result.deniedByUser)
+        #expect(result.refusedBy == .user)
         #expect(result.isError)
         #expect(result.text == "No to this one.")
         #expect(result.fileChange == nil)
@@ -194,7 +194,7 @@ import Testing
     @Test func acceptedResultIsNotDenied() throws {
         let result = try #require(try Self.results("claude-permission-prompts-stdio")
             .first { $0.toolCallID == "toolu_0179GeWYMy1CwShJnvJUMWgh" })
-        #expect(!result.deniedByUser)
+        #expect(result.refusedBy != .user)
     }
 
     @Test func oddMetaIsNotADenial() {
@@ -219,20 +219,32 @@ import Testing
     @Test func theDecisionOnTheLineMarksADenial() {
         let events = Self.map([Self.savedResult(
             "t1", decision: #"{"decision":"reject","source":"user_reject","reasonCode":"workingDir"}"#)])
-        #expect(events.last == .toolResult(ToolResult(toolCallID: "t1", isError: true, text: "no", deniedByUser: true)))
+        #expect(events.last == .toolResult(ToolResult(toolCallID: "t1", isError: true, text: "no", refusedBy: .user)))
     }
 
     @Test(arguments: [
-        #"{"decision":"reject","source":"config"}"#,
-        #"{"decision":"reject","source":"hook"}"#,
         #"{"decision":"accept","source":"user_reject"}"#,
-        #"{"decision":"reject"}"#,
         #""reject""#,
         nil,
     ] as [String?])
     func anyOtherDecisionOnTheLineIsNotADenial(decision: String?) {
         let events = Self.map([Self.savedResult("t1", decision: decision)])
         #expect(events.last == .toolResult(ToolResult(toolCallID: "t1", isError: true, text: "no")))
+    }
+
+    @Test(arguments: [("config", Refuser.agent), ("hook", .hook), ("user_abort", .unknown)])
+    func theDecisionSaysWhoRefused(source: String, refuser: Refuser) {
+        let events = Self.map([Self.savedResult("t1", decision: #"{"decision":"reject","source":"\#(source)"}"#)])
+        #expect(events.last == .toolResult(ToolResult(toolCallID: "t1", isError: true, text: "no", refusedBy: refuser)))
+    }
+
+    /// Live, a line of its own says it; a saved session keeps only the decision.
+    @Test func aSavedBlockGetsItsNoticeBack() {
+        let call = #"{"type":"assistant","message":{"id":"m","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"ls"}}]}}"#
+        for (source, blocked) in [("config", true), ("user_reject", false), ("hook", false)] {
+            let events = Self.map([call, Self.savedResult("t1", decision: #"{"decision":"reject","source":"\#(source)"}"#)])
+            #expect(events.contains(.permissionDenied(toolCallID: "t1", toolName: "Bash", message: "no")) == blocked)
+        }
     }
 
     @Test func theLinesDecisionSaysNothingAboutSeveralResults() {

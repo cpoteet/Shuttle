@@ -3,6 +3,8 @@ import SwiftUI
 
 struct QuestionCard: View {
     let id: String
+    /// Set when another agent than the session's own asks.
+    let requester: String?
     let keys: ApprovalKeyRouter?
     let respond: (ApprovalDecision) -> Void
 
@@ -16,9 +18,10 @@ struct QuestionCard: View {
     @Environment(\.panelBack) private var panelBack
     @FocusState private var focus: Field?
 
-    init(id: String, questions: [AgentQuestion], keys: ApprovalKeyRouter?,
+    init(id: String, questions: [AgentQuestion], requester: String? = nil, keys: ApprovalKeyRouter?,
          respond: @escaping (ApprovalDecision) -> Void) {
         self.id = id
+        self.requester = requester
         self.keys = keys
         self.respond = respond
         _flow = State(initialValue: QuestionFlow(questions))
@@ -28,6 +31,11 @@ struct QuestionCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
+            if let requester {
+                Text(verbatim: ApprovalLook.askedBy(requester))
+                    .font(ApprovalLook.detailFont)
+                    .foregroundStyle(ShuttleTheme.secondaryText)
+            }
             if flow.hasSubmitStep {
                 tabs
             } else if let header = questions.first?.header, !header.isEmpty {
@@ -95,7 +103,8 @@ struct QuestionCard: View {
     private func questionStep(_ index: Int) -> some View {
         let question = questions[index]
         let otherKey = ApprovalChoices.key(for: question.options.count + 1)
-        let isOtherOpen = otherOpenSteps.contains(index) || !flow.draft.other(in: index).isEmpty
+        let isOtherOpen = question.options.isEmpty || otherOpenSteps.contains(index)
+            || !flow.draft.other(in: index).isEmpty
         return VStack(alignment: .leading, spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
                 ApprovalScrollBlock(limits: ApprovalLook.question) {
@@ -104,6 +113,11 @@ struct QuestionCard: View {
                             .font(ApprovalLook.titleFont)
                             .fixedSize(horizontal: false, vertical: true)
                             .frame(maxWidth: .infinity, alignment: .leading)
+                        if question.isOptional {
+                            Text("Optional")
+                                .font(ApprovalLook.detailFont)
+                                .foregroundStyle(ShuttleTheme.secondaryText)
+                        }
                         VStack(alignment: .leading, spacing: 2) {
                             ForEach(question.options.indices, id: \.self) { optionIndex in
                                 optionRow(question.options[optionIndex],
@@ -113,17 +127,19 @@ struct QuestionCard: View {
                         }
                     }
                 }
-                ApprovalChoiceRow(key: otherKey, title: AttributedString("Other")) { openOther() }
+                if question.allowsOther, !question.options.isEmpty {
+                    ApprovalChoiceRow(key: otherKey, title: AttributedString("Other")) { openOther() }
+                }
                 if isOtherOpen {
-                    ApprovalNoteField(placeholder: "Your answer", text: otherBinding(index))
+                    ApprovalNoteField(placeholder: "Your answer", text: otherBinding(index), isSecret: question.isSecret)
                         .focused($focus, equals: .other)
                         .onAppear(perform: takeRequestedFocus)
                         .onSubmit { _ = handle(.confirm, editingOther: true) }
                         .onExitCommand { _ = handle(.cancel) }
-                        .padding(.leading, 38)
+                        .padding(.leading, question.options.isEmpty ? 0 : 38)
                 }
             }
-            if question.allowsMultiple || isOtherOpen {
+            if question.allowsMultiple || question.isOptional || isOtherOpen {
                 HStack {
                     Spacer()
                     Button(flow.hasSubmitStep ? "Next" : "Submit") { _ = handle(.confirm) }
@@ -157,6 +173,10 @@ struct QuestionCard: View {
         Binding(get: { flow.draft.other(in: index) }, set: { flow.setOther($0, in: index) })
     }
 
+    private func isFreeText(_ step: Int) -> Bool {
+        questions.indices.contains(step) && questions[step].options.isEmpty
+    }
+
     private func openOther() {
         otherOpenSteps.insert(flow.step)
         focusesOtherWhenShown = true
@@ -179,8 +199,8 @@ struct QuestionCard: View {
                     GridRow {
                         Text(verbatim: title(of: index) + ":")
                             .foregroundStyle(ShuttleTheme.secondaryText)
-                        let answer = flow.draft.answer(in: index)
-                        Text(verbatim: answer.isEmpty ? "Not answered" : answer.joined(separator: ", "))
+                        let answer = flow.draft.shownAnswer(in: index)
+                        Text(verbatim: answer.isEmpty ? "Not answered" : answer)
                             .foregroundStyle(answer.isEmpty ? ShuttleTheme.tertiaryText : .primary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -216,7 +236,7 @@ struct QuestionCard: View {
             openOther()
             return true
         case .handled, .chooseFolder:
-            if focus == .other { focus = .card }
+            if focus == .other { focus = isFreeText(flow.step) ? .other : .card }
             return true
         case .ignored:
             return false

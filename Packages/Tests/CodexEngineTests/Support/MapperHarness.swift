@@ -83,6 +83,9 @@ extension EngineEvent {
     var toolResult: ToolResult? { if case .toolResult(let result) = self { result } else { nil } }
     var taskStarted: TaskSnapshot? { if case .taskStarted(let task) = self { task } else { nil } }
     var approval: ApprovalRequest? { if case .approvalRequested(let request) = self { request } else { nil } }
+    var notice: (id: String, kind: NoticeKind, text: String)? {
+        if case .notice(let id, let kind, let text) = self { (id, kind, text) } else { nil }
+    }
     var contextUsage: ContextUsage? { if case .contextUsage(let usage) = self { usage } else { nil } }
     var assistantText: (id: String, text: String)? {
         if case .assistantText(let id, let text) = self { (id, text) } else { nil }

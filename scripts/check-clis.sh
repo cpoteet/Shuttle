@@ -191,12 +191,16 @@ REAL CLI claude servers|RealClaudeTests/theServersStatusIsReadable
 REAL CLI claude title|RealClaudeTests/theTitleRequestIsAccepted
 REAL CLI claude side question|RealClaudeTests/theSideQuestionRequestIsKnown
 REAL CLI claude no folder|RealClaudeTests/aNoFolderSessionAsksAndAllowsTheWeb
+REAL CLI claude tool questions|RealClaudeTests/toolServerQuestionsAreAnswered
 REAL CLI codex catalog|RealCodexTests/catalogListsModelsModesAndCommands
 REAL CLI codex thread|RealCodexTests/aNewThreadReportsUsageAndTakesSettings
 REAL CLI codex defaults|RealCodexTests/defaultsInEffectAreReadable
 REAL CLI codex title thread|RealCodexTests/theTitleThreadIsIsolated
 REAL CLI codex no folder|RealCodexTests/aNoFolderThreadOpensReadOnly
 REAL CLI codex app requests|RealCodexTests/fullAccessLetsAppRequestsThrough
+REAL CLI codex tool questions|RealCodexTests/toolServerQuestionsAreAnswered
+REAL CLI codex failed server|RealCodexTests/aServerThatCannotStartIsReported
+REAL CLI codex blocked action|RealCodexTests/theRecordOfABlockIsReadable
 REAL SCHEMA requests, installed summary|CodexSchemaTests/everyRequestShuttleSendsIsInTheSchema
 REAL SCHEMA messages, installed summary|CodexSchemaTests/everyMessageShuttleHandlesIsInTheSchema
 REAL HISTORY claude|RealHistoryTests/newestSessionsOpen

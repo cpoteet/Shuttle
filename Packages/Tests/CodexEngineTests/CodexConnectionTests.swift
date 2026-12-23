@@ -105,7 +105,6 @@ import Testing
         let methods = await log.notificationMethods
         #expect(methods.contains("thread/started"))
         #expect(methods.contains("skills/changed"))
-        #expect(!methods.contains("mcpServer/startupStatus/updated"))
         #expect(!methods.contains("remoteControl/status/changed"))
         #expect(await log.items.last == .ended(exitCode: 0, stderrTail: ""))
     }

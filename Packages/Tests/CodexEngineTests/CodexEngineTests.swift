@@ -381,6 +381,7 @@ import Testing
         let capabilities = descriptor.capabilities
         #expect(descriptor.id == EngineID(rawValue: "codex"))
         #expect(descriptor.displayName == "OpenAI")
+        #expect(descriptor.programName == "Codex")
         #expect(descriptor.cliName == "codex")
         #expect(descriptor.usagePageURL == nil)
         #expect(descriptor.deletedHistoryNote == "It is archived in Codex, where it can be restored.")

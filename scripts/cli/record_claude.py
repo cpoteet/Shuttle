@@ -182,8 +182,33 @@ def resume(claude, folder):
     return [first, second]
 
 
+def questions(claude, folder):
+    """A tool server's form, confirmation and link, called directly: no model is asked."""
+    server = os.path.join(os.path.dirname(os.path.abspath(__file__)), "question_server.py")
+    config = {"mcpServers": {"questions": {"command": "/usr/bin/python3", "args": ["-I", server]}}}
+    session = Session(claude, folder, extra=["--strict-mcp-config", "--mcp-config", json.dumps(config)])
+    session.control("i1", subtype="initialize")
+    session.wait_control("i1")
+    for attempt in range(40):
+        session.control(f"s{attempt}", subtype="mcp_status")
+        servers = session.wait_control(f"s{attempt}")["response"]["response"]["mcpServers"]
+        if any(server["name"] == "questions" and server["status"] == "connected" for server in servers):
+            break
+        time.sleep(0.25)
+    session.received = [line for line in session.received if line.get("type") != "control_response"]
+    session.sent = [line for line in session.sent if line["request"]["subtype"] != "mcp_status"]
+    for tool, answer in (("form", {"action": "accept", "content": {"name": "Ann", "daily": False}}),
+                         ("confirm", {"action": "accept", "content": {}}), ("link", {"action": "accept"})):
+        session.control(tool, subtype="mcp_call", server="questions", tool=f"mcp__questions__{tool}", arguments={})
+        asked = session.wait(lambda line: line.get("type") == "control_request")
+        session.send({"type": "control_response", "response": {
+            "subtype": "success", "request_id": asked["request_id"], "response": answer}})
+        session.wait_control(tool)
+    return [session]
+
+
 SCENARIOS = {"initialize": initialize, "edit": edit, "approval": approval, "background-task": background_task,
-             "interrupt": interrupt, "resume": resume}
+             "interrupt": interrupt, "resume": resume, "questions": questions}
 
 
 def main():

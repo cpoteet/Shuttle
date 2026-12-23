@@ -230,12 +230,10 @@ import Testing
                 "threadId": "other",
                 "tokenUsage": ["total": ["totalTokens": 5], "last": ["totalTokens": 5], "modelContextWindow": 10],
             ]),
-            .serverRequest(id: 3, method: "item/commandExecution/requestApproval",
-                           params: ["threadId": "other", "itemId": "e", "command": "rm -rf /"]),
             .notification(method: "serverRequest/resolved", params: ["threadId": "other", "requestId": 3]),
+            .notification(method: "turn/completed", params: ["threadId": "other", "turn": ["id": "t"]]),
         ]
         for incoming in stranger { #expect(mapper.map(incoming).isEmpty) }
-        #expect(mapper.pendingRequest("3") == nil)
     }
 
     @Test func lateCommandCompletionFinishesTaskOnly() throws {
@@ -355,51 +353,44 @@ import Testing
     // MARK: - Permissions without a folder
 
     private static func askForPermissions(_ permissions: JSONValue, hasNoFolder: Bool = true)
-        -> (events: [EngineEvent], pending: CodexPendingRequest?, refusal: JSONValue?) {
+        -> (kind: ApprovalRequest.Kind?, pending: CodexPendingRequest?) {
         var mapper = CodexEventMapper(threadID: "t", hasNoFolder: hasNoFolder)
         let events = mapper.map(.serverRequest(id: 0, method: "item/permissions/requestApproval",
                                                params: ["threadId": "t", "permissions": permissions]))
-        return (events, mapper.pendingRequest("0"), mapper.takeRefusal("0"))
+        return (events.compactMap(\.approval).first?.kind, mapper.pendingRequest("0"))
     }
 
     private static let read: JSONValue = ["access": "read", "path": ["type": "path", "path": "/tmp/r"]]
     private static let write: JSONValue = ["access": "write", "path": ["type": "path", "path": "/tmp/w"]]
+    private static let writeAnywhere: JSONValue = [
+        "access": "write", "path": ["type": "special", "value": ["kind": "root"]],
+    ]
 
-    @Test func withoutAFolderTheWritePartIsLeftOut() {
-        let deny: JSONValue = ["access": "deny", "path": ["type": "glob_pattern", "pattern": "*.key"]]
+    @Test func withoutAFolderACardSaysWhatWritingCovers() {
         let network: JSONValue = ["enabled": true]
-        let cases: [(asked: JSONValue, left: JSONValue, summary: String)] = [
-            (["network": network, "fileSystem": ["write": ["/tmp/w"]]], ["network": network], "Network access"),
-            (["network": network, "fileSystem": ["entries": [Self.write, deny]]], ["network": network],
-             "Network access"),
-            (["network": nil, "fileSystem": ["read": ["/tmp/r"], "write": ["/tmp/w"],
-                                             "entries": [Self.read, Self.write], "globScanMaxDepth": 3]],
-             ["fileSystem": ["read": ["/tmp/r"], "entries": [Self.read], "globScanMaxDepth": 3]],
-             "Read /tmp/r; Read /tmp/r"),
+        let cases: [(asked: JSONValue, summary: String, writes: Bool)] = [
+            (["network": network, "fileSystem": ["write": ["/tmp/w"]]], "Network access; Write /tmp/w", true),
+            (["fileSystem": ["entries": [Self.writeAnywhere]]], "Write anywhere on this Mac", true),
+            (["fileSystem": ["entries": [Self.read, Self.write]]], "Read /tmp/r; Write /tmp/w", true),
+            (["future": ["write": true]], "More permissions", true),
+            (["fileSystem": ["entries": [
+                ["access": "write", "path": ["type": "special", "value": ["kind": "project_roots", "subpath": "docs"]]],
+                ["access": "write", "path": ["type": "special", "value": ["kind": "slash_tmp"]]],
+                ["access": "write", "path": ["type": "special", "value": ["kind": "new_kind"]]],
+            ]]], "Write in the session’s folders, under docs; Write in temporary folders; "
+                + "Write a place Shuttle doesn’t know", true),
+            (["network": network, "fileSystem": nil], "Network access", false),
+            (["fileSystem": ["read": ["/tmp/r"], "write": [], "entries": [Self.read], "globScanMaxDepth": 3]],
+             "Read /tmp/r; Read /tmp/r", false),
         ]
-        for (asked, left, summary) in cases {
+        for (asked, summary, writes) in cases {
             let result = Self.askForPermissions(asked)
-            #expect(result.pending == .permissions(rpcID: 0, requested: left))
-            #expect(result.events.compactMap(\.approval).map(\.kind) == [
-                .tool(name: "Permissions", summary: summary, detail: nil, sessionRule: nil, switchMode: nil),
-            ])
-            #expect(result.refusal == nil)
-            #expect(Self.askForPermissions(asked, hasNoFolder: false).pending
-                == .permissions(rpcID: 0, requested: asked))
-        }
-    }
-
-    @Test func aRequestForWritingAloneShowsNoCard() {
-        for asked: JSONValue in [
-            ["fileSystem": ["write": ["/tmp/w"]]], ["fileSystem": ["entries": [Self.write]], "network": nil],
-            ["fileSystem": ["entries": [Self.write]], "network": ["enabled": false]], ["future": ["write": true]],
-        ] {
-            let result = Self.askForPermissions(asked)
-            #expect(result.events.isEmpty)
-            #expect(result.pending == nil)
-            #expect(result.refusal == ["permissions": [:], "scope": "turn"])
-            let today = Self.askForPermissions(asked, hasNoFolder: false)
-            #expect(today.events.count == 1 && today.refusal == nil)
+            #expect(result.pending == .permissions(rpcID: 0, requested: asked))
+            #expect(result.kind == .tool(name: "Permissions", summary: summary,
+                                         detail: writes ? CodexEventMapper.writingCoverage : nil, sessionRule: nil,
+                                         switchMode: nil))
+            #expect(Self.askForPermissions(asked, hasNoFolder: false).kind == .tool(
+                name: "Permissions", summary: summary, detail: nil, sessionRule: nil, switchMode: nil))
         }
     }
 
@@ -425,7 +416,7 @@ import Testing
         #expect(run.events.compactMap(\.approval).map(\.id) == ["0"])
         #expect(run.eventsByLine[27] == [.approvalWithdrawn(id: "0")])
         let declined = try #require(run.events.compactMap(\.toolResult).first)
-        #expect(declined.deniedByUser && declined.isError)
+        #expect(declined.refusedBy == .unknown && declined.isError)
     }
 
     @Test func planItemBecomesPlanCard() throws {

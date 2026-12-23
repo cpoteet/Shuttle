@@ -137,13 +137,27 @@ import Testing
         await #expect(throws: ApprovalNotPending.self) { try await harness.session.respond(to: "0", with: .allow) }
     }
 
-    @Test func unknownThreadStillGetsAnError() async throws {
+    /// A subagent's own subagent, which nothing announces on the session's thread.
+    @Test func aNestedSubagentGetsACard() async throws {
         let harness = try await Self.withChild()
-        harness.request(id: 5, "item/commandExecution/requestApproval", ["threadId": "stranger", "command": "ls"])
-        #expect(await harness.reply(to: 5)?["error"]?["code"] == -32601)
-        harness.request(id: 6, "item/tool/requestUserInput", ["threadId": "kid"])
-        #expect(await harness.reply(to: 6)?["error"]?["code"] == -32601)
-        #expect(await harness.log.events.compactMap(\.approval).isEmpty)
+        harness.notify("item/started", ["threadId": "stranger", "item": [
+            "type": "fileChange", "id": "exec-9", "changes": [["path": "/tmp/nested.md", "kind": ["type": "add"]]],
+        ]])
+        await Self.ask(harness, id: 5, "item/fileChange/requestApproval", thread: "stranger", ["itemId": "exec-9"])
+        await Self.ask(harness, id: 6, thread: "stranger")
+        let requests = await harness.log.events.compactMap(\.approval)
+        #expect(requests.map(\.requester) == ["a subagent", "a subagent"])
+        #expect(requests.first?.files == ["/tmp/nested.md"])
+        try await harness.session.respond(to: "5", with: .deny(message: "use a.txt", interrupt: true))
+        #expect(await harness.reply(to: 5)?["result"] == ["decision": "decline"])
+        #expect(await harness.requests("turn/interrupt").isEmpty)
+
+        harness.notify("turn/completed", ["threadId": "stranger", "turn": ["id": "s-turn", "status": "completed"]])
+        #expect(await harness.log.wait(for: .approvalWithdrawn(id: "6")))
+        await Self.ask(harness, id: 7, thread: "stranger")
+        harness.notify("serverRequest/resolved", ["threadId": "stranger", "requestId": 7])
+        #expect(await harness.log.wait(for: .approvalWithdrawn(id: "7")))
+        #expect(await harness.log.events.compactMap(\.taskFinished).isEmpty)
     }
 
     /// Codex says nothing on the session's own thread about a child that was interrupted.

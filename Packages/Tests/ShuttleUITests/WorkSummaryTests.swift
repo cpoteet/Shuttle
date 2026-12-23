@@ -18,7 +18,7 @@ struct WorkSummaryTests {
     private static func tool(_ id: String, _ kind: ToolKind, path: String? = nil, change: FileChange? = nil,
                              isError: Bool = false, denied: Bool = false) -> ThreadItem {
         .tool(call: ToolCall(id: id, name: "Tool", kind: kind, summary: id, filePath: path),
-              result: ToolResult(toolCallID: id, isError: isError, deniedByUser: denied, fileChange: change))
+              result: ToolResult(toolCallID: id, isError: isError, refusedBy: denied ? .user : nil, fileChange: change))
     }
 
     @Test func headlineReadsLikeTheSpec() {

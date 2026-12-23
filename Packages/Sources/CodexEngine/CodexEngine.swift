@@ -8,7 +8,7 @@ extension EngineID {
 // See docs/notes/implementation-notes.md#codex-engine
 public struct CodexEngine: AgentEngine {
     public let descriptor = EngineDescriptor(
-        id: .codex, displayName: "OpenAI", cliName: "codex",
+        id: .codex, displayName: "OpenAI", programName: "Codex", cliName: "codex",
         capabilities: EngineCapabilities(
             acceptsInputMidTurn: true, canInterrupt: true, canStopTasks: true, changesModelInPlace: true,
             changesEffortInPlace: true, canUndoFiles: true,
@@ -48,6 +48,7 @@ public struct CodexEngine: AgentEngine {
          transport: (@Sendable (URL) throws -> any CodexTransport)?) {
         self.locator = locator
         self.drift = drift
+        drift?.learn(CodexWireDrift.knownNames, of: .codex)
         self.executableOverride = executableOverride
         self.codexHome = codexHome
         self.resumeLimit = resumeLimit

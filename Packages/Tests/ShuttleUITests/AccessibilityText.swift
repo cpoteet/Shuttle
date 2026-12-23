@@ -25,6 +25,34 @@ enum AccessibilityText {
         return texts
     }
 
+    /// Presses the button VoiceOver reads as `label`; false when there is none.
+    static func press(_ label: String, in view: NSView) async throws -> Bool {
+        readers += 1
+        if readers == 1 { setAssistive(true) }
+        defer {
+            readers -= 1
+            if readers == 0 { setAssistive(false) }
+        }
+        for _ in 0..<40 {
+            if press(label, under: view) { return true }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        return false
+    }
+
+    private static func press(_ label: String, under element: NSObject) -> Bool {
+        func value(_ name: String) -> Any? {
+            let selector = NSSelectorFromString(name)
+            return element.responds(to: selector) ? element.perform(selector)?.takeUnretainedValue() : nil
+        }
+        let action = NSSelectorFromString("accessibilityPerformPress")
+        if value("accessibilityLabel") as? String == label, element.responds(to: action) {
+            typealias Press = @convention(c) (NSObject, Selector) -> Bool
+            if unsafeBitCast(element.method(for: action), to: Press.self)(element, action) { return true }
+        }
+        return ((value("accessibilityChildren") as? [NSObject]) ?? []).contains { press(label, under: $0) }
+    }
+
     private static var readers = 0
 
     /// SwiftUI builds the tree only while an assistive app asks for it.

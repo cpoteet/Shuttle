@@ -41,7 +41,7 @@ struct ThreadRowsTests {
         call: call("b2", .command), result: ToolResult(toolCallID: "b2", isError: true, text: "exit 1"))
     private static let deniedWrite = ThreadItem.tool(
         call: call("w1", .edit, path: "/p/b.swift"),
-        result: ToolResult(toolCallID: "w1", isError: true, text: "denied", deniedByUser: true))
+        result: ToolResult(toolCallID: "w1", isError: true, text: "denied", refusedBy: .user))
 
     private static func finished(_ durationMs: Int, _ outcome: TurnOutcome = .completed) -> EngineEvent {
         .turnFinished(TurnUsage(inputTokens: 1, outputTokens: 1, cacheCreationTokens: 0, cacheReadTokens: 0,

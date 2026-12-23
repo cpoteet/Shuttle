@@ -6,7 +6,9 @@ enum ClaudeInitialize {
     static let requestID = "shuttle-initialize"
 
     static func requestLine() throws -> Data {
-        try ClaudeControl.requestLine(id: requestID, request: ["subtype": "initialize"])
+        // See docs/notes/implementation-notes.md#auto-mode-without-its-check
+        try ClaudeControl.requestLine(id: requestID, request: ["subtype": "initialize",
+                                                               "askWhenAutoModeCannotCheck": true])
     }
 
     /// nil when the reply lists no model. See docs/notes/implementation-notes.md#catalog-from-initialize

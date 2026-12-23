@@ -4,6 +4,8 @@ import Synchronization
 public enum DriftReason: String, Codable, Sendable {
     case unrecognized
     case unreadable
+    /// A request answered with a no that nobody was asked about.
+    case refused
 }
 
 public struct DriftFinding: Sendable, Equatable {
@@ -37,11 +39,12 @@ public struct DriftEntry: Codable, Sendable, Equatable {
         self.lastSeen = lastSeen
     }
 
-    /// "2 unrecognized message types"; a name seen on several versions counts once. nil for no entries.
+    /// "1 kind of request refused, 2 unrecognized message types"; a name seen on several versions counts once.
     public static func summary(_ entries: [DriftEntry]) -> String? {
-        let parts = [DriftReason.unrecognized, .unreadable].compactMap { reason -> String? in
+        let parts = [DriftReason.refused, .unrecognized, .unreadable].compactMap { reason -> String? in
             let names = Set(entries.filter { $0.reason == reason }.map(\.name)).count
             guard names > 0 else { return nil }
+            if reason == .refused { return "\(names) kind\(names == 1 ? "" : "s") of request refused" }
             return "\(names) \(reason.rawValue) message type\(names == 1 ? "" : "s")"
         }
         return parts.isEmpty ? nil : parts.joined(separator: ", ")
@@ -75,6 +78,8 @@ public final class DriftRecorder: Sendable {
         var order: [Key] = []
         var byKey: [Key: DriftEntry] = [:]
         var writeCount = 0
+        /// Names the engines know by now, by engine.
+        var learned: [String: Set<String>] = [:]
 
         var entries: [DriftEntry] { order.compactMap { byKey[$0] } }
     }
@@ -97,6 +102,11 @@ public final class DriftRecorder: Sendable {
     }
 
     var writeCount: Int { state.withLock { $0.writeCount } }
+
+    /// Names that are recognized now, so what an older Shuttle recorded of them is left out.
+    public func learn(_ names: Set<String>, of engine: EngineID) {
+        state.withLock { $0.learned[engine.rawValue, default: []].formUnion(names) }
+    }
 
     public func note(engine: EngineID, name: String, reason: DriftReason, cliVersion: String?) {
         let key = Key(engine: engine.rawValue, name: String(name.prefix(maxNameLength)), reason: reason,
@@ -143,7 +153,8 @@ public final class DriftRecorder: Sendable {
               let stored = try? decoder.decode([DriftEntry].self, from: data) else { return }
         for entry in stored.prefix(maxEntries) {
             let key = Key(engine: entry.engine, name: entry.name, reason: entry.reason, cliVersion: entry.cliVersion)
-            guard state.byKey[key] == nil else { continue }
+            let isLearned = entry.reason == .unrecognized && state.learned[entry.engine]?.contains(entry.name) == true
+            guard state.byKey[key] == nil, !isLearned else { continue }
             state.order.append(key)
             state.byKey[key] = entry
         }

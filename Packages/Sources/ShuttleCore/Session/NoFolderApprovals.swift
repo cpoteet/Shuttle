@@ -30,7 +30,7 @@ public enum NoFolderApprovals {
         }
         return ApprovalRequest(id: request.id, toolCallID: request.toolCallID, kind: kind,
                                requester: request.requester, toolKind: request.toolKind, files: request.files,
-                               place: place)
+                               place: place, link: request.link, takesNote: request.takesNote)
     }
 
     static func adjusted(_ decision: ApprovalDecision, modes: [String]) -> ApprovalDecision {

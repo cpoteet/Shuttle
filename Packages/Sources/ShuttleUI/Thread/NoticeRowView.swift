@@ -4,8 +4,22 @@ import SwiftUI
 struct NoticeRowView: View {
     let kind: NoticeKind
     let text: String
+    /// For a block the user can still allow.
+    var onAllow: () -> Void = {}
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            line
+            if kind == .reviewBlocked(canAllow: true) {
+                Button("Allow anyway", action: onAllow)
+                    .help("Allows this action once and asks for it again")
+                    .padding(.leading, 26)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var line: some View {
         Label {
             Text(verbatim: text)
                 .textSelection(.enabled)
@@ -22,13 +36,17 @@ struct NoticeRowView: View {
         case .interrupted: "stop.circle"
         case .permissionDenied: "hand.raised"
         case .compacted: "arrow.down.right.and.arrow.up.left"
+        case .refused, .reviewBlocked: "hand.raised"
+        case .toolServer: "powerplug"
+        case .modelSwitched: "arrow.triangle.swap"
+        case .warning: "exclamationmark.triangle"
         }
     }
 
     private var color: Color {
         switch kind {
-        case .permissionDenied: ShuttleTheme.warning
-        case .interrupted, .compacted: ShuttleTheme.secondaryText
+        case .permissionDenied, .refused, .reviewBlocked, .warning: ShuttleTheme.warning
+        case .interrupted, .compacted, .toolServer, .modelSwitched: ShuttleTheme.secondaryText
         }
     }
 }

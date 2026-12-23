@@ -6,8 +6,11 @@ enum CodexPendingRequest: Equatable, Sendable {
     case fileChange(rpcID: JSONValue)
     case permissions(rpcID: JSONValue, requested: JSONValue)
     case elicitation(rpcID: JSONValue, CodexElicitation)
+    case userInput(rpcID: JSONValue, CodexUserInput)
     case plan(text: String)
     case questions([AgentQuestion])
+    /// Offered on the notice of this review, not on a card.
+    case blocked(CodexReview)
 }
 
 // See docs/notes/implementation-notes.md#codex-events
@@ -19,10 +22,18 @@ struct CodexEventMapper {
 
     private var snapshot: CodexSettings?
     private var pending: [String: CodexPendingRequest] = [:]
-    /// The answers to requests that get no card.
-    private var refusals: [String: JSONValue] = [:]
     /// Pending requests a subagent made, with its thread.
     private var childOfRequest: [String: String] = [:]
+    /// Pending requests about an item of the session's own thread.
+    private var itemOfRequest: [String: String] = [:]
+    /// Who said no to an item, until it completes as declined.
+    private var decliners: [String: Refuser] = [:]
+    /// Threads nobody announced, such as a subagent's own subagent, with the file changes they started.
+    private var strangers: [String: [String: JSONValue]] = [:]
+    private var notedServers: Set<String> = []
+    private var notedWarnings: Set<String> = []
+    /// Notices from before a turn, which would stand above the message they are about.
+    private var heldNotices: [EngineEvent] = []
     private var openMessages: [String: String] = [:]
     private var questionItems: Set<String> = []
     private var callsShown: Set<String> = []
@@ -76,7 +87,18 @@ struct CodexEventMapper {
     @discardableResult
     mutating func noteAnswered(requestID: String) -> CodexPendingRequest? {
         childOfRequest[requestID] = nil
+        itemOfRequest[requestID] = nil
         return pending.removeValue(forKey: requestID)
+    }
+
+    /// Before `noteAnswered`, which forgets the request's item.
+    mutating func noteDeclined(requestID: String, by refuser: Refuser) {
+        if let item = itemOfRequest[requestID] { decliners[item] = refuser }
+    }
+
+    /// Codex declines what is still being asked when its turn is stopped.
+    mutating func noteInterrupted() {
+        for item in itemOfRequest.values { decliners[item] = .unknown }
     }
 
     func isFromSubagent(_ requestID: String) -> Bool { childOfRequest[requestID] != nil }
@@ -90,16 +112,16 @@ struct CodexEventMapper {
     }
 
     /// The server waits for its answer, so a message can't stand in for one.
-    func isElicitation(_ id: String) -> Bool {
-        if case .elicitation = pending[id] { true } else { false }
+    func isAwaitedByServer(_ id: String) -> Bool {
+        switch pending[id] {
+        case .elicitation, .userInput: true
+        default: false
+        }
     }
 
     func pendingRequest(_ id: String) -> CodexPendingRequest? {
         pending[id]
     }
-
-    // See docs/notes/implementation-notes.md#codex-approvals-and-questions
-    mutating func takeRefusal(_ id: String) -> JSONValue? { refusals.removeValue(forKey: id) }
 
     func processID(ofItem id: String) -> String? {
         processIDs[id]
@@ -146,7 +168,7 @@ struct CodexEventMapper {
 
     private mutating func notification(_ method: String, _ params: JSONValue) -> [EngineEvent] {
         if let thread = params["threadId"]?.stringValue, thread != threadID {
-            guard children[thread] != nil else { return [] }
+            guard children[thread] != nil else { return strangerEvents(of: thread, method: method, params: params) }
             return childEvents(of: thread, method: method, params: params)
         }
         switch method {
@@ -189,6 +211,24 @@ struct CodexEventMapper {
         case "serverRequest/resolved":
             return requestResolved(params)
 
+        case "item/autoApprovalReview/completed":
+            return reviewed(params, requester: nil)
+
+        case "mcpServer/startupStatus/updated":
+            return serverStatus(params)
+
+        case "model/rerouted":
+            guard let old = params["fromModel"]?.stringValue, let new = params["toModel"]?.stringValue else { return [] }
+            return [.notice(id: "model-" + UUID().uuidString, kind: .modelSwitched,
+                            text: "Codex switched from \(old) to \(new) for this reply.")]
+
+        case "warning":
+            return warning(params["message"]?.stringValue)
+
+        case "configWarning":
+            return warning([params["summary"]?.stringValue, params["details"]?.stringValue, params["path"]?.stringValue]
+                .compactMap { $0 }.joined(separator: "\n"))
+
         case "error":
             guard params["willRetry"]?.boolValue != true else { return [] }
             let message = params["error"]?["message"]?.stringValue ?? "Codex reported an error."
@@ -206,12 +246,57 @@ struct CodexEventMapper {
     private mutating func requestResolved(_ params: JSONValue) -> [EngineEvent] {
         guard let id = params["requestId"].map(Self.requestKey), let request = pending[id] else { return [] }
         switch request {
-        case .command, .fileChange, .permissions, .elicitation:
+        case .command, .fileChange, .permissions, .elicitation, .userInput:
+            noteDeclined(requestID: id, by: .unknown)
             noteAnswered(requestID: id)
             return [.approvalWithdrawn(id: id)]
-        case .plan, .questions:
+        case .plan, .questions, .blocked:
             return []
         }
+    }
+
+    // MARK: - Notices
+
+    private mutating func reviewed(_ params: JSONValue, requester: String?) -> [EngineEvent] {
+        guard let review = CodexReview(params, cwd: snapshot?.cwd) else { return [] }
+        let canAllow = review.canBeAllowed && requester == nil
+        if canAllow { pending[Self.noticeID(of: review)] = .blocked(review) }
+        return [.notice(id: Self.noticeID(of: review), kind: .reviewBlocked(canAllow: canAllow),
+                        text: review.text(requester: requester))]
+    }
+
+    static func noticeID(of review: CodexReview) -> String { "review-" + review.id }
+
+    /// A server that can't start is reported twice at once, and again by each subagent's thread.
+    private mutating func serverStatus(_ params: JSONValue) -> [EngineEvent] {
+        guard params["status"] == "failed", let name = params["name"]?.stringValue,
+              notedServers.insert(name).inserted else { return [] }
+        let text: String
+        if params["failureReason"] == "reauthenticationRequired" {
+            text = "The \(name) tool server needs you to sign in. Run “codex mcp login \(name)” in Terminal."
+        } else {
+            let error = params["error"]?.stringValue.flatMap(CodexItems.firstLine)?
+                .replacing("MCP client for `\(name)` failed to start: ", with: "")
+            let reason = error.map { ": \($0.prefix(300))" } ?? "."
+            text = "The \(name) tool server didn’t start\(reason)"
+        }
+        return shownInTurn(.notice(id: "server-" + name, kind: .toolServer, text: text))
+    }
+
+    private mutating func warning(_ message: String?) -> [EngineEvent] {
+        guard let message, !message.isEmpty, notedWarnings.insert(message).inserted else { return [] }
+        return shownInTurn(.notice(id: "warning-" + message, kind: .warning, text: "Codex: " + message))
+    }
+
+    private mutating func shownInTurn(_ notice: EngineEvent) -> [EngineEvent] {
+        guard openTurnID == nil else { return [notice] }
+        heldNotices.append(notice)
+        return []
+    }
+
+    static func refusal(of what: String) -> EngineEvent {
+        .notice(id: "refused-" + UUID().uuidString, kind: .refused,
+                text: "Shuttle refused a request from Codex: \(what)")
     }
 
     private mutating func openTurn(_ id: String) -> [EngineEvent] {
@@ -219,8 +304,10 @@ struct CodexEventMapper {
         openTurnID = id
         baseline = latestTotals ?? .zero
         openMessages = [:]
+        decliners = [:]
         turnError = nil
-        return takeReviewFindings() + [.turnStarted(.user)]
+        defer { heldNotices = [] }
+        return takeReviewFindings() + [.turnStarted(.user)] + heldNotices
     }
 
     // See docs/notes/implementation-notes.md#codex-events
@@ -289,7 +376,8 @@ struct CodexEventMapper {
             let isStopped = stoppedCommands.remove(id) != nil
             let status: TaskStatus = isStopped ? .stopped
                 : CodexUsage.int(item["exitCode"]) == 0 ? .completed : .failed
-            return CodexItems.results(item, isStopped: isStopped).map(EngineEvent.toolResult)
+            return CodexItems.results(item, isStopped: isStopped, decliner: takeDecliner(of: id))
+                .map(EngineEvent.toolResult)
                 + [.taskFinished(id: id, status: status, outputFile: nil, summary: nil)]
         }
         // See docs/notes/implementation-notes.md#codex-events
@@ -320,6 +408,11 @@ struct CodexEventMapper {
                 ? CodexItems.messageID(item).map { [.userMessage(id: $0, delivery: .started)] } ?? [] : []
         }
         return completedItem(item, live: true)
+    }
+
+    private mutating func takeDecliner(of itemID: String) -> Refuser {
+        // A call still being asked about ended with its turn: nobody answered.
+        decliners.removeValue(forKey: itemID) ?? (itemOfRequest.values.contains(itemID) ? .unknown : .agent)
     }
 
     private mutating func shownCalls(_ item: JSONValue) -> [EngineEvent] {
@@ -357,7 +450,8 @@ struct CodexEventMapper {
             return [.thinking(id: id, text: text, durationMs: duration)]
 
         case "commandExecution", "fileChange", "mcpToolCall", "webSearch":
-            return shownCalls(item) + CodexItems.results(item).map(EngineEvent.toolResult)
+            return shownCalls(item)
+                + CodexItems.results(item, decliner: live ? takeDecliner(of: id) : .unknown).map(EngineEvent.toolResult)
 
         case "contextCompaction":
             return [.compacted]
@@ -443,6 +537,10 @@ struct CodexEventMapper {
             return childTurnCompleted(child, params["turn"] ?? .null)
         case "serverRequest/resolved":
             return requestResolved(params)
+        case "item/autoApprovalReview/completed":
+            return reviewed(params, requester: Self.name(ofSubagent: children[child]?.name))
+        case "mcpServer/startupStatus/updated":
+            return serverStatus(params)
         case "item/started", "item/completed":
             if method == "item/started", let item = params["item"], item["type"] == "fileChange",
                let id = item["id"]?.stringValue {
@@ -454,12 +552,42 @@ struct CodexEventMapper {
         }
     }
 
+    private static func name(ofSubagent name: String?) -> String {
+        name.map { "the subagent “\($0)”" } ?? "a subagent"
+    }
+
+    // See docs/notes/implementation-notes.md#codex-events
+    private mutating func strangerEvents(of thread: String, method: String, params: JSONValue) -> [EngineEvent] {
+        switch method {
+        case "serverRequest/resolved":
+            return requestResolved(params)
+        case "turn/completed":
+            strangers[thread] = nil
+            return withdrawRequests(of: thread)
+        case "item/autoApprovalReview/completed":
+            return reviewed(params, requester: Self.name(ofSubagent: nil))
+        case "mcpServer/startupStatus/updated":
+            return serverStatus(params)
+        case "item/started":
+            if let item = params["item"], item["type"] == "fileChange", let id = item["id"]?.stringValue {
+                strangers[thread, default: [:]][id] = item
+            }
+            return []
+        default:
+            return []
+        }
+    }
+
+    private mutating func withdrawRequests(of thread: String) -> [EngineEvent] {
+        childOfRequest.filter { $0.value == thread }.keys.sorted().map { id in
+            noteAnswered(requestID: id)
+            return .approvalWithdrawn(id: id)
+        }
+    }
+
     private mutating func childTurnCompleted(_ child: String, _ turn: JSONValue) -> [EngineEvent] {
         guard var agent = children[child] else { return [] }
-        var events = childOfRequest.filter { $0.value == child }.keys.sorted().map { id in
-            noteAnswered(requestID: id)
-            return EngineEvent.approvalWithdrawn(id: id)
-        }
+        var events = withdrawRequests(of: child)
         if let activity = agent.heldActivity {
             events.append(.taskProgress(TaskProgress(id: child, activity: activity, output: nil)))
         }
@@ -508,14 +636,13 @@ struct CodexEventMapper {
 
     private mutating func serverRequest(id rpcID: JSONValue, method: String, params: JSONValue) -> [EngineEvent] {
         let child = params["threadId"]?.stringValue.flatMap { $0 == threadID ? nil : $0 }
-        let agent = child.flatMap { children[$0] }
-        guard child == nil || agent != nil else { return [] }
         let id = Self.requestKey(rpcID)
         let itemID = params["itemId"]?.stringValue
         let reason = params["reason"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
         let kind: ApprovalRequest.Kind
         var toolKind = ToolKind.command
         var files: [String] = []
+        var link: URL?
         switch method {
         case "item/commandExecution/requestApproval":
             let command = CodexItems.displayCommand(params["command"]?.stringValue ?? "")
@@ -523,75 +650,61 @@ struct CodexEventMapper {
                          switchMode: nil)
             pending[id] = .command(rpcID: rpcID)
         case "item/fileChange/requestApproval":
-            if hasNoFolder, let root = params["grantRoot"], !root.isNull {
-                refusals[id] = ["decision": "decline"]
-                return []
-            }
-            let item = itemID.flatMap { (agent?.fileChangeItems ?? fileChangeItems)[$0] } ?? .null
+            let started = child.map { children[$0]?.fileChangeItems ?? strangers[$0] ?? [:] } ?? fileChangeItems
+            let item = itemID.flatMap { started[$0] } ?? .null
             let changes = CodexItems.changes(item)
             let paths = changes.map { CodexItems.display($0.path, cwd: snapshot?.cwd) }
             toolKind = .edit
             files = changes.flatMap { [$0.path, $0.movePath].compactMap { $0 } }
             kind = .tool(name: "Edit", summary: paths.isEmpty ? "File changes" : paths.joined(separator: ", "),
-                         detail: reason, sessionRule: "edits to these files", switchMode: nil)
+                         detail: Self.joined(reason, params["grantRoot"]?.stringValue.map(Self.coverage(ofRoot:))),
+                         sessionRule: "edits to these files", switchMode: nil)
             pending[id] = .fileChange(rpcID: rpcID)
         case "item/permissions/requestApproval":
-            let asked = params["permissions"] ?? .null
-            let requested = hasNoFolder ? Self.withoutWriting(asked) : asked
-            if hasNoFolder, requested == [:] {
-                refusals[id] = ["permissions": [:], "scope": "turn"]
-                return []
-            }
+            let requested = params["permissions"] ?? .null
             toolKind = .other
-            kind = .tool(name: "Permissions", summary: Self.permissionsSummary(requested), detail: reason,
-                         sessionRule: nil, switchMode: nil)
+            let coverage = hasNoFolder && CodexPermissions.includesWriting(requested) ? Self.writingCoverage : nil
+            kind = .tool(name: "Permissions", summary: CodexPermissions.summary(requested) ?? "More permissions",
+                         detail: Self.joined(reason, coverage), sessionRule: nil, switchMode: nil)
             pending[id] = .permissions(rpcID: rpcID, requested: requested)
         case "mcpServer/elicitation/request":
             guard let elicitation = CodexElicitation(params) else {
-                let asked = (params["title"] ?? params["message"])?.stringValue ?? "something"
-                return [.failure(message: "Codex asked for \u{201C}\(asked)\u{201D}, which Shuttle can't show, "
-                    + "so it went unanswered.")]
+                let server = params["serverName"]?.stringValue ?? "unnamed"
+                let asked = (params["title"] ?? params["message"])?.stringValue.map { ": “\($0)”" } ?? "."
+                return [Self.refusal(of: "the \(server) tool server asked for something Shuttle can’t show yet"
+                    + asked)]
             }
             toolKind = .other
             kind = elicitation.card
+            link = elicitation.link
             pending[id] = .elicitation(rpcID: rpcID, elicitation)
+        case "item/tool/requestUserInput":
+            guard let input = CodexUserInput(params) else {
+                return [Self.refusal(of: "it asked questions Shuttle can’t read (\(method)).")]
+            }
+            toolKind = .other
+            kind = .questions(input.questions)
+            pending[id] = .userInput(rpcID: rpcID, input)
         default:
-            return []
+            return [Self.refusal(of: "it asked for something Shuttle can’t show yet (\(method)).")]
         }
         childOfRequest[id] = child
+        if child == nil { itemOfRequest[id] = itemID }
         return [.approvalRequested(ApprovalRequest(id: id, toolCallID: child == nil ? itemID : nil, kind: kind,
-                                                   requester: agent?.name, toolKind: toolKind, files: files))]
+                                                   requester: child.map { children[$0]?.name ?? "a subagent" },
+                                                   toolKind: toolKind, files: files, link: link))]
     }
 
-    /// Only the parts known not to write: network access and reading.
-    private static func withoutWriting(_ asked: JSONValue) -> JSONValue {
-        var kept: [String: JSONValue] = [:]
-        if let network = asked["network"], network["enabled"]?.boolValue == true { kept["network"] = network }
-        var fileSystem: [String: JSONValue] = [:]
-        if let read = asked["fileSystem"]?["read"]?.arrayValue, !read.isEmpty { fileSystem["read"] = .array(read) }
-        let entries = (asked["fileSystem"]?["entries"]?.arrayValue ?? []).filter { $0["access"] == "read" }
-        if !entries.isEmpty {
-            fileSystem["entries"] = .array(entries)
-            fileSystem["globScanMaxDepth"] = asked["fileSystem"]?["globScanMaxDepth"]
-        }
-        if !fileSystem.isEmpty { kept["fileSystem"] = .object(fileSystem) }
-        return .object(kept)
+    static let writingCoverage = "Allow lets Codex write there without asking again for the rest of this reply, "
+        + "so it can save more than one file."
+
+    private static func coverage(ofRoot root: String) -> String {
+        "Allow may let Codex write anywhere in \(root) without asking again for the rest of this session."
     }
 
-    private static func permissionsSummary(_ requested: JSONValue) -> String {
-        var parts: [String] = []
-        if requested["network"]?["enabled"]?.boolValue == true { parts.append("Network access") }
-        let fileSystem = requested["fileSystem"]
-        for (key, label) in [("read", "Read"), ("write", "Write")] {
-            let paths = fileSystem?[key]?.arrayValue?.compactMap(\.stringValue) ?? []
-            if !paths.isEmpty { parts.append("\(label) \(paths.joined(separator: ", "))") }
-        }
-        for entry in fileSystem?["entries"]?.arrayValue ?? [] {
-            guard let access = entry["access"]?.stringValue else { continue }
-            let target = entry["path"]?["path"]?.stringValue ?? entry["path"]?["pattern"]?.stringValue ?? "files"
-            parts.append("\(access.prefix(1).uppercased() + access.dropFirst()) \(target)")
-        }
-        return parts.isEmpty ? "More permissions" : parts.joined(separator: "; ")
+    private static func joined(_ lines: String?...) -> String? {
+        let lines = lines.compactMap { $0 }
+        return lines.isEmpty ? nil : lines.joined(separator: "\n")
     }
 
     // MARK: - Settings
@@ -631,7 +744,7 @@ struct CodexEventMapper {
     }
 }
 
-private func both<A, B>(_ a: A?, _ b: B?) -> (A, B)? {
+func both<A, B>(_ a: A?, _ b: B?) -> (A, B)? {
     guard let a, let b else { return nil }
     return (a, b)
 }

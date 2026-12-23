@@ -8,6 +8,7 @@ public final class SessionController {
     /// What a launch or resume uses; see docs/notes/implementation-notes.md#controls-before-the-first-message
     public private(set) var request: SessionRequest
     public let agentName: String
+    public var programName: String { engine.descriptor.programName }
     private let drainTimeout: Duration
     private let flushInterval: Duration
     // See docs/notes/implementation-notes.md#stream-coalescing
@@ -508,6 +509,20 @@ public final class SessionController {
         defer { workInFlight -= 1 }
         do {
             try await session.respond(to: requestID, with: decision)
+        } catch is ApprovalNotPending {
+        } catch {
+            report(error)
+        }
+    }
+
+    /// `noticeID`: a notice of kind `.reviewBlocked(canAllow: true)`.
+    public func allowBlocked(_ noticeID: String) async {
+        lastActivityAt = now()
+        guard let session = liveSession else { return }
+        workInFlight += 1
+        defer { workInFlight -= 1 }
+        do {
+            try await session.respond(to: noticeID, with: .allow)
         } catch is ApprovalNotPending {
         } catch {
             report(error)

@@ -68,7 +68,7 @@ before relying on a new feature.
 | Drift record | Not a failure. Names of messages the app saw while you worked and didn't know. Settings shows the same list. |
 
 "Server requests Shuttle doesn't handle" under the schema line is information: Codex gets a "does not handle"
-answer for those today.
+answer for those, and the thread says so.
 
 ## What is checked, feature by feature
 
@@ -110,12 +110,16 @@ feature is tested on sessions recorded from older versions and nothing looks at 
 | Attachments: image, file | | `imageIsSeen`, `aFileAttachmentIsRead` |
 | Saved history: list, read, resume, the time a message was sent | Recent history | `historyMatchesTheLiveThread`, `resumeContinuesHistory` |
 | A refused call still marked after reopening (`permissionDecision` on the saved line): not checked, free or live | | |
+| Tool server questions: form, yes or no, link, and a no | `toolServerQuestionsAreAnswered` | |
+| Asking when Auto mode can't run its check (`askWhenAutoModeCannotCheck`): not checked, since `initialize` takes any key and nothing here can switch the check off | | |
 | The project's `CLAUDE.md` | reported by Claude startup | `projectInstructionsAreLoaded` |
 | Message types Shuttle doesn't know | Drift record, as you work | |
 | Open in Claude Desktop: not checked, since the link belongs to the desktop app and would add a thread to it | | |
 
-Recorded only: thinking blocks, PDF attachments, permission-denied notices, running a plugin's command, and MCP
-servers beyond their count.
+Recorded only: thinking blocks, PDF attachments, permission-denied notices (that they name a subagent is tested with
+made-up lines), running a plugin's command, and MCP servers beyond their count. Tested with made-up lines only: the
+notice for servers that failed or need a sign-in, and a switch to another model (`model_fallback`,
+`model_refusal_fallback`, `model_consent_fallback`), which can't be brought about on purpose.
 
 ### Codex
 
@@ -134,6 +138,9 @@ servers beyond their count.
 | Approvals from a subagent | | `liveSubagentApproval` |
 | Computer use: asking for an app, remembered for the session (needs the ChatGPT app) | Codex schema (`mcpServer/elicitation/request`) | `liveComputerUseAsksOnceForASession` |
 | Full access asks instead of refusing | `fullAccessLetsAppRequestsThrough` | |
+| Tool server questions: form, yes or no, link, and a no | `toolServerQuestionsAreAnswered` | |
+| A tool server that can't start is reported | `aServerThatCannotStartIsReported` | |
+| Auto-review: a block is shown, and "Allow anyway" | `theRecordOfABlockIsReadable` (the record's fields) | `liveBlockedActionCanBeAllowed` |
 | Extra folders | | `liveRemoveFolder`, `liveRemovedFolderStaysAway` |
 | Image attachment | | `liveImageIsSeen` |
 | Running skills, several in one message, and the typed `/name` in saved history | | `liveTwoSkillsInOneMessage` |
@@ -147,8 +154,10 @@ servers beyond their count.
 | No folder: save elsewhere | | `noFolderSaveElsewhere` |
 | Saved history: list, read, archive, the time a message was sent | Recent history | `liveClientIDSurvivesHistory`, `liveListAndArchive` |
 
-Recorded only: file approvals (`record_codex.py --scenario approval` re-records them), and running a plugin's
-command.
+Recorded only: file approvals (`record_codex.py --scenario approval` re-records them), warnings, and running a plugin's
+command. Tested with made-up messages only, because none has been seen: questions that hold up the reply
+(`item/tool/requestUserInput`), requests from a subagent's own subagent, a review that ran out of time, a switch to
+another model (`model/rerouted`), and writing beyond one save without a folder.
 
 For both agents the interface itself (notifications, the Activity panel, menus) is tested on recorded data only.
 

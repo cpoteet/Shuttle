@@ -1,0 +1,7 @@
+{"type":"control_request","request_id":"i1","request":{"subtype":"initialize"}}
+{"type":"control_request","request_id":"form","request":{"subtype":"mcp_call","server":"questions","tool":"mcp__questions__form","arguments":{}}}
+{"type":"control_response","response":{"subtype":"success","request_id":"2334c2bf-419e-4165-9b27-5fb8b4fab863","response":{"action":"accept","content":{"name":"Ann","daily":false}}}}
+{"type":"control_request","request_id":"confirm","request":{"subtype":"mcp_call","server":"questions","tool":"mcp__questions__confirm","arguments":{}}}
+{"type":"control_response","response":{"subtype":"success","request_id":"35669cb2-efab-400e-af74-5e63a5f71cd7","response":{"action":"accept","content":{}}}}
+{"type":"control_request","request_id":"link","request":{"subtype":"mcp_call","server":"questions","tool":"mcp__questions__link","arguments":{}}}
+{"type":"control_response","response":{"subtype":"success","request_id":"aaacc3bf-8080-4675-84b0-cad0fd189ccd","response":{"action":"accept"}}}

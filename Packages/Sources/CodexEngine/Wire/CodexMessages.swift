@@ -51,7 +51,6 @@ enum CodexMessage: Equatable {
 
     /// Never shown and never acted on; see docs/notes/implementation-notes.md#codex-connection
     static let droppedNotifications: Set<String> = [
-        "mcpServer/startupStatus/updated",
         "turn/moderationMetadata",
         "remoteControl/status/changed",
     ]

@@ -259,7 +259,7 @@ actor ClaudeLiveSession: LiveSession {
     }
 
     /// The reply's `response`. See docs/notes/implementation-notes.md#control-requests
-    private func sendControl(_ control: SessionControl?, line makeLine: (String) throws -> Data) async throws
+    func sendControl(_ control: SessionControl?, line makeLine: (String) throws -> Data) async throws
         -> JSONValue? {
         guard closing == nil, !hasEnded, exitCode == nil else { throw ClaudeEngineError.sessionNotRunning }
         controlsSent += 1
@@ -302,15 +302,16 @@ actor ClaudeLiveSession: LiveSession {
         guard closing == nil, !hasEnded, exitCode == nil else { throw ClaudeEngineError.sessionNotRunning }
         let decision = hasNoFolder
             ? ClaudeNoFolder.decision(decision, onPlan: mapper.isPlan(requestID)) : decision
+        let stops = if case .deny(_, interrupt: true) = decision { !mapper.isForm(requestID) } else { false }
         guard let line = mapper.reply(to: requestID, with: decision) else { throw ApprovalNotPending() }
         if hold(line, isUserLine: false, done: { _ in }) {
-            if case .deny(_, interrupt: true) = decision { queueUnwaitedControl(.interrupt) }
+            if stops { queueUnwaitedControl(.interrupt) }
             return
         }
         let writer = stdin
         let result: Result<Void, any Error> = await withCheckedContinuation { continuation in
             writer.write(line) { continuation.resume(returning: $0) }
-            if case .deny(_, interrupt: true) = decision { queueUnwaitedControl(.interrupt) }
+            if stops { queueUnwaitedControl(.interrupt) }
         }
         if case .failure(let error) = result { throw Self.sendError(error) }
     }
@@ -433,6 +434,15 @@ actor ClaudeLiveSession: LiveSession {
         emit(mapper.map(wire))
         if mapper.takeChecklistChange() { readChecklist() }
         switch wire {
+        case .elicitation(let id, _) where !mapper.isPending(id):
+            drift?.note(engine: .claude, name: "control_request:elicitation", reason: .refused, cliVersion: cliVersion)
+            refuse(id)
+        case .unhandledRequest(let id, let subtype):
+            if subtype == "can_use_tool" {
+                drift?.note(engine: .claude, name: "control_request:can_use_tool", reason: .refused,
+                            cliVersion: cliVersion)
+            }
+            refuse(id)
         case .result:
             requestUsage()
             requestContext(after: .growth)
@@ -443,6 +453,12 @@ actor ClaudeLiveSession: LiveSession {
         default:
             break
         }
+    }
+
+    /// The CLI waits for an answer to each of its requests, for as long as it takes.
+    private func refuse(_ requestID: String) {
+        guard let line = try? ClaudeControl.refusalLine(to: requestID) else { return }
+        stdin.write(line) { _ in }
     }
 
     // See docs/notes/implementation-notes.md#drift-record

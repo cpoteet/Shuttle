@@ -8,9 +8,10 @@ enum ClaudeWireDrift {
         "type:control_response", "type:rate_limit_event", "type:result", "type:stream_event", "type:system",
         "type:user",
         "system:background_tasks_changed", "system:commands_changed", "system:compact_boundary", "system:init",
+        "system:model_consent_fallback", "system:model_fallback", "system:model_refusal_fallback",
         "system:permission_denied", "system:status", "system:task_notification", "system:task_progress",
         "system:task_started", "system:task_updated",
-        "control_request:can_use_tool",
+        "control_request:can_use_tool", "control_request:elicitation",
         "block:text", "block:thinking", "block:tool_result", "block:tool_use",
         "stream:content_block_delta", "stream:content_block_start", "stream:message_start",
         "delta:text_delta", "delta:thinking_delta",
@@ -18,9 +19,10 @@ enum ClaudeWireDrift {
 
     static let ignored: Set<String> = [
         "type:conversation_reset", "type:tool_progress",
-        "system:control_request_progress", "system:hook_response", "system:hook_started", "system:post_turn_summary", "system:session_title_changed",
-        "system:task_summary", "system:thinking_tokens",
-        "block:document", "block:image",
+        "system:control_request_progress", "system:elicitation_complete", "system:hook_response", "system:hook_started",
+        "system:model_refusal_no_fallback", "system:permission_check_status", "system:post_turn_summary",
+        "system:session_title_changed", "system:task_summary", "system:thinking_tokens",
+        "block:advisor_tool_result", "block:document", "block:image", "block:server_tool_use",
         "stream:content_block_stop", "stream:message_delta", "stream:message_stop",
         "delta:input_json_delta", "delta:signature_delta",
     ]
@@ -31,7 +33,6 @@ enum ClaudeWireDrift {
         "type:rate_limit_event",
         "system:permission_denied", "system:task_notification", "system:task_progress", "system:task_started",
         "system:task_updated",
-        "control_request:can_use_tool",
     ]
 
     /// `decoded` says whether `ClaudeWireEvent.decode` made an event of the line.
@@ -62,7 +63,7 @@ enum ClaudeWireDrift {
             break
         }
         var findings = names.filter { !handled.contains($0) && !ignored.contains($0) }
-            .map { DriftFinding(name: $0, reason: .unrecognized) }
+            .map { DriftFinding(name: $0, reason: $0.hasPrefix("control_request:") ? .refused : .unrecognized) }
         let subject = names.count > 1 && type != "assistant" && type != "user" ? names[1] : names[0]
         if !decoded, !isSubagentLine, findings.isEmpty, mustDecode.contains(subject) {
             findings.append(DriftFinding(name: subject, reason: .unreadable))

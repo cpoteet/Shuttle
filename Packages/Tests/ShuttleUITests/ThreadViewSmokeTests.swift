@@ -269,7 +269,7 @@ import Testing
             nil,
             ToolResult(toolCallID: "t", isError: false, text: "ok"),
             ToolResult(toolCallID: "t", isError: true, text: "exit 1"),
-            ToolResult(toolCallID: "t", isError: true, text: "denied", deniedByUser: true),
+            ToolResult(toolCallID: "t", isError: true, text: "denied", refusedBy: .user),
         ]
         for result in results {
             for isRunning in [false, true] {
@@ -277,6 +277,13 @@ import Testing
                     .height > 0)
             }
         }
+    }
+
+    @Test func aRefusedCallSaysWhoRefusedIt() {
+        func label(_ refuser: Refuser) -> String { ToolRowView.refusal(by: refuser, programName: "Codex") }
+        #expect([Refuser.user, .agent, .hook, .unknown].map(label) == [
+            "You denied this", "Refused by Codex", "Refused by a hook", "Declined",
+        ])
     }
 
     @Test func toolRowShowsASummaryOnlyWhenItAddsToTheName() {
@@ -289,9 +296,13 @@ import Testing
     }
 
     @Test func noticesBuildForEveryKind() {
-        for kind in [NoticeKind.interrupted, .permissionDenied, .compacted] {
+        for kind in [NoticeKind.interrupted, .permissionDenied, .compacted, .refused, .toolServer, .modelSwitched,
+                     .warning] {
             #expect(Self.render(NoticeRowView(kind: kind, text: "Stopped")).height > 0)
         }
+        let plain = Self.render(NoticeRowView(kind: .reviewBlocked(canAllow: false), text: "Blocked")).height
+        let withButton = Self.render(NoticeRowView(kind: .reviewBlocked(canAllow: true), text: "Blocked")).height
+        #expect(withButton > plain)
     }
 
     // MARK: - Diff rows

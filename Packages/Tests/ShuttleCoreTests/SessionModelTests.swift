@@ -469,6 +469,24 @@ struct SessionModelTests {
         #expect(model.items.last == .notice(id: "denied-t1", kind: .permissionDenied, text: "Bash was blocked: needs approval"))
     }
 
+    @Test func permissionDeniedNamesTheSubagent() {
+        let model = SessionModel()
+        model.apply(.permissionDenied(toolCallID: "t1", toolName: "Bash", message: "no", requester: "the subagent “Look”"))
+        #expect(model.items.last == .notice(id: "denied-t1", kind: .permissionDenied,
+                                            text: "Bash, called by the subagent “Look”, was blocked: no"))
+    }
+
+    @Test func aBlockCanBeAllowedOnlyWhileTheSessionRuns() {
+        let model = SessionModel()
+        model.apply(.turnStarted(.user))
+        model.apply(.notice(id: "r1", kind: .reviewBlocked(canAllow: true), text: "Blocked"))
+        model.apply(.notice(id: "s1", kind: .toolServer, text: "mail"))
+        model.apply(.notice(id: "s1", kind: .toolServer, text: "mail"))
+        #expect(model.items.count == 2)
+        model.apply(.ended(exitCode: 0))
+        #expect(model.items.first == .notice(id: "r1", kind: .reviewBlocked(canAllow: false), text: "Blocked"))
+    }
+
     @Test func permissionDeniedWithoutToolCallStillHasAnID() {
         let model = SessionModel()
         model.apply(.permissionDenied(toolCallID: nil, toolName: "Bash", message: "no"))
@@ -677,7 +695,7 @@ struct SessionModelTests {
     @Test func toolResultCarriesFileChange() throws {
         let model = SessionModel()
         let change = edit("/p/a.swift", added: 2, removed: 1)
-        let result = ToolResult(toolCallID: "e1", isError: false, text: nil, deniedByUser: false, fileChange: change)
+        let result = ToolResult(toolCallID: "e1", isError: false, text: nil, fileChange: change)
         model.apply(.toolCall(call("e1", name: "Edit", kind: .edit, summary: "/p/a.swift", filePath: "/p/a.swift")))
         model.apply(.toolResult(result))
         guard case .tool(_, let stored) = model.items[0] else { Issue.record("not tool"); return }

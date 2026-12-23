@@ -12,7 +12,7 @@ struct TurnRecordTests {
     private func editItem(_ id: String, _ change: FileChange?) -> ThreadItem {
         .tool(call: ToolCall(id: id, name: "Edit", kind: .edit, summary: change?.path ?? "", filePath: change?.path,
                              input: nil),
-              result: ToolResult(toolCallID: id, isError: false, text: nil, deniedByUser: false, fileChange: change))
+              result: ToolResult(toolCallID: id, isError: false, text: nil, fileChange: change))
     }
 
     @Test func changedFilesMergePerPath() {

@@ -155,7 +155,7 @@ import Testing
     @Test func permissionDeniedFromFixture() throws {
         let events = try Self.replay("claude-permission-prompts-no-tool", sends: [])
         let denials = events.compactMap { event -> (String?, String, String)? in
-            if case let .permissionDenied(id, name, message) = event { (id, name, message) } else { nil }
+            if case let .permissionDenied(id, name, message, _) = event { (id, name, message) } else { nil }
         }
         #expect(denials.count == 4)
         #expect(denials.allSatisfy { $0.1 == "Bash" && !$0.2.isEmpty })

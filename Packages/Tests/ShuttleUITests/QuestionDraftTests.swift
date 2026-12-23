@@ -17,6 +17,44 @@ struct QuestionDraftTests {
         #expect(draft.decision == .answer(["Q": ["B"]]))
     }
 
+    private static func optional(_ text: String, options: [String] = ["A", "B"]) -> AgentQuestion {
+        AgentQuestion(question: text, header: nil, options: options.map { .init(label: $0, detail: nil) },
+                      allowsMultiple: false, isOptional: true, allowsOther: options.isEmpty)
+    }
+
+    @Test func anOptionalQuestionCanBeLeftOut() {
+        var flow = QuestionFlow([Self.question("Q"), Self.optional("O"), Self.optional("T", options: [])])
+        #expect(!flow.draft.isComplete)
+        _ = flow.choose("A")
+        #expect(flow.key(.confirm, editingOther: false) == .handled)
+        #expect(flow.key(.confirm, editingOther: false) == .handled)
+        #expect(flow.isOnSubmitStep)
+        #expect(flow.key(.confirm, editingOther: false) == .respond(.answer(["Q": ["A"]])))
+    }
+
+    @Test func aSecondClickTakesAnOptionalPickBack() {
+        var flow = QuestionFlow([Self.optional("O")])
+        #expect(flow.choose("A") == .answer(["O": ["A"]]))
+        #expect(flow.choose("A") == nil)
+        #expect(flow.draft.decision == .answer([:]))
+    }
+
+    @Test func otherIsOfferedOnlyWhereItIsTaken() {
+        var flow = QuestionFlow([Self.optional("O")])
+        #expect(flow.key(.digit(3), editingOther: false) == .ignored)
+        var typed = QuestionFlow([Self.optional("T", options: [])])
+        #expect(typed.key(.digit(1), editingOther: false) == .openNote)
+    }
+
+    @Test func aSecretIsNeverShown() {
+        var draft = QuestionDraft([AgentQuestion(question: "Key?", header: nil, options: [], allowsMultiple: false,
+                                                 isSecret: true)])
+        #expect(draft.shownAnswer(in: 0) == "")
+        draft.setOther(" hunter 2 ", in: 0)
+        #expect(draft.shownAnswer(in: 0) == "••••••")
+        #expect(draft.decision == .answer(["Key?": [" hunter 2 "]]))
+    }
+
     @Test func multiPickToggles() {
         var draft = QuestionDraft([Self.question("Q", multiple: true)])
         draft.pick("C", in: 0)

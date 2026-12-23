@@ -77,19 +77,20 @@ enum CodexItems {
         }
     }
 
-    static func results(_ item: JSONValue, isStopped: Bool = false) -> [ToolResult] {
+    /// `decliner`: who to name when the item says it was declined, which is all it says.
+    static func results(_ item: JSONValue, isStopped: Bool = false, decliner: Refuser = .unknown) -> [ToolResult] {
         guard let id = item["id"]?.stringValue else { return [] }
         let status = item["status"]?.stringValue
-        let declined = status == "declined"
-        let failed = status == "failed" || declined
+        let refusedBy = status == "declined" ? decliner : nil
+        let failed = status == "failed" || refusedBy != nil
         switch item["type"]?.stringValue {
         case "commandExecution":
             let exitCode = CodexUsage.int(item["exitCode"])
             return [ToolResult(toolCallID: id, isError: !isStopped && (failed || (exitCode.map { $0 != 0 } ?? false)),
-                               text: capped(item["aggregatedOutput"]?.stringValue), deniedByUser: declined)]
+                               text: capped(item["aggregatedOutput"]?.stringValue), refusedBy: refusedBy)]
         case "fileChange":
             return changes(item).enumerated().map { index, change in
-                ToolResult(toolCallID: rowID(id, index), isError: failed, deniedByUser: declined,
+                ToolResult(toolCallID: rowID(id, index), isError: failed, refusedBy: refusedBy,
                            fileChange: failed ? nil : change.fileChange)
             }
         case "mcpToolCall":

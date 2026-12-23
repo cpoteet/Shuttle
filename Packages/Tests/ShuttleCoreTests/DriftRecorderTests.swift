@@ -33,6 +33,20 @@ import Testing
         ])
     }
 
+    /// What an older Shuttle didn't know and this one does.
+    @Test func aLearnedNameLeavesTheRecord() async throws {
+        try await Self.withFile { file in
+            let old = DriftRecorder(file: file)
+            old.note(engine: .fake, name: "system:known_now", reason: .unrecognized, cliVersion: "1.0.0")
+            old.note(engine: .fake, name: "system:still_new", reason: .unrecognized, cliVersion: "1.0.0")
+            old.note(engine: .fake, name: "request:known_now", reason: .refused, cliVersion: "1.0.0")
+            let new = DriftRecorder(file: file)
+            new.learn(["system:known_now", "request:known_now"], of: .fake)
+            #expect(new.entries().map(\.name) == ["system:still_new", "request:known_now"])
+            #expect(DriftEntry.summary(new.entries()) == "1 kind of request refused, 1 unrecognized message type")
+        }
+    }
+
     @Test func repeatedNotesCount() async {
         let clock = Clock()
         let start = clock.now

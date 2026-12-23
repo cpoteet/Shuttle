@@ -57,7 +57,14 @@ public enum TurnOutcome: Sendable, Equatable {
 
 public enum MessageDelivery: Sendable, Equatable { case queued, started, completed }
 
-public enum NoticeKind: Sendable, Equatable { case permissionDenied, interrupted, compacted }
+public enum NoticeKind: Sendable, Equatable {
+    case permissionDenied, interrupted, compacted
+    /// A request was answered with a no that nobody was asked about.
+    case refused
+    /// `canAllow`: the user can still allow it, through `LiveSession.respond` with the notice's id.
+    case reviewBlocked(canAllow: Bool)
+    case toolServer, modelSwitched, warning
+}
 
 public struct TurnUsage: Sendable, Equatable {
     public let inputTokens: Int
@@ -256,7 +263,10 @@ public enum EngineEvent: Sendable, Equatable {
     case checklist(Checklist)
     case approvalRequested(ApprovalRequest)
     case approvalWithdrawn(id: String)
-    case permissionDenied(toolCallID: String?, toolName: String, message: String)
+    /// `requester`: the subagent whose call it was; nil for the session's own agent.
+    case permissionDenied(toolCallID: String?, toolName: String, message: String, requester: String? = nil)
+    /// A line of the engine's own words; one with an id already shown replaces it.
+    case notice(id: String, kind: NoticeKind, text: String)
     case permissionModeChanged(String)
     case modelChanged(String)
     case effortChanged(String)

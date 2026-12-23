@@ -15,12 +15,22 @@ public struct AgentQuestion: Sendable, Equatable {
     public let header: String?
     public let options: [Option]
     public let allowsMultiple: Bool
+    /// May be left without an answer, which then isn't in the answers.
+    public let isOptional: Bool
+    /// Its answer is typed hidden and never shown.
+    public let isSecret: Bool
+    /// Whether an answer of the user's own words is taken beside the options.
+    public let allowsOther: Bool
 
-    public init(question: String, header: String?, options: [Option], allowsMultiple: Bool) {
+    public init(question: String, header: String?, options: [Option], allowsMultiple: Bool, isOptional: Bool = false,
+                isSecret: Bool = false, allowsOther: Bool = true) {
         self.question = question
         self.header = header
         self.options = options
         self.allowsMultiple = allowsMultiple
+        self.isOptional = isOptional
+        self.isSecret = isSecret
+        self.allowsOther = allowsOther
     }
 }
 
@@ -63,9 +73,14 @@ public struct ApprovalRequest: Sendable, Equatable, Identifiable {
     public let files: [String]
     /// Set by the session core, only without a folder.
     public let place: SavePlace?
+    /// A web address the request asks the user to open.
+    public let link: URL?
+    /// Whether a no can say what to do instead.
+    public let takesNote: Bool
 
     public init(id: String, toolCallID: String?, kind: Kind, requester: String? = nil, toolKind: ToolKind? = nil,
-                files: [String] = [], place: SavePlace? = nil) {
+                files: [String] = [], place: SavePlace? = nil, link: URL? = nil,
+                takesNote: Bool = true) {
         self.id = id
         self.toolCallID = toolCallID
         self.kind = kind
@@ -73,6 +88,8 @@ public struct ApprovalRequest: Sendable, Equatable, Identifiable {
         self.toolKind = toolKind
         self.files = files
         self.place = place
+        self.link = link
+        self.takesNote = takesNote
     }
 }
 

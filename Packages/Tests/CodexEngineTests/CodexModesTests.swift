@@ -77,7 +77,8 @@ import Testing
         #expect(CodexModes.id(for: try MapperHarness.result(fixture, line: 32)) == "custom:readOnly:never")
         #expect(CodexModes.isCustom(id))
         #expect(CodexModes.option(forCustom: id) == PermissionModeOption(
-            id: id, name: "Custom (from config)", summary: "Workspace write · never asks", isReportedOnly: true))
+            id: id, name: "Custom (from config)",
+            summary: "Workspace write · never asks: Codex refuses what it finds risky by itself", isReportedOnly: true))
         #expect(CodexModes.option(forCustom: "custom:dangerFullAccess:on-request").summary
             == "Full access · asks when needed")
         #expect(CodexModes.id(for: ["sandbox": ["type": "readOnly"],

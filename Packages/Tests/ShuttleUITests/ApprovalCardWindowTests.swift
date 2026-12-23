@@ -17,10 +17,12 @@ struct ApprovalCardWindowTests {
 
     private final class Log {
         var decisions: [ApprovalDecision] = []
+        var opened: [URL] = []
     }
 
     private struct Harness: View {
         let kind: ApprovalRequest.Kind
+        var link: URL?
         let router: ApprovalKeyRouter
         let drafts: ComposerDrafts
         let controller: SessionController
@@ -28,7 +30,7 @@ struct ApprovalCardWindowTests {
 
         var body: some View {
             VStack(spacing: 0) {
-                ApprovalView(request: ApprovalRequest(id: "r", toolCallID: nil, kind: kind), agentName: "Claude",
+                ApprovalView(request: ApprovalRequest(id: "r", toolCallID: nil, kind: kind, link: link), agentName: "Claude",
                              keys: router) { log.decisions.append($0) }
                     .padding(.bottom, 10)
                 MessageBox(controller: controller, catalog: ClaudeBundledCatalog.catalog,
@@ -40,6 +42,10 @@ struct ApprovalCardWindowTests {
             .padding(24)
             .frame(width: 720)
             .frame(maxHeight: .infinity, alignment: .bottom)
+            .environment(\.openURL, OpenURLAction { url in
+                log.opened.append(url)
+                return .handled
+            })
         }
     }
 
@@ -51,11 +57,11 @@ struct ApprovalCardWindowTests {
                                  request: SessionRequest(folder: FileManager.default.temporaryDirectory))
     }
 
-    private static func show(_ kind: ApprovalRequest.Kind) async -> (NSWindow, Log, ApprovalKeyRouter) {
+    private static func show(_ kind: ApprovalRequest.Kind, link: URL? = nil) async -> (NSWindow, Log, ApprovalKeyRouter) {
         _ = NSApplication.shared
         let log = Log()
         let router = ApprovalKeyRouter(settleTime: .zero)
-        let harness = Harness(kind: kind, router: router, drafts: ComposerDrafts(), controller: controller(), log: log)
+        let harness = Harness(kind: kind, link: link, router: router, drafts: ComposerDrafts(), controller: controller(), log: log)
         let window = KeyWindow(contentRect: NSRect(x: 200, y: 100, width: 720, height: 700), styleMask: [.titled],
                                backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -142,6 +148,18 @@ struct ApprovalCardWindowTests {
                       options: [.init(label: "Apple", detail: nil), .init(label: "Pear", detail: nil)],
                       allowsMultiple: false),
     ])
+
+    @Test func theLinkButtonOpensTheAddressAndDoesNotAnswer() async throws {
+        let link = try #require(URL(string: "https://example.com/in?state=a"))
+        let (window, log, _) = await Self.show(.tool(name: "Sign in", summary: link.absoluteString, detail: nil,
+                                                     sessionRule: nil, switchMode: nil), link: link)
+        defer { window.close() }
+        let content = try #require(window.contentView)
+        #expect(try await AccessibilityText.press("Open in Browser", in: content))
+        await Self.settle()
+        #expect(log.opened == [link])
+        #expect(log.decisions.isEmpty)
+    }
 
     @Test func clickTypeAndReturnInThePlanFeedbackKeepsPlanningWithTheNote() async throws {
         let (window, log, _) = await Self.show(Self.plan)

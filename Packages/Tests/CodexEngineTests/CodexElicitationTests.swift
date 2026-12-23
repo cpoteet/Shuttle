@@ -88,7 +88,7 @@ import Testing
         #expect(await harness.log.wait(for: .approvalWithdrawn(id: "1")))
     }
 
-    @Test func aFormAsksForEveryRequiredField() async throws {
+    @Test func aFormAsksForEveryField() async throws {
         let harness = try await Harness.open()
         harness.request(id: 1, Self.method, [
             "serverName": "mail", "mode": "form", "message": "Set up mail", "requestedSchema": [
@@ -106,11 +106,12 @@ import Testing
             Issue.record("no questions")
             return
         }
-        #expect(questions.map(\.header) == ["Name", "how", "days", "tags", "daily"])
+        #expect(questions.map(\.header) == ["Name", "how", "days", "tags", "daily", "note"])
+        #expect(questions.map(\.isOptional) == [false, false, false, false, false, true])
         #expect(questions[0].question == "Asked by the mail tool server\nSet up mail\nName (name)\nShown to others")
         #expect(questions.map { $0.options.map(\.label) }
-            == [[], ["Once", "Always"], [], ["red", "blue"], ["Yes", "No"]])
-        #expect(questions.map(\.allowsMultiple) == [false, false, false, true, false])
+            == [[], ["Once", "Always"], [], ["red", "blue"], ["Yes", "No"], []])
+        #expect(questions.map(\.allowsMultiple) == [false, false, false, true, false, false])
 
         try await harness.session.send(UserInput(text: "wait"))
         #expect(await !harness.log.events.contains(.approvalWithdrawn(id: "1")))
@@ -146,7 +147,8 @@ import Testing
             detail: "Asked by the mail tool server\nOpen this link in your browser, then choose Allow.",
             sessionRule: nil, switchMode: nil))
         try await harness.session.respond(to: "1", with: .allow)
-        #expect(await harness.reply(to: 1)?["result"] == ["action": "accept", "content": nil])
+        #expect(await harness.reply(to: 1)?["result"] == ["action": "accept"])
+        #expect(await harness.log.events.compactMap(\.approval).first?.link == URL(string: "https://example.com/in"))
     }
 
     @Test(arguments: ["low", "high"], ["computer-use", "mail"])
@@ -163,11 +165,14 @@ import Testing
     }
 
     @Test func aRequestShuttleCannotShowIsReported() async throws {
-        let harness = try await Harness.open()
+        let drift = DriftRecorder(file: nil)
+        let harness = try await Harness.open(drift: drift)
         harness.request(id: 1, Self.method, ["serverName": "bank", "mode": "openai/userVerification",
                                              "title": "Confirm it's you", "description": "d", "challenge": "c"])
-        #expect(await harness.log.wait(for: .failure(message: "Codex asked for \u{201C}Confirm it's you\u{201D}, which "
-            + "Shuttle can't show, so it went unanswered.")))
+        #expect(await harness.log.wait { $0.contains { $0.notice?.kind == .refused } })
+        #expect(await harness.log.events.compactMap(\.notice).map(\.text) == ["Shuttle refused a request from Codex: "
+            + "the bank tool server asked for something Shuttle can’t show yet: “Confirm it's you”"])
+        #expect(drift.entries().map(\.name) == ["request:mcpServer/elicitation/request openai/userVerification"])
         #expect(await harness.reply(to: 1)?["error"]?["code"] == -32601)
     }
 

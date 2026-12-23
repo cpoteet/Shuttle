@@ -70,20 +70,24 @@ public struct FileChange: Sendable, Equatable {
     }
 }
 
+/// Who said no to a tool call. `unknown`: the agent's records don't say.
+public enum Refuser: Sendable, Equatable { case user, agent, hook, unknown }
+
 public struct ToolResult: Sendable, Equatable {
     public let toolCallID: String
     public let isError: Bool
     /// Capped at 100_000 characters by the engine.
     public let text: String?
-    public let deniedByUser: Bool
+    /// nil for a call nobody refused.
+    public let refusedBy: Refuser?
     public let fileChange: FileChange?
 
-    public init(toolCallID: String, isError: Bool, text: String? = nil, deniedByUser: Bool = false,
+    public init(toolCallID: String, isError: Bool, text: String? = nil, refusedBy: Refuser? = nil,
                 fileChange: FileChange? = nil) {
         self.toolCallID = toolCallID
         self.isError = isError
         self.text = text
-        self.deniedByUser = deniedByUser
+        self.refusedBy = refusedBy
         self.fileChange = fileChange
     }
 }
