@@ -216,7 +216,7 @@ private struct TurnPlan {
             return work
         case .tool(let call, let result):
             if let result, result.isError || result.refusedBy != nil { return .show }
-            if call.kind == .sentFiles, result?.outputs.isEmpty == false { return .show }
+            if [.sentFiles, .drawing].contains(call.kind), result?.outputs.isEmpty == false { return .show }
             if call.kind == .question || call.kind == .plan || call.kind == .image { return .show }
             return work
         }

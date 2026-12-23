@@ -111,7 +111,7 @@ feature is tested on sessions recorded from older versions and nothing looks at 
 | No folder: an approved plan asks before it writes | | `noFolderPlanAsksBeforeWriting` |
 | Attachments: image, file | | `imageIsSeen`, `aFileAttachmentIsRead` |
 | Pictures in tool results | | `aToolsPictureIsShown` |
-| Artifacts and sent files in Outputs: tested on the shapes of saved Claude app sessions, since `-p` offers no such tool | | |
+| Artifacts, sent files in Outputs and drawings: tested on the shapes of saved Claude app sessions, since `-p` offers no such tool | | |
 | Saved history: list, read, resume, the time a message was sent | Recent history | `historyMatchesTheLiveThread`, `resumeContinuesHistory` |
 | A refused call still marked after reopening (`permissionDecision` on the saved line): not checked, free or live | | |
 | Tool server questions: form, yes or no, link, and a no | `toolServerQuestionsAreAnswered` | |

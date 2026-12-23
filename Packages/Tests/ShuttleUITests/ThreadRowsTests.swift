@@ -227,6 +227,16 @@ struct ThreadRowsTests {
         #expect(work(ThreadRows.build(model: model, density: .summary)).map(\.items) == [[Self.read], [Self.bash, sending]])
     }
 
+    @Test func aDrawingStandsInTheThread() {
+        let shown = ThreadItem.tool(call: Self.call("d1", .drawing), result: ToolResult(
+            toolCallID: "d1", isError: false, outputs: [.drawing(title: "Card", code: "<p>")]))
+        let model = model { userTurn($0, firstMessage, "Go", [Self.read, shown, Self.bash]) }
+        for density in ThreadDensity.allCases {
+            #expect(ThreadRows.build(model: model, density: density).contains(.item(shown)), "\(density)")
+        }
+        #expect(work(ThreadRows.build(model: model, density: .summary)).map(\.items) == [[Self.read], [Self.bash]])
+    }
+
     // MARK: - Running
 
     @Test func runningTurnShowsLiveWork() {

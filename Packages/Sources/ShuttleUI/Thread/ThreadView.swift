@@ -279,6 +279,10 @@ private struct ThreadRowView: View, Equatable {
             GeneratedImageView(result: result, isRunning: isRunning)
         case .tool(let call, let result?) where call.kind == .sentFiles && !result.outputs.isEmpty:
             SentFilesView(call: call, result: result)
+        case .tool(let call, let result?) where call.kind == .drawing && !result.outputs.isEmpty:
+            ForEach(Array(result.outputs.enumerated()), id: \.offset) { _, output in
+                if case .drawing(let title, let code) = output { DrawingView(title: title, code: code) }
+            }
         case .tool(let call, let result):
             ToolRowView(call: call, result: result, isRunning: isRunning)
         case .notice(let id, let kind, let text):

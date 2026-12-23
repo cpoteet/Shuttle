@@ -149,6 +149,7 @@ struct ToolRowView: View {
         case .checklist: "checklist"
         case .image: "photo"
         case .sentFiles: "paperclip"
+        case .drawing: "paintbrush"
         case .other: "wrench.and.screwdriver"
         }
     }
@@ -159,7 +160,7 @@ extension EnvironmentValues {
     @Entry var programName = ""
 }
 
-private struct CappedScrollText: View {
+struct CappedScrollText: View {
     let text: String
     let color: Color
     @State private var contentHeight: CGFloat = 0

@@ -17,6 +17,9 @@ enum ClaudeTools {
         func string(_ key: String) -> String? {
             input?[key]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
         }
+        if let drawing = drawing(tool: name, input: input) {
+            return ToolCall(id: id, name: "Drawing", kind: .drawing, summary: drawing.title, input: drawing.code)
+        }
         switch name {
         case "Read":
             let path = string("file_path")
@@ -69,6 +72,9 @@ enum ClaudeTools {
 
     static func outputs(toolName: String, input: JSONValue?, content: JSONValue?, result: JSONValue?,
                         looks: [String: PictureLook] = [:]) -> [ToolOutput] {
+        if let drawing = drawing(tool: toolName, input: input) {
+            return [.drawing(title: drawing.title, code: drawing.code)]
+        }
         switch name(ofServerTool: toolName) ?? toolName {
         case "SendUserFile":
             let sizes = Dictionary((result?["attachments"]?.arrayValue ?? []).compactMap { sent in
@@ -88,6 +94,15 @@ enum ClaudeTools {
         default:
             return []
         }
+    }
+
+    // See docs/notes/implementation-notes.md#drawings
+    private static func drawing(tool: String, input: JSONValue?) -> (title: String, code: String)? {
+        guard name(ofServerTool: tool) == "show_widget", let code = input?["widget_code"]?.stringValue,
+              !code.allSatisfy(\.isWhitespace) else { return nil }
+        let words = (input?["title"]?.stringValue ?? "").replacing("_", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return (words.isEmpty ? "Drawing" : words.prefix(1).uppercased() + words.dropFirst(), code)
     }
 
     private static func name(ofServerTool name: String) -> String? {

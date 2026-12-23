@@ -83,6 +83,30 @@ import Testing
         #expect(call.input?.contains("/a.png") == true, "a failed send still says which file")
     }
 
+    private static let widget: JSONValue = ["title": "edit_card_mockup", "widget_code": "<p>Hi</p>",
+                                            "loading_messages": ["Drawing"]]
+
+    @Test func aDrawingIsNamedAndKeepsItsCode() throws {
+        let tool = "mcp__visualize__show_widget"
+        let call = ClaudeTools.call(id: "a", name: tool, input: Self.widget)
+        #expect(call.kind == .drawing && call.name == "Drawing" && call.summary == "Edit card mockup")
+        #expect(call.input == "<p>Hi</p>")
+        #expect(try Self.outputs(tool, input: Self.widget, content: "Shown")
+            == [.drawing(title: "Edit card mockup", code: "<p>Hi</p>")])
+        #expect(try Self.outputs(tool, input: Self.widget, content: "Too long", isError: true) == [])
+    }
+
+    @Test(arguments: [("show_widget", ["widget_code": "<p>"]), ("mcp__a__show_widget", ["title": "x"]),
+                      ("mcp__a__show_widget", ["widget_code": " "])] as [(String, JSONValue)])
+    func anythingElseByThatNameIsAnOrdinaryTool(tool: String, input: JSONValue) throws {
+        #expect(ClaudeTools.call(id: "a", name: tool, input: input).kind == .other)
+        #expect(try Self.outputs(tool, input: input, content: "Done") == [])
+    }
+
+    @Test func aDrawingWithoutATitleIsADrawing() {
+        #expect(ClaudeTools.call(id: "a", name: "mcp__a__show_widget", input: ["widget_code": "<p>"]).summary == "Drawing")
+    }
+
     @Test func sentFilesAreFiles() throws {
         let input: JSONValue = ["files": ["/a/report.md", "/a/b.png"], "status": "normal"]
         #expect(try Self.outputs("SendUserFile", input: input, content: "Sent")

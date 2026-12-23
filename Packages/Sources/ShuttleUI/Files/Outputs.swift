@@ -126,6 +126,7 @@ final class OutputsCollector {
                     found.append(OutputItem(url: URL(fileURLWithPath: path), title: name, isGone: true))
                 }
             case .page(let url, let title): found.append(OutputItem(url: url, title: title))
+            case .drawing: break
             }
         }
         readResults[call.id] = found

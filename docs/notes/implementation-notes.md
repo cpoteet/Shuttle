@@ -1772,6 +1772,22 @@ or hear and `[Watch it](/path/a.mp4)` for a video; Claude mostly cites source, o
   thread: the player's own subviews take the event, so the view isn't there for a wheel's hit test.
 - **A file written again** under the same name is a new picture: `ResultImage.onDisk` takes the date into its id.
 
+## Drawings
+
+The Claude app gives its sessions a tool that draws in the conversation: `mcp__visualize__show_widget`, with `title` and
+`widget_code`, a piece of HTML or SVG. The CLI doesn't offer it, so drawings come only from the app's sessions that
+Shuttle opens (18 in the saved sessions of December 2026). `ClaudeTools` goes by the tool's own name, whatever the
+server is called, and gives the drawing along as `ToolOutput.drawing`. One that failed is an ordinary tool row.
+
+`DrawingView` is a card in the thread, never folded into the work. It has no preview: that takes a web view, and
+Shuttle has none on purpose. "Open in Browser" writes the page to the temporary folder and opens it in the browser that
+takes web addresses, not in the app that takes `.html` files, which can be an editor. Nothing in the page is blocked.
+
+The code is only the inside of a page and counts on names that the app defines: colors, sizes, a few classes and an icon
+font. `DrawingPage` puts them around it, in light and dark. The names are from the app's guide for the tool; the values
+are close to the app's, not copies of them. The icon font (Tabler, by a fixed version) is loaded from the web, and only when
+an icon is used. `openLink` works; `sendPrompt`, which puts text in the app's message box, says that it can't.
+
 ## Outputs
 
 The Activity panel's Outputs section lists what the agent handed over, each once: the newest reply or tool first, and in
@@ -1796,6 +1812,7 @@ the order it named them, since the finished thing usually comes first. It is the
   leaving it out made the section disappear. In Outputs a copy counts as the file it was sent as, so one sent again is
   listed once. Not handled, since it has never been seen: a copy that is only in memory because the temp folder can't be
   written shows in the thread and not in Outputs.
+- **Drawings** are not listed: they have no address or file until one is opened.
 - **Cost.** `OutputsCollector` keeps what it read of each reply until a turn starts or ends, since a later edit can turn
   a cited file into an output. It leaves out the reply still being written: reading a long one with many links took 10
   ms, for each streamed word.
@@ -1822,7 +1839,7 @@ meanwhile; else the footer says the turn still works. The model knows a turn's t
 
 **Answers only** shows a turn's last assistant text and hides the rest; while the turn runs (the last turn,
 `isTurnRunning`, no outcome) it is that text only when nothing but notices followed it. In both densities, failed or
-denied tools, question and plan tools, generated images and sent files always show: they are conversation, not work.
+denied tools, question and plan tools, generated images, sent files and drawings always show: they are conversation, not work.
 
 A work row's `WorkSummary` counts only its own items, so `failures` is zero there. A turn whose items carry file changes
 ends with `.changedFiles` after its last item, in every density and also while it runs. The `.work` row carries the

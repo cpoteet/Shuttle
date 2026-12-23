@@ -1,7 +1,7 @@
 import Foundation
 
 public enum ToolKind: Sendable, Equatable {
-    case read, edit, command, search, fetch, subagent, question, plan, checklist, image, sentFiles, other
+    case read, edit, command, search, fetch, subagent, question, plan, checklist, image, sentFiles, drawing, other
 }
 
 public struct ToolCall: Sendable, Equatable {
@@ -85,10 +85,11 @@ public struct SavedCopy: Sendable, Equatable {
     }
 }
 
-/// Something a tool gave the user: a file on this Mac, or a page at an address.
+/// Something a tool gave the user: a file on this Mac, a page at an address, or a drawing as HTML or SVG.
 public enum ToolOutput: Sendable, Equatable {
     case file(path: String, copy: SavedCopy? = nil)
     case page(URL, title: String)
+    case drawing(title: String, code: String)
 }
 
 public struct ToolResult: Sendable, Equatable {
