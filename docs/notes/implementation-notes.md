@@ -1680,6 +1680,14 @@ that. `ScrollFollow` (a pure type) decides from intent, not from geometry alone:
   stops that, an edge position or `isPositionedByUser` does not. A `ScrollPosition` point is the content offset plus
   the top inset (the toolbar's), so `ScrollMetrics.offset` is measured that way.
 
+**Row heights.** A thread of up to 200 rows is a plain `VStack`, so every row has its real height from the start. A
+`LazyVStack` guesses the rows it hasn't drawn: in real sessions, with their long replies, the thread grew from 4,000 to
+9,900 pt while the reader scrolled up, the scroller shrank, the text jumped, and drawing the rows held the main thread
+for about 40 ms at a time. Laid out whole, the height never changes, no such hold passed 28 ms, and opening took 60 to
+170 ms more (up to 80 rows; 0.2 s in all at 168). AppKit's hit test for each scroll event grows with the rows, so a
+longer thread stays lazy, and `ReaderScrollObserver` does its own only once per trackpad gesture. `ThreadStackChoice`
+settles it when the session is shown, since a switch would rebuild every row.
+
 Text that changes on its own, without the model, sits in an overlay over a fixed space, and only that overlay reads
 the state behind it: the footer's elapsed time, which redraws each second, and the line under a sent message, which
 changes on hover (`MessageHover`). Laid out in the row, or with the row's own body reading the state, a change makes the

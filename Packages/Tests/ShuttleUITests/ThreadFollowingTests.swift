@@ -275,6 +275,32 @@ extension NSScrollView {
         try? await Task.sleep(for: .milliseconds(Int(seconds * 1_000)))
     }
 
+    /// Long replies above short ones, so an average of the rows in view says little about the others.
+    @Test func scrollingUpNeverChangesTheThreadsHeight() async throws {
+        let thread = Thread(turns: 0)
+        defer { thread.close() }
+        let model = thread.controller.model
+        for index in 0..<24 {
+            Thread.userTurn(model, text: "Question \(index)")
+            let paragraph = String(repeating: "Some words in a reply that wraps. ", count: 12)
+            let text = Array(repeating: paragraph, count: index < 12 ? 8 : 1).joined(separator: "\n\n")
+            model.apply(.assistantText(messageID: "m\(index)#0", text: text))
+            model.apply(.turnFinished(Thread.usage))
+        }
+        #expect(await thread.reachesTheEnd())
+        let document = try #require(thread.scrollView.documentView)
+        let height = document.frame.height
+        #expect(height > 5_000)
+        while thread.offset > 1 {
+            let before = thread.offset
+            thread.wheel(lines: 40)
+            await Self.settle(0.12)
+            #expect(abs(document.frame.height - height) < 1)
+            if thread.offset >= before { break }
+        }
+        #expect(thread.offset < 400)
+    }
+
     @Test func slowUpwardScrollDuringAReplyIsNotPulledBack() async {
         let thread = Thread(turns: 12)
         defer { thread.close() }
@@ -681,6 +707,17 @@ extension NSScrollView {
         follow.readerScrolled(.ended)
         follow.readerScrolled(.moved(by: -10, distanceFromBottom: 20))
         #expect(!follow.isFollowing)
+    }
+
+    @Test func onlyAVeryLongThreadGuessesItsHeightAndNeverSwitches() {
+        let one = Thread(turns: 0), other = Thread(turns: 0)
+        defer { one.close(); other.close() }
+        let choice = ThreadStackChoice()
+        let limit = ThreadStackChoice.longestWhole
+        #expect(!choice.isLazy(one.controller, .summary, rowCount: limit))
+        #expect(!choice.isLazy(one.controller, .summary, rowCount: limit + 50))
+        #expect(choice.isLazy(one.controller, .full, rowCount: limit + 1))
+        #expect(!choice.isLazy(other.controller, .full, rowCount: 1))
     }
 
     @Test func aScrollKeyEndsTheWheelsDirection() {

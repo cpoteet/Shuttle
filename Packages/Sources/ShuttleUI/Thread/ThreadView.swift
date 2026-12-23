@@ -14,6 +14,7 @@ public struct ThreadView: View {
     @State private var follow = ScrollFollow()
     @State private var throttle = ScrollThrottle()
     @State private var rowToggles = RowToggleRelay()
+    @State private var stackChoice = ThreadStackChoice()
     @State private var undo = UndoFlow()
     @State private var shownImage: ShownImage?
     @State private var viewport = CGSize(width: 680, height: 520)
@@ -41,7 +42,7 @@ public struct ThreadView: View {
         let rows = ThreadRows.build(model: model, density: density)
         let running = RunningTurn(model: model)
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 22) {
+            stack(isLazy: stackChoice.isLazy(controller, density, rowCount: rows.count)) {
                 ForEach(rows) { row in
                     rowView(row, running: running)
                 }
@@ -91,6 +92,16 @@ public struct ThreadView: View {
             Button("Cancel", role: .cancel) { undo.cancel() }
         } message: { plan in
             Text(verbatim: UndoFlow.confirmation(for: plan, folder: controller.request.folder))
+        }
+    }
+
+    // See docs/notes/implementation-notes.md#following-the-thread
+    @ViewBuilder
+    private func stack(isLazy: Bool, @ViewBuilder rows: () -> some View) -> some View {
+        if isLazy {
+            LazyVStack(alignment: .leading, spacing: 22, content: rows)
+        } else {
+            VStack(alignment: .leading, spacing: 22, content: rows)
         }
     }
 
@@ -383,6 +394,21 @@ final class RowToggleRelay {
 
 extension EnvironmentValues {
     @Entry var rowToggleRelay: RowToggleRelay?
+}
+
+/// Whether a thread is too long to lay out whole. Settled when it is first shown: a switch would rebuild every row.
+@MainActor final class ThreadStackChoice {
+    static let longestWhole = 200
+
+    private var settled: (thread: ObjectIdentifier, density: ThreadDensity, isLazy: Bool)?
+
+    func isLazy(_ controller: SessionController, _ density: ThreadDensity, rowCount: Int) -> Bool {
+        let thread = ObjectIdentifier(controller)
+        if let settled, settled.thread == thread, settled.density == density { return settled.isLazy }
+        let isLazy = rowCount > Self.longestWhole
+        settled = (thread, density, isLazy)
+        return isLazy
+    }
 }
 
 /// At most one pending scroll; a request while one is pending joins it.

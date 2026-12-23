@@ -31,6 +31,7 @@ final class ReaderScrollView: NSView {
     private var previousOffset: CGFloat = 0
     private var observers: [any NSObjectProtocol] = []
     private var monitors: [Any] = []
+    private weak var gestureTarget: NSView?
     private static let scrollKeys: Set<Int> = [kVK_PageUp, kVK_PageDown, kVK_Home, kVK_End, kVK_UpArrow, kVK_DownArrow]
 
     override func viewDidMoveToWindow() {
@@ -81,6 +82,7 @@ final class ReaderScrollView: NSView {
         monitors.forEach(NSEvent.removeMonitor)
         monitors = []
         scrollView = nil
+        gestureTarget = nil
     }
 
     private func boundsChanged() {
@@ -97,16 +99,23 @@ final class ReaderScrollView: NSView {
 
     private func wheelTurned(_ event: NSEvent) {
         guard let scrollView, let window = event.window, window === scrollView.window,
-              abs(event.scrollingDeltaY) > abs(event.scrollingDeltaX),
-              let content = window.contentView,
-              let hit = content.hitTest(content.superview?.convert(event.locationInWindow, from: nil)
-                                        ?? event.locationInWindow),
+              let hit = target(of: event, in: window), abs(event.scrollingDeltaY) > abs(event.scrollingDeltaX),
               hit.isDescendant(of: scrollView) else { return }
         let isUp = event.scrollingDeltaY > 0
         let moving = Self.scrollViewThatMoves(up: isUp, from: hit)
         guard moving === scrollView || (moving == nil && !isUp) else { return }
         let isSlight = event.hasPreciseScrollingDeltas && abs(event.scrollingDeltaY) <= ScrollFollow.bottomSlack
         onScroll(.wheel(up: isUp, isSlight: isSlight))
+    }
+
+    /// Looked up once per trackpad gesture, since it walks every row of the thread.
+    private func target(of event: NSEvent, in window: NSWindow) -> NSView? {
+        let isUnderWay = event.phase == .changed || event.phase == .ended || !event.momentumPhase.isEmpty
+        if isUnderWay, let gestureTarget { return gestureTarget }
+        guard let content = window.contentView else { return nil }
+        gestureTarget = content.hitTest(content.superview?.convert(event.locationInWindow, from: nil)
+                                        ?? event.locationInWindow)
+        return gestureTarget
     }
 
     /// A long output inside the thread scrolls first; nil when nothing can move that way.
