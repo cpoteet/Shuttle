@@ -1740,7 +1740,7 @@ or hear and `[Watch it](/path/a.mp4)` for a video; Claude mostly cites source, o
   link when it isn't there. Sound has a fixed height and a video's box is always 16:9, so nothing moves once they load.
 - **Playing.** Nothing is loaded before Play except the length and a video's still. One plays at a time, also when a
   video is resumed from its own controls, which is why `MediaPlayback` follows its player's rate. A player pauses when
-  its row goes: when the session is left, and in a thread of over 200 rows also when it scrolls far away. Leaving it to
+  its row goes: when the session is left, and in a thread of over 400 rows also when it scrolls far away. Leaving it to
   the player's release doesn't do, since the app still held the file seconds later. A wheel over a video scrolls the
   thread: the player's own subviews take the event, so the view isn't there for a wheel's hit test.
 - **A file written again** under the same name is a new picture: `ResultImage.onDisk` takes the date into its id.
@@ -1760,6 +1760,15 @@ the order it named them, since the finished thing usually comes first. It is the
 - **`ToolResult.outputs`** is how an engine names what a tool handed over. Claude fills it for a published artifact
   (`Artifact`, and the artifact server's publish tools) and for `SendUserFile`. Claude Code 2.1.357 offers neither to
   `-p`; they come from sessions of the Claude app that Shuttle opens. Codex's tools give no lasting address.
+- **Sent files** (`ToolKind.sentFiles`, `SentFilesView`) stand in the thread like a generated image. The Claude app
+  sends them from a temporary folder that is emptied within a day, and the session keeps only the path. Claude usually
+  reads a picture before it sends it, so `ClaudeEventMapper` keeps its last look at each path and gives it along as the
+  output's `SavedCopy`: 72 of 166 sent pictures in the saved sessions have one. The session records the file's size at
+  the look and at the sending; when they differ (12 of 79) the picture was drawn again in between, and the thread says
+  it is an earlier version. A file with no copy is named as no longer available, in the thread and in Outputs, since
+  leaving it out made the section disappear. In Outputs a copy counts as the file it was sent as, so one sent again is
+  listed once. Not handled, since it has never been seen: a copy that is only in memory because the temp folder can't be
+  written shows in the thread and not in Outputs.
 - **Cost.** `OutputsCollector` keeps what it read of each reply until a turn starts or ends, since a later edit can turn
   a cited file into an output. It leaves out the reply still being written: reading a long one with many links took 10
   ms, for each streamed word.
@@ -1771,17 +1780,25 @@ Not handled, since none has been seen: a generated image that Codex names only b
 
 ## Thread rows
 
-`ThreadRows.build` turns the model into rows in one pass: it maps item ids to turns once, decides per turn what each
-item becomes, then walks `items` in order, so a user message shows where it is, also between a turn's items. Thinking or
-assistant text that is empty or only whitespace never shows in any density, not even inside a `.work` row. Notices
-always show. In Full every other item shows as itself. In Summary and Answers only a turn's answer is its last assistant
-text; while the turn runs (the last turn, `isTurnRunning`, no outcome) it is that text only when nothing but notices
-followed it, so a text a tool followed folds as the work grows. Failed or denied tools always show. Question and plan
-tools and generated images always show: they are conversation, not work. Everything else folds in Summary and hides in Answers only. A turn has
-at most one `.work` row (`work-<turn id>`), placed where its first folded item was, holding every folded item, also work
-after the answer (an interrupted turn); a turn with nothing to fold has none. Its `WorkSummary` counts only the folded
-items, as Clarc's did, so `failures` is zero there, and carries the turn's duration. A turn whose items carry file
-changes ends with `.changedFiles` after its last item, in every density and also while it runs. The `.work` row carries the
+`ThreadRows.build` turns the model into rows in one pass: it maps item ids to turns once, decides per item whether it
+shows, folds or hides, then walks `items` in order, so a user message shows where it is, also between a turn's items.
+Thinking or assistant text that is empty or only whitespace never shows in any density, not even inside a `.work` row.
+Notices always show. In Full every other item shows as itself.
+
+**Summary folds only tool work and thinking.** Every reply shows, whether or not tools followed it: until December 2026
+only a turn's last text did, and what the agent said on the way was lost in the row. Items that fold with nothing shown
+between them share one `.work` row (`work-<turn id>-<first item id>`), so a turn has one for each stretch of work.
+Anything shown ends a stretch, a queued user message too; what never shows doesn't. In a running turn a stretch runs
+while nothing has followed it, or while one of its tools still waits for its result, as when a message was sent
+meanwhile; else the footer says the turn still works. The model knows a turn's time and not a stretch's, so "Worked 1m
+59s" stands only on a row that holds all of its turn's work.
+
+**Answers only** shows a turn's last assistant text and hides the rest; while the turn runs (the last turn,
+`isTurnRunning`, no outcome) it is that text only when nothing but notices followed it. In both densities, failed or
+denied tools, question and plan tools, generated images and sent files always show: they are conversation, not work.
+
+A work row's `WorkSummary` counts only its own items, so `failures` is zero there. A turn whose items carry file changes
+ends with `.changedFiles` after its last item, in every density and also while it runs. The `.work` row carries the
 turn's `startedAt` and the card whether the turn ran a `.command` tool, so views need no lookups in the model. While a
 turn runs, the work line names the tool still waiting for its result, else the last one; a tool whose summary is its
 `filePath` shows that path relative to the session folder (`FilePaths.display`, as the changed-files card does).
@@ -1870,11 +1887,11 @@ that. `ScrollFollow` (a pure type) decides from intent, not from geometry alone:
   stops that, an edge position or `isPositionedByUser` does not. A `ScrollPosition` point is the content offset plus
   the top inset (the toolbar's), so `ScrollMetrics.offset` is measured that way.
 
-**Row heights.** A thread of up to 200 rows is a plain `VStack`, so every row has its real height from the start. A
+**Row heights.** A thread of up to 400 rows is a plain `VStack`, so every row has its real height from the start. A
 `LazyVStack` guesses the rows it hasn't drawn: in real sessions, with their long replies, the thread grew from 4,000 to
 9,900 pt while the reader scrolled up, the scroller shrank, the text jumped, and drawing the rows held the main thread
 for about 40 ms at a time. Laid out whole, the height never changes, no such hold passed 28 ms, and opening took 60 to
-170 ms more (up to 80 rows; 0.2 s in all at 168). AppKit's hit test for each scroll event grows with the rows, so a
+170 ms more (up to 80 rows; 0.2 s in all at 168, and at 327 once every reply had a row). AppKit's hit test for each scroll event grows with the rows, so a
 longer thread stays lazy, and `ReaderScrollObserver` does its own only once per trackpad gesture. `ThreadStackChoice`
 settles it when the session is shown, since a switch would rebuild every row.
 

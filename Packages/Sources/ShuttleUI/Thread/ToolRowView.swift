@@ -148,6 +148,7 @@ struct ToolRowView: View {
         case .plan: "list.bullet.clipboard"
         case .checklist: "checklist"
         case .image: "photo"
+        case .sentFiles: "paperclip"
         case .other: "wrench.and.screwdriver"
         }
     }

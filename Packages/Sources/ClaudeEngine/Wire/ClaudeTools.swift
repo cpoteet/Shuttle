@@ -1,6 +1,12 @@
 import Foundation
 import ShuttleCore
 
+/// A picture the agent read, with the size its file had.
+struct PictureLook {
+    let picture: Attachment
+    let size: Double?
+}
+
 enum ClaudeTools {
     static let resultTextLimit = 100_000
     static let checklistTools: Set<String> = ["TaskCreate", "TaskUpdate", "TaskGet", "TaskList"]
@@ -29,6 +35,9 @@ enum ClaudeTools {
         case "Agent", "Task":
             return ToolCall(id: id, name: name, kind: .subagent, summary: string("description") ?? name,
                             input: input?["prompt"]?.stringValue)
+        case "SendUserFile":
+            return ToolCall(id: id, name: name, kind: .sentFiles, summary: string("caption") ?? name,
+                            input: prettyJSON(input))
         case "AskUserQuestion":
             return ToolCall(id: id, name: name, kind: .question, summary: name)
         case "ExitPlanMode", "EnterPlanMode":
@@ -58,10 +67,18 @@ enum ClaudeTools {
         return FileChange(path: path, isNewFile: false, hunks: patch.compactMap(hunk))
     }
 
-    static func outputs(toolName: String, input: JSONValue?, content: JSONValue?, result: JSONValue?) -> [ToolOutput] {
+    static func outputs(toolName: String, input: JSONValue?, content: JSONValue?, result: JSONValue?,
+                        looks: [String: PictureLook] = [:]) -> [ToolOutput] {
         switch name(ofServerTool: toolName) ?? toolName {
         case "SendUserFile":
-            return (input?["files"]?.arrayValue ?? []).compactMap { $0.stringValue.map(ToolOutput.file) }
+            let sizes = Dictionary((result?["attachments"]?.arrayValue ?? []).compactMap { sent in
+                both(sent["path"]?.stringValue, sent["size"]?.numberValue)
+            }, uniquingKeysWith: { first, _ in first })
+            return (input?["files"]?.arrayValue ?? []).compactMap(\.stringValue).map { path in
+                .file(path: path, copy: looks[path].map { look in
+                    SavedCopy(picture: look.picture, isEarlier: both(look.size, sizes[path]).map { $0 != $1 } ?? false)
+                })
+            }
         case "Artifact":
             return page(result).map { [$0] } ?? []
         case "publish_files", "publish_version", "edit_version", "create_from_type":
@@ -81,6 +98,10 @@ enum ClaudeTools {
         guard let address = answer?["url"]?.stringValue, let url = URL(string: address), url.scheme == "https",
               url.path.contains("/artifact/") else { return nil }
         return .page(url, title: answer?["title"]?.stringValue ?? "Artifact")
+    }
+
+    private static func both<A, B>(_ a: A?, _ b: B?) -> (A, B)? {
+        if let a, let b { (a, b) } else { nil }
     }
 
     static func resultImages(_ content: JSONValue?) -> [Attachment] {

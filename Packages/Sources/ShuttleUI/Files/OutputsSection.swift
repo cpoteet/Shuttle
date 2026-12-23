@@ -56,10 +56,12 @@ struct OutputsSection: View {
         }
     }
 
-    /// The folder of a file whose name another has too.
+    /// What is off about it, else the folder of a file whose name another has too.
     nonisolated static func place(of item: OutputItem, among items: [OutputItem]) -> String? {
+        if item.isGone { return "no longer available" }
+        if item.isEarlier { return "earlier version" }
         guard item.url.isFileURL, items.count(where: { $0.title == item.title }) > 1 else { return nil }
-        return item.url.deletingLastPathComponent().lastPathComponent
+        return (item.original ?? item.url).deletingLastPathComponent().lastPathComponent
     }
 
     /// One more than a few shows as itself: a button would take the same line.
@@ -109,17 +111,21 @@ private struct OutputRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .onHover { isHovered = $0 }
-        .help(item.url.isFileURL ? FilePaths.abbreviated(item.url) : item.url.absoluteString)
+        .disabled(item.isGone)
+        .opacity(item.isGone ? 0.55 : 1)
+        .onHover { isHovered = $0 && !item.isGone }
+        .help(item.url.isFileURL ? FilePaths.abbreviated(item.original ?? item.url) : item.url.absoluteString)
         .contextMenu {
-            if item.url.isFileURL {
+            if item.isGone {
+                EmptyView()
+            } else if item.url.isFileURL {
                 FileMenu(file: item.url)
             } else {
                 Button("Open in Browser", action: onOpen)
                 Button("Copy Link") { UserMessageView.copy(item.url.absoluteString) }
             }
         }
-        .task(id: item.id) { await loadThumbnail() }
+        .task(id: item.url) { await loadThumbnail() }
     }
 
     @ViewBuilder
@@ -130,6 +136,10 @@ private struct OutputRow: View {
                 .scaledToFill()
                 .frame(width: 24, height: 24)
                 .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+        } else if item.isGone {
+            Image(systemName: "doc")
+                .font(.system(size: 14))
+                .foregroundStyle(ActivityPalette.secondary)
         } else if item.url.isFileURL {
             Image(nsImage: NSWorkspace.shared.icon(forFile: item.url.path(percentEncoded: false)))
                 .resizable()

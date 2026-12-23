@@ -1,4 +1,4 @@
-// Copied from Clarc (https://github.com/ttnear/Clarc), Packages/Sources/ClarcChatKit/WorkSummaryView.swift, Apache License 2.0. Changed: one row per turn from ThreadRow.work, Shuttle headline and live line, no file-edit rows (the changed-files card has them), Shuttle theme.
+// Copied from Clarc (https://github.com/ttnear/Clarc), Packages/Sources/ClarcChatKit/WorkSummaryView.swift, Apache License 2.0. Changed: rows from ThreadRow.work, Shuttle headline and live line, no file-edit rows (the changed-files card has them), Shuttle theme.
 
 import ShuttleCore
 import SwiftUI
@@ -69,8 +69,13 @@ struct WorkSummaryView: View {
         if isRunning {
             WorkingLabel(tool: currentTool, startedAt: startedAt)
         } else {
-            Text(verbatim: summary.headline.isEmpty ? "Work details" : summary.headline)
+            Text(verbatim: summary.headline.isEmpty ? Self.plainHeadline(of: items) : summary.headline)
         }
+    }
+
+    /// For work that counts as nothing.
+    static func plainHeadline(of items: [ThreadItem]) -> String {
+        items.allSatisfy { if case .thinking = $0 { true } else { false } } ? "Thinking" : "Work details"
     }
 
     private var currentTool: String? { Self.currentTool(in: items, folder: folder) }

@@ -277,6 +277,8 @@ private struct ThreadRowView: View, Equatable {
             ThinkingRowView(text: text, durationMs: durationMs, isStreaming: streamingItemID == item.id)
         case .tool(let call, let result) where call.kind == .image:
             GeneratedImageView(result: result, isRunning: isRunning)
+        case .tool(let call, let result?) where call.kind == .sentFiles && !result.outputs.isEmpty:
+            SentFilesView(call: call, result: result)
         case .tool(let call, let result):
             ToolRowView(call: call, result: result, isRunning: isRunning)
         case .notice(let id, let kind, let text):
@@ -466,7 +468,7 @@ extension EnvironmentValues {
 
 /// Whether a thread is too long to lay out whole. Settled when it is first shown: a switch would rebuild every row.
 @MainActor final class ThreadStackChoice {
-    static let longestWhole = 200
+    static let longestWhole = 400
 
     private var settled: (thread: ObjectIdentifier, density: ThreadDensity, isLazy: Bool)?
 

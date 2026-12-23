@@ -1,7 +1,7 @@
 import Foundation
 
 public enum ToolKind: Sendable, Equatable {
-    case read, edit, command, search, fetch, subagent, question, plan, checklist, image, other
+    case read, edit, command, search, fetch, subagent, question, plan, checklist, image, sentFiles, other
 }
 
 public struct ToolCall: Sendable, Equatable {
@@ -73,9 +73,21 @@ public struct FileChange: Sendable, Equatable {
 /// Who said no to a tool call. `unknown`: the agent's records don't say.
 public enum Refuser: Sendable, Equatable { case user, agent, hook, unknown }
 
+/// A picture as the agent last looked at it, for when its file is gone.
+public struct SavedCopy: Sendable, Equatable {
+    public let picture: Attachment
+    /// The file was written again between that look and the sending.
+    public let isEarlier: Bool
+
+    public init(picture: Attachment, isEarlier: Bool) {
+        self.picture = picture
+        self.isEarlier = isEarlier
+    }
+}
+
 /// Something a tool gave the user: a file on this Mac, or a page at an address.
-public enum ToolOutput: Sendable, Hashable {
-    case file(path: String)
+public enum ToolOutput: Sendable, Equatable {
+    case file(path: String, copy: SavedCopy? = nil)
     case page(URL, title: String)
 }
 

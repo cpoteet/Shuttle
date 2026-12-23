@@ -37,6 +37,19 @@ import Testing
         }
     }
 
+    @Test func aSentFileIsShownFromDiskElseItsCopyElseByName() async throws {
+        try await Self.withFile("a.wav", Self.wav) { file in
+            let copy = SavedCopy(picture: Attachment(kind: .image, name: "Image 1", mediaType: nil, fileURL: file, data: nil),
+                                 isEarlier: true)
+            let result = ToolResult(toolCallID: "1", isError: false, outputs: [
+                .file(path: file.path, copy: copy), .file(path: "/gone/b.png", copy: copy), .file(path: "/gone/c.pdf")])
+            #expect(SentFilesView.parts(of: result, in: nil)
+                == [.present(file), .copy(copy, name: "b.png"), .gone(name: "c.pdf")])
+            let call = ToolCall(id: "1", name: "SendUserFile", kind: .sentFiles, summary: "Six directions")
+            #expect(Self.height(SentFilesView(call: call, result: result)) > 120)
+        }
+    }
+
     @Test func aMissingFileIsStillALink() {
         let height = Self.height(MarkdownView("![Play](/nowhere/a.wav)"))
         #expect(height > 10 && height < 40)
@@ -120,6 +133,9 @@ import Testing
             OutputItem(url: URL(fileURLWithPath: $0), title: ($0 as NSString).lastPathComponent)
         }
         #expect(items.map { OutputsSection.place(of: $0, among: items) } == ["web", "app", nil])
+        let copy = URL(fileURLWithPath: "/copies/1.png")
+        #expect(OutputsSection.place(of: OutputItem(url: copy, title: "a.png", isEarlier: true), among: []) == "earlier version")
+        #expect(OutputsSection.place(of: OutputItem(url: copy, title: "a.png", isGone: true), among: []) == "no longer available")
     }
 
     @Test func aLongListIsCutWhereItSavesALine() {

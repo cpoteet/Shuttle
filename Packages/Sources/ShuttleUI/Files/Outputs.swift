@@ -4,7 +4,13 @@ import ShuttleCore
 nonisolated struct OutputItem: Identifiable, Equatable {
     let url: URL
     let title: String
-    var id: String { url.absoluteString }
+    /// Its file is gone and no copy was kept.
+    var isGone = false
+    /// `url` is a picture from before the file was last written.
+    var isEarlier = false
+    /// The file it was handed over as, when `url` is a copy.
+    var original: URL?
+    var id: String { (original ?? url).absoluteString }
 }
 
 /// What the agent handed over: the newest reply or tool first, each in its own order.
@@ -109,7 +115,16 @@ final class OutputsCollector {
         }
         for output in result.outputs {
             switch output {
-            case .file(let path): LocalFile.resolve(path, in: folder).map { found.append(Self.item($0)) }
+            case .file(let path, let copy):
+                let name = (path as NSString).lastPathComponent
+                if let file = LocalFile.resolve(path, in: folder) {
+                    found.append(Self.item(file))
+                } else if let picture = copy?.picture.fileURL {
+                    found.append(OutputItem(url: picture, title: name, isEarlier: copy?.isEarlier == true,
+                                            original: URL(fileURLWithPath: path)))
+                } else {
+                    found.append(OutputItem(url: URL(fileURLWithPath: path), title: name, isGone: true))
+                }
             case .page(let url, let title): found.append(OutputItem(url: url, title: title))
             }
         }

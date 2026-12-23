@@ -190,19 +190,41 @@ struct ThreadRowsTests {
         #expect(rows.count == 3)
     }
 
-    @Test func workAfterTheLastTextJoinsTheSameRow() {
+    @Test func everyReplyStaysBetweenTheWorkAroundIt() {
         let early = ThreadItem.assistant(id: "m0#0", text: "Looking")
         let model = model { model in
-            userTurn(model, firstMessage, "Go", [early, Self.read, Self.answer, Self.bash])
+            userTurn(model, firstMessage, "Go", [early, Self.thinking, Self.read, Self.answer, Self.bash])
             model.apply(Self.finished(3_000, .interrupted))
         }
-        let rows = ThreadRows.build(model: model, density: .summary)
-        #expect(Array(rows.prefix(3)) == [
+        #expect(Array(ThreadRows.build(model: model, density: .summary).prefix(5)) == [
             .user(id: firstMessage, text: "Go", isQueued: false),
-            .work(turnID: "turn-1", summary: WorkSummary(items: [early, Self.read, Self.bash], durationMs: 3_000),
-                  items: [early, Self.read, Self.bash], isRunning: false, startedAt: Self.epoch),
+            .item(early),
+            .work(turnID: "turn-1", summary: WorkSummary(items: [Self.thinking, Self.read], durationMs: nil),
+                  items: [Self.thinking, Self.read], isRunning: false, startedAt: Self.epoch),
             .item(Self.answer),
+            .work(turnID: "turn-1", summary: WorkSummary(items: [Self.bash], durationMs: nil), items: [Self.bash],
+                  isRunning: false, startedAt: Self.epoch),
         ])
+        #expect(!ThreadRows.build(model: model, density: .answersOnly).contains(.item(early)))
+    }
+
+    /// The Activity panel shows a checklist call, so it doesn't cut a stretch of work in two.
+    @Test func whatNeverShowsDoesNotSplitTheWork() {
+        let checklist = ThreadItem.tool(call: Self.call("t1", .checklist), result: Self.ok("t1"))
+        let blank = ThreadItem.assistant(id: "m0#0", text: " ")
+        let model = model { userTurn($0, firstMessage, "Go", [Self.read, checklist, blank, Self.bash]) }
+        #expect(work(ThreadRows.build(model: model, density: .summary)).map(\.items) == [[Self.read, Self.bash]])
+    }
+
+    @Test func sentFilesStandInTheThread() {
+        let sent = ThreadItem.tool(call: Self.call("s1", .sentFiles),
+                                   result: ToolResult(toolCallID: "s1", isError: false, outputs: [.file(path: "/a.png")]))
+        let sending = ThreadItem.tool(call: Self.call("s2", .sentFiles), result: nil)
+        let model = model { userTurn($0, firstMessage, "Go", [Self.read, sent, Self.bash, sending]) }
+        for density in ThreadDensity.allCases {
+            #expect(ThreadRows.build(model: model, density: density).contains(.item(sent)), "\(density)")
+        }
+        #expect(work(ThreadRows.build(model: model, density: .summary)).map(\.items) == [[Self.read], [Self.bash, sending]])
     }
 
     // MARK: - Running
@@ -219,19 +241,34 @@ struct ThreadRowsTests {
         #expect(live.first?.items == [.tool(call: Self.call("b1", .command), result: nil)])
     }
 
-    @Test func runningTurnFoldsTextThatToolsFollowed() {
+    @Test func aReplyStaysWhenToolsFollowIt() {
         let early = ThreadItem.assistant(id: "m0#0", text: "Looking")
-        let model = model { model in userTurn(model, firstMessage, "Go", [early, Self.bash]) }
+        let model = model { model in userTurn(model, firstMessage, "Go", [Self.read, early, Self.bash]) }
         let rows = ThreadRows.build(model: model, density: .summary)
-        #expect(work(rows).map(\.items) == [[early, Self.bash]])
-        #expect(!rows.contains(.item(early)))
+        #expect(rows.contains(.item(early)))
+        #expect(work(rows).map(\.items) == [[Self.read], [Self.bash]])
+        #expect(work(rows).map(\.isRunning) == [false, true])
     }
 
-    @Test func runningTurnShowsStreamingText() {
+    /// Sending a message while a command runs must not make it look done.
+    @Test func workStillWaitingRunsAfterAMessageFollowsIt() {
+        let waiting = ThreadItem.tool(call: Self.call("b1", .command), result: nil)
+        let model = model { model in
+            userTurn(model, firstMessage, "Go", [Self.read, waiting])
+            model.recordUserMessage(UserMessage(id: secondMessage, text: "Also"))
+            model.apply(.userMessage(id: secondMessage, delivery: .queued))
+        }
+        #expect(work(ThreadRows.build(model: model, density: .summary)).map(\.isRunning) == [true])
+        model.apply(.toolResult(Self.ok("b1")))
+        #expect(work(ThreadRows.build(model: model, density: .summary)).map(\.isRunning) == [false])
+    }
+
+    /// The footer says the turn still works.
+    @Test func workIsDoneOnceAReplyFollowsIt() {
         let model = model { model in userTurn(model, firstMessage, "Go", [Self.bash, Self.answer]) }
         let rows = ThreadRows.build(model: model, density: .summary)
         #expect(rows.last == .item(Self.answer))
-        #expect(work(rows).first?.isRunning == true)
+        #expect(work(rows).map(\.isRunning) == [false])
     }
 
     @Test func turnCutOffBySessionEndIsNotRunning() {
@@ -343,9 +380,11 @@ struct ThreadRowsTests {
         }
         #expect(ThreadRows.build(model: model, density: .summary) == [
             .user(id: firstMessage, text: "First", isQueued: false),
-            .work(turnID: "turn-1", summary: WorkSummary(items: [Self.read, Self.bash, Self.edit], durationMs: nil),
-                  items: [Self.read, Self.bash, Self.edit], isRunning: true, startedAt: Self.epoch),
+            .work(turnID: "turn-1", summary: WorkSummary(items: [Self.read], durationMs: nil), items: [Self.read],
+                  isRunning: false, startedAt: Self.epoch),
             .user(id: secondMessage, text: "Second", isQueued: true),
+            .work(turnID: "turn-1", summary: WorkSummary(items: [Self.bash, Self.edit], durationMs: nil),
+                  items: [Self.bash, Self.edit], isRunning: false, startedAt: Self.epoch),
             .item(Self.answer),
             .changedFiles(turnID: "turn-1", files: [Self.change], ranCommands: true),
         ])
@@ -386,7 +425,8 @@ struct ThreadRowsTests {
 
     @Test func rowIDsAreUnique() {
         let model = model { model in
-            userTurn(model, firstMessage, "Fix it", [Self.thinking, Self.read, Self.edit, Self.bash, Self.answer])
+            userTurn(model, firstMessage, "Fix it", [Self.thinking, Self.read, Self.failedBash, Self.edit, Self.answer,
+                                                     Self.bash])
             model.apply(Self.finished(5_000, .interrupted))
         }
         for density in ThreadDensity.allCases {

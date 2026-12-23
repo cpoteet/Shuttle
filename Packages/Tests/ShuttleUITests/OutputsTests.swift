@@ -87,6 +87,34 @@ import Testing
         #expect(found.links == [])
     }
 
+    /// The Claude app's own temporary folders are emptied within a day.
+    @Test func aSentFileThatIsGoneIsListedByItsCopyOrAsGone() throws {
+        let copy = Attachment(kind: .image, name: "Image 1", mediaType: nil, fileURL: URL(fileURLWithPath: "/copies/1.png"),
+                              data: nil)
+        let outputs = OutputsCollector().collect([Self.tool("1", .sentFiles, ToolResult(
+            toolCallID: "1", isError: false,
+            outputs: [.file(path: "/gone/sheet.png", copy: SavedCopy(picture: copy, isEarlier: false)),
+                      .file(path: "/gone/notes.pdf")]))], folder: nil)
+        #expect(outputs.files == [
+            OutputItem(url: URL(fileURLWithPath: "/copies/1.png"), title: "sheet.png",
+                       original: URL(fileURLWithPath: "/gone/sheet.png")),
+            OutputItem(url: URL(fileURLWithPath: "/gone/notes.pdf"), title: "notes.pdf", isGone: true),
+        ])
+    }
+
+    @Test func copiesAreToldApartByTheFileTheyWereSentAs() {
+        func sent(_ id: String, _ path: String, copy: String, isEarlier: Bool = false) -> ThreadItem {
+            let picture = Attachment(kind: .image, name: "Image 1", mediaType: nil, fileURL: URL(fileURLWithPath: copy), data: nil)
+            return Self.tool(id, .sentFiles, ToolResult(toolCallID: id, isError: false, outputs: [
+                .file(path: path, copy: SavedCopy(picture: picture, isEarlier: isEarlier))]))
+        }
+        let files = OutputsCollector().collect([
+            sent("1", "/gone/a.png", copy: "/copies/1.png"), sent("2", "/gone/a.png", copy: "/copies/2.png", isEarlier: true),
+            sent("3", "/gone/b.png", copy: "/copies/2.png")], folder: nil).files
+        #expect(files.map(\.title) == ["b.png", "a.png"])
+        #expect(files.map(\.isEarlier) == [false, true])
+    }
+
     @Test func webLinksHaveTheirNameAndCodeIsLeftOut() throws {
         let found = try Self.collect([]) { _ in
             [Self.reply("1", """

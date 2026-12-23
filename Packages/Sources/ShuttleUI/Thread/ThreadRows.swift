@@ -1,4 +1,4 @@
-// Copied from Clarc (https://github.com/ttnear/Clarc), Packages/Sources/ClarcChatKit/CompletedResponseView.swift, Apache License 2.0. Changed: rows built from SessionModel turns, branches on ToolKind, one work row per turn.
+// Copied from Clarc (https://github.com/ttnear/Clarc), Packages/Sources/ClarcChatKit/CompletedResponseView.swift, Apache License 2.0. Changed: rows built from SessionModel turns, branches on ToolKind, a work row per stretch of tool work.
 
 import Foundation
 import ShuttleCore
@@ -17,7 +17,7 @@ public nonisolated enum ThreadRow: Identifiable, Equatable, Sendable {
         switch self {
         case .user(let id, _, _, _, _, _): id.uuidString
         case .item(let item): item.id
-        case .work(let turnID, _, _, _, _): "work-" + turnID
+        case .work(let turnID, _, let items, _, _): "work-" + turnID + "-" + (items.first?.id ?? "")
         case .changedFiles(let turnID, _, _): "files-" + turnID
         case .notice(let id, _, _): id
         case .commandOutput(let id, _): id
@@ -84,17 +84,33 @@ public enum ThreadRows {
         }
 
         var rows: [ThreadRow] = []
+        var stretches: [WorkStretch] = []
+        var isStretchOpen = false
         var seen = Array(repeating: 0, count: model.turns.count)
         for item in model.items {
             guard let index = turnIndexByItem[item.id] else {
-                if let row = row(showing: item, queued: model.queuedMessageIDs) { rows.append(row) }
+                if let row = row(showing: item, queued: model.queuedMessageIDs) {
+                    rows.append(row)
+                    isStretchOpen = false
+                }
                 continue
             }
             let plan = plans[index]
             switch plan.disposition(of: item) {
-            case .show: if let row = row(showing: item, queued: model.queuedMessageIDs) { rows.append(row) }
-            case .anchor: rows.append(plan.workRow)
-            case .folded, .hidden: break
+            case .show:
+                if let row = row(showing: item, queued: model.queuedMessageIDs) {
+                    rows.append(row)
+                    isStretchOpen = false
+                }
+            case .folded:
+                if isStretchOpen, stretches.last?.turnIndex == index {
+                    stretches[stretches.count - 1].items.append(item)
+                } else {
+                    stretches.append(WorkStretch(turnIndex: index, rowIndex: rows.count, items: [item]))
+                    isStretchOpen = true
+                    rows.append(plan.workRow(of: [item], isActive: false, isOnly: false))
+                }
+            case .hidden: break
             }
             seen[index] += 1
             guard seen[index] == itemsByTurn[index].count else { continue }
@@ -103,6 +119,12 @@ public enum ThreadRows {
                 rows.append(.changedFiles(turnID: plan.turn.id, files: plan.changedFiles,
                                           ranCommands: plan.ranCommands))
             }
+        }
+        let stretchCounts = Dictionary(stretches.map { ($0.turnIndex, 1) }, uniquingKeysWith: +)
+        for (number, stretch) in stretches.enumerated() {
+            rows[stretch.rowIndex] = plans[stretch.turnIndex].workRow(
+                of: stretch.items, isActive: isStretchOpen && number == stretches.count - 1 || stretch.isWaiting,
+                isOnly: stretchCounts[stretch.turnIndex] == 1)
         }
         return rows
     }
@@ -129,19 +151,30 @@ public enum ThreadRows {
     }
 }
 
+/// Tool work with nothing shown between.
+private struct WorkStretch {
+    let turnIndex: Int
+    let rowIndex: Int
+    var items: [ThreadItem]
+
+    /// A tool without its result, which a message sent meanwhile can follow.
+    var isWaiting: Bool { items.contains { if case .tool(_, nil) = $0 { true } else { false } } }
+}
+
 private struct TurnPlan {
-    enum Disposition { case show, anchor, folded, hidden }
+    enum Disposition { case show, folded, hidden }
 
     let turn: TurnRecord
     let changedFiles: [FileChange]
     let ranCommands: Bool
     let chips: [TaskChip]
-    let workRow: ThreadRow
+    private let isRunning: Bool
     private let dispositions: [String: Disposition]
 
     init(turn: TurnRecord, items: [ThreadItem], density: ThreadDensity, isRunning: Bool,
          chipsByToolCall: [String: [TaskChip]]) {
         self.turn = turn
+        self.isRunning = isRunning
         changedFiles = ChangedFiles.collect(items)
         ranCommands = items.contains { if case .tool(let call, _) = $0 { call.kind == .command } else { false } }
         chips = chipsByToolCall.isEmpty ? [] : items.flatMap { item -> [TaskChip] in
@@ -149,19 +182,15 @@ private struct TurnPlan {
         }
         let shown = items.filter { !ThreadRows.neverShows($0) }
         let answerID = Self.answerID(in: shown, isRunning: isRunning)
-        var dispositions: [String: Disposition] = [:]
-        var folded: [ThreadItem] = []
-        for item in shown {
-            var disposition = Self.disposition(of: item, answerID: answerID, density: density)
-            if disposition == .folded {
-                if folded.isEmpty { disposition = .anchor }
-                folded.append(item)
-            }
-            dispositions[item.id] = disposition
-        }
-        self.dispositions = dispositions
-        workRow = .work(turnID: turn.id, summary: WorkSummary(items: folded, durationMs: turn.durationMs),
-                        items: folded, isRunning: isRunning, startedAt: turn.startedAt)
+        dispositions = Dictionary(
+            shown.map { ($0.id, Self.disposition(of: $0, answerID: answerID, density: density)) },
+            uniquingKeysWith: { first, _ in first })
+    }
+
+    /// The turn's time is all it knows, so only a row that holds all its work names it.
+    func workRow(of items: [ThreadItem], isActive: Bool, isOnly: Bool) -> ThreadRow {
+        .work(turnID: turn.id, summary: WorkSummary(items: items, durationMs: isOnly ? turn.durationMs : nil),
+              items: items, isRunning: isRunning && isActive, startedAt: turn.startedAt)
     }
 
     func disposition(of item: ThreadItem) -> Disposition {
@@ -182,11 +211,12 @@ private struct TurnPlan {
         case .user, .notice, .commandOutput:
             return .show
         case .assistant:
-            return item.id == answerID ? .show : work
+            return density == .summary || item.id == answerID ? .show : work
         case .thinking:
             return work
         case .tool(let call, let result):
             if let result, result.isError || result.refusedBy != nil { return .show }
+            if call.kind == .sentFiles, result?.outputs.isEmpty == false { return .show }
             if call.kind == .question || call.kind == .plan || call.kind == .image { return .show }
             return work
         }

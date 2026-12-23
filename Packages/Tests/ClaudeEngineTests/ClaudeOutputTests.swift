@@ -37,6 +37,52 @@ import Testing
                                  content: [["type": "text", "text": .string(answer)]]) == [])
     }
 
+    private static func sent(lookedAtSize: Int, sentSize: Int) throws -> ToolResult {
+        func line(_ type: String, _ block: JSONValue, _ result: JSONValue = .null) throws -> Data {
+            try JSONEncoder().encode(["type": .string(type), "message": ["id": "m", "content": [block]],
+                                      "tool_use_result": result] as JSONValue)
+        }
+        let bytes = Data([0x89, 0x50, 0x4E, 0x47, 21]).base64EncodedString()
+        var mapper = ClaudeEventMapper()
+        _ = mapper.map(line: try line("assistant", ["type": "tool_use", "id": "r", "name": "Read",
+                                                    "input": ["file_path": "/gone/sheet.png"]]))
+        _ = mapper.map(line: try line("user", ["type": "tool_result", "tool_use_id": "r", "content": [
+            ["type": "image", "source": ["type": "base64", "media_type": "image/png", "data": .string(bytes)]],
+        ]], ["file": ["originalSize": .number(Double(lookedAtSize))]]))
+        _ = mapper.map(line: try line("assistant", ["type": "tool_use", "id": "s", "name": "SendUserFile", "input": [
+            "files": ["/gone/sheet.png", "/gone/notes.pdf"], "caption": "Six directions"]]))
+        let events = mapper.map(line: try line("user", ["type": "tool_result", "tool_use_id": "s", "content": "Sent"], [
+            "attachments": [["path": "/gone/sheet.png", "size": .number(Double(sentSize))]],
+        ]))
+        return try #require(events.compactMap { if case .toolResult(let result) = $0 { result } else { nil } }.first)
+    }
+
+    @Test func aSentPictureKeepsTheAgentsLastLookAtIt() throws {
+        let outputs = try Self.sent(lookedAtSize: 500, sentSize: 500).outputs
+        guard case .file("/gone/sheet.png", let copy?) = outputs.first else {
+            Issue.record("no copy: \(outputs)")
+            return
+        }
+        #expect(!copy.isEarlier)
+        #expect(copy.picture.fileURL != nil)
+        #expect(outputs.last == .file(path: "/gone/notes.pdf"))
+    }
+
+    @Test func aPictureDrawnAgainSinceIsAnEarlierVersion() throws {
+        guard case .file(_, let copy?) = try Self.sent(lookedAtSize: 500, sentSize: 501).outputs.first else {
+            Issue.record("no copy")
+            return
+        }
+        #expect(copy.isEarlier)
+    }
+
+    @Test func sendingFilesIsACallOfItsOwnKind() {
+        let call = ClaudeTools.call(id: "a", name: "SendUserFile", input: ["files": ["/a.png"], "caption": "Six directions"])
+        #expect(call.kind == .sentFiles)
+        #expect(call.summary == "Six directions")
+        #expect(call.input?.contains("/a.png") == true, "a failed send still says which file")
+    }
+
     @Test func sentFilesAreFiles() throws {
         let input: JSONValue = ["files": ["/a/report.md", "/a/b.png"], "status": "normal"]
         #expect(try Self.outputs("SendUserFile", input: input, content: "Sent")

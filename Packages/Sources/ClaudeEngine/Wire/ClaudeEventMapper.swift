@@ -23,6 +23,8 @@ struct ClaudeEventMapper {
     /// What each subagent was started for, by its task id.
     private var subagentNames: [String: String] = [:]
     private var notedServers: Set<String> = []
+    /// By path: what a sent picture falls back to once its file is gone.
+    private var looks: [String: PictureLook] = [:]
     /// Calls waiting for their result, which names neither the tool nor its input.
     private var openCalls: [String: (name: String, input: JSONValue?)] = [:]
 
@@ -558,14 +560,19 @@ struct ClaudeEventMapper {
                     ClaudeTools.fileChange(toolName: $0.name, input: $0.input, result: line.toolUseResult)
                 }
                 : nil
+            let images = ClaudeTools.resultImages(wire.content)
+            if call?.name == "Read", let path = call?.input?["file_path"]?.stringValue, let picture = images.first {
+                looks[path] = PictureLook(picture: picture,
+                                          size: single ? line.toolUseResult?["file"]?["originalSize"]?.numberValue : nil)
+            }
             return ToolResult(toolCallID: wire.toolUseID, isError: wire.isError,
                               text: Self.shownText(ClaudeTools.resultText(wire.content), isError: wire.isError),
                               refusedBy: single ? ClaudeTools.refuser(toolCallID: wire.toolUseID, meta: line.meta,
                                                                       saved: line.permissionDecision) : nil,
-                              fileChange: fileChange, images: ClaudeTools.resultImages(wire.content),
+                              fileChange: fileChange, images: images,
                               outputs: wire.isError ? [] : call.map {
                                   ClaudeTools.outputs(toolName: $0.name, input: $0.input, content: wire.content,
-                                                      result: single ? line.toolUseResult : nil)
+                                                      result: single ? line.toolUseResult : nil, looks: looks)
                               } ?? [])
         }
     }
