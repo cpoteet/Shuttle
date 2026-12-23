@@ -17,6 +17,7 @@ import tempfile
 FOREIGN = ("CLAUDE", "ANTHROPIC", "MCP_", "CODEX_", "OPENAI_")
 LISTS = {"clientRequests": "ClientRequest", "serverRequests": "ServerRequest",
          "serverNotifications": "ServerNotification"}
+KEYS = (*LISTS, "itemTypes")
 
 
 def methods(path):
@@ -25,6 +26,15 @@ def methods(path):
     found = set()
     for choice in schema.get("oneOf", []):
         found.update((choice.get("properties") or {}).get("method", {}).get("enum") or [])
+    return sorted(found)
+
+
+def item_types(path):
+    with open(path) as file:
+        schema = json.load(file)
+    found = set()
+    for choice in schema["definitions"]["ThreadItem"]["oneOf"]:
+        found.update(choice["properties"]["type"]["enum"])
     return sorted(found)
 
 
@@ -40,8 +50,9 @@ def summarize(codex, environment):
         summary = {"version": match.group(1) if match else None}
         for key, name in LISTS.items():
             summary[key] = methods(os.path.join(folder, name + ".json"))
+        summary["itemTypes"] = item_types(os.path.join(folder, "ServerNotification.json"))
         return summary
-    except (OSError, subprocess.TimeoutExpired, ValueError):
+    except (OSError, subprocess.TimeoutExpired, ValueError, KeyError):
         return None
     finally:
         shutil.rmtree(folder, ignore_errors=True)
@@ -67,7 +78,7 @@ def main():
         print("FAIL codex schema generation failed (did the command change?)")
         return 2
     write(options.out, summary)
-    counts = ", ".join(f"{len(summary[key])} {key}" for key in LISTS)
+    counts = ", ".join(f"{len(summary[key])} {key}" for key in KEYS)
     print(f"codex schema: {summary['version'] or 'version not readable'}, {counts}")
 
     if options.baseline and os.path.exists(options.baseline):
@@ -75,7 +86,7 @@ def main():
             baseline = json.load(file)
         if baseline.get("version") != summary["version"]:
             print(f"  baseline is from {baseline.get('version')}")
-        for key in LISTS:
+        for key in KEYS:
             before, after = set(baseline.get(key) or []), set(summary[key])
             for method in sorted(after - before):
                 print(f"  + {key}: {method}")

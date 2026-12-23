@@ -13,6 +13,7 @@ enum ClaudeWireDrift {
         "system:task_started", "system:task_updated",
         "control_request:can_use_tool", "control_request:elicitation",
         "block:text", "block:thinking", "block:tool_result", "block:tool_use",
+        "result:image", "result:text",
         "stream:content_block_delta", "stream:content_block_start", "stream:message_start",
         "delta:text_delta", "delta:thinking_delta",
     ]
@@ -23,9 +24,13 @@ enum ClaudeWireDrift {
         "system:model_refusal_no_fallback", "system:permission_check_status", "system:post_turn_summary",
         "system:session_title_changed", "system:task_summary", "system:thinking_tokens",
         "block:advisor_tool_result", "block:document", "block:image", "block:server_tool_use",
+        "result:document", "result:tool_reference",
         "stream:content_block_stop", "stream:message_delta", "stream:message_stop",
         "delta:input_json_delta", "delta:signature_delta",
     ]
+
+    /// Skipped in what the user sent; in a reply they would be something Shuttle doesn't show.
+    private static let sentOnly: Set<String> = ["document", "image"]
 
     /// Lines that never decode to nothing on purpose, so one that does has changed shape.
     static let mustDecode: Set<String> = [
@@ -52,8 +57,13 @@ enum ClaudeWireDrift {
             isSubagentLine = object["parent_tool_use_id"] is String
             let blocks = (object["message"] as? [String: Any])?["content"] as? [Any] ?? []
             for case let block as [String: Any] in blocks {
-                guard let blockType = block["type"] as? String, !names.contains("block:\(blockType)") else { continue }
-                names.append("block:\(blockType)")
+                guard let blockType = block["type"] as? String else { continue }
+                let isSent = type == "user" || !sentOnly.contains(blockType)
+                names.append((isSent ? "block:" : "reply:") + blockType)
+                if blockType == "tool_result" {
+                    let parts = block["content"] as? [[String: Any]] ?? []
+                    names += parts.compactMap { $0["type"] as? String }.map { "result:" + $0 }
+                }
             }
         case "stream_event":
             let event = object["event"] as? [String: Any]
@@ -62,7 +72,8 @@ enum ClaudeWireDrift {
         default:
             break
         }
-        var findings = names.filter { !handled.contains($0) && !ignored.contains($0) }
+        var seen: Set<String> = []
+        var findings = names.filter { seen.insert($0).inserted }.filter { !handled.contains($0) && !ignored.contains($0) }
             .map { DriftFinding(name: $0, reason: $0.hasPrefix("control_request:") ? .refused : .unrecognized) }
         let subject = names.count > 1 && type != "assistant" && type != "user" ? names[1] : names[0]
         if !decoded, !isSubagentLine, findings.isEmpty, mustDecode.contains(subject) {

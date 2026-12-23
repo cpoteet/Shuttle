@@ -562,7 +562,11 @@ struct ClaudeEventMapper {
                               text: Self.shownText(ClaudeTools.resultText(wire.content), isError: wire.isError),
                               refusedBy: single ? ClaudeTools.refuser(toolCallID: wire.toolUseID, meta: line.meta,
                                                                       saved: line.permissionDecision) : nil,
-                              fileChange: fileChange)
+                              fileChange: fileChange, images: ClaudeTools.resultImages(wire.content),
+                              outputs: wire.isError ? [] : call.map {
+                                  ClaudeTools.outputs(toolName: $0.name, input: $0.input, content: wire.content,
+                                                      result: single ? line.toolUseResult : nil)
+                              } ?? [])
         }
     }
 

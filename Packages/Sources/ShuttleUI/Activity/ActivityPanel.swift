@@ -64,6 +64,7 @@ public struct ActivityPanel: View {
                                              isCollapsed: $checklistCollapsed)
                             ActivitySectionDivider()
                         }
+                        OutputsSection(model: model)
                         TaskSections(groups: ActivityTaskGroups(tasks: model.tasks),
                                      reportsTasks: reportsBackgroundTasks, canStop: canStop,
                                      stoppingIDs: model.stoppingTaskIDs, highlightedID: highlightedTaskID,

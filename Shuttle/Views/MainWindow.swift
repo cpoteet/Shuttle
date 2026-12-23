@@ -181,6 +181,7 @@ private struct SessionDetail: View {
             }
         }
         .panelBack(in: details)
+        .opensLocalFiles(in: controller.request.folder)
         .focusedSceneValue(\.composerActions, controller.canSend ? ComposerActions(addFiles: addFiles) : nil)
     }
 

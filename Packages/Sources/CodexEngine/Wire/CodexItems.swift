@@ -72,6 +72,12 @@ enum CodexItems {
         case "webSearch":
             let query = item["query"]?.stringValue ?? ""
             return [ToolCall(id: id, name: "Web search", kind: .fetch, summary: query.isEmpty ? "Web search" : query)]
+        case "imageGeneration":
+            return [ToolCall(id: id, name: "Image", kind: .image, summary: "Generating an image")]
+        case "imageView":
+            let path = filePath(item["path"]) ?? ""
+            return [ToolCall(id: id, name: "View image", kind: .read, summary: path.isEmpty ? "View image" : path,
+                             filePath: path.isEmpty ? nil : path)]
         default:
             return []
         }
@@ -94,15 +100,66 @@ enum CodexItems {
                            fileChange: failed ? nil : change.fileChange)
             }
         case "mcpToolCall":
+            let images = resultImages(item["result"])
+            let result = images.isEmpty ? item["result"] : withoutImages(item["result"])
             let text = item["error"]?["message"]?.stringValue ?? item["error"]?.stringValue
-                ?? prettyJSON(item["result"]) ?? item["result"]?.stringValue
+                ?? prettyJSON(result) ?? result?.stringValue
             return [ToolResult(toolCallID: id, isError: failed || item["error"].map { !$0.isNull } == true,
-                               text: capped(text))]
+                               text: capped(text), images: images)]
         case "webSearch":
             return [ToolResult(toolCallID: id, isError: false)]
+        case "imageGeneration":
+            let image = generatedImage(item)
+            let failure = image == nil ? imageFailure(item) : nil
+            return [ToolResult(toolCallID: id, isError: failure != nil,
+                               text: image == nil ? failure ?? "This image can't be shown." : nil,
+                               images: image.map { [$0] } ?? [])]
+        case "imageView":
+            let image = filePath(item["path"]).flatMap {
+                ResultImage.onDisk($0, name: URL(fileURLWithPath: $0).lastPathComponent)
+            }
+            return [ToolResult(toolCallID: id, isError: false, images: image.map { [$0] } ?? [])]
         default:
             return []
         }
+    }
+
+    // MARK: - Pictures
+
+    private static func filePath(_ value: JSONValue?) -> String? {
+        guard let path = value?.stringValue, !path.isEmpty else { return nil }
+        return path.hasPrefix("file:") ? URL(string: path)?.path(percentEncoded: false) : path
+    }
+
+    private static func generatedImage(_ item: JSONValue) -> Attachment? {
+        filePath(item["savedPath"]).flatMap { ResultImage.onDisk($0, name: "Generated image") }
+            ?? item["result"]?.stringValue.flatMap {
+                ResultImage.stored(base64: $0, mediaType: nil, name: "Generated image")
+            }
+    }
+
+    private static func imageFailure(_ item: JSONValue) -> String? {
+        if item["failure"]?["type"] == "usageLimitExceeded" { return "You've reached your image limit." }
+        let hasFailure = item["failure"].map { !$0.isNull } ?? false
+        return hasFailure || item["status"] != "completed" ? "The image couldn't be generated." : nil
+    }
+
+    private static func resultImages(_ result: JSONValue?) -> [Attachment] {
+        let pictures = (result?["content"]?.arrayValue ?? []).filter { $0["type"] == "image" }
+        return pictures.enumerated().compactMap { index, picture in
+            picture["data"]?.stringValue.flatMap {
+                ResultImage.stored(base64: $0, mediaType: picture["mimeType"]?.stringValue, name: "Image \(index + 1)")
+            }
+        }.uniqued
+    }
+
+    /// nil when the pictures were all there was.
+    private static func withoutImages(_ result: JSONValue?) -> JSONValue? {
+        guard var fields = result?.objectValue else { return result }
+        let rest = (fields["content"]?.arrayValue ?? []).filter { $0["type"] != "image" }
+        fields["content"] = rest.isEmpty ? nil : .array(rest)
+        fields = fields.filter { !$0.value.isNull }
+        return fields.isEmpty ? nil : .object(fields)
     }
 
     static func rowID(_ itemID: String, _ index: Int) -> String {

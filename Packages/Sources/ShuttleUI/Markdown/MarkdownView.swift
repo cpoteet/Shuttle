@@ -1,4 +1,4 @@
-// Copied from Clarc (https://github.com/ttnear/Clarc), Packages/Sources/ClarcChatKit/MarkdownView.swift, Apache License 2.0. Changed: Shuttle theme, public MarkdownView wrapper, no theme-change cache reset, no font scaling, web and mail links only.
+// Copied from Clarc (https://github.com/ttnear/Clarc), Packages/Sources/ClarcChatKit/MarkdownView.swift, Apache License 2.0. Changed: Shuttle theme, public MarkdownView wrapper, no theme-change cache reset, no font scaling, links only to the web, mail and files, pictures and players for files.
 
 import SwiftUI
 
@@ -164,6 +164,10 @@ struct MarkdownContentView: View {
                 flush()
                 groups.append(.listItem(indent: indent.count, marker: "\(number).", text: parseInlineMarkdown(content)))
 
+            case .media(let title, let destination):
+                flush()
+                groups.append(.media(title: title, destination: destination))
+
             case .blockquote(let content):
                 if quoteHasContent {
                     quoteBuffer.append(AttributedString("\n"))
@@ -243,6 +247,13 @@ struct MarkdownContentView: View {
                     index += 1
                     continue
                 }
+            }
+
+            if parseUnorderedListItem(line) == nil, let media = MarkdownLinks.media(onItsOwnIn: line) {
+                flushText()
+                blocks.append(.media(title: media.title, destination: media.destination))
+                index += 1
+                continue
             }
 
             if let table = parseTable(lines: lines, startIndex: index) {
@@ -471,6 +482,9 @@ private struct RenderGroupView: View, Equatable {
         case .table(let headers, let rows, let alignments):
             MarkdownTableView(headers: headers, rows: rows, alignments: alignments)
                 .padding(.vertical, 3)
+        case .media(let title, let destination):
+            LocalMediaView(title: title, destination: destination)
+                .padding(.vertical, 3)
         case .horizontalRule:
             Rectangle()
                 .fill(ShuttleTheme.hairline)
@@ -491,12 +505,13 @@ nonisolated enum MarkdownBlock: Equatable {
     case blockquote(content: String)
     case table(headers: [String], rows: [[String]], alignments: [TextAlignment])
     case horizontalRule
+    case media(title: String, destination: String)
     case spacer
 
     /// Later blocks start a group of their own; text and quotes may still grow.
     var endsItsGroup: Bool {
         switch self {
-        case .heading, .codeBlock, .unorderedListItem, .orderedListItem, .table, .horizontalRule: true
+        case .heading, .codeBlock, .unorderedListItem, .orderedListItem, .table, .horizontalRule, .media: true
         case .text, .blockquote, .spacer: false
         }
     }
@@ -514,12 +529,13 @@ nonisolated enum RenderGroup: Equatable {
     case codeBlock(language: String, code: String)
     case table(headers: [String], rows: [[String]], alignments: [TextAlignment])
     case horizontalRule
+    case media(title: String, destination: String)
 }
 
 // MARK: - Inline Markdown
 
 func parseInlineMarkdown(_ content: String, size: CGFloat = 15, weight: Font.Weight = .regular) -> AttributedString {
-    let markdown = sanitizeMarkdownLinkURLs(content)
+    let markdown = MarkdownLinks.encodingSpaces(sanitizeMarkdownLinkURLs(content))
     guard var result = try? AttributedString(
         markdown: markdown,
         options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
@@ -528,6 +544,9 @@ func parseInlineMarkdown(_ content: String, size: CGFloat = 15, weight: Font.Wei
     }
     let unsafeLinks = result.runs.filter { $0.link.map(isOpenableLink) == false }.map(\.range)
     for range in unsafeLinks { result[range].link = nil }
+    for (url, range) in result.runs[\.imageURL] {
+        if let url, isOpenableLink(url), result[range].link == nil { result[range].link = url }
+    }
     // Detect links after parsing so code spans and explicit link destinations remain literal.
     for run in result.runs where run.link == nil && run.inlinePresentationIntent?.contains(.code) != true {
         let value = String(result[run.range].characters)
@@ -623,7 +642,7 @@ struct InlineMarkdownText: View {
 }
 
 private func isOpenableLink(_ url: URL) -> Bool {
-    ["http", "https", "mailto"].contains(url.scheme?.lowercased())
+    ["http", "https", "mailto"].contains(url.scheme?.lowercased()) || LocalFile.isReference(url.absoluteString)
 }
 
 // Strips backticks a model sometimes leaves inside the URL of a `[text](url)` link.

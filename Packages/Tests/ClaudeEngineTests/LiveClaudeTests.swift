@@ -842,6 +842,21 @@ import UniformTypeIdentifiers
     }
 
     @Test(.enabled(if: enabled), .timeLimit(.minutes(3)))
+    func aToolsPictureIsShown() async throws {
+        try await withLiveSession("tool-image", run: "p9-live", mode: "auto") { session, log, folder in
+            try Self.redSquarePNG().write(to: folder.appendingPathComponent("square.png"))
+            let turn = try await Self.runTurn(session, log, "Read square.png with the Read tool, then say OK.",
+                                              decide: Self.unexpected)
+            #expect(turn.outcome == .completed)
+            let images = turn.events.flatMap { event -> [ShuttleCore.Attachment] in
+                if case .toolResult(let result) = event { result.images } else { [] }
+            }
+            let file = try #require(images.first?.fileURL)
+            #expect(CGImageSourceCreateWithURL(file as CFURL, nil).map(CGImageSourceGetCount) == 1)
+        }
+    }
+
+    @Test(.enabled(if: enabled), .timeLimit(.minutes(3)))
     func localCommandIsOutput() async throws {
         try await withLiveSession("context", run: "p4-live", mode: "auto") { session, log, _ in
             let turn = try await Self.runTurn(session, log, "/context", decide: Self.unexpected)

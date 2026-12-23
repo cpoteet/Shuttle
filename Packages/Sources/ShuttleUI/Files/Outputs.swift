@@ -1,0 +1,184 @@
+import Foundation
+import ShuttleCore
+
+nonisolated struct OutputItem: Identifiable, Equatable {
+    let url: URL
+    let title: String
+    var id: String { url.absoluteString }
+}
+
+/// What the agent handed over: the newest reply or tool first, each in its own order.
+nonisolated struct Outputs: Equatable {
+    /// Files on this Mac, and pages a tool made.
+    var files: [OutputItem] = []
+    /// Addresses in replies.
+    var links: [OutputItem] = []
+}
+
+// See docs/notes/implementation-notes.md#outputs
+final class OutputsCollector {
+    private struct Read {
+        let length: Int
+        let outputs: Outputs
+    }
+
+    /// What a reply hands over can change with the files and edits around it, so it is read again after each turn.
+    private struct Moment: Equatable {
+        let folder: URL?
+        let sentCount: Int
+        let isRunning: Bool
+    }
+
+    private var moment: Moment?
+    private var readReplies: [String: Read] = [:]
+    private var readResults: [String: [OutputItem]] = [:]
+
+    func collect(_ items: [ThreadItem], folder: URL?, isRunning: Bool = false) -> Outputs {
+        let sentCount = items.count { if case .user = $0 { true } else { false } }
+        let moment = Moment(folder: folder, sentCount: sentCount, isRunning: isRunning)
+        if moment != self.moment {
+            self.moment = moment
+            readReplies = [:]
+            readResults = [:]
+        }
+        var all = Outputs()
+        let work = Work(items)
+        let unfinishedID = isRunning ? items.last?.id : nil
+        var nextSent: Date?
+        for item in items.reversed() {
+            switch item {
+            case .assistant(let id, let text):
+                guard item.id != unfinishedID else { continue }
+                let found = outputs(ofReply: id, text, folder: folder, work: work, before: nextSent)
+                all.files += found.files
+                all.links += found.links
+            case .tool(let call, let result?) where !result.isError:
+                all.files += files(of: call, result, folder: folder)
+            case .user(let message):
+                nextSent = message.sentAt ?? nextSent
+            case .tool, .thinking, .notice, .commandOutput:
+                break
+            }
+        }
+        all.files = Self.uniqued(all.files)
+        let pages = Set(all.files.map(\.id))
+        all.links = Self.uniqued(all.links).filter { !pages.contains($0.id) }
+        return all
+    }
+
+    private static func uniqued(_ items: [OutputItem]) -> [OutputItem] {
+        var seen: Set<String> = []
+        return items.filter { seen.insert($0.id).inserted }
+    }
+
+    /// What tells a file this thread made from one it only cites.
+    private struct Work {
+        var start: Date?
+        var changed: Set<String> = []
+
+        init(_ items: [ThreadItem]) {
+            for item in items {
+                switch item {
+                case .user(let message): start = start ?? message.sentAt
+                case .tool(_, let result): if let path = result?.fileChange?.path { changed.insert(path) }
+                default: break
+                }
+            }
+        }
+
+        func made(_ file: URL, before end: Date?) -> Bool {
+            if changed.contains(file.path(percentEncoded: false)) { return true }
+            guard let start, let created = try? file.resourceValues(forKeys: [.creationDateKey]).creationDate
+            else { return false }
+            return created >= start && end.map { created <= $0 } ?? true
+        }
+    }
+
+    // MARK: - Tools
+
+    private func files(of call: ToolCall, _ result: ToolResult, folder: URL?) -> [OutputItem] {
+        guard call.kind == .image || result.fileChange?.isNewFile == true || !result.outputs.isEmpty else { return [] }
+        if let read = readResults[call.id] { return read }
+        var found: [OutputItem] = []
+        if call.kind == .image {
+            found += result.images.compactMap { image in image.fileURL.map { OutputItem(url: $0, title: image.name) } }
+        }
+        if let change = result.fileChange, change.isNewFile, let file = LocalFile.resolve(change.path, in: folder),
+           LocalFile.isDocument(file) {
+            found.append(Self.item(file))
+        }
+        for output in result.outputs {
+            switch output {
+            case .file(let path): LocalFile.resolve(path, in: folder).map { found.append(Self.item($0)) }
+            case .page(let url, let title): found.append(OutputItem(url: url, title: title))
+            }
+        }
+        readResults[call.id] = found
+        return found
+    }
+
+    private static func item(_ file: URL) -> OutputItem { OutputItem(url: file, title: file.lastPathComponent) }
+
+    // MARK: - Replies
+
+    private func outputs(ofReply id: String, _ text: String, folder: URL?, work: Work,
+                         before end: Date?) -> Outputs {
+        let length = text.utf8.count
+        if let read = readReplies[id], read.length == length { return read.outputs }
+        let outputs = Self.read(text, folder: folder) { !LocalFile.isText($0) || work.made($0, before: end) }
+        readReplies[id] = Read(length: length, outputs: outputs)
+        return outputs
+    }
+
+    private static func read(_ text: String, folder: URL?, isMade: (URL) -> Bool) -> Outputs {
+        var outputs = Outputs()
+        guard text.contains("](") || text.contains("://") else { return outputs }
+        let prose = blanking(codeBlock, in: text)
+        var links: [(place: Int, item: OutputItem)] = []
+        let bare = NSMutableString(string: blanking(codeOrStars, in: prose))
+        for (link, range) in MarkdownLinks.matches(in: prose) {
+            let place = NSRange(range, in: prose)
+            bare.replaceCharacters(in: place, with: String(repeating: " ", count: place.length))
+            if LocalFile.isReference(link.destination) {
+                if !LocalFile.namesALine(link.destination), let file = LocalFile.resolve(link.destination, in: folder),
+                   LocalFile.isHandedOver(file), isMade(file) { outputs.files.append(item(file)) }
+            } else if let url = webURL(link.destination) {
+                let title = link.title.replacing(/[*`]/, with: "").trimmingCharacters(in: .whitespaces)
+                links.append((place.location, OutputItem(url: url, title: title.isEmpty ? name(of: url) : title)))
+            }
+        }
+        for match in detector?.matches(in: bare as String, range: NSRange(location: 0, length: bare.length)) ?? [] {
+            guard let url = match.url.flatMap({ webURL($0.absoluteString) }) else { continue }
+            links.append((match.range.location, OutputItem(url: url, title: name(of: url))))
+        }
+        let named = Set(links.filter { $0.item.title != name(of: $0.item.url) }.map(\.item.id))
+        outputs.links = links.sorted { $0.place < $1.place }.map(\.item)
+            .filter { !named.contains($0.id) || $0.title != name(of: $0.url) }
+        return outputs
+    }
+
+    private static let codeBlock = try? NSRegularExpression(pattern: "```[\\s\\S]*?(```|$)")
+    private static let codeOrStars = try? NSRegularExpression(pattern: "`[^`\\n]*`|\\*\\*")
+
+    /// With what matches as spaces, so every place stays where it was.
+    private static func blanking(_ pattern: NSRegularExpression?, in text: String) -> String {
+        guard text.contains("`") || text.contains("**"), let pattern else { return text }
+        let result = NSMutableString(string: text)
+        for match in pattern.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
+            result.replaceCharacters(in: match.range, with: String(repeating: " ", count: match.range.length))
+        }
+        return result as String
+    }
+
+    private static let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
+
+    private static func webURL(_ address: String) -> URL? {
+        guard let url = URL(string: address), ["http", "https"].contains(url.scheme?.lowercased()), url.host != nil
+        else { return nil }
+        return url
+    }
+
+    private static func name(of url: URL) -> String {
+        url.absoluteString.replacing(/^https?:\/\/(www\.)?/.ignoresCase(), with: "").replacing(/\/$/, with: "")
+    }
+}

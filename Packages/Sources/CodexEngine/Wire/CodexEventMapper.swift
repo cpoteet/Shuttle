@@ -394,7 +394,7 @@ struct CodexEventMapper {
             case "agentMessage":
                 if CodexItems.questions(item) != nil { questionItems.insert(id) }
                 return []
-            case "commandExecution", "fileChange", "mcpToolCall":
+            case "commandExecution", "fileChange", "imageGeneration", "mcpToolCall":
                 if type == "commandExecution" { openCommands[id] = item }
                 if type == "fileChange" { fileChangeItems[id] = item }
                 return shownCalls(item)
@@ -449,7 +449,7 @@ struct CodexEventMapper {
                 .map { Int($1 - $0) }
             return [.thinking(id: id, text: text, durationMs: duration)]
 
-        case "commandExecution", "fileChange", "mcpToolCall", "webSearch":
+        case "commandExecution", "fileChange", "imageGeneration", "imageView", "mcpToolCall", "webSearch":
             return shownCalls(item)
                 + CodexItems.results(item, decliner: live ? takeDecliner(of: id) : .unknown).map(EngineEvent.toolResult)
 

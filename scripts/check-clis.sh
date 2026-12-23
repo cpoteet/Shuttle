@@ -203,6 +203,7 @@ REAL CLI codex failed server|RealCodexTests/aServerThatCannotStartIsReported
 REAL CLI codex blocked action|RealCodexTests/theRecordOfABlockIsReadable
 REAL SCHEMA requests, installed summary|CodexSchemaTests/everyRequestShuttleSendsIsInTheSchema
 REAL SCHEMA messages, installed summary|CodexSchemaTests/everyMessageShuttleHandlesIsInTheSchema
+REAL SCHEMA items, installed summary|CodexSchemaTests/everyItemTypeIsKnown
 REAL HISTORY claude|RealHistoryTests/newestSessionsOpen
 REAL HISTORY codex|RealHistoryTests/newestThreadsOpen'
 missing_lines() {

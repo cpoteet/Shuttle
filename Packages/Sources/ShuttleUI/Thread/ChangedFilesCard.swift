@@ -148,6 +148,10 @@ nonisolated enum FilePaths {
         return (path as NSString).abbreviatingWithTildeInPath
     }
 
+    static func abbreviated(_ file: URL) -> String {
+        (file.path(percentEncoded: false) as NSString).abbreviatingWithTildeInPath
+    }
+
     /// The containing folder as `display` shows it; empty for a file directly in `folder`.
     static func parent(of path: String, in folder: URL) -> String {
         let shown = display(path, in: folder)

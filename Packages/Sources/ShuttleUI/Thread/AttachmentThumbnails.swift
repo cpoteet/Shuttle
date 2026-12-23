@@ -134,23 +134,36 @@ nonisolated struct ImageSource: Sendable {
         self.data = data
     }
 
+    /// Oriented; read from the header, without decoding.
+    func pixelSize() -> CGSize? {
+        guard let imageSource, let values = CGImageSourceCopyPropertiesAtIndex(imageSource, 0, nil) as? [CFString: Any],
+              let width = values[kCGImagePropertyPixelWidth] as? CGFloat, width > 0,
+              let height = values[kCGImagePropertyPixelHeight] as? CGFloat, height > 0 else { return nil }
+        let isOnItsSide = (values[kCGImagePropertyOrientation] as? Int ?? 1) > 4
+        return isOnItsSide ? CGSize(width: height, height: width) : CGSize(width: width, height: height)
+    }
+
     /// Oriented, with its longest edge at most `maxPixelSize`.
     func decode(maxPixelSize: Int) -> DecodedImage? {
-        let source = fileURL.flatMap { CGImageSourceCreateWithURL($0 as CFURL, nil) }
-            ?? data.flatMap { CGImageSourceCreateWithData($0 as CFData, nil) }
-        guard let source else { return nil }
+        guard let imageSource else { return nil }
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
             kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
         ]
-        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary).map(DecodedImage.init)
+        return CGImageSourceCreateThumbnailAtIndex(imageSource, 0, options as CFDictionary).map(DecodedImage.init)
+    }
+
+    private var imageSource: CGImageSource? {
+        fileURL.flatMap { CGImageSourceCreateWithURL($0 as CFURL, nil) }
+            ?? data.flatMap { CGImageSourceCreateWithData($0 as CFData, nil) }
     }
 }
 
 /// Thumbnails by attachment id, decoded off the main actor once and kept while memory allows.
 nonisolated final class ThumbnailCache: @unchecked Sendable {
     static let shared = ThumbnailCache()
+    static let large = ThumbnailCache(limit: 20)
 
     private final class Entry {
         let image: DecodedImage
@@ -159,8 +172,8 @@ nonisolated final class ThumbnailCache: @unchecked Sendable {
 
     private let cache = NSCache<NSUUID, Entry>()
 
-    init() {
-        cache.countLimit = 300
+    init(limit: Int = 300) {
+        cache.countLimit = limit
     }
 
     func cached(_ id: UUID) -> DecodedImage? {
@@ -168,8 +181,14 @@ nonisolated final class ThumbnailCache: @unchecked Sendable {
     }
 
     func thumbnail(for id: UUID, from source: ImageSource, maxPixelSize: Int) async -> DecodedImage? {
+        await image(for: id) {
+            await Task.detached(priority: .userInitiated) { source.decode(maxPixelSize: maxPixelSize) }.value
+        }
+    }
+
+    func image(for id: UUID, make: @Sendable () async -> DecodedImage?) async -> DecodedImage? {
         if let cached = cached(id) { return cached }
-        let image = await Task.detached(priority: .userInitiated) { source.decode(maxPixelSize: maxPixelSize) }.value
+        let image = await make()
         if let image { cache.setObject(Entry(image), forKey: id as NSUUID) }
         return image
     }

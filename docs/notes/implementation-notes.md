@@ -1697,6 +1697,78 @@ extends with a suffix such as `[1m]`, so `claude-sonnet-5-5[1m]` finds `sonnet`.
 that is not a letter, a digit or `-`: model ids grow by `-<number>`, so `claude-opus-5` never claims
 `claude-opus-5-5`, and a reported id never matches an option whose `resolvedID` is longer than it.
 
+## Pictures in tool results
+
+`ToolResult.images` holds what a tool gave back as a picture. Before it, Claude's were dropped and a Codex tool
+server's stood in the row as base64 text.
+
+- **Where the bytes are.** A thread that used the screen can hold hundreds of screenshots, so `ResultImage.stored`
+  writes each to `Shuttle Images` in the temp folder and the model keeps only the path. The file is named by the SHA-256
+  of its content, so the same picture is written once, also when a session is read again. When the file can't be written
+  the bytes stay in memory. macOS clears temp files that nobody opened for days; reopening the session writes them again.
+- **Its id** comes from that hash (or from the path, for a file the agent already saved), so thumbnails stay cached
+  over a reload. A result that holds the same picture twice shows it once.
+- **Claude** sends `image` blocks inside `tool_result`, live and in saved sessions; both go through `ClaudeEventMapper`.
+- **Codex** has three sources. `imageGeneration` is a picture it made: `savedPath` when that file exists, else the
+  base64 `result`; one that finished but has neither isn't called a failure. `imageView` is a file it looked at, shown as a read. `mcpToolCall` can hold `image` content, which is
+  taken out of the text the row shows.
+- **In the thread.** A picture the agent made (`ToolKind.image`) stands in the thread at up to 680 by 520 points, in every
+  density: it is the answer, not work. Its size is read from the file's header, so the row has its height before the
+  picture is decoded. Until then the row says it is being made, and afterwards why there is none. Any other tool's
+  pictures are thumbnails in its row, also while the row is closed; nearly all are screenshots.
+
+A picture linked from a reply is in [Files in a reply](#files-in-a-reply).
+
+## Files in a reply
+
+Both agents hand over files as Markdown links to a path. Codex writes `![Play it](/path/a.wav)` for something to look at
+or hear and `[Watch it](/path/a.mp4)` for a video; Claude mostly cites source, often with a line (`foo.swift:12`).
+
+- **Links.** `LocalFile.isReference` tells a path from an address. `foo.swift:12` parses as a URL with the scheme
+  `foo.swift`, so a "scheme" with a dot before a number is a file. A link is looked up when it is clicked, media and
+  Outputs when they are shown: as written, then decoded, then without its line, and relative to the session's folder
+  (`opensLocalFiles(in:)`, around the whole session view, so panels and cards get it too). Shuttle opens the file at its
+  top: there is no common way to pass a line. Links with any other scheme are still dropped.
+- **What a click may do.** The link is the agent's text, and what it says can come from a web page the agent read. So
+  only types known to be harmless open in their app: pictures, sound, video, text and documents. Scripts, programs,
+  installers, disk images, archives, internet shortcuts, profiles, files marked executable and unknown types are shown
+  in Finder. A symbolic link counts as what it points to, and a Finder alias is only shown.
+- **Remote pictures** (`![x](https://…)`) become links and are never loaded: the address alone could carry something
+  from the thread to a server. A playlist (`.m3u8`) gets no player for the same reason: it would fetch what it lists.
+- **In the thread.** `MarkdownBlock.media` is a line that holds one embedded file, or one link to a video, and no other
+  words; emoji, bold and `#` don't count. List items stay text. `LocalMediaView` looks the file up and falls back to a
+  link when it isn't there. Sound has a fixed height and a video's box is always 16:9, so nothing moves once they load.
+- **Playing.** Nothing is loaded before Play except the length and a video's still. One plays at a time, also when a
+  video is resumed from its own controls, which is why `MediaPlayback` follows its player's rate. A player pauses when
+  its row goes: when the session is left, and in a thread of over 200 rows also when it scrolls far away. Leaving it to
+  the player's release doesn't do, since the app still held the file seconds later. A wheel over a video scrolls the
+  thread: the player's own subviews take the event, so the view isn't there for a wheel's hit test.
+- **A file written again** under the same name is a new picture: `ResultImage.onDisk` takes the date into its id.
+
+## Outputs
+
+The Activity panel's Outputs section lists what the agent handed over, each once: the newest reply or tool first, and in
+the order it named them, since the finished thing usually comes first. It is there only when the thread has some.
+
+- **Files:** those a reply links to, generated images, new documents an edit tool wrote, and `ToolResult.outputs`.
+  Source, settings, folders and links with a line are left out, or the list would be every file Claude cites: of 2,800
+  file links in the saved sessions of December 2026, two thirds were source or had a line. A new file counts only when
+  it is a document (`LocalFile.isDocument`). A text file, web pages included, that a reply links to counts only if this
+  thread changed it, or it was created between the thread's first message and the one after the reply: real threads link
+  to `CLAUDE.md` and `README.md` to cite them. A file that isn't there is left out.
+- **Links:** web addresses in replies, not in code. One that a tool also gave is listed only as that page.
+- **`ToolResult.outputs`** is how an engine names what a tool handed over. Claude fills it for a published artifact
+  (`Artifact`, and the artifact server's publish tools) and for `SendUserFile`. Claude Code 2.1.357 offers neither to
+  `-p`; they come from sessions of the Claude app that Shuttle opens. Codex's tools give no lasting address.
+- **Cost.** `OutputsCollector` keeps what it read of each reply until a turn starts or ends, since a later edit can turn
+  a cited file into an output. It leaves out the reply still being written: reading a long one with many links took 10
+  ms, for each streamed word.
+
+A file that only a command made, and no reply mentions, isn't listed.
+
+Not handled, since none has been seen: a generated image that Codex names only by `fileId` (the schema allows it, and
+`thread/images/read` would fetch it), and links inside a `~~~` block, which are listed.
+
 ## Thread rows
 
 `ThreadRows.build` turns the model into rows in one pass: it maps item ids to turns once, decides per turn what each
@@ -1705,7 +1777,7 @@ assistant text that is empty or only whitespace never shows in any density, not 
 always show. In Full every other item shows as itself. In Summary and Answers only a turn's answer is its last assistant
 text; while the turn runs (the last turn, `isTurnRunning`, no outcome) it is that text only when nothing but notices
 followed it, so a text a tool followed folds as the work grows. Failed or denied tools always show. Question and plan
-tools always show: they are conversation, not work. Everything else folds in Summary and hides in Answers only. A turn has
+tools and generated images always show: they are conversation, not work. Everything else folds in Summary and hides in Answers only. A turn has
 at most one `.work` row (`work-<turn id>`), placed where its first folded item was, holding every folded item, also work
 after the answer (an interrupted turn); a turn with nothing to fold has none. Its `WorkSummary` counts only the folded
 items, as Clarc's did, so `failures` is zero there, and carries the turn's duration. A turn whose items carry file
@@ -2486,12 +2558,13 @@ changed. The drift record makes both visible without touching the decode path. B
 (Shuttle uses it) and *ignored* (Shuttle skips it on purpose). A name in neither list is recorded as *unrecognized*.
 
 - Claude names: `type:<type>`, `system:<subtype>`, `control_request:<subtype>`, `block:<content block type>`,
-  `stream:<event type>`, `delta:<delta type>`. A line that decoded to a stream event is not classified, so the text
+  `stream:<event type>`, `delta:<delta type>`, `result:<type>` for what is inside a `tool_result`, and `reply:<type>`
+  for an image or document in a reply: skipped in what the user sent, but not from the agent. A line that decoded to a stream event is not classified, so the text
   and thinking deltas that make up most of a reply cost nothing extra. A stream line that decoded to nothing is
   parsed a second time (tool-input deltas, stop events, a subagent's own stream), which is how a new stream or delta
   type gets seen.
 - Codex names: `notification:<method>`, `request:<method>`, and `item:<type>` for `item/started` and
-  `item/completed`. The two notifications `CodexConnection` drops never reach the session.
+  `item/completed`, and `result:<type>` for the content of a tool server's result. The two notifications `CodexConnection` drops never reach the session.
 - *Unreadable* is recorded for Claude only, and only for the names in `ClaudeWireDrift.mustDecode`: lines that never
   decode to nothing on purpose (an approval prompt, a main-thread assistant line, task lines, a rate-limit line). Many
   other known lines legitimately decode to nothing (a subagent's own lines, a status with no mode, a replayed user
@@ -3094,13 +3167,15 @@ The free checks send no message to a model:
   depend on the user's setup. It never prints a value from the account block. This is the check for `--bare`
   becoming the default for `-p`: with `--extra-arg=--bare` it fails on the sign-in, the skill and the command.
 - **Codex schema** (`scripts/cli/codex_schema.py`, `CodexSchemaTests`). Generates the installed server's schema with
-  `--experimental` (Shuttle sends `experimentalApi: true`), reduces it to the three method lists and prints what was
+  `--experimental` (Shuttle sends `experimentalApi: true`), reduces it to the three method lists and the item types, and prints what was
   added or removed against the committed summary, `Fixtures/codex-schema-methods.json`. The tests then check that
   every request Shuttle sends, and every notification and server request in `CodexWireDrift`'s lists, is in the
-  schema, and that the list of sent methods matches the method-shaped literals in the engine's sources. They read the
+  schema, and that the list of sent methods matches the method-shaped literals in the engine's sources. An item type in
+  the schema that `CodexWireDrift` doesn't list fails `everyItemTypeIsKnown`, because the thread would show nothing for
+  it: that is how generated images went missing. `unseenItems` holds the ones left for when they are seen. They read the
   installed summary when `SHUTTLE_CODEX_SCHEMA` names it, else the committed one, so the same tests guard a normal
-  `swift test`. The two tests that compare print a `REAL SCHEMA` line that says which summary they read, and the script
-  requires both lines for the installed one. The full schema is about 6.7 MB and is not committed. Update the summary with `--update` when the
+  `swift test`. The three tests that compare print a `REAL SCHEMA` line that says which summary they read, and the script
+  requires each line for the installed one. The full schema is about 6.7 MB and is not committed. Update the summary with `--update` when the
   recorded baseline should move.
 - **Features that need no reply** (`RealClaudeTests`, `RealCodexTests`, on with `SHUTTLE_REAL_CLI=1`). Shuttle's own
   code against the real CLIs with no message sent. For Claude: `ClaudeEngine.catalog` must list models with effort
@@ -3126,7 +3201,7 @@ The free checks send no message to a model:
   turn. A thread with no turn leaves no file behind, so there is nothing to archive. `docs/updating.md` has the table
   of which check covers which feature, and what to add when Shuttle gains one.
   Each test in the two suites prints one `REAL CLI` line, and the script holds the list of the lines it wants
-  (`expected_lines`, with the two `REAL SCHEMA` lines and the two `REAL HISTORY` lines). A line that is not there fails the check with
+  (`expected_lines`, with the three `REAL SCHEMA` lines and the two `REAL HISTORY` lines). A line that is not there fails the check with
   the name of its test, because a skipped test, or one that ends before its line, leaves a run that otherwise passes. A
   renamed test still prints its line, so the script also looks for the test's name in its suite's source file: the list
   then never names a test that is gone. The other way round, every `@Test` function in the `Real…Tests.swift` files must
@@ -3232,7 +3307,7 @@ captures, so a lost resource bundle cannot pass with nothing to replay.
 ## Activity panel
 
 `ActivityPanel` shows the session model as it stands: Checklist (only when the model has a non-empty checklist),
-Background tasks, Usage. Its rows are every `TaskItem` the model holds; the engine decides which work becomes a row
+[Outputs](#outputs) (only when there are some), Background tasks, Usage. Its rows are every `TaskItem` the model holds; the engine decides which work becomes a row
 (foreground commands and subagent-owned commands never do, foreground subagents do), so the view filters nothing.
 Running rows sort by start and finished rows by end (falling back to start), newest first; a row with no date sorts
 last, and append order breaks ties, so rows without dates read newest first too. A task with an empty description is

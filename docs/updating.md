@@ -61,7 +61,7 @@ before relying on a new feature.
 | Line | What a failure means |
 |---|---|
 | Claude startup | Claude didn't sign in with your subscription, lists no models, or didn't find the scratch project's skill or command. This is how a change to how `-p` starts shows up. |
-| Codex schema | A method Shuttle sends or handles is gone from the server, or the comparison didn't use the installed server's own list. Added and removed methods are listed either way. |
+| Codex schema | A method Shuttle sends or handles is gone from the server, or the comparison didn't use the installed server's own list. Added and removed methods are listed either way. A failure in `everyItemTypeIsKnown` means Codex can put something new in a thread that Shuttle wouldn't show: handle it, or add it to `ignoredItems` or `unseenItems` in `CodexWireDrift`. |
 | Features that need no reply | Shuttle's own code, run against the real CLIs without sending a message, can't list models, commands, skills or plugins, can't read context, settings or the values in effect, can't ask Claude for a title or give Codex's title a thread without tools, can't open a session without a folder in a mode that asks, or a control (model, effort, mode, fast mode, folders, interrupt) was refused. `missing: …`, here and in the lines above and below, names a test that did not run, did not pass or was renamed; `not in expected_lines: …` names one the script was never told about. |
 | Recent history | Shuttle's reader can't open one of your newest saved sessions, reads no message in any of them, or finds messages without their time (Codex: no time on any). "Nothing to check" is not a failure: no saved session was found. |
 | Test suite | Shuttle's own code is broken; not about the CLI. |
@@ -108,6 +108,8 @@ feature is tested on sessions recorded from older versions and nothing looks at 
 | No folder: save elsewhere | | `noFolderSaveElsewhere` |
 | No folder: an approved plan asks before it writes | | `noFolderPlanAsksBeforeWriting` |
 | Attachments: image, file | | `imageIsSeen`, `aFileAttachmentIsRead` |
+| Pictures in tool results | | `aToolsPictureIsShown` |
+| Artifacts and sent files in Outputs: tested on the shapes of saved Claude app sessions, since `-p` offers no such tool | | |
 | Saved history: list, read, resume, the time a message was sent | Recent history | `historyMatchesTheLiveThread`, `resumeContinuesHistory` |
 | A refused call still marked after reopening (`permissionDecision` on the saved line): not checked, free or live | | |
 | Tool server questions: form, yes or no, link, and a no | `toolServerQuestionsAreAnswered` | |
@@ -143,6 +145,8 @@ notice for servers that failed or need a sign-in, and a switch to another model 
 | Auto-review: a block is shown, and "Allow anyway" | `theRecordOfABlockIsReadable` (the record's fields) | `liveBlockedActionCanBeAllowed` |
 | Extra folders | | `liveRemoveFolder`, `liveRemovedFolderStaysAway` |
 | Image attachment | | `liveImageIsSeen` |
+| Every item type is known | Codex schema (`everyItemTypeIsKnown`) | |
+| Generated images | Codex schema (that the item exists) | |
 | Running skills, several in one message, and the typed `/name` in saved history | | `liveTwoSkillsInOneMessage` |
 | Checklist | | `liveChecklistAppears` |
 | A title for the session, from a throwaway thread | Codex schema (`thread/name/set`), `theTitleThreadIsIsolated` | `liveASessionGetsATitle`, `noFolderSessionGetsATitle` |
@@ -155,7 +159,8 @@ notice for servers that failed or need a sign-in, and a switch to another model 
 | Saved history: list, read, archive, the time a message was sent | Recent history | `liveClientIDSurvivesHistory`, `liveListAndArchive` |
 
 Recorded only: file approvals (`record_codex.py --scenario approval` re-records them), warnings, and running a plugin's
-command. Tested with made-up messages only, because none has been seen: questions that hold up the reply
+command. Generated images, images Codex looks at and pictures from a tool server are tested with made-up messages in the
+schema's shape, since making an image uses a lot of the plan. Also tested with made-up messages only, because none has been seen: questions that hold up the reply
 (`item/tool/requestUserInput`), requests from a subagent's own subagent, a review that ran out of time, a switch to
 another model (`model/rerouted`), and writing beyond one save without a folder.
 
@@ -198,8 +203,9 @@ What makes a check worth having:
   running.
 - If the feature can't be checked at all, say so under "Recorded only" with the reason.
 
-Three tests catch an omission by themselves: `sentListMatchesTheSources` (a Codex method not listed),
-`everyFixtureLineIsClassified` (a recorded name not listed) and the Codex schema tests (a listed method the server
+Four tests catch an omission by themselves: `sentListMatchesTheSources` (a Codex method not listed),
+`everyFixtureLineIsClassified` (a recorded name not listed), `everyItemTypeIsKnown` (an item type in
+the schema not listed) and the Codex schema tests (a listed method the server
 doesn't have). Everything else depends on following these steps.
 
 ## If a release makes `--bare` the default

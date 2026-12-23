@@ -1,7 +1,7 @@
 import Foundation
 
 public enum ToolKind: Sendable, Equatable {
-    case read, edit, command, search, fetch, subagent, question, plan, checklist, other
+    case read, edit, command, search, fetch, subagent, question, plan, checklist, image, other
 }
 
 public struct ToolCall: Sendable, Equatable {
@@ -73,6 +73,12 @@ public struct FileChange: Sendable, Equatable {
 /// Who said no to a tool call. `unknown`: the agent's records don't say.
 public enum Refuser: Sendable, Equatable { case user, agent, hook, unknown }
 
+/// Something a tool gave the user: a file on this Mac, or a page at an address.
+public enum ToolOutput: Sendable, Hashable {
+    case file(path: String)
+    case page(URL, title: String)
+}
+
 public struct ToolResult: Sendable, Equatable {
     public let toolCallID: String
     public let isError: Bool
@@ -81,13 +87,18 @@ public struct ToolResult: Sendable, Equatable {
     /// nil for a call nobody refused.
     public let refusedBy: Refuser?
     public let fileChange: FileChange?
+    public let images: [Attachment]
+    public let outputs: [ToolOutput]
 
     public init(toolCallID: String, isError: Bool, text: String? = nil, refusedBy: Refuser? = nil,
-                fileChange: FileChange? = nil) {
+                fileChange: FileChange? = nil, images: [Attachment] = [],
+                outputs: [ToolOutput] = []) {
         self.toolCallID = toolCallID
         self.isError = isError
         self.text = text
         self.refusedBy = refusedBy
         self.fileChange = fileChange
+        self.images = images
+        self.outputs = outputs
     }
 }

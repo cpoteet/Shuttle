@@ -58,6 +58,41 @@ enum ClaudeTools {
         return FileChange(path: path, isNewFile: false, hunks: patch.compactMap(hunk))
     }
 
+    static func outputs(toolName: String, input: JSONValue?, content: JSONValue?, result: JSONValue?) -> [ToolOutput] {
+        switch name(ofServerTool: toolName) ?? toolName {
+        case "SendUserFile":
+            return (input?["files"]?.arrayValue ?? []).compactMap { $0.stringValue.map(ToolOutput.file) }
+        case "Artifact":
+            return page(result).map { [$0] } ?? []
+        case "publish_files", "publish_version", "edit_version", "create_from_type":
+            let answers = resultText(content).map { $0.split(separator: "\n") } ?? []
+            return answers.lazy.compactMap { try? JSONDecoder().decode(JSONValue.self, from: Data($0.utf8)) }
+                .compactMap(page).first.map { [$0] } ?? []
+        default:
+            return []
+        }
+    }
+
+    private static func name(ofServerTool name: String) -> String? {
+        name.hasPrefix("mcp__") ? name.range(of: "__", options: .backwards).map { String(name[$0.upperBound...]) } : nil
+    }
+
+    private static func page(_ answer: JSONValue?) -> ToolOutput? {
+        guard let address = answer?["url"]?.stringValue, let url = URL(string: address), url.scheme == "https",
+              url.path.contains("/artifact/") else { return nil }
+        return .page(url, title: answer?["title"]?.stringValue ?? "Artifact")
+    }
+
+    static func resultImages(_ content: JSONValue?) -> [Attachment] {
+        let sources = (content?.arrayValue ?? []).filter { $0["type"] == "image" }.compactMap { $0["source"] }
+        return sources.enumerated().compactMap { index, source in
+            source["data"]?.stringValue.flatMap {
+                ResultImage.stored(base64: $0, mediaType: source["media_type"]?.stringValue,
+                                   name: "Image \(index + 1)")
+            }
+        }.uniqued
+    }
+
     static func resultText(_ content: JSONValue?) -> String? {
         let text: String?
         switch content {

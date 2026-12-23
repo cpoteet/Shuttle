@@ -29,12 +29,13 @@ struct MarkdownTests {
         #expect(value.runs.compactMap { $0.link?.host } == ["example.com", "docs.example"])
     }
 
-    @Test func explicitLinksKeepOnlyWebAndMailSchemes() {
+    @Test func explicitLinksKeepOnlyWebMailAndFiles() {
         let value = parseInlineMarkdown("[a](https://a.example) [b](HTTP://b.example) [c](mailto:me@example.com) "
-            + "[d](file:///etc/hosts) [e](x-apple.systempreferences:com.apple.preference.security) [f](notes.md)")
-        #expect(String(value.characters) == "a b c d e f")
+            + "[d](file:///etc/hosts) [e](x-apple.systempreferences:com.apple.preference.security) [f](notes.md) "
+            + "[g](javascript:alert) [h](#top) [i](a.swift:12)")
+        #expect(String(value.characters) == "a b c d e f g h i")
         #expect(value.runs.compactMap { $0.link?.absoluteString }
-            == ["https://a.example", "HTTP://b.example", "mailto:me@example.com"])
+            == ["https://a.example", "HTTP://b.example", "mailto:me@example.com", "file:///etc/hosts", "notes.md", "a.swift:12"])
     }
 
     @Test func unclosedFenceWhileStreaming() throws {

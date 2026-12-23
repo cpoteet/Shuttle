@@ -14,6 +14,7 @@ public struct ThreadView: View {
     @State private var follow = ScrollFollow()
     @State private var throttle = ScrollThrottle()
     @State private var rowToggles = RowToggleRelay()
+    @State private var imageRelay = ImageRelay()
     @State private var stackChoice = ThreadStackChoice()
     @State private var undo = UndoFlow()
     @State private var shownImage: ShownImage?
@@ -76,8 +77,12 @@ public struct ThreadView: View {
             scrollToBottomSoon()
         }
         .environment(\.rowToggleRelay, rowToggles)
+        .environment(\.imageRelay, imageRelay)
         .environment(\.programName, controller.programName)
-        .onAppear { rowToggles.onToggle = readerToggledRow }
+        .onAppear {
+            rowToggles.onToggle = readerToggledRow
+            imageRelay.onOpen = { shownImage = ShownImage(attachment: $0, source: $1) }
+        }
         .onChange(of: ObjectIdentifier(controller)) {
             undo = UndoFlow()
             shownImage = nil
@@ -270,6 +275,8 @@ private struct ThreadRowView: View, Equatable {
                 .textSelection(.enabled)
         case .thinking(_, let text, let durationMs):
             ThinkingRowView(text: text, durationMs: durationMs, isStreaming: streamingItemID == item.id)
+        case .tool(let call, let result) where call.kind == .image:
+            GeneratedImageView(result: result, isRunning: isRunning)
         case .tool(let call, let result):
             ToolRowView(call: call, result: result, isRunning: isRunning)
         case .notice(let id, let kind, let text):

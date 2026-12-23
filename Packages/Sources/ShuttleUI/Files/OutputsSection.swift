@@ -1,0 +1,150 @@
+import AppKit
+import ShuttleCore
+import SwiftUI
+
+// See docs/notes/implementation-notes.md#outputs
+struct OutputsSection: View {
+    let model: SessionModel
+
+    @AppStorage("activity.outputs.collapsed") private var isCollapsed = false
+    @State private var collector = OutputsCollector()
+    @State private var showsAllFiles = false
+    @State private var showsAllLinks = false
+    @State private var shownImage: Attachment?
+    @Environment(\.sessionFolder) private var folder
+    @Environment(\.openURL) private var openURL
+
+    static let fewFiles = 6
+    static let fewLinks = 4
+
+    var body: some View {
+        let outputs = collector.collect(model.items, folder: folder, isRunning: model.isTurnRunning)
+        if outputs != Outputs() {
+            VStack(alignment: .leading, spacing: 8) {
+                ActivitySectionHeader(title: "Outputs", isCollapsed: $isCollapsed)
+                if !isCollapsed {
+                    list(outputs.files, few: Self.fewFiles, showsAll: $showsAllFiles)
+                    if !outputs.links.isEmpty {
+                        ActivityGroupLabel(text: "Links · \(outputs.links.count)")
+                            .padding(.top, outputs.files.isEmpty ? 0 : 8)
+                        list(outputs.links, few: Self.fewLinks, showsAll: $showsAllLinks)
+                    }
+                }
+            }
+            .sheet(item: $shownImage) { image in
+                ImageViewer(attachment: ThreadAttachment(image),
+                            source: ImageSource(fileURL: image.fileURL, data: image.data),
+                            size: CGSize(width: 760, height: 560))
+            }
+            ActivitySectionDivider()
+        }
+    }
+
+    private func list(_ items: [OutputItem], few: Int, showsAll: Binding<Bool>) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            ForEach(Self.shown(items, few: few, showsAll: showsAll.wrappedValue)) { item in
+                OutputRow(item: item, place: Self.place(of: item, among: items)) { open(item) }
+            }
+            if items.count > few + 1 {
+                Button(showsAll.wrappedValue ? "Show fewer" : "Show all \(items.count)") {
+                    showsAll.wrappedValue.toggle()
+                }
+                .buttonStyle(ActivityLinkButtonStyle())
+                .padding(.horizontal, 6)
+                .padding(.top, 4)
+            }
+        }
+    }
+
+    /// The folder of a file whose name another has too.
+    nonisolated static func place(of item: OutputItem, among items: [OutputItem]) -> String? {
+        guard item.url.isFileURL, items.count(where: { $0.title == item.title }) > 1 else { return nil }
+        return item.url.deletingLastPathComponent().lastPathComponent
+    }
+
+    /// One more than a few shows as itself: a button would take the same line.
+    nonisolated static func shown(_ items: [OutputItem], few: Int, showsAll: Bool) -> [OutputItem] {
+        showsAll || items.count <= few + 1 ? items : Array(items.prefix(few))
+    }
+
+    private func open(_ item: OutputItem) {
+        if item.url.isFileURL, LocalFile.medium(of: item.url) == .image,
+           let image = ResultImage.onDisk(item.url.path(percentEncoded: false), name: item.title) {
+            shownImage = image
+        } else {
+            openURL(item.url)
+        }
+    }
+}
+
+private struct OutputRow: View {
+    let item: OutputItem
+    let place: String?
+    let onOpen: () -> Void
+    @State private var isHovered = false
+    @State private var thumbnail: DecodedImage?
+
+    var body: some View {
+        Button(action: onOpen) {
+            HStack(spacing: 9) {
+                icon.frame(width: 24, height: 24)
+                Text(verbatim: item.title)
+                    .font(.system(size: 13))
+                    .foregroundStyle(ActivityPalette.text)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .layoutPriority(1)
+                if let place {
+                    Text(verbatim: place)
+                        .font(.system(size: 12))
+                        .foregroundStyle(ActivityPalette.secondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 6)
+            .padding(.vertical, 4)
+            .background(RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(isHovered ? ActivityPalette.hover : .clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .help(item.url.isFileURL ? FilePaths.abbreviated(item.url) : item.url.absoluteString)
+        .contextMenu {
+            if item.url.isFileURL {
+                FileMenu(file: item.url)
+            } else {
+                Button("Open in Browser", action: onOpen)
+                Button("Copy Link") { UserMessageView.copy(item.url.absoluteString) }
+            }
+        }
+        .task(id: item.id) { await loadThumbnail() }
+    }
+
+    @ViewBuilder
+    private var icon: some View {
+        if let thumbnail {
+            Image(decorative: thumbnail.cgImage, scale: 2)
+                .resizable()
+                .scaledToFill()
+                .frame(width: 24, height: 24)
+                .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+        } else if item.url.isFileURL {
+            Image(nsImage: NSWorkspace.shared.icon(forFile: item.url.path(percentEncoded: false)))
+                .resizable()
+                .scaledToFit()
+        } else {
+            Image(systemName: "globe")
+                .font(.system(size: 14))
+                .foregroundStyle(ActivityPalette.secondary)
+        }
+    }
+
+    private func loadThumbnail() async {
+        guard item.url.isFileURL, LocalFile.medium(of: item.url) == .image,
+              let image = ResultImage.onDisk(item.url.path(percentEncoded: false), name: item.title) else { return }
+        thumbnail = await ThumbnailCache.shared.thumbnail(for: image.id, from: ImageSource(fileURL: item.url, data: nil),
+                                                          maxPixelSize: Int(AttachmentThumbnails.size * 2))
+    }
+}

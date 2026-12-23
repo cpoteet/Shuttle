@@ -7,7 +7,7 @@ one Shuttle runs.
 | Script | What it does | Uses the plan |
 |---|---|---|
 | `claude_startup.py` | Starts Claude as Shuttle does for a new session in a folder and checks sign-in, models, and skill and command discovery | No |
-| `codex_schema.py` | Lists the methods in the installed Codex schema and what changed since the committed summary | No |
+| `codex_schema.py` | Lists the methods and item types in the installed Codex schema and what changed since the committed summary | No |
 | `record_claude.py` | Records one situation with Claude | Yes, except `initialize` and `questions` |
 | `record_codex.py` | Records one situation with Codex | Yes, except `initialize` and `questions` |
 | `question_server.py` | A tool server that asks a form, a confirmation and a link; the recorders and the no-cost tests start it | No |

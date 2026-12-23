@@ -9,6 +9,7 @@ import Testing
         let clientRequests: Set<String>
         let serverRequests: Set<String>
         let serverNotifications: Set<String>
+        let itemTypes: Set<String>
     }
 
     private static let named = ProcessInfo.processInfo.environment["SHUTTLE_CODEX_SCHEMA"]
@@ -54,6 +55,15 @@ import Testing
         guard goneNotifications.isEmpty, goneRequests.isEmpty else { return }
         print("REAL SCHEMA messages, \(Self.source): all \(notifications.count) notifications and "
             + "\(CodexWireDrift.handledRequests.count) requests that Shuttle knows are there")
+    }
+
+    /// Fails for a new type on purpose: the thread shows nothing for an item Shuttle doesn't know.
+    @Test func everyItemTypeIsKnown() throws {
+        let types = try Self.summary().itemTypes
+        let known = CodexWireDrift.handledItems.union(CodexWireDrift.ignoredItems).union(CodexWireDrift.unseenItems)
+        try #require(types.subtracting(known).sorted() == [])
+        try #require(known.subtracting(types).sorted() == [])
+        print("REAL SCHEMA items, \(Self.source): all \(types.count) types are known")
     }
 
     /// Every method-shaped literal in the engine's sources is one Shuttle sends or one it receives.

@@ -25,14 +25,22 @@ enum CodexWireDrift {
 
     static let handledItems: Set<String> = [
         "agentMessage", "commandExecution", "contextCompaction", "enteredReviewMode", "exitedReviewMode",
-        "fileChange", "mcpToolCall", "plan", "reasoning", "subAgentActivity", "userMessage", "webSearch",
+        "fileChange", "imageGeneration", "imageView", "mcpToolCall", "plan", "reasoning", "subAgentActivity",
+        "userMessage", "webSearch",
     ]
 
     static let ignoredItems: Set<String> = ["collabAgentToolCall", "functionCallOutput", "sleep"]
 
+    /// In the server's schema and never seen; still reported when one comes.
+    static let unseenItems: Set<String> = ["dynamicToolCall", "hookPrompt"]
+
+    /// What a tool server's result can hold; the resources show as the text of the result.
+    static let handledResults: Set<String> = ["image", "resource", "resource_link", "text"]
+
     /// As the drift record spells them.
     static let knownNames = Set(handledNotifications.union(ignoredNotifications).map { "notification:" + $0 }
-        + handledRequests.map { "request:" + $0 } + handledItems.union(ignoredItems).map { "item:" + $0 })
+        + handledRequests.map { "request:" + $0 } + handledItems.union(ignoredItems).map { "item:" + $0 }
+        + handledResults.map { "result:" + $0 })
 
     static func findings(in incoming: CodexIncoming) -> [DriftFinding] {
         var names: [String] = []
@@ -46,6 +54,10 @@ enum CodexWireDrift {
                let type = params["item"]?["type"]?.stringValue,
                !handledItems.contains(type), !ignoredItems.contains(type) {
                 names.append("item:\(type)")
+            }
+            if method == "item/completed", params["item"]?["type"] == "mcpToolCall" {
+                let types = (params["item"]?["result"]?["content"]?.arrayValue ?? []).compactMap { $0["type"]?.stringValue }
+                names += Set(types).subtracting(handledResults).sorted().map { "result:" + $0 }
             }
         case .serverRequest(_, let method, _):
             reason = .refused

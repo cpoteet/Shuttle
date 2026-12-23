@@ -1,4 +1,4 @@
-// Copied from Clarc (https://github.com/ttnear/Clarc), Packages/Sources/ClarcChatKit/ToolResultView.swift, Apache License 2.0. Changed: icons by ToolKind, input and result text from ToolCall and ToolResult, denied line, no image, edit-diff, terminal or Codex branches, Shuttle theme.
+// Copied from Clarc (https://github.com/ttnear/Clarc), Packages/Sources/ClarcChatKit/ToolResultView.swift, Apache License 2.0. Changed: icons by ToolKind, input and result text from ToolCall and ToolResult, denied line, pictures as thumbnails, no edit-diff, terminal or Codex branches, Shuttle theme.
 
 import ShuttleCore
 import SwiftUI
@@ -11,6 +11,7 @@ struct ToolRowView: View {
     @State private var isExpanded: Bool
     @Environment(\.rowToggleRelay) private var rowToggles
     @Environment(\.programName) private var programName
+    @Environment(\.imageRelay) private var imageRelay
 
     init(call: ToolCall, result: ToolResult?, isRunning: Bool, expanded: Bool = false) {
         self.call = call
@@ -48,6 +49,13 @@ struct ToolRowView: View {
             if isExpanded {
                 if let input { detail(input, color: .primary) }
                 if let output { detail(output, color: isError && !isDenied ? ShuttleTheme.error : .primary) }
+            }
+
+            if let images = result?.images, !images.isEmpty {
+                AttachmentThumbnails(attachments: images.map(ThreadAttachment.init),
+                                     bytes: { Self.bytes(of: $0, in: images) }) { image in
+                    imageRelay?.onOpen(image, ImageSource(image, bytes: { Self.bytes(of: image, in: images) }))
+                }
             }
         }
         .padding(.horizontal, 10)
@@ -106,6 +114,10 @@ struct ToolRowView: View {
             .background(ShuttleTheme.codeBackground, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
     }
 
+    private static func bytes(of image: ThreadAttachment, in images: [Attachment]) -> Data? {
+        images.first { $0.id == image.id }?.data
+    }
+
     static func refusal(by refuser: Refuser, programName: String) -> String {
         switch refuser {
         case .user: "You denied this"
@@ -135,6 +147,7 @@ struct ToolRowView: View {
         case .question: "questionmark.bubble"
         case .plan: "list.bullet.clipboard"
         case .checklist: "checklist"
+        case .image: "photo"
         case .other: "wrench.and.screwdriver"
         }
     }
