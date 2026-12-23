@@ -6,7 +6,20 @@ Shuttle is a native SwiftUI Mac app that wraps the Claude Code and Codex CLIs in
 
 - Test the packages: `cd Packages && swift test`
 - Build the app (Debug, signed): `scripts/build.sh` -> `build/Shuttle.app`
+- Test in a VM instead, when Chris wants his screen free: `scripts/vm-test.sh` (see "Testing in a VM")
 - Check the installed CLIs: `scripts/check-clis.sh` (free); add `--live` for the tests that use the plan
+
+## Testing in a VM
+
+Optional. The default is this Mac: `swift test` and `scripts/build.sh`, as always. When Chris says to use the VM, that
+thread's UI tests and computer use go there:
+
+- `scripts/vm-test.sh` builds here at low priority and runs the suite in VMPal's VM; `--filter PATTERN` runs part of it.
+- `scripts/vm-test.sh --app` opens Shuttle there. Drive it with the `vmpal` tools, never this Mac's computer use, and
+  run `scripts/vm-test.sh --suspend` when done.
+
+A thread about to take over the screen for a while may offer the VM first. It skips live tests and doesn't replace
+`scripts/check-clis.sh`. Details: `docs/notes/implementation-notes.md`, "Tests in a VM".
 
 ## CLI updates
 

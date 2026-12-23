@@ -2870,6 +2870,31 @@ output says so. SwiftPM exits 0 when a filter matches no test, so a pass also ne
 executed: at least one, and on a rerun exactly as many as were asked for. `--record-tested` needs `--live` and no `--claude` or `--codex`: only after everything passed does it
 rewrite `ClaudeTestedVersion.swift` and `CodexTestedVersion.swift`, which is what "Tested" in Settings compares with.
 
+## Tests in a VM
+
+`scripts/vm-test.sh` runs the test suite, or the app, in a VMPal macOS VM, because the UI tests open real windows and
+take over the screen. It is optional and nothing else depends on it.
+
+- **Built here, run there.** The VM has the Command Line Tools and no Xcode. They can't compile ShuttleUI (the
+  `SwiftUIMacros` plugin behind `@State` ships only with Xcode), but their `swiftpm-testing-helper` runs test bundles
+  built on this Mac, given Xcode's XCTest and Testing frameworks. Those are copied once per Xcode version. The build runs
+  at `utility` priority.
+- **Same path.** Some tests find sources and assets through `#filePath`, so `Packages` and `Shuttle/Assets.xcassets` are
+  copied to the checkout's own path in the VM. The script stops if that path holds a real checkout there. Everything
+  else goes in `~/shuttle-vm-test`.
+- **One language.** The script sets the VM's language list to `en-US`. A new VM can list dozens, and with Thai or Arabic
+  among them AppKit makes lines taller, which fails `settingsRender`.
+- **Turns.** A lock in `~/Library/Caches` makes a second run wait. The script suspends the VM after a test run only if
+  it started it, so a run doesn't end another thread's session with the app. `--app` leaves it running, and the lock
+  doesn't cover that session.
+- **What it doesn't cover.** Live and real-history tests skip themselves, since none of their variables are passed on.
+- **Timing.** The VM has fewer cores than the Mac, so UI tests that wait a fixed time can fail while the whole suite
+  runs. `logFollowsAtTheEnd` does this in the VM and never has on the Mac. The script runs the failures of a bundle once
+  more, alone, and names the ones that passed only that way. A crash isn't run again.
+
+`vmpal_tree` reads Shuttle's controls once the VM allows it: System & App Protection Override, VMPal Tools, Shuttle,
+Always.
+
 ## CLI assumptions
 
 What Shuttle takes for granted about the two CLIs, where it lives, and what notices when it stops being true.
