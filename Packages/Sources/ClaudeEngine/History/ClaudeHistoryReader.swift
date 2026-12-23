@@ -9,12 +9,17 @@ struct ClaudeHistoryReader {
     private static let titleLength = 80
     private static let headLines = 400
     private static let tailBytes = 64 * 1024
-    private static let titles = StampedCache<FileStamp, Title>()
+    private static let listings = StampedCache<FileStamp, Listing>()
 
     struct Title: Sendable {
         let text: String
         /// From a title line, not the first message.
         let isGiven: Bool
+    }
+
+    private struct Listing: Sendable {
+        let title: Title
+        let lastMessageAt: Date?
     }
 
     /// A transcript is a subagent's file: its lines are all sidechain, and it has no compaction, chips or checklist.
@@ -68,14 +73,50 @@ struct ClaudeHistoryReader {
 
     /// Newest first; a session found in several directories is listed once, from its newest file.
     static func sessions(from files: [ClaudeProjectDirectory.SessionFile], folder: URL) -> [SessionSummary] {
-        var newest: [String: SessionSummary] = [:]
-        for file in files {
-            if let known = newest[file.id], known.updatedAt >= file.modified { continue }
-            let title = titles.value(for: file.url.path, stamp: file.stamp) { (title(of: file.url), keep: true) }
-            newest[file.id] = SessionSummary(id: file.id, engine: .claude, folder: folder, title: title.text,
-                                             updatedAt: file.modified, hasTitle: title.isGiven)
+        let newest = Dictionary(files.map { ($0.id, $0) }) { $0.modified >= $1.modified ? $0 : $1 }
+        return newest.values.map { file in
+            let listing = listings.value(for: file.url.path, stamp: file.stamp) {
+                (Listing(title: title(of: file.url), lastMessageAt: lastMessageDate(of: file.url)), keep: true)
+            }
+            return SessionSummary(id: file.id, engine: .claude, folder: folder, title: listing.title.text,
+                                  updatedAt: listing.lastMessageAt ?? file.modified, hasTitle: listing.title.isGiven)
         }
-        return newest.values.sorted { $0.updatedAt != $1.updatedAt ? $0.updatedAt > $1.updatedAt : $0.id < $1.id }
+        .sorted { $0.updatedAt != $1.updatedAt ? $0.updatedAt > $1.updatedAt : $0.id < $1.id }
+    }
+
+    // See docs/notes/implementation-notes.md#reading-the-clis-session-history
+    private static func lastMessageDate(of file: URL) -> Date? {
+        let size = (try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        let decoder = JSONDecoder()
+        var window = tailBytes
+        var lastCommand: Date?
+        while true {
+            for line in JSONLines.wholeLines(inLast: window, of: file).reversed() {
+                guard datingTypes.contains(where: { line.range(of: $0) != nil }),
+                      let head = try? decoder.decode(HistoryLine.self, from: line),
+                      let timestamp = head.timestamp else { continue }
+                if isConversation(head) { return timestamp }
+                if lastCommand == nil, isCommand(head) { lastCommand = timestamp }
+            }
+            if window >= size { return lastCommand }
+            window *= 16
+        }
+    }
+
+    private static let datingTypes = [#""user""#, #""assistant""#, #""local_command""#].map { Data($0.utf8) }
+
+    private static func isCommand(_ line: HistoryLine) -> Bool {
+        if case .message(_, isCommand: true) = classify(line) { return true }
+        return line.subtype == "local_command" && line.systemContent?.drop { $0.isWhitespace }.hasPrefix("/") == true
+    }
+
+    private static func isConversation(_ line: HistoryLine) -> Bool {
+        if line.type == "assistant" { return !line.isSidechain && !line.isSyntheticAssistant }
+        return switch classify(line) {
+        case .message(_, let isCommand): !isCommand
+        case .agentTurn, .toolResults, .interruption: true
+        case .commandOutput, .skipped: false
+        }
     }
 
     static func title(of file: URL) -> Title {

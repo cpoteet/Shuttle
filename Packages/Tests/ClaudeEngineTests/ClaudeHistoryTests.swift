@@ -435,19 +435,69 @@ import Testing
         }
     }
 
-    @Test func listingIsNewestFirstWithModificationDates() async throws {
+    private static func messageLine(_ type: String, at timestamp: String, text: String, extra: String = "") -> String {
+        #"{"type":"\#(type)","timestamp":"\#(timestamp)","cwd":"\#(fixtureCWD)","message":{"content":"\#(text)"}\#(extra)}"#
+    }
+
+    @Test func listingIsNewestFirstByLastMessageNotFileDate() async throws {
+        let bookkeeping = [#"{"type":"mode"}"#, #"{"type":"cost-state"}"#]
+        let older = [Self.messageLine("user", at: "2026-11-17T20:22:00.000Z", text: "hi"),
+                     Self.messageLine("assistant", at: "2026-11-17T20:23:00.000Z", text: "hello")] + bookkeeping
+        let newer = [Self.messageLine("user", at: "2026-12-22T15:28:00.000Z", text: "hi")]
         try await Self.withRoot { root in
-            let older = try Self.write(try Self.fixture(), root: root)
-            let newer = try Self.write(try Self.fixture(), id: Self.otherID, root: root)
-            let olderDate = Date(timeIntervalSince1970: 1_000_000)
-            let newerDate = Date(timeIntervalSince1970: 2_000_000)
-            try FileManager.default.setAttributes([.modificationDate: olderDate], ofItemAtPath: older.path)
-            try FileManager.default.setAttributes([.modificationDate: newerDate], ofItemAtPath: newer.path)
-            try Data("x".utf8).write(to: older.deletingLastPathComponent().appendingPathComponent("notes.jsonl"))
+            let touched = try Self.write(older.joined(separator: "\n") + "\n", root: root)
+            let untouched = try Self.write(newer.joined(separator: "\n") + "\n", id: Self.otherID, root: root)
+            try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 2_000_000)],
+                                                  ofItemAtPath: touched.path)
+            try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_000_000)],
+                                                  ofItemAtPath: untouched.path)
+            try Data("x".utf8).write(to: touched.deletingLastPathComponent().appendingPathComponent("notes.jsonl"))
             let sessions = try await Self.engine(root).sessions(in: Self.fixtureFolder)
             #expect(sessions.map(\.id) == [Self.otherID, Self.sessionID])
-            #expect(sessions.map(\.updatedAt) == [newerDate, olderDate])
+            #expect(sessions.map(\.updatedAt) == [WireTimestamp.parse("2026-12-22T15:28:00.000Z"),
+                                                  WireTimestamp.parse("2026-11-17T20:23:00.000Z")])
             #expect(sessions.allSatisfy { $0.engine == .claude && $0.folder == Self.fixtureFolder })
+        }
+    }
+
+    @Test func onlyMessagesAndRepliesDateASession() async throws {
+        let reply = Self.messageLine("assistant", at: "2026-12-05T14:40:00.000Z", text: "done")
+        let later = "2026-12-19T01:09:00.000Z"
+        let ignored = [
+            Self.messageLine("user", at: later, text: "<command-name>/context</command-name>"),
+            Self.messageLine("user", at: later, text: "<local-command-caveat>x", extra: #","isMeta":true"#),
+            Self.messageLine("user", at: later, text: "<local-command-stdout>x</local-command-stdout>"),
+            Self.messageLine("assistant", at: later, text: "from a subagent", extra: #","isSidechain":true"#),
+            #"{"type":"assistant","timestamp":"\#(later)","message":{"model":"<synthetic>","content":[]}}"#,
+            #"{"type":"system","subtype":"local_command","timestamp":"\#(later)","content":"x"}"#,
+            #"{"type":"cost-state","padding":"\#(String(repeating: "x", count: 1_500_000))"}"#,
+        ]
+        try await Self.withRoot { root in
+            try Self.write(([reply] + ignored).joined(separator: "\n") + "\n", root: root)
+            let sessions = try await Self.engine(root).sessions(in: Self.fixtureFolder)
+            #expect(sessions.map(\.updatedAt) == [WireTimestamp.parse("2026-12-05T14:40:00.000Z")])
+        }
+    }
+
+    @Test func sessionOfOnlyCommandsHasItsLastCommandsDate() async throws {
+        let lines = ["2026-10-31T10:00:00.000Z", "2026-10-31T11:00:00.000Z"].map {
+            Self.messageLine("user", at: $0, text: "<command-name>/advisor</command-name>")
+        }
+        let help = #"{"type":"system","subtype":"local_command","timestamp":"2026-10-31T12:00:00.000Z","content":"/help"}"#
+        let output = #"{"type":"system","subtype":"local_command","timestamp":"2026-10-31T13:00:00.000Z","content":"x"}"#
+        try await Self.withRoot { root in
+            try Self.write((lines + [help, output, #"{"type":"cost-state"}"#]).joined(separator: "\n") + "\n", root: root)
+            #expect(try await Self.engine(root).sessions(in: Self.fixtureFolder).map(\.updatedAt)
+                == [WireTimestamp.parse("2026-10-31T12:00:00.000Z")])
+        }
+    }
+
+    @Test func sessionWithoutMessagesHasItsFileDate() async throws {
+        try await Self.withRoot { root in
+            let file = try Self.write(#"{"type":"mode","cwd":"\#(Self.fixtureCWD)"}"# + "\n", root: root)
+            let date = Date(timeIntervalSince1970: 1_000_000)
+            try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: file.path)
+            #expect(try await Self.engine(root).sessions(in: Self.fixtureFolder).map(\.updatedAt) == [date])
         }
     }
 
@@ -469,15 +519,13 @@ import Testing
     @Test func sharedDirectoryListsEachFolderItsOwnSessions() async throws {
         let noCWD = "1c1c1c1c-2222-4333-8444-555566667777"
         try await Self.withRoot { root in
-            let mine = try Self.write(try Self.fixture(cwd: "/tmp/a b.c"), directory: "-tmp-a-b-c", root: root)
-            let theirs = try Self.write(try Self.fixture(cwd: "/tmp/a/b/c"), id: Self.otherID, directory: "-tmp-a-b-c",
-                                        root: root)
+            try Self.write(try Self.fixture(cwd: "/tmp/a b.c"), directory: "-tmp-a-b-c", root: root)
+            let theirs = try Self.fixture(cwd: "/tmp/a/b/c").replacingOccurrences(of: "2026-12-19T", with: "2026-12-21T")
+            try Self.write(theirs, id: Self.otherID, directory: "-tmp-a-b-c", root: root)
             let untraced = try Self.write(#"{"type":"custom-title","customTitle":"No cwd"}"# + "\n", id: noCWD,
                                           directory: "-tmp-a-b-c", root: root)
-            for (index, file) in [mine, untraced, theirs].enumerated() {
-                try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: Double(index))],
-                                                      ofItemAtPath: file.path)
-            }
+            let between = try #require(WireTimestamp.parse("2026-12-20T12:00:00.000Z"))
+            try FileManager.default.setAttributes([.modificationDate: between], ofItemAtPath: untraced.path)
             let engine = Self.engine(root)
             let a = URL(fileURLWithPath: "/tmp/a b.c")
             let abc = URL(fileURLWithPath: "/tmp/a/b/c")

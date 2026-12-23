@@ -1731,10 +1731,16 @@ listed once, from its newest file. History and delete look an id up among the sa
 load or delete another folder's session.
 
 **Listing.** Only top-level `<uuid>.jsonl` files are sessions (subagent transcripts live in `<id>/subagents/`).
-`updatedAt` is the file's modification date. The title is the last `custom-title` line's `customTitle` (set by
-`rename_session`), else the last `ai-title`'s `aiTitle`, else the first line of the first user message the thread
-would show (80 characters), else "New session". `hasTitle` is true for the first two. Titles come from the first 400 lines and the last 64 KB only, and are
-cached by the file's modification date and size.
+`updatedAt` is the time of the last line that is part of the conversation: a user message, a tool result, an
+interruption, a message from another session or a real assistant line. The file's modification date is not used, because
+the CLI and the desktop app append bookkeeping lines (`mode`, `cost-state`) to old sessions, often many at once. A local
+command (`/context`) does not count either; a prompt command counts through its reply. The desktop app dates its threads
+the same way, except for activity it keeps only in its own files. The line is looked for in the last 64 KB, then in a
+window 16 times larger each time; a session of only commands has its last command's time, and one with no message at all
+its modification date. The title is the last `custom-title` line's `customTitle` (set by `rename_session`), else the
+last `ai-title`'s `aiTitle`, else the first line of the first user message the thread would show (80 characters), else
+"New session". `hasTitle` is true for the first two. Titles come from the first 400 lines and the last 64 KB only, and
+are cached with `updatedAt` by the file's modification date and size.
 
 **Asking for a title.** `makeTitle(for:)` sends `generate_session_title` with the message as `description` and
 `persist` true: Claude Code writes the name and saves it itself as an `ai-title` line, so it comes back with the
