@@ -54,7 +54,7 @@ import UniformTypeIdentifiers
     func liveComputerUseAsksOnceForASession() async throws {
         try await LiveCodex.withSession("computer-use", mode: CodexModes.readOnly) { live in
             try await live.session.send(UserInput(text: "Make exactly two calls of the cua_repl js tool, then reply "
-                + "with the second call's output or its error. Do not retry.\n"
+                + "with the single word done. Do not retry.\n"
                 + "First: let app = await cua.getApp(\"Calculator\");\n"
                 + "Second: for (let i = 0; i < 12; i++) { await app.getAXState({ disableDiffing: true }); } "
                 + "nodeRepl.write(\"walnut-comet\");"))
@@ -67,7 +67,9 @@ import UniformTypeIdentifiers
             #expect(end.outcome == .completed)
             let events = await live.log.events
             #expect(events.compactMap(\.approval).count == 1, "the session's yes was not remembered")
-            #expect(events.compactMap(\.assistantText).last?.1.contains("walnut-comet") == true)
+            // Written only after the twelve reads.
+            #expect(events.compactMap(\.toolResult).contains { !$0.isError && $0.text?.contains("walnut-comet") == true },
+                    "the reads did not finish")
         }
     }
 

@@ -236,7 +236,7 @@ import UniformTypeIdentifiers
         }
     }
 
-    @Test(.enabled(if: enabled), .timeLimit(.minutes(4)))
+    @Test(.enabled(if: enabled), .timeLimit(.minutes(6)))
     func subagentRunsAsATask() async throws {
         try await withLiveSession("subagent", run: "p8-live", mode: "auto") { session, log, _ in
             let turn = try await Self.runTurn(session, log, "Start exactly one subagent with the Agent tool and give "
@@ -249,7 +249,21 @@ import UniformTypeIdentifiers
             #expect(await log.wait(timeout: .seconds(30)) { events in
                 events.contains { if case .taskFinished(task.id, _, _, _) = $0 { true } else { false } }
             }, "the subagent task never finished")
-            #expect(turn.reply.localizedCaseInsensitiveContains("pong"), "reply: \(turn.reply.suffix(200))")
+            // A subagent in the background reports back after the first reply, and Claude answers in a turn of its own.
+            #expect(await log.wait(timeout: .seconds(60)) { events in
+                var texts: [String: String] = [:]
+                var isRunning = false
+                for event in events.dropFirst(turn.start) {
+                    switch event {
+                    case .assistantText(let id, let text): texts[id] = text
+                    case .turnStarted: isRunning = true
+                    case .turnFinished: isRunning = false
+                    default: break
+                    }
+                }
+                // The word alone: a reply that only quotes the prompt holds it too.
+                return !isRunning && texts.values.contains { $0.lowercased().filter(\.isLetter) == "pong" }
+            }, "the subagent's word never reached the thread; first reply: \(turn.reply.suffix(200))")
         }
     }
 
