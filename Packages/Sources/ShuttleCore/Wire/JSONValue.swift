@@ -1,4 +1,4 @@
-// Copied from Clarc (https://github.com/ttnear/Clarc), Packages/Sources/ClarcCore/Models/JSONValue.swift, Apache License 2.0. Changed: package access.
+// Copied from Clarc (https://github.com/ttnear/Clarc), Packages/Sources/ClarcCore/Models/JSONValue.swift, Apache License 2.0. Changed: package access, strings decoded first.
 
 import Foundation
 
@@ -18,14 +18,14 @@ package enum JSONValue: Codable, Sendable, Hashable {
 
         if container.decodeNil() {
             self = .null
+        } else if let stringValue = try? container.decode(String.self) {
+            self = .string(stringValue)
         } else if let boolValue = try? container.decode(Bool.self) {
             self = .bool(boolValue)
         } else if let intValue = try? container.decode(Int.self) {
             self = .number(Double(intValue))
         } else if let doubleValue = try? container.decode(Double.self) {
             self = .number(doubleValue)
-        } else if let stringValue = try? container.decode(String.self) {
-            self = .string(stringValue)
         } else if let arrayValue = try? container.decode([JSONValue].self) {
             self = .array(arrayValue)
         } else if let objectValue = try? container.decode([String: JSONValue].self) {

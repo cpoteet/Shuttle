@@ -65,7 +65,11 @@ public struct MessageBox<Plus: View, Bar: View>: View {
             movedSelection = nil
             focusRequest += 1
         }
-        .onChange(of: draft.text) { movedSelection = nil }
+        .onChange(of: draft.text) {
+            movedSelection = nil
+            // Many commands never reach the agent.
+            if let first = draft.text.first(where: { !$0.isWhitespace }), first != "/" { controller.openAhead() }
+        }
         .onChange(of: draft.focusRequests) { focusRequest += 1 }
     }
 

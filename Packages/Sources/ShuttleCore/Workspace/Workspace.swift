@@ -108,7 +108,9 @@ public final class Workspace {
         var isOutdated: Bool { outdatedOpen == controller.openCount }
         var isLive: Bool { !fromHistory || !controller.isIdle }
         var hasFinished: Bool { !controller.isIdle && !controller.mayHaveProcess }
-        var isUnused: Bool { fromHistory && controller.isIdle && !controller.hasUnsentMessages }
+        var isUnused: Bool {
+            fromHistory && (controller.isIdle && !controller.hasUnsentMessages || controller.isAhead)
+        }
         /// Nothing the agent could have saved. A history load that failed also shows no message, so it doesn't count.
         var isBlank: Bool {
             !fromHistory && !wasListed && (controller.model.items.isEmpty || controller.isUnsentCopy)
@@ -417,7 +419,7 @@ public final class Workspace {
             let inFolder = Self.samePath(hosted.controller.request.folder, folder)
             if (hosted.hasFinished && isListed(ref)) || (hosted.isUnused && !inFolder) {
                 saveTasksNow(SessionKey(ref))
-                hosted.controller.beginClose()
+                _ = beginClosing([hosted.controller])
                 controllers[SessionKey(ref)] = nil
             } else if !inFolder {
                 return await openElsewhere(ref, agent: agent, folder: folder, hostedIn: hosted.ref.projectID)
@@ -476,7 +478,7 @@ public final class Workspace {
 
     /// False for a session the engine does not list and whose controller holds no message yet.
     public func hasSavedHistory(_ ref: SessionRef) -> Bool {
-        isListed(ref) || controllers[SessionKey(ref)]?.controller.model.items.isEmpty == false
+        isListed(ref) || controllers[SessionKey(ref)]?.controller.model.hasItems == true
     }
 
     public func isDeleting(_ ref: SessionRef) -> Bool {
@@ -733,7 +735,9 @@ public final class Workspace {
         let now = now()
         let seconds = Double(limit.components.seconds) + Double(limit.components.attoseconds) / 1e18
         await suspendSessions {
-            Self.canMoveToInstalledCLI($0, at: now) || now.timeIntervalSince($0.controller.lastActivityAt) >= seconds
+            let allowed = $0.controller.hasUnusedProcess ? min(seconds, Self.unusedProcessLimit) : seconds
+            return Self.canMoveToInstalledCLI($0, at: now)
+                || now.timeIntervalSince($0.controller.lastActivityAt) >= allowed
         }
     }
 
@@ -886,7 +890,7 @@ public final class Workspace {
             save()
         }
         controller.onTurnEnded = { [weak self, weak controller] in
-            Task { await self?.refresh() }
+            Task { await self?.refresh(engine: ref.engine) }
             Task { await self?.suspendOutdatedSessions() }
             if let controller { self?.replyEnded(in: controller, of: ref) }
         }
@@ -1137,7 +1141,7 @@ public final class Workspace {
         let selected = selection.map(SessionKey.init)
         for (key, hosted) in controllers where hosted.isUnused && key != selected {
             saveTasksNow(key)
-            hosted.controller.beginClose()
+            _ = beginClosing([hosted.controller])
             controllers[key] = nil
         }
     }
@@ -1189,6 +1193,8 @@ public final class Workspace {
 
     private static let recentFolderLimit = 8
     private static let followUpWait: TimeInterval = 60
+    /// For a process that got no message.
+    private static let unusedProcessLimit: TimeInterval = 300
 
     /// The same path but for case.
     private static func sameText(_ a: URL, _ b: URL) -> Bool {

@@ -5,7 +5,7 @@ Shuttle is a native SwiftUI Mac app that wraps the Claude Code and Codex CLIs in
 ## Commands
 
 - Test the packages: `cd Packages && swift test`
-- Build the app (Debug, signed): `scripts/build.sh` -> `build/Shuttle.app`
+- Build the app (optimized, signed): `scripts/build.sh` -> `build/Shuttle.app`; `--debug` builds it unoptimized
 - Test in a VM instead, when Chris wants his screen free: `scripts/vm-test.sh` (see "Testing in a VM")
 - Check the installed CLIs: `scripts/check-clis.sh` (free); add `--live` for the tests that use the plan
 

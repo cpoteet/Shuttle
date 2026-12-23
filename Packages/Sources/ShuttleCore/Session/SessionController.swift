@@ -30,6 +30,8 @@ public final class SessionController {
     private var queuedWhileOpening: [UserInput] = []
     /// See docs/notes/implementation-notes.md#controls-before-the-first-message
     private var settingsWhileOpening: [Setting] = []
+    /// How many of them came before any message, so no message runs under the setting they replaced.
+    private var settingsBeforeMessages = 0
     private var hasSent = false
     /// Per setting, this open's last report; see docs/notes/implementation-notes.md#controls-before-the-first-message
     private var lastReported = ReportedSettings()
@@ -51,6 +53,7 @@ public final class SessionController {
     }
     /// The engine took a message, so the session may have saved history to resume.
     private var hasDelivered = false
+    private var deliveriesThisOpen = 0
     /// Sent, but no delivery state or turn start has reached the model yet.
     private var unanswered: Set<UUID> = []
     private var rewindsInFlight = 0
@@ -71,6 +74,12 @@ public final class SessionController {
     /// `terminateNow()` was called: a session that finishes opening later is stopped at once.
     private var terminateRequested = false
     private var openCompletion: Task<Void, Never>?
+    /// Opened ahead, and nobody has asked anything of it yet, so what goes wrong with it isn't shown.
+    private(set) var isAhead = false
+    /// The model a process opened ahead was started with, kept in the request once it is used.
+    private var modelAhead: String?
+    /// A process opened ahead failed or ended by itself; the next one waits for a send.
+    private var gaveUpAhead = false
     /// Opens begun, so a caller can tell one process from the next.
     private(set) var openCount = 0
     // See docs/notes/implementation-notes.md#send-order
@@ -107,7 +116,7 @@ public final class SessionController {
 
     /// `drainTimeout` bounds how long `close()` waits for the last events after the session's own close.
     public init(engine: any AgentEngine, request: SessionRequest, drainTimeout: Duration = .seconds(2),
-                flushInterval: Duration = .milliseconds(50), now: @escaping @Sendable () -> Date = Date.init) {
+                flushInterval: Duration = .milliseconds(150), now: @escaping @Sendable () -> Date = Date.init) {
         self.engine = engine
         self.request = request
         agentName = engine.descriptor.displayName
@@ -192,22 +201,22 @@ public final class SessionController {
     @discardableResult
     func beginStart() -> Task<Void, Never>? {
         guard case .idle = phase else { return nil }
-        if request.model == nil, let shown = modelToLaunch {
-            request.model = shown
-            onRequestChanged?(request)
-        }
+        let shownModel = request.model == nil ? modelToLaunch : nil
+        if isAhead { modelAhead = shownModel } else { keepModel(shownModel) }
         shownMode = model.permissionMode ?? shownMode
-        model.seed(request)
+        var opened = request
+        opened.model = opened.model ?? shownModel
+        model.seed(opened)
         showResumeSettings()
         lastReported = ReportedSettings()
         let engine = engine
-        var opened = request
         opened.undoneMessageIDs = undoneMessageIDs
         if request.permissionMode == nil, shownSessionID != nil, let shownMode {
             opened.shownPermissionMode = shownMode
             opened.previousPermissionMode = modeBeneath(shownMode)
         }
         openCount += 1
+        deliveriesThisOpen = 0
         let opening = Task { [opened] in
             if opened.hasNoFolder {
                 do {
@@ -225,7 +234,31 @@ public final class SessionController {
         return completion
     }
 
+    // See docs/notes/implementation-notes.md#opening-while-the-user-types
+    public func openAhead() {
+        guard isIdle, engine.descriptor.capabilities.opensAhead, !gaveUpAhead, !hasUnsentMessages, openFailure == nil,
+              request.resumeSessionID == nil || model.hasItems else { return }
+        lastActivityAt = now()
+        isAhead = true
+        beginStart()
+    }
+
+    /// Something was asked of the process, so one opened ahead is the session's own from now on.
+    private func noteUsed() {
+        guard isAhead else { return }
+        isAhead = false
+        keepModel(modelAhead)
+        modelAhead = nil
+    }
+
+    private func keepModel(_ shown: String?) {
+        guard request.model == nil, let shown else { return }
+        request.model = shown
+        onRequestChanged?(request)
+    }
+
     func startOrWaitForOpen() async {
+        noteUsed()
         if case .suspending(let suspending) = phase { _ = await suspending.value }
         beginStart()
         await openCompletion?.value
@@ -238,12 +271,17 @@ public final class SessionController {
         switch result {
         case .failure(let error):
             phase = .idle
-            openFailure = Self.describe(error)
-            model.apply(.failure(message: Self.describe(error)))
+            if isAhead {
+                giveUpAhead()
+            } else {
+                openFailure = Self.describe(error)
+                model.apply(.failure(message: Self.describe(error)))
+            }
             queuedWhileOpening = waitingMessages + queuedWhileOpening
             keepInRequest(waitingSettings + settingsWhileOpening)
             waitingWork = []
             settingsWhileOpening = []
+            settingsBeforeMessages = 0
         case .success(let live):
             let queued = queuedWhileOpening
             let settings = settingsWhileOpening
@@ -256,7 +294,10 @@ public final class SessionController {
             changeRequest(to: opened)
             // Same main-actor step as the open, so any later send chains after these.
             if queued.isEmpty { clearOpenFailure() }
-            for work in queued.map(Work.message) + settings.map(Work.setting) { chain(work) }
+            let first = settings.prefix(settingsBeforeMessages).map(Work.setting)
+            let last = settings.dropFirst(settingsBeforeMessages).map(Work.setting)
+            settingsBeforeMessages = 0
+            for work in first + queued.map(Work.message) + last { chain(work) }
         }
     }
 
@@ -310,6 +351,8 @@ public final class SessionController {
         // See docs/notes/implementation-notes.md#stream-coalescing
         flushHeldEvents()
         lastActivityAt = sentAt
+        noteUsed()
+        gaveUpAhead = false
         if !hasSent && !isClosed {
             hasSent = true
             onFirstSend?()
@@ -401,6 +444,7 @@ public final class SessionController {
         do {
             try await session.send(input)
             hasDelivered = true
+            deliveriesThisOpen += 1
             clearOpenFailure()
         } catch {
             unanswered.remove(input.id)
@@ -571,6 +615,7 @@ public final class SessionController {
     // See docs/notes/implementation-notes.md#controls-before-the-first-message
     private func change(_ setting: Setting) async {
         lastActivityAt = now()
+        noteUsed()
         switch phase {
         case .open where sessionEnded, .closed:
             return
@@ -582,6 +627,7 @@ public final class SessionController {
             keepInRequest([setting])
         case .opening:
             settingsWhileOpening.append(setting)
+            if queuedWhileOpening.isEmpty { settingsBeforeMessages += 1 }
         }
     }
 
@@ -1075,6 +1121,9 @@ public final class SessionController {
     /// See docs/notes/implementation-notes.md#idle-shutdown
     var canSuspend: Bool { workInFlight == 0 && isSettledExceptWaitingWork }
 
+    /// The process got no message, so closing it early costs the next one no more than a start.
+    var hasUnusedProcess: Bool { deliveriesThisOpen == 0 }
+
     /// Open and resumable, and the session has nothing left to answer.
     private var isSettledExceptWaitingWork: Bool {
         guard case .open = phase, !sessionEnded, !isWorking, sideQuestionsInFlight == 0,
@@ -1097,9 +1146,12 @@ public final class SessionController {
     }
 
     /// Suspending as soon as this returns; the caller has checked that the session can go.
+    @discardableResult
     private func beginSuspend() -> Task<Bool, Never>? {
         guard case .open(let live, let eventLoop) = phase else { return nil }
         let resumeID = idToResume
+        isAhead = false
+        modelAhead = nil
         dropTitleRequest()
         model.noteSuspending()
         let drainTimeout = drainTimeout
@@ -1207,6 +1259,10 @@ public final class SessionController {
         lastActivityAt = now()
         let tasks = model.tasks
         for var event in events {
+            if isAhead {
+                if case .failure = event { continue }
+                if case .ended = event { endedAhead() }
+            }
             if case .catalog(let catalog) = event { event = .catalog(withoutRepeats(catalog)) }
             if request.hasNoFolder, case .approvalRequested(let asked) = event {
                 event = .approvalRequested(NoFolderApprovals.adjusted(asked, ownFolder: request.folder,
@@ -1238,6 +1294,18 @@ public final class SessionController {
             }
         }
         if model.tasks != tasks { onTasksChanged?() }
+    }
+
+    /// The controller goes back to idle, as after a suspend, instead of showing an end nobody caused.
+    private func endedAhead() {
+        giveUpAhead()
+        beginSuspend()
+    }
+
+    private func giveUpAhead() {
+        isAhead = false
+        modelAhead = nil
+        gaveUpAhead = true
     }
 
     private func noteReplyStarted() {

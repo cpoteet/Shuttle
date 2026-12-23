@@ -154,6 +154,26 @@ struct RealClaudeTests {
         print("REAL CLI claude defaults: \(read.compactMap(\.self).count) of \(read.count) values read")
     }
 
+    /// The first message waits for this answer; without it every message would wait for the limit.
+    @Test(.timeLimit(.minutes(2)))
+    func theServersStatusIsReadable() async throws {
+        try await Self.withProject { project in
+            let request: JSONValue = ["subtype": "mcp_status"]
+            let replies = try await Self.ask([
+                try ClaudeInitialize.requestLine(), try ClaudeControl.requestLine(id: "raw", request: request),
+                try ClaudeServers.requestLine(id: ClaudeServers.requestIDPrefix + "1"),
+            ], awaiting: ["raw", ClaudeServers.requestIDPrefix + "1"], in: project)
+            let raw = try #require(try Self.payload(replies, "raw")["mcpServers"]?.arrayValue, "no list of servers")
+            let statuses = raw.compactMap { $0["status"]?.stringValue }
+            try #require(statuses.count == raw.count, "a server without a status")
+            let known: Set = ["pending", "connected", "failed", "needs-auth", "disabled"]
+            #expect(known.isSuperset(of: statuses), "a new status: \(Set(statuses).subtracting(known))")
+            let read = try Self.payload(replies, ClaudeServers.requestIDPrefix + "1")["mcpServers"]?.arrayValue
+            try #require(read?.count == raw.count, "Shuttle's reader lost a server")
+            print("REAL CLI claude servers: \(raw.count) servers, each with a status")
+        }
+    }
+
     /// An empty message, so there is nothing to name and no model is asked.
     @Test(.timeLimit(.minutes(2)))
     func theTitleRequestIsAccepted() async throws {

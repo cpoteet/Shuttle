@@ -89,6 +89,7 @@ feature is tested on sessions recorded from older versions and nothing looks at 
 | Context meter and its breakdown | `usageContextAndSettingsAreReadable` | `liveContextUsage` |
 | Starting from your own settings | `usageContextAndSettingsAreReadable` | |
 | Settings: the value in effect | `defaultsInEffectAreReadable` | |
+| The first message waits until the MCP servers are connected | `theServersStatusIsReadable` | |
 | Streaming replies | | `replyStreamsIntoOneRow`, `streamsTextInPieces` |
 | Approvals and questions | | `approveDenyAndAllowForSession`, `questionAcceptsFreeText` |
 | Interrupting, and sending while it works | | `interruptStopsAForegroundCommand`, `sendWhileWorkingQueues` |

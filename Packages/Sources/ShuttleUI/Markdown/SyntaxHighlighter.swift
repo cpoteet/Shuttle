@@ -1,4 +1,4 @@
-// Copied from Clarc (https://github.com/ttnear/Clarc), Packages/Sources/ClarcCore/Utilities/SyntaxHighlighter.swift, Apache License 2.0. Changed: optional language, fixed font size, colors as constants, some light ones darker, AppKit variant dropped.
+// Copied from Clarc (https://github.com/ttnear/Clarc), Packages/Sources/ClarcCore/Utilities/SyntaxHighlighter.swift, Apache License 2.0. Changed: optional language, fixed font size, colors as constants, some light ones darker, AppKit variant dropped, merged runs, a cache.
 
 import AppKit
 import SwiftUI
@@ -7,15 +7,49 @@ import SwiftUI
 
 enum SyntaxHighlighter {
     static func highlight(_ code: String, language: String?) -> AttributedString {
+        let language = normalizeLanguage(language ?? "")
+        let key = "\(language)\n\(code)" as NSString
+        if let cached = cache.object(forKey: key) { return cached.value }
+        let result = attributed(tokenize(code, language: language))
+        cache.setObject(Highlighted(result), forKey: key, cost: code.utf8.count)
+        return result
+    }
+
+    private final class Highlighted {
+        let value: AttributedString
+        init(_ value: AttributedString) { self.value = value }
+    }
+
+    private static let cache: NSCache<NSString, Highlighted> = {
+        let cache = NSCache<NSString, Highlighted>()
+        cache.totalCostLimit = 256 * 1024
+        return cache
+    }()
+
+    /// One run for neighbors of the same kind, since every run costs the text layout.
+    private static func attributed(_ tokens: [Token]) -> AttributedString {
         var result = AttributedString()
-        for token in tokenize(code, language: normalizeLanguage(language ?? "")) {
-            var attributed = AttributedString(token.text)
-            attributed.foregroundColor = color(for: token.kind)
-            let weight: Font.Weight = token.kind == .keyword || token.kind == .builtinType ? .medium : .regular
-            attributed.font = .system(size: 14, weight: weight, design: .monospaced)
-            result.append(attributed)
+        var start = 0
+        while start < tokens.count {
+            let kind = tokens[start].kind
+            var end = start
+            var text = ""
+            while end < tokens.count, tokens[end].kind == kind {
+                text += tokens[end].text
+                end += 1
+            }
+            result.append(AttributedString(text, attributes: attributes(of: kind)))
+            start = end
         }
         return result
+    }
+
+    private static func attributes(of kind: TokenKind) -> AttributeContainer {
+        var attributes = AttributeContainer()
+        attributes.foregroundColor = color(for: kind)
+        attributes.font = .system(size: 14, weight: kind == .keyword || kind == .builtinType ? .medium : .regular,
+                                  design: .monospaced)
+        return attributes
     }
 
     static func normalizeLanguage(_ language: String) -> String {

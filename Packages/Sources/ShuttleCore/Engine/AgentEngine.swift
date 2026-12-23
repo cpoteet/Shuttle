@@ -52,12 +52,14 @@ public struct EngineCapabilities: Sendable, Equatable {
     public let noFolderModes: [String]
     /// A copied session is saved when it opens, not with its first message.
     public let savesCopiesAtOpen: Bool
+    /// Opening a saved session changes nothing in it, so it may open before a message is sent.
+    public let opensAhead: Bool
 
     public init(acceptsInputMidTurn: Bool, canInterrupt: Bool, canStopTasks: Bool, changesModelInPlace: Bool,
                 changesEffortInPlace: Bool, canUndoFiles: Bool, permissionModes: [PermissionModeOption],
                 supportsFastMode: Bool, attachmentKinds: Set<Attachment.Kind>, addsFoldersInPlace: Bool,
                 reportsBackgroundTasks: Bool = true, reportsPlanUsage: Bool = true, assignsSessionIDs: Bool = false,
-                noFolderModes: [String] = [], savesCopiesAtOpen: Bool = false) {
+                noFolderModes: [String] = [], savesCopiesAtOpen: Bool = false, opensAhead: Bool = false) {
         self.acceptsInputMidTurn = acceptsInputMidTurn
         self.canInterrupt = canInterrupt
         self.canStopTasks = canStopTasks
@@ -73,6 +75,7 @@ public struct EngineCapabilities: Sendable, Equatable {
         self.assignsSessionIDs = assignsSessionIDs
         self.noFolderModes = noFolderModes
         self.savesCopiesAtOpen = savesCopiesAtOpen
+        self.opensAhead = opensAhead
     }
 }
 

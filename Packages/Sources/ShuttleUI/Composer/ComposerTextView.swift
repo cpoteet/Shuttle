@@ -38,12 +38,19 @@ struct ComposerTextView: NSViewRepresentable {
     static let lineFragmentPadding: CGFloat = 0
     private static let measuredCharacters = 3000
 
-    static var lineHeight: CGFloat {
-        NSLayoutManager().defaultLineHeight(for: font)
+    static let lineHeight = NSLayoutManager().defaultLineHeight(for: font)
+
+    private static var lastMeasured: (text: String, width: CGFloat, height: CGFloat)?
+
+    /// The view's height for `text` at `width`: 1 to `maxLines` lines and the insets. Asked several times a keystroke.
+    static func height(for text: String, width: CGFloat) -> CGFloat {
+        if let lastMeasured, lastMeasured.width == width, lastMeasured.text == text { return lastMeasured.height }
+        let height = measuredHeight(for: text, width: width)
+        lastMeasured = (text, width, height)
+        return height
     }
 
-    /// The view's height for `text` at `width`: 1 to `maxLines` lines and the insets.
-    static func height(for text: String, width: CGFloat) -> CGFloat {
+    private static func measuredHeight(for text: String, width: CGFloat) -> CGFloat {
         let measured = text.count > measuredCharacters ? String(text.prefix(measuredCharacters)) : text
         let storage = NSTextStorage(string: measured, attributes: [.font: font])
         let layout = NSLayoutManager()

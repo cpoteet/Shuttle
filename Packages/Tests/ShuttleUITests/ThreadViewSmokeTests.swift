@@ -560,9 +560,14 @@ import Testing
         var throttle = ScrollThrottle()
         let answers = [throttle.request(), throttle.request(), throttle.request()]
         #expect(answers == [true, false, false])
-        throttle.fired()
-        let afterFiring = throttle.request()
-        #expect(afterFiring)
+        let afterAWait = [throttle.fired(), throttle.request(), throttle.fired()]
+        #expect(afterAWait == [true, true, false])
+
+        throttle.wait()
+        let duringAKey = [throttle.request()]
+        throttle.wait()
+        let ends = [throttle.fired(), throttle.fired()]
+        #expect(duringAKey == [false] && ends == [false, true])
     }
 
     // MARK: - Copy

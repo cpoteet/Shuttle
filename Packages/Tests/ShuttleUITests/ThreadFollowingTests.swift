@@ -761,6 +761,23 @@ extension NSScrollView {
         #expect(!nested.follow.isFollowing)
     }
 
+    /// Text comes just after the key, before AppKit reports the key's first movement.
+    @Test func pageUpWhileAReplyStreamsStaysUp() async throws {
+        for delay in stride(from: 0, through: 0.03, by: 0.01) {
+            let thread = Thread(turns: 12)
+            defer { thread.window.close() }
+            thread.startStreaming()
+            await thread.stream(3)
+            #expect(await thread.reachesTheEnd())
+            try Self.press(kVK_PageUp, in: thread.window)
+            thread.scrollView.pageUp(nil)
+            await Self.settle(delay)
+            await thread.stream(12, pause: 0.02)
+            await Self.settle(0.3)
+            #expect(thread.distanceFromBottom > 300, "text came \(delay) s after the key")
+        }
+    }
+
     /// SwiftUI may land an earlier scroll to the end once more after the reader moved up.
     @Test func aSecondLandingAtTheEndDoesNotFollowAgain() {
         var follow = ScrollFollow()

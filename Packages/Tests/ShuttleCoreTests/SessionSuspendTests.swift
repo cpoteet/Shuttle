@@ -10,6 +10,7 @@ final class SuspendFakeSession: LiveSession {
     private struct State {
         var inputs: [UserInput] = []
         var controls: [SessionControl] = []
+        var order: [String] = []
         var responses: [String] = []
         var closeCalls = 0
         var terminations = 0
@@ -49,6 +50,8 @@ final class SuspendFakeSession: LiveSession {
     var sent: [String] { state.withLock { $0.inputs.map(\.text) } }
     var sentInputs: [UserInput] { state.withLock { $0.inputs } }
     var performed: [SessionControl] { state.withLock { $0.controls } }
+    /// Messages and settings as they came.
+    var order: [String] { state.withLock { $0.order } }
     var responses: [String] { state.withLock { $0.responses } }
     var closeCalls: Int { state.withLock { $0.closeCalls } }
     var terminations: Int { state.withLock { $0.terminations } }
@@ -59,11 +62,20 @@ final class SuspendFakeSession: LiveSession {
 
     func send(_ input: UserInput) async throws {
         if let sendError { throw sendError }
-        state.withLock { $0.inputs.append(input) }
+        state.withLock {
+            $0.inputs.append(input)
+            $0.order.append(input.text)
+        }
     }
 
     func perform(_ control: SessionControl) async throws {
-        state.withLock { $0.controls.append(control) }
+        state.withLock {
+            $0.controls.append(control)
+            switch control {
+            case .setPermissionMode(let value), .setEffort(let value), .setModel(let value): $0.order.append(value)
+            default: break
+            }
+        }
         if holdsControls {
             await withCheckedContinuation { (waiter: CheckedContinuation<Void, Never>) in
                 let passNow = state.withLock { state -> Bool in
@@ -136,22 +148,23 @@ final class SuspendFakeEngine: AgentEngine {
         var opensReleased = false
     }
 
-    let descriptor = EngineDescriptor(
-        id: .fake, displayName: "Fake", cliName: "fake",
-        capabilities: EngineCapabilities(acceptsInputMidTurn: false, canInterrupt: true, canStopTasks: true,
-                                         changesModelInPlace: true, changesEffortInPlace: true, canUndoFiles: false,
-                                         permissionModes: [], supportsFastMode: false, attachmentKinds: [],
-                                         addsFoldersInPlace: true),
-        bundledCatalog: .empty)
+    let descriptor: EngineDescriptor
     private let state = Mutex(State())
     private let holdsOpens: Bool
     private let historyEntries: [HistoryEntry]
     private let makeSession: @Sendable (Int) -> SuspendFakeSession
     private let openError: @Sendable (Int) -> (any Error)?
 
-    init(holdsOpens: Bool = false, history: [HistoryEntry] = [],
+    init(holdsOpens: Bool = false, history: [HistoryEntry] = [], opensAhead: Bool = false,
          makeSession: @escaping @Sendable (Int) -> SuspendFakeSession = { _ in SuspendFakeSession() },
          openError: @escaping @Sendable (Int) -> (any Error)? = { _ in nil }) {
+        descriptor = EngineDescriptor(
+            id: .fake, displayName: "Fake", cliName: "fake",
+            capabilities: EngineCapabilities(acceptsInputMidTurn: false, canInterrupt: true, canStopTasks: true,
+                                             changesModelInPlace: true, changesEffortInPlace: true,
+                                             canUndoFiles: false, permissionModes: [], supportsFastMode: false,
+                                             attachmentKinds: [], addsFoldersInPlace: true, opensAhead: opensAhead),
+            bundledCatalog: .empty)
         self.holdsOpens = holdsOpens
         historyEntries = history
         self.makeSession = makeSession
@@ -632,6 +645,145 @@ struct SessionSuspendTests {
         _ = await suspending.value
         controller.terminateNow()
         #expect(engine.sessions[0].terminations == 1)
+    }
+
+    // MARK: - Opening ahead of a send
+
+    @Test func openingAheadUsesOneProcessForTheSend() async {
+        let engine = SuspendFakeEngine(opensAhead: true) { _ in
+            SuspendFakeSession(emitting: [.sessionStarted(id: "s1", model: nil)])
+        }
+        let (controller, _) = await settledController(engine: engine)
+        #expect(await controller.suspend())
+        controller.openAhead()
+        controller.openAhead()
+        await waitFor { controller.model.isLive }
+        #expect(engine.requests.count == 2)
+        #expect(engine.requests.last?.resumeSessionID == "s1")
+        #expect(engine.sessions[1].sent.isEmpty)
+        #expect(controller.hasUnusedProcess && controller.canSuspend)
+
+        await controller.send("next")
+        #expect(engine.requests.count == 2)
+        #expect(engine.sessions[1].sent == ["next"])
+        #expect(!controller.hasUnusedProcess)
+        await controller.close()
+        controller.openAhead()
+        #expect(engine.requests.count == 2)
+    }
+
+    @Test func onlyAnEngineThatAllowsItOpensAhead() async {
+        let (controller, engine) = await settledController()
+        #expect(await controller.suspend())
+        controller.openAhead()
+        #expect(controller.isIdle)
+        #expect(engine.requests.count == 1)
+        await controller.close()
+    }
+
+    @Test func aFailedOpenAheadIsSilentUntilASend() async {
+        struct Broken: LocalizedError { var errorDescription: String? { "broken" } }
+        let engine = SuspendFakeEngine(opensAhead: true, openError: { $0 == 1 || $0 == 2 ? Broken() : nil })
+        let (controller, _) = await settledController(engine: engine, request: SessionRequest(folder: suspendFolder,
+                                                                                              newSessionID: "n1"))
+        #expect(await controller.suspend())
+        controller.openAhead()
+        await waitFor { engine.requests.count == 2 && controller.isIdle }
+        #expect(controller.model.lastError == nil)
+        await controller.send("next")
+        #expect(controller.model.lastError == "broken")
+        controller.openAhead()
+        #expect(engine.requests.count == 3, "a failed open waits for the next send")
+        await controller.send("again")
+        #expect(engine.sessions.last?.sent == ["next", "again"])
+        #expect(controller.model.lastError == nil)
+        await controller.close()
+    }
+
+    @Test func aProcessThatDiesAheadLeavesTheSessionUsable() async {
+        let engine = SuspendFakeEngine(opensAhead: true) { index in
+            SuspendFakeSession(emitting: [.sessionStarted(id: "s1", model: nil)]
+                + (index == 1 ? [.failure(message: "not signed in"), .ended(exitCode: 1)] : []))
+        }
+        let (controller, _) = await settledController(engine: engine)
+        #expect(await controller.suspend())
+        controller.openAhead()
+        await waitFor { engine.sessions.count == 2 && controller.isIdle }
+        #expect(controller.canSend && !controller.model.hasEnded)
+        #expect(controller.model.lastError == nil)
+        controller.openAhead()
+        #expect(controller.isIdle && engine.requests.count == 2, "the next keystroke must not start another")
+
+        await controller.send("next")
+        #expect(engine.requests.last?.resumeSessionID == "s1")
+        #expect(engine.sessions.last?.sent == ["next"])
+        await controller.close()
+    }
+
+    @Test func anIdleShutdownOfAnAheadProcessDoesNotCountAsAFailure() async {
+        let engine = SuspendFakeEngine(opensAhead: true) { _ in
+            SuspendFakeSession(emitting: [.sessionStarted(id: "s1", model: nil)])
+        }
+        let (controller, _) = await settledController(engine: engine)
+        #expect(await controller.suspend())
+        controller.openAhead()
+        await waitFor { controller.model.isLive }
+        #expect(await controller.suspend())
+        controller.openAhead()
+        await waitFor { engine.requests.count == 3 }
+        #expect(engine.requests.count == 3)
+        await controller.close()
+    }
+
+    /// The history's model goes with the launch, but it is the session's own setting only once a message was sent.
+    @Test func typingAloneSavesNoModel() async {
+        let engine = SuspendFakeEngine(history: [.userMessage(UserMessage(text: "earlier")), .event(.modelChanged("m-1"))],
+                                       opensAhead: true)
+        let controller = SessionController(engine: engine, request: SessionRequest(folder: suspendFolder,
+                                                                                   resumeSessionID: "s1"))
+        var saved: [String?] = []
+        controller.onRequestChanged = { saved.append($0.model) }
+        await controller.loadHistory()
+        controller.openAhead()
+        await waitFor { engine.requests.count == 1 }
+        #expect(engine.requests.first?.model == "m-1")
+        #expect(controller.model.model == "m-1")
+        #expect(controller.request.model == nil && !saved.contains("m-1"))
+        await controller.send("next")
+        #expect(controller.request.model == "m-1" && saved.contains("m-1"))
+        await controller.close()
+    }
+
+    @Test func aModePickedWhileOpeningComesBeforeTheNextMessage() async {
+        let engine = SuspendFakeEngine(holdsOpens: true, history: [.userMessage(UserMessage(text: "earlier"))],
+                                       opensAhead: true)
+        let controller = SessionController(engine: engine, request: SessionRequest(folder: suspendFolder,
+                                                                                   resumeSessionID: "s1"))
+        await controller.loadHistory()
+        controller.openAhead()
+        await waitFor { engine.isHoldingOpen }
+        await controller.setPermissionMode("plan")
+        await controller.send("first")
+        await controller.setEffort("high")
+        engine.releaseOpens()
+        await waitFor { engine.sessions.first?.order.count == 3 }
+        #expect(engine.sessions.first?.order == ["plan", "first", "high"])
+        await controller.close()
+    }
+
+    @Test func aProcessThatDiesAfterAnAheadSendShowsIt() async {
+        let engine = SuspendFakeEngine(opensAhead: true) { _ in
+            SuspendFakeSession(emitting: [.sessionStarted(id: "s1", model: nil)])
+        }
+        let (controller, _) = await settledController(engine: engine)
+        #expect(await controller.suspend())
+        controller.openAhead()
+        await controller.send("next")
+        await waitFor { engine.sessions.last?.sent == ["next"] }
+        engine.sessions[1].emit(.ended(exitCode: 3))
+        await waitFor { controller.model.hasEnded }
+        #expect(controller.model.lastError == "The agent exited with code 3.")
+        await controller.close()
     }
 
     @Test func crashAfterResumeStillShowsError() async {

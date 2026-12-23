@@ -21,7 +21,7 @@ private final class ActivityFakeEngine: AgentEngine {
         capabilities: EngineCapabilities(acceptsInputMidTurn: false, canInterrupt: true, canStopTasks: true,
                                          changesModelInPlace: false, changesEffortInPlace: false,
                                          canUndoFiles: false, permissionModes: [], supportsFastMode: false,
-                                         attachmentKinds: [], addsFoldersInPlace: false),
+                                         attachmentKinds: [], addsFoldersInPlace: false, opensAhead: true),
         bundledCatalog: .empty, companionApp: CompanionApp(name: "Other App", sessionLinkPrefix: "other://open?id="))
     private let state = Mutex(State())
 
@@ -614,6 +614,60 @@ final class WorkspaceActivityTests {
     }
 
     // MARK: - Idle shutdown
+
+    @Test func leavingASessionOpenedByTypingClosesItAndReadsItAfreshOnReturn() async throws {
+        let id = UUID().uuidString.lowercased()
+        engine.list(id, in: folder)
+        engine.setHistory([.userMessage(UserMessage(text: "earlier"))], of: id)
+        let workspace = makeWorkspace()
+        let project = workspace.addProject(folder)
+        await workspace.refresh()
+        let ref = SessionRef(engine: .fake, sessionID: id, projectID: project.id)
+        workspace.selection = ref
+        let controller = await workspace.controller(for: ref)
+        controller.openAhead()
+        await waitFor { controller.canSuspend }
+        workspace.selection = nil
+        await waitFor { engine.sessions.first?.closeCalls == 1 }
+        #expect(engine.sessions.first?.closeCalls == 1)
+
+        engine.setHistory([.userMessage(UserMessage(text: "earlier")), .userMessage(UserMessage(text: "elsewhere"))],
+                          of: id)
+        workspace.selection = ref
+        let returned = await workspace.controller(for: ref)
+        #expect(returned !== controller && returned.model.items.count == 2)
+
+        returned.openAhead()
+        await returned.send("mine")
+        workspace.selection = nil
+        #expect(workspace.hostedController(for: ref) === returned, "a session that got a message stays")
+        workspace.terminateAllNow()
+    }
+
+    @Test func aProcessThatGotNoMessageClosesAfterFiveMinutes() async throws {
+        let workspace = makeWorkspace()
+        let project = workspace.addProject(folder)
+        let (_, used, usedSession) = try await liveSession(workspace, in: project)
+        let messageID = Task { await used.send("hi") }
+        await waitFor { !usedSession.sentInputs.isEmpty }
+        await messageID.value
+        usedSession.emit(.turnStarted(.user))
+        usedSession.emit(finished(.completed))
+        await waitFor { used.canSuspend }
+        let unused = await workspace.controller(for: workspace.newSession(in: project.id, engine: .fake))
+        await waitFor { unused.canSuspend }
+
+        workspace.startIdleShutdown(after: .seconds(1200), checkEvery: .seconds(60))
+        for (seconds, isClosed) in [(299.0, false), (301, true)] {
+            await waitFor { sleeper.waiting == 1 }
+            clock.set(start.addingTimeInterval(seconds))
+            sleeper.resumeAll()
+            await waitFor { sleeper.waiting == 1 }
+            #expect(unused.isIdle == isClosed, "after \(seconds) s")
+        }
+        #expect(!used.isIdle)
+        workspace.terminateAllNow()
+    }
 
     @Test func idleShutdownSuspendsOnlyIdleSessions() async throws {
         let workspace = makeWorkspace()

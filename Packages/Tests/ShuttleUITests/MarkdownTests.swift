@@ -54,6 +54,44 @@ struct MarkdownTests {
         #expect(code == "let x = 1\nfunc run() {")
     }
 
+    // MARK: - Streaming
+
+    private static let pieces = [
+        "# Title\n", "Some **bold** text", " with `code` | and a pipe\n", "\n", "\n\n", "- item | one\n", "- [x] done\n",
+        "2. second\n", "| A | B |\n", "|---|---|\n", "| 1 | 2 |\n", "```swift\n", "let x = 1\n", "```\n", "~~~\n", "> quote\n",
+        ">\n", "---\n", "* * *\r\n", "Café 👩‍👩‍👧 https://example.com\r\n", "   \n", "[a](https://b`c`.example)\n", "end",
+    ]
+
+    @Test func aStreamedReplyGetsTheSameGroupsAsItsWholeText() {
+        var random = SeededRandom(state: 7)
+        for _ in 0..<40 {
+            let source = (0..<30).map { _ in Self.pieces.randomElement(using: &random) ?? "" }.joined()
+            let parser = StreamingMarkdownParser()
+            var end = source.startIndex
+            while end < source.endIndex {
+                end = source.index(end, offsetBy: Int.random(in: 1...9, using: &random), limitedBy: source.endIndex)
+                    ?? source.endIndex
+                let shown = String(source[..<end])
+                #expect(parser.groups(for: shown) == MarkdownContentView.buildRenderGroups(for: shown), "\(shown.debugDescription)")
+            }
+        }
+    }
+
+    @Test func aStreamedReplyThatIsReplacedStartsOver() {
+        let parser = StreamingMarkdownParser()
+        _ = parser.groups(for: "# One\n\n- a\n- b\n")
+        let other = "# Two\n\n- c\n"
+        #expect(parser.groups(for: other) == MarkdownContentView.buildRenderGroups(for: other))
+    }
+
+    private struct SeededRandom: RandomNumberGenerator {
+        var state: UInt64
+        mutating func next() -> UInt64 {
+            state = state &* 6364136223846793005 &+ 1442695040888963407
+            return state ^ (state >> 31)
+        }
+    }
+
     @Test func tableWrapsWhenWindowNarrows() throws {
         let source = "| Setting | Description |\n| --- | --- |\n| Model | "
             + String(repeating: "Uses the model you picked for this session. ", count: 5) + "|"

@@ -33,6 +33,7 @@ actor ClaudeLiveSession: LiveSession {
     }
 
     private static let stderrTailLimit = 4096
+    private static let serverPollInterval: Duration = .milliseconds(100)
 
     private let process: Process
     private nonisolated let group: ProcessGroupSignaller
@@ -78,7 +79,12 @@ actor ClaudeLiveSession: LiveSession {
     private var pendingSettingsRequests: [String: SettingsRead] = [:]
     private var fastModeDecided: Bool
     // See docs/notes/implementation-notes.md#fast-mode
-    private var holdsUserLines: Bool
+    private var awaitsSettings: Bool
+    // See docs/notes/implementation-notes.md#the-first-message-waits-for-the-tools
+    private var awaitsServers: Bool
+    private var serverRequestsSent = 0
+    private var serverRequest: String?
+    private var holdsUserLines: Bool { awaitsSettings || awaitsServers }
     private typealias HeldLine = (line: Data, done: @Sendable (Result<Void, any Error>) -> Void)
     private var heldLines: [HeldLine] = []
     private let holdLimit: Duration
@@ -101,7 +107,7 @@ actor ClaudeLiveSession: LiveSession {
     init(executable: URL, arguments: [String], environment: [String: String], folder: URL,
          closeGrace: Duration = .seconds(5), killGrace: Duration = .seconds(2),
          drainAfterExit: Duration = .seconds(2), controlTimeout: Duration = .seconds(30),
-         holdLimit: Duration = .seconds(2), initializes: Bool = false, fastMode: Bool? = nil,
+         holdLimit: Duration = .seconds(3), initializes: Bool = false, fastMode: Bool? = nil,
          purpose: Purpose = .session, projectDirectory: URL? = nil, tasksRoot: URL? = nil,
          launchedFolders: [URL] = [], contextTimeout: Duration = .seconds(30),
          contextClock: @escaping @Sendable () -> ContinuousClock.Instant = { .now },
@@ -147,7 +153,8 @@ actor ClaudeLiveSession: LiveSession {
         self.requestsUsage = initializes && purpose == .session
         self.readsSettings = initializes && purpose != .catalog
         self.fastModeDecided = fastMode != nil
-        self.holdsUserLines = initializes && purpose == .session && fastMode == nil
+        self.awaitsSettings = initializes && purpose == .session && fastMode == nil
+        self.awaitsServers = initializes && purpose == .session
         self.holdLimit = holdLimit
         self.tasksRoot = tasksRoot
         self.launchedFolders = Set(launchedFolders.map(Self.folderKey)).subtracting([Self.folderKey(folder)])
@@ -461,18 +468,20 @@ actor ClaudeLiveSession: LiveSession {
     }
 
     private func settingsReplied(_ payload: JSONValue?, read: SettingsRead) {
-        let held = read == .atOpen ? endHold() : []
         let applied = ClaudeSettings.applied(from: payload)
         emit(mapper.settingsReplied(applied, includingModel: read == .atOpen))
         if read == .atOpen, purpose == .session, !fastModeDecided, applied.fastMode == true {
             fastModeDecided = true
+            // Ahead of the held lines.
+            let held = heldLines
+            heldLines = []
             queueUnwaitedControl(.setFastMode(true))
+            heldLines = held
         }
-        write(held)
         answerDefaults(applied)
     }
 
-    // MARK: - Lines held for the settings
+    // MARK: - Lines held for the settings and the servers
 
     /// True when `line` waits for the hold to end, after every line held before it.
     private func hold(_ line: Data, isUserLine: Bool,
@@ -487,23 +496,46 @@ actor ClaudeLiveSession: LiveSession {
                 await self?.releaseHeldLines()
             }
         }
+        askForServers()
         return true
     }
 
-    private func endHold() -> [HeldLine] {
-        holdsUserLines = false
+    private func releaseHeldLines() {
+        awaitsSettings = false
+        awaitsServers = false
         holdCap?.cancel()
         holdCap = nil
-        defer { heldLines = [] }
-        return heldLines
+        let held = heldLines
+        heldLines = []
+        for held in held { stdin.write(held.line, done: held.done) }
     }
 
-    private func releaseHeldLines() {
-        write(endHold())
+    private func settingsKnown() {
+        awaitsSettings = false
+        askForServers()
     }
 
-    private func write(_ lines: [HeldLine]) {
-        for held in lines { stdin.write(held.line, done: held.done) }
+    /// Asked only once a message waits, so a process nobody writes to is left alone.
+    private func askForServers() {
+        guard awaitsServers, !awaitsSettings, !heldLines.isEmpty, serverRequest == nil else { return }
+        serverRequestsSent += 1
+        let id = ClaudeServers.requestIDPrefix + String(serverRequestsSent)
+        guard let line = try? ClaudeServers.requestLine(id: id) else { return releaseHeldLines() }
+        serverRequest = id
+        stdin.write(line) { _ in }
+    }
+
+    private func serversReplied(_ reply: ClaudeControlReply) {
+        guard case .success(let payload) = reply, ClaudeServers.areConnecting(payload) else { return releaseHeldLines() }
+        Task { [weak self] in
+            try? await Task.sleep(for: Self.serverPollInterval)
+            await self?.askForServersAgain()
+        }
+    }
+
+    private func askForServersAgain() {
+        serverRequest = nil
+        askForServers()
     }
 
     // MARK: - Reading without a session
@@ -625,7 +657,7 @@ actor ClaudeLiveSession: LiveSession {
                 startingMode = payload?["current_permission_mode"]?.stringValue
                 if purpose != .defaults { answerReport(ClaudeInitialize.catalog(from: payload).map(Report.catalog)) }
                 requestSettings(.atOpen)
-                if pendingSettingsRequests.isEmpty { releaseHeldLines() }
+                if pendingSettingsRequests.isEmpty { settingsKnown() }
                 requestUsage()
                 requestContext(after: .growth)
             } else {
@@ -636,6 +668,10 @@ actor ClaudeLiveSession: LiveSession {
         }
         if pendingUsageRequests.remove(id) != nil {
             if case .success(let payload) = reply { emit(mapper.usageReplied(payload)) }
+            return
+        }
+        if id.hasPrefix(ClaudeServers.requestIDPrefix) {
+            if id == serverRequest { serversReplied(reply) }
             return
         }
         if id.hasPrefix(ClaudeContext.requestIDPrefix) {
@@ -649,7 +685,7 @@ actor ClaudeLiveSession: LiveSession {
         if let read = pendingSettingsRequests.removeValue(forKey: id) {
             if case .success(let payload) = reply { settingsReplied(payload, read: read) }
             if read == .atOpen {
-                releaseHeldLines()
+                settingsKnown()
                 answerReport(nil)
             }
             return

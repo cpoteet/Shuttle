@@ -371,6 +371,25 @@ import Testing
         }
     }
 
+    @Test func linesAreReadFromTheEndAcrossSteps() async throws {
+        let lines = ["a", String(repeating: "b", count: 200_000), "", "c", String(repeating: "d", count: 65_536), "e"]
+        let expected = lines.filter { !$0.isEmpty }.reversed()
+        try await Self.withRoot { root in
+            let file = root.appendingPathComponent("lines.jsonl")
+            for text in [lines.joined(separator: "\n") + "\n", lines.joined(separator: "\n")] {
+                try Data(text.utf8).write(to: file)
+                var read: [String] = []
+                JSONLines.forEachLineFromTheEnd(of: file) { read.append(String(decoding: $0, as: UTF8.self)); return true }
+                #expect(read == Array(expected))
+                var stopped = 0
+                JSONLines.forEachLineFromTheEnd(of: file) { _ in stopped += 1; return stopped < 2 }
+                #expect(stopped == 2)
+            }
+            try Data().write(to: file)
+            JSONLines.forEachLineFromTheEnd(of: file) { _ in Issue.record("An empty file has no line"); return true }
+        }
+    }
+
     private static func listingTime(firstLineBytes: Int) async throws -> Double {
         var time = 0.0
         try await withRoot { root in

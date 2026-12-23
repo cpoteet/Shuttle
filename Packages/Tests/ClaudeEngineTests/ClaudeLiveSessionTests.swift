@@ -655,7 +655,7 @@ func withTempFolder<T>(_ body: (URL) async throws -> T) async throws -> T {
                                               changesModelInPlace: true, changesEffortInPlace: true,
                                               canUndoFiles: true, permissionModes: modes, supportsFastMode: true,
                                               attachmentKinds: [.image, .document, .file], addsFoldersInPlace: true,
-                                              noFolderModes: ["default", "plan"])
+                                              noFolderModes: ["default", "plan"], opensAhead: true)
         #expect(ClaudeEngine().descriptor == EngineDescriptor(id: .claude, displayName: "Claude", cliName: "claude",
                                                               capabilities: capabilities,
                                                               bundledCatalog: ClaudeBundledCatalog.catalog,

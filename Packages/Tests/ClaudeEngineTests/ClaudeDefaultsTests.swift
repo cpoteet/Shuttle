@@ -68,7 +68,7 @@ import Testing
         }
         // These follow a successful initialize reply on their own clock; PlanUsageTests and ClaudeContextTests.
         return jsonObjects(text.split(separator: "\n").map { Data($0.utf8) }).filter {
-            !["get_usage", "get_context_usage"].contains(subtype($0))
+            !["get_usage", "get_context_usage", "mcp_status"].contains(subtype($0))
         }
     }
 
@@ -283,6 +283,56 @@ import Testing
             try await Task.sleep(for: .milliseconds(200))
             #expect(Self.fastModeValues(folder).isEmpty)
         }
+    }
+
+    // MARK: - The first message waits for the servers
+
+    private static func servers(_ statuses: String...) -> String {
+        let list = statuses.map { #"{"name":"s","status":"\#($0)","config":{"env":{"TOKEN":"server-secret"}}}"# }
+        return #"{"mcpServers":[\#(list.joined(separator: ","))]}"#
+    }
+
+    private static func serverRequests(_ folder: URL) -> Int {
+        let log = try? String(contentsOf: folder.appendingPathComponent("stdin.log"), encoding: .utf8)
+        return (log ?? "").components(separatedBy: "mcp_status").count - 1
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func firstMessageWaitsForConnectingServers() async throws {
+        let replies = [Self.servers("pending", "connected"), Self.servers("pending", "failed"),
+                       Self.servers("connected", "failed", "needs-auth")].joined(separator: "\n")
+        try await Self.open(replaying: nil, replies: ["mcp_status": replies]) { session, _, folder in
+            #expect(await Self.waitForStdin(folder) { $0.contains("get_settings") })
+            #expect(Self.serverRequests(folder) == 0, "asked before any message")
+            try await session.send(UserInput(text: "hi"))
+            #expect(await Self.waitForStdin(folder) { $0.contains("user") })
+            #expect(Self.serverRequests(folder) == 3)
+            try await session.send(UserInput(text: "again"))
+            #expect(await Self.waitForStdin(folder) { $0.filter { $0 == "user" }.count == 2 })
+            #expect(Self.serverRequests(folder) == 3, "only the first message waits")
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aServerThatNeverConnectsHoldsTheMessageForThreeSeconds() async throws {
+        try await Self.open(replaying: nil, environment: ["FAKE_SILENT": "mcp_status"]) { session, _, folder in
+            let sent = ContinuousClock.now
+            try await session.send(UserInput(text: "hi"))
+            #expect(await Self.waitForStdin(folder) { $0.contains("user") })
+            let waited = ContinuousClock.now - sent
+            #expect(waited >= .milliseconds(2500) && waited < .seconds(6), "\(waited)")
+        }
+    }
+
+    @Test func onlyTheServersStatusIsRead() throws {
+        let line = #"{"type":"control_response","response":{"subtype":"success","request_id":"shuttle-servers-1","response":"#
+            + Self.servers("pending") + "}}"
+        guard case .controlResponse(_, .success(let payload))? = ClaudeWireEvent.decode(Data(line.utf8)) else {
+            Issue.record("not a reply")
+            return
+        }
+        #expect(ClaudeServers.areConnecting(payload))
+        #expect(!String(describing: payload).contains("server-secret"))
     }
 
     // MARK: - The values in effect, without a session

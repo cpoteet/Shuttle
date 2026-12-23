@@ -49,7 +49,7 @@ public struct ClaudeEngine: AgentEngine {
                                      summary: "Runs everything without asking"),
             ],
             supportsFastMode: true, attachmentKinds: [.image, .document, .file], addsFoldersInPlace: true,
-            noFolderModes: ClaudeNoFolder.modes),
+            noFolderModes: ClaudeNoFolder.modes, opensAhead: true),
         bundledCatalog: ClaudeBundledCatalog.catalog, usagePageURL: URL(string: "https://claude.ai/settings/usage"),
         companionApp: CompanionApp(name: "Claude Desktop", sessionLinkPrefix: "claude://resume?session="),
         sideChatNote: "It knows what was said here, but can't open files or run anything.")
@@ -141,8 +141,9 @@ public struct ClaudeEngine: AgentEngine {
     }
 
     public func sessions(in folders: [URL]) async throws -> [SessionSummary] {
-        folders.flatMap { folder in
-            ClaudeHistoryReader.sessions(from: ClaudeProjectDirectory.sessionFiles(for: folder, root: projectsRoot),
+        let directories = ClaudeProjectDirectory.subdirectories(of: projectsRoot)
+        return folders.flatMap { folder in
+            ClaudeHistoryReader.sessions(from: ClaudeProjectDirectory.sessionFiles(for: folder, among: directories),
                                          folder: folder)
         }
     }

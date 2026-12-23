@@ -237,7 +237,7 @@ import Testing
         // These follow a successful initialize reply on their own clock; covered elsewhere.
         return text.split(separator: "\n").compactMap {
             try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? NSDictionary
-        }.filter { !["get_usage", "get_settings", "get_context_usage"].contains(subtype($0)) }
+        }.filter { !["get_usage", "get_settings", "get_context_usage", "mcp_status"].contains(subtype($0)) }
     }
 
     private static func waitForStdin(_ folder: URL, until condition: ([NSDictionary]) -> Bool) async -> Bool {

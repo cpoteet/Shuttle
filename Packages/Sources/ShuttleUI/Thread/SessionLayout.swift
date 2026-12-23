@@ -53,7 +53,7 @@ public struct SessionLayout<Thread: View, Composer: View, Panel: View>: View {
             let placement = PanelPlacement(content: content, available: proxy.size.width)
             let width = PanelWidth.of(content, available: proxy.size.width)
             VStack(spacing: 0) {
-                thread
+                PlainBox(fills: true) { thread }
                     .frame(minHeight: 120)
                     .anchorPreference(key: ThreadBounds.self, value: .bounds) { $0 }
                 composer

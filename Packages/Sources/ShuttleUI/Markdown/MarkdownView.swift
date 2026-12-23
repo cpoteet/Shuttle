@@ -1,6 +1,5 @@
 // Copied from Clarc (https://github.com/ttnear/Clarc), Packages/Sources/ClarcChatKit/MarkdownView.swift, Apache License 2.0. Changed: Shuttle theme, public MarkdownView wrapper, no theme-change cache reset, no font scaling, web and mail links only.
 
-import Combine
 import SwiftUI
 
 // MARK: - Markdown View
@@ -8,18 +7,22 @@ import SwiftUI
 public struct MarkdownView: View {
     private let text: String
     private let isStreaming: Bool
+    // See docs/notes/implementation-notes.md#streaming-markdown
+    @State private var parser = StreamingMarkdownParser()
 
     public init(_ text: String, isStreaming: Bool = false) {
         self.text = text
         self.isStreaming = isStreaming
     }
 
+    /// One view for both, so the end of a reply lays out nothing again.
     public var body: some View {
         if isStreaming {
-            StreamingMarkdownView(text: text)
-        } else {
-            MarkdownContentView(text: text)
+            let groups = parser.groups(for: text)
+            return MarkdownGroupsView(groups: groups, settledCount: parser.settledCount, parse: parser.parse)
         }
+        parser.reset()
+        return MarkdownGroupsView(groups: MarkdownContentView(text: text).groups)
     }
 }
 
@@ -47,25 +50,6 @@ private final class RenderGroupCache {
     }
 }
 
-// Parse partial responses at a bounded rate and keep them out of the history cache.
-struct StreamingMarkdownView: View {
-    let text: String
-    @State private var rendered: MarkdownContentView?
-    private static let timer = Timer.publish(every: 0.15, on: .main, in: .common).autoconnect()
-
-    var body: some View {
-        Group {
-            if let rendered { rendered } else { Text(verbatim: text) }
-        }
-        .onAppear { refresh() }
-        .onReceive(Self.timer) { _ in refresh() }
-    }
-
-    private func refresh() {
-        if rendered?.text != text { rendered = MarkdownContentView(text: text, cacheResult: false) }
-    }
-}
-
 // MARK: - Markdown Content View
 
 struct MarkdownContentView: View {
@@ -88,52 +72,15 @@ struct MarkdownContentView: View {
         }
     }
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            ForEach(Array(groups.enumerated()), id: \.offset) { _, group in
-                switch group {
-                case .attributedText(let attrStr):
-                    InlineMarkdownText(attrStr)
-                        .lineSpacing(4)
-                        .textSelection(.enabled)
-                        // Markdown strips trailing newlines, so reserve the ideal height or the last line clips.
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                case .listItem(let indent, let marker, let text):
-                    HStack(alignment: .firstTextBaseline, spacing: 7) {
-                        Text(verbatim: marker)
-                            .font(.system(size: 14).monospacedDigit())
-                            .foregroundStyle(ShuttleTheme.secondaryText)
-                            .frame(minWidth: 16, alignment: .trailing)
-                        InlineMarkdownText(text)
-                            .lineSpacing(4)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .padding(.leading, CGFloat(min(indent, 12)) * 5)
-                    .textSelection(.enabled)
-                case .blockquote(let attrStr):
-                    BlockquoteView(content: attrStr)
-                case .codeBlock(let language, let code):
-                    CodeBlockView(language: language, code: code)
-                        .padding(.vertical, 3)
-                case .table(let headers, let rows, let alignments):
-                    MarkdownTableView(headers: headers, rows: rows, alignments: alignments)
-                        .padding(.vertical, 3)
-                case .horizontalRule:
-                    Rectangle()
-                        .fill(ShuttleTheme.hairline)
-                        .frame(height: 0.5)
-                        .padding(.vertical, 8)
-                }
-            }
-        }
-    }
+    var body: some View { MarkdownGroupsView(groups: groups) }
 
     // MARK: - Render Groups
 
-    private static func buildRenderGroups(for text: String) -> [RenderGroup] {
-        let blocks = parseBlocks(from: text)
+    static func buildRenderGroups(for text: String) -> [RenderGroup] {
+        buildRenderGroups(from: parseBlocks(from: text))
+    }
+
+    static func buildRenderGroups(from blocks: [MarkdownBlock]) -> [RenderGroup] {
         var groups: [RenderGroup] = []
         var current = AttributedString()
         var hasContent = false
@@ -244,6 +191,12 @@ struct MarkdownContentView: View {
     // MARK: - Block Parsing
 
     static func parseBlocks(from text: String) -> [MarkdownBlock] {
+        var settled = SettledBlocks()
+        return parseBlocks(from: text, settled: &settled)
+    }
+
+    /// `settled` gets the last place that text added later can't change anything before.
+    static func parseBlocks(from text: String, settled: inout SettledBlocks) -> [MarkdownBlock] {
         var blocks: [MarkdownBlock] = []
         let lines = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map(String.init)
         var currentText = ""
@@ -262,6 +215,9 @@ struct MarkdownContentView: View {
 
         while index < lines.count {
             let line = lines[index]
+            if index < lines.count - 1, openFence == nil, currentText.isEmpty, blocks.last?.endsItsGroup == true {
+                settled = SettledBlocks(lines: index, blocks: blocks.count)
+            }
 
             let indent = line.prefix { $0 == " " }.count
             let candidate = line.dropFirst(indent)
@@ -459,9 +415,74 @@ struct MarkdownContentView: View {
     }
 }
 
+// MARK: - Group Views
+
+struct MarkdownGroupsView: View {
+    let groups: [RenderGroup]
+    var settledCount = 0
+    var parse = 0
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            ForEach(groups.indices, id: \.self) { index in
+                RenderGroupView(group: groups[index], settledBy: index < settledCount ? parse : nil).equatable()
+            }
+        }
+    }
+}
+
+/// Equatable, so a streamed reply lays out only the groups that changed.
+private struct RenderGroupView: View, Equatable {
+    let group: RenderGroup
+    /// The parse that made this group final: one in the same place from the same parse is the same group.
+    let settledBy: Int?
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.settledBy != nil && lhs.settledBy == rhs.settledBy || lhs.group == rhs.group
+    }
+
+    var body: some View {
+        switch group {
+        case .attributedText(let attrStr):
+            InlineMarkdownText(attrStr)
+                .lineSpacing(4)
+                .textSelection(.enabled)
+                // Markdown strips trailing newlines, so reserve the ideal height or the last line clips.
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        case .listItem(let indent, let marker, let text):
+            HStack(alignment: .firstTextBaseline, spacing: 7) {
+                Text(verbatim: marker)
+                    .font(.system(size: 14).monospacedDigit())
+                    .foregroundStyle(ShuttleTheme.secondaryText)
+                    .frame(minWidth: 16, alignment: .trailing)
+                InlineMarkdownText(text)
+                    .lineSpacing(4)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.leading, CGFloat(min(indent, 12)) * 5)
+            .textSelection(.enabled)
+        case .blockquote(let attrStr):
+            BlockquoteView(content: attrStr)
+        case .codeBlock(let language, let code):
+            CodeBlockView(language: language, code: code)
+                .padding(.vertical, 3)
+        case .table(let headers, let rows, let alignments):
+            MarkdownTableView(headers: headers, rows: rows, alignments: alignments)
+                .padding(.vertical, 3)
+        case .horizontalRule:
+            Rectangle()
+                .fill(ShuttleTheme.hairline)
+                .frame(height: 0.5)
+                .padding(.vertical, 8)
+        }
+    }
+}
+
 // MARK: - Blocks and Render Groups
 
-enum MarkdownBlock: Equatable {
+nonisolated enum MarkdownBlock: Equatable {
     case heading(level: Int, content: String)
     case text(String)
     case codeBlock(language: String, code: String)
@@ -471,9 +492,22 @@ enum MarkdownBlock: Equatable {
     case table(headers: [String], rows: [[String]], alignments: [TextAlignment])
     case horizontalRule
     case spacer
+
+    /// Later blocks start a group of their own; text and quotes may still grow.
+    var endsItsGroup: Bool {
+        switch self {
+        case .heading, .codeBlock, .unorderedListItem, .orderedListItem, .table, .horizontalRule: true
+        case .text, .blockquote, .spacer: false
+        }
+    }
 }
 
-enum RenderGroup {
+nonisolated struct SettledBlocks: Equatable {
+    var lines = 0
+    var blocks = 0
+}
+
+nonisolated enum RenderGroup: Equatable {
     case listItem(indent: Int, marker: String, text: AttributedString)
     case attributedText(AttributedString)
     case blockquote(AttributedString)
@@ -565,17 +599,26 @@ struct InlineMarkdownText: View {
 
     @ViewBuilder
     private var content: some View {
-        if value.runs.contains(where: { $0.inlinePresentationIntent?.contains(.code) == true }) {
-            let text = value.runs.reduce(Text(verbatim: "")) { result, run in
-                let fragment = Text(AttributedString(value[run.range]))
-                let styled = run.inlinePresentationIntent?.contains(.code) == true
-                    ? fragment.customAttribute(CodeSpan()) : fragment
-                return Text("\(result)\(styled)")
-            }
-            text.textRenderer(CodeBackground(color: ShuttleTheme.inlineCodeBackground))
+        if value.runs.contains(where: Self.isCode) {
+            Text(LocalizedStringKey(stringInterpolation: fragments))
+                .textRenderer(CodeBackground(color: ShuttleTheme.inlineCodeBackground))
         } else {
             Text(value)
         }
+    }
+
+    /// One flat text, since nested ones are resolved level by level.
+    private var fragments: LocalizedStringKey.StringInterpolation {
+        var fragments = LocalizedStringKey.StringInterpolation(literalCapacity: 0, interpolationCount: value.runs.count)
+        for run in value.runs {
+            let fragment = Text(AttributedString(value[run.range]))
+            fragments.appendInterpolation(Self.isCode(run) ? fragment.customAttribute(CodeSpan()) : fragment)
+        }
+        return fragments
+    }
+
+    private static func isCode(_ run: AttributedString.Runs.Run) -> Bool {
+        run.inlinePresentationIntent?.contains(.code) == true
     }
 }
 
@@ -585,8 +628,7 @@ private func isOpenableLink(_ url: URL) -> Bool {
 
 // Strips backticks a model sometimes leaves inside the URL of a `[text](url)` link.
 func sanitizeMarkdownLinkURLs(_ text: String) -> String {
-    let pattern = #"\[([^\]]*)\]\(([^)]*`[^)]*)\)"#
-    guard let regex = try? NSRegularExpression(pattern: pattern) else { return text }
+    guard text.utf8.contains(UInt8(ascii: "`")), text.contains("]("), let regex = backtickedLinkURL else { return text }
     let range = NSRange(text.startIndex..., in: text)
     var result = text
     for match in regex.matches(in: text, range: range).reversed() {
@@ -599,6 +641,8 @@ func sanitizeMarkdownLinkURLs(_ text: String) -> String {
     }
     return result
 }
+
+private let backtickedLinkURL = try? NSRegularExpression(pattern: #"\[([^\]]*)\]\(([^)]*`[^)]*)\)"#)
 
 private let markdownLinkDetector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
 
@@ -638,12 +682,22 @@ private struct MarkdownTableView: View {
             && rows.allSatisfy { ($0.first?.count ?? 0) <= 12 }
     }
 
+    private static let readableColumn: CGFloat = 76
+    /// This many columns fit wherever a reply shows, so nothing needs to be tried.
+    private static let columnsThatAlwaysFit = 4
+
     var body: some View {
-        let readableWidth = CGFloat(headers.count) * 76
-        ViewThatFits(in: .horizontal) {
-            table.frame(minWidth: readableWidth, idealWidth: readableWidth, maxWidth: .infinity)
-            ScrollView(.horizontal) {
-                table.frame(width: CGFloat(headers.count) * 114)
+        let readableWidth = CGFloat(headers.count) * Self.readableColumn
+        let fitted = table.frame(minWidth: readableWidth, idealWidth: readableWidth, maxWidth: .infinity)
+        if headers.count <= Self.columnsThatAlwaysFit {
+            fitted
+        } else {
+            // It lays out both tables again on every update of the thread around it.
+            ViewThatFits(in: .horizontal) {
+                fitted
+                ScrollView(.horizontal) {
+                    table.frame(width: CGFloat(headers.count) * 114)
+                }
             }
         }
     }

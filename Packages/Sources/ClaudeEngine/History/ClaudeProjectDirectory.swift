@@ -6,6 +6,8 @@ import Synchronization
 // See docs/notes/implementation-notes.md#reading-the-clis-session-history
 enum ClaudeProjectDirectory {
     private static let probedLines = 100
+    private static let cwdKey = BytePattern(#""cwd""#)
+    private static let rootDirectories = StampedCache<Date?, [Directory]>()
     private static let directoryFolders = StampedCache<Date?, Set<String>>()
     private static let fileFolders = StampedCache<FileStamp, String?>()
 
@@ -25,13 +27,23 @@ enum ClaudeProjectDirectory {
 
     /// The directories under `root` where at least one session ran in `folder`.
     static func directories(for folder: URL, root: URL) -> [URL] {
+        directories(for: folder, among: subdirectories(of: root)).map(\.url)
+    }
+
+    private static func directories(for folder: URL, among all: [Directory]) -> [Directory] {
         let path = folder.standardizedFileURL.path
-        let all = subdirectories(of: root)
         let candidate = candidateName(for: folder)
-        let named = all.filter { $0.lastPathComponent == candidate || $0.lastPathComponent.hasPrefix(candidate + ".") }
+        let named = all.filter { $0.name == candidate || $0.name.hasPrefix(candidate + ".") }
         let confirmed = named.filter { recordedFolders(in: $0).contains(path) }
         if !confirmed.isEmpty { return confirmed }
         return all.filter { recordedFolders(in: $0).contains(path) }
+    }
+
+    /// Its name and path are read once: `URL` works each out anew every time.
+    struct Directory: Sendable {
+        let url: URL
+        let name: String
+        let path: String
     }
 
     struct SessionFile {
@@ -45,9 +57,14 @@ enum ClaudeProjectDirectory {
 
     /// The folder's `<uuid>.jsonl` files, newest first within each directory. A file without a `cwd` counts.
     static func sessionFiles(for folder: URL, root: URL) -> [SessionFile] {
+        sessionFiles(for: folder, among: subdirectories(of: root))
+    }
+
+    /// `all` is `subdirectories(of:)`, read once for several folders.
+    static func sessionFiles(for folder: URL, among all: [Directory]) -> [SessionFile] {
         let path = folder.standardizedFileURL.path
-        return directories(for: folder, root: root).flatMap { directory in
-            jsonlFiles(in: directory).filter { file in
+        return directories(for: folder, among: all).flatMap { directory in
+            jsonlFiles(in: directory.url).filter { file in
                 UUID(uuidString: file.id) != nil && (recordedFolder(of: file) ?? path) == path
             }
         }
@@ -55,12 +72,24 @@ enum ClaudeProjectDirectory {
 
     // MARK: - Helpers
 
-    private static func subdirectories(of root: URL) -> [URL] {
-        let entries = (try? FileManager.default.contentsOfDirectory(
-            at: root, includingPropertiesForKeys: [.isDirectoryKey, .contentModificationDateKey],
-            options: .skipsHiddenFiles)) ?? []
-        return entries.filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
-            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+    /// By name. Kept for the root's modification date, which a directory added, removed or renamed changes.
+    static func subdirectories(of root: URL) -> [Directory] {
+        rootDirectories.value(for: root.path, stamp: modificationDate(ofPath: root.path)) {
+            let entries = try? FileManager.default.contentsOfDirectory(
+                at: root, includingPropertiesForKeys: [.isDirectoryKey], options: .skipsHiddenFiles)
+            let directories = (entries ?? [])
+                .filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
+                .map { Directory(url: $0, name: $0.lastPathComponent, path: $0.path) }
+                .sorted { $0.name < $1.name }
+            return (directories, keep: entries != nil)
+        }
+    }
+
+    private static func modificationDate(ofPath path: String) -> Date? {
+        var info = stat()
+        guard stat(path, &info) == 0 else { return nil }
+        let modified = info.st_mtimespec
+        return Date(timeIntervalSince1970: Double(modified.tv_sec) + Double(modified.tv_nsec) / 1e9)
     }
 
     private static func jsonlFiles(in directory: URL) -> [SessionFile] {
@@ -77,10 +106,9 @@ enum ClaudeProjectDirectory {
     }
 
     /// Kept for the directory's modification date only when every file had a `cwd`.
-    private static func recordedFolders(in directory: URL) -> Set<String> {
-        let modified = try? directory.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
-        return directoryFolders.value(for: directory.path, stamp: modified) {
-            let folders = jsonlFiles(in: directory).map(recordedFolder(of:))
+    private static func recordedFolders(in directory: Directory) -> Set<String> {
+        directoryFolders.value(for: directory.path, stamp: modificationDate(ofPath: directory.path)) {
+            let folders = jsonlFiles(in: directory.url).map(recordedFolder(of:))
             return (Set(folders.compactMap { $0 }), keep: !folders.contains(nil))
         }
     }
@@ -89,7 +117,7 @@ enum ClaudeProjectDirectory {
         fileFolders.value(for: file.url.path, stamp: file.stamp) {
             var found: String?
             JSONLines.forEachLine(of: file.url, limit: probedLines) { line in
-                guard line.range(of: Data(#""cwd""#.utf8)) != nil,
+                guard cwdKey.isIn(line),
                       let cwd = (try? JSONDecoder().decode(CwdLine.self, from: line))?.cwd, !cwd.isEmpty else {
                     return true
                 }
@@ -125,18 +153,64 @@ final class StampedCache<Stamp: Equatable & Sendable, Value: Sendable>: Sendable
     }
 }
 
+/// A search for fixed bytes, several times faster than `Data.range(of:)`.
+struct BytePattern: Sendable {
+    private let bytes: [UInt8]
+
+    init(_ text: String) { bytes = Array(text.utf8) }
+
+    func isIn(_ data: Data) -> Bool {
+        data.withUnsafeBytes { memmem($0.baseAddress, $0.count, bytes, bytes.count) != nil }
+    }
+}
+
+/// A file read with system calls: `FileHandle` hands out autoreleased data, which piles up over a listing.
+private final class ReadableFile {
+    private let descriptor: Int32
+
+    init?(_ url: URL) {
+        descriptor = Darwin.open(url.path(percentEncoded: false), O_RDONLY | O_CLOEXEC)
+        if descriptor < 0 { return nil }
+    }
+
+    deinit { Darwin.close(descriptor) }
+
+    var size: Int {
+        var info = stat()
+        return fstat(descriptor, &info) == 0 ? Int(info.st_size) : 0
+    }
+
+    /// Appends up to `count` bytes from `offset`; false at the end of the file or when it can't be read.
+    func read(_ count: Int, at offset: Int, into data: inout Data) -> Bool {
+        let start = data.count
+        data.count += count
+        var filled = 0
+        while filled < count {
+            let got = data.withUnsafeMutableBytes { bytes in
+                pread(descriptor, bytes.baseAddress.map { $0 + start + filled }, count - filled, off_t(offset + filled))
+            }
+            if got < 0, errno == EINTR { continue }
+            guard got > 0 else { break }
+            filled += got
+        }
+        data.count = start + filled
+        return filled > 0
+    }
+}
+
 enum JSONLines {
     private static let chunkSize = 16 * 1024
+    private static let largestStep = 1024 * 1024
 
     static func forEachLine(of file: URL, limit: Int, _ visit: (Data) -> Bool) {
-        guard limit > 0, let handle = try? FileHandle(forReadingFrom: file) else { return }
-        defer { try? handle.close() }
+        guard limit > 0, let file = ReadableFile(file) else { return }
         var buffer = Data()
+        var offset = 0
         var lineStart = 0
         var searched = 0
         var count = 0
-        while let chunk = try? handle.read(upToCount: chunkSize), !chunk.isEmpty {
-            buffer.append(chunk)
+        while file.read(chunkSize, at: offset, into: &buffer) {
+            offset += buffer.count - searched
             while let newline = newlineOffset(in: buffer, from: searched) {
                 count += 1
                 if !visit(buffer.subdata(in: lineStart..<newline)) || count == limit { return }
@@ -164,16 +238,60 @@ enum JSONLines {
         }
     }
 
+    private static func lastNewlineOffset(in data: Data, before end: Int) -> Int? {
+        data.withUnsafeBytes { raw in raw[..<end].lastIndex(of: 0x0A) }
+    }
+
     static func wholeLines(inLast bytes: Int, of file: URL) -> [Data] {
-        guard let handle = try? FileHandle(forReadingFrom: file) else { return [] }
-        defer { try? handle.close() }
-        guard let size = try? handle.seekToEnd() else { return [] }
-        let offset = size > UInt64(bytes) ? size - UInt64(bytes) : 0
-        guard (try? handle.seek(toOffset: offset)) != nil, var data = try? handle.readToEnd() else { return [] }
+        guard let file = ReadableFile(file) else { return [] }
+        let size = file.size
+        let offset = max(0, size - bytes)
+        var data = Data()
+        guard file.read(size - offset, at: offset, into: &data) else { return [] }
         if offset > 0 {
-            guard let newline = data.firstIndex(of: 0x0A) else { return [] }
-            data = data.subdata(in: (newline + 1)..<data.endIndex)
+            guard let newline = newlineOffset(in: data, from: 0) else { return [] }
+            data = data.subdata(in: (newline + 1)..<data.count)
         }
-        return data.split(separator: 0x0A).map { Data($0) }
+        var lines: [Data] = []
+        forEachLine(in: data) { lines.append($0) }
+        return lines
+    }
+
+    /// Every line that isn't empty; far faster than `Data.split`, which tests each byte on its own.
+    static func forEachLine(in data: Data, _ visit: (Data) -> Void) {
+        let base = data.startIndex
+        var start = 0
+        while start < data.count {
+            let end = newlineOffset(in: data, from: start) ?? data.count
+            if end > start { visit(data.subdata(in: (base + start)..<(base + end))) }
+            start = end + 1
+        }
+    }
+
+    /// The file's lines, last first, until `visit` returns false; holds no more than the step being read and one line.
+    static func forEachLineFromTheEnd(of file: URL, _ visit: (Data) -> Bool) {
+        guard let file = ReadableFile(file) else { return }
+        var end = file.size
+        var step = 64 * 1024
+        /// The end of a line whose start lies before `end`.
+        var cutLine = Data()
+        while end > 0 {
+            let start = max(0, end - step)
+            var data = Data()
+            guard file.read(end - start, at: start, into: &data) else { return }
+            var lineEnd = data.count + cutLine.count
+            var searchEnd = data.count
+            data.append(cutLine)
+            while let newline = lastNewlineOffset(in: data, before: searchEnd) {
+                if newline + 1 < lineEnd, !visit(data.subdata(in: (newline + 1)..<lineEnd)) { return }
+                lineEnd = newline
+                searchEnd = newline
+            }
+            // A line longer than the step is copied again with each one, so the steps keep growing until its start.
+            step = searchEnd == data.count - cutLine.count ? step * 2 : min(step * 2, largestStep)
+            cutLine = data.subdata(in: 0..<lineEnd)
+            end = start
+        }
+        if !cutLine.isEmpty { _ = visit(cutLine) }
     }
 }

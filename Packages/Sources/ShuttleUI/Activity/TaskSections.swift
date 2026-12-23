@@ -217,28 +217,6 @@ private extension TaskOutput {
     }
 }
 
-struct ActivitySpinner: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion)) { context in
-            let turn = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1)
-            ZStack {
-                Circle()
-                    .inset(by: 0.8)
-                    .stroke(ActivityPalette.spinnerTrack, lineWidth: 1.6)
-                Circle()
-                    .inset(by: 0.8)
-                    .trim(from: 0, to: 0.25)
-                    .stroke(ShuttleTheme.accent, style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
-                    .rotationEffect(.degrees(reduceMotion ? -45 : turn * 360 - 90))
-            }
-        }
-        .frame(width: 12, height: 12)
-        .accessibilityHidden(true)
-    }
-}
-
 // MARK: - Finished
 
 struct FinishedTaskRow: View {

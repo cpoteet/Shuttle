@@ -8,6 +8,11 @@ extension Workspace {
         await refresh(projects: Set(sections.map(\.id)))
     }
 
+    /// One engine's sessions in every section.
+    func refresh(engine: EngineID) async {
+        await refresh(projects: Set(sections.map(\.id)), engines: [engine])
+    }
+
     /// Returns when every engine has answered; each one's rows show as soon as it has.
     public func refresh(projects ids: Set<UUID>) async {
         await refresh(projects: ids, engines: engineOrder)

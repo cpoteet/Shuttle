@@ -61,16 +61,16 @@ enum ClaudeWireEvent {
             default: return nil
             }
         case "assistant":
-            if SubagentMarker.marks(line, decoder) { return subagentCalls(line, decoder) }
+            if head.isSubagentLine { return subagentCalls(line, decoder) }
             guard let wire = try? decoder.decode(WireAssistantLine.self, from: line) else { return nil }
             if let output = wire.commandOutput { return .commandOutput(id: output.id, text: output.text) }
             return .assistant(wire.message, thinkingDurationMs: wire.thinking_duration_ms)
         case "stream_event":
-            guard !SubagentMarker.marks(line, decoder) else { return nil }
+            guard !head.isSubagentLine else { return nil }
             return WireStreamEvent.decode(line, decoder).map { .streamEvent($0) }
         case "user":
-            if SubagentMarker.marks(line, decoder) { return subagentResults(line, decoder) }
-            guard !ReplayMarker.marks(line, decoder) else { return nil }
+            if head.isSubagentLine { return subagentResults(line, decoder) }
+            guard !head.isReplay else { return nil }
             guard let wire = try? decoder.decode(WireUserLine.self, from: line) else { return nil }
             return .user(WireToolResults(
                 results: wire.message.content.compactMap { $0.type == "tool_result" ? $0.toolResult : nil },
@@ -138,7 +138,9 @@ struct Lenient<Value: Decodable>: Decodable {
 extension KeyedDecodingContainer {
     /// The value at `key`, or nil when it is missing, null or of another type.
     func lenient<T: Decodable>(_ type: T.Type, forKey key: Key) -> T? {
-        try? decode(T.self, forKey: key)
+        // Most lines lack most keys, and building the error costs more than looking.
+        guard contains(key) else { return nil }
+        return try? decode(T.self, forKey: key)
     }
 
     /// The elements that decode and the array's full length; nil when there is no array at `key`.
@@ -150,43 +152,24 @@ extension KeyedDecodingContainer {
 
 // MARK: - Wire payloads (field names follow the CLI's JSON)
 
+/// All a line is routed by, read together: each decode scans the whole line.
 private struct Head: Decodable {
     let type: String
     let subtype: String?
+    // See docs/notes/implementation-notes.md#subagent-lines-are-skipped
+    let isSubagentLine: Bool
+    /// The CLI's replay of a local command's output (`isReplay: true`) is not a user message.
+    let isReplay: Bool
+
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         type = try container.decode(String.self, forKey: .type)
         subtype = container.lenient(String.self, forKey: .subtype)
-    }
-    enum CodingKeys: String, CodingKey { case type, subtype }
-}
-
-// See docs/notes/implementation-notes.md#subagent-lines-are-skipped
-private struct SubagentMarker: Decodable {
-    let hasParent: Bool
-    init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        hasParent = container.contains(.parent_tool_use_id)
+        isSubagentLine = container.contains(.parent_tool_use_id)
             && !((try? container.decodeNil(forKey: .parent_tool_use_id)) ?? true)
+        isReplay = container.lenient(Bool.self, forKey: .isReplay) ?? false
     }
-    enum CodingKeys: String, CodingKey { case parent_tool_use_id }
-
-    static func marks(_ line: Data, _ decoder: JSONDecoder) -> Bool {
-        (try? decoder.decode(SubagentMarker.self, from: line))?.hasParent ?? false
-    }
-}
-
-/// The CLI's replay of a local command's output (`isReplay: true`) is not a user message.
-private struct ReplayMarker: Decodable {
-    let isReplay: Bool
-    init(from decoder: Decoder) throws {
-        isReplay = try decoder.container(keyedBy: CodingKeys.self).lenient(Bool.self, forKey: .isReplay) ?? false
-    }
-    enum CodingKeys: String, CodingKey { case isReplay }
-
-    static func marks(_ line: Data, _ decoder: JSONDecoder) -> Bool {
-        (try? decoder.decode(ReplayMarker.self, from: line))?.isReplay ?? false
-    }
+    enum CodingKeys: String, CodingKey { case type, subtype, parent_tool_use_id, isReplay }
 }
 
 /// Each field is nil when missing or unreadable.

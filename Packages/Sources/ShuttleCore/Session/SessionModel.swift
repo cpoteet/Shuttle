@@ -88,6 +88,8 @@ public final class SessionModel {
     /// Seeded by the workspace, then replaced by what the live session reports.
     public internal(set) var catalog: EngineCatalog?
     public private(set) var items: [ThreadItem] = []
+    /// Changes once, so a view that only asks this isn't rebuilt with every streamed word.
+    public private(set) var hasItems = false
     public internal(set) var turns: [TurnRecord] = []
     public internal(set) var isTurnRunning = false
     public internal(set) var isLive = false
@@ -459,6 +461,7 @@ public final class SessionModel {
         let id = item.id
         if itemIndexes[id] == nil { itemIndexes[id] = items.count }
         items.append(item)
+        if !hasItems { hasItems = true }
         return id
     }
 

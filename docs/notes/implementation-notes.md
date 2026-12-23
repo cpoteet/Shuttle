@@ -243,6 +243,10 @@ session's task list is written before its suspend (see [Saved task lists](#saved
 controller reads as unused, so the selection moving away drops it, and its rows then come back only from the saved
 file.
 
+**A process that got no message** (a new session nobody wrote in, one [opened while the user
+typed](#opening-while-the-user-types)) is suspended after 5 minutes instead of 20: it holds about 100 MB with its MCP
+servers, and starting it again loses nothing.
+
 **After a CLI update.** Each controller of that engine with a process, one still opening included, is remembered as
 outdated, and suspended as above as soon as `canSuspend` allows, whatever its `lastActivityAt`: at once, else after any
 session's turn ends, else at the next idle check, which also catches one whose approval or background task ended without
@@ -258,6 +262,24 @@ itself.
 
 One small window stays: a session still opening on the old CLI when the models are reread reports the old CLI's models
 once it is open, and they replace the new ones until the next report or reading.
+
+## Opening while the user types
+
+Starting a CLI, connecting its MCP servers and the requests Shuttle opens with take about 2 s, which a send to a saved
+or suspended session would wait for. So the message box calls `openAhead()` on every edit whose text doesn't begin with
+`/` (many commands never reach the agent), and an idle controller opens then, if its engine says `opensAhead`: opening
+changes nothing the user sees. Claude adds one bookkeeping line (`cost-state`) to the session's file, no message, and
+the listing doesn't date by it. Codex doesn't say so, since resuming a thread there loads it in the server.
+
+Nobody asked for that process yet, so until a send, a setting, an undo or a side question (`isAhead`) nothing that goes
+wrong with it shows: an open that fails leaves the controller idle with no error, and a process that ends by itself is
+put away as a suspend is, with the session still ready for a send. Either way `gaveUpAhead` keeps the next keystrokes
+from trying again; the next send opens as always and shows what is wrong.
+
+Selecting another session closes the process of a saved session nobody asked anything of, so it takes no memory and the
+history is read afresh on the way back, as for one that was never opened. Typing saves nothing either. The launch gets
+the model history showed, but the request takes it, and `onRequestChanged` saves it, only when the process is first used
+(`noteUsed`): a draft that is thrown away must not pin a session to a model that may be changed in another app.
 
 ## Session notices
 
@@ -302,11 +324,12 @@ everything held, in order, and then itself, so a row's last text always lands be
 session end that follows it.
 
 `SessionController` applies whatever `add` returns. While something stays held it schedules one `flush()` after
-`flushInterval` (50 ms); later held events do not push that flush back, so a steady stream still paints every
-interval. When nothing is held any more the scheduled flush is cancelled. When the event stream finishes, held
-events are applied before the stream-end close-out, so the last text joins its turn. `send` applies held events
-before it records the user message, so a reply row whose first text is still held cannot land below a message sent
-mid-stream. Only how often the view updates changes; every event still reaches the model in order.
+`flushInterval` (150 ms); later held events do not push that flush back, so a steady stream still paints every interval.
+The interval is what a reply's text used to be redrawn at anyway; see [What a streamed word
+costs](#what-a-streamed-word-costs). When nothing is held any more the scheduled flush is cancelled. When the event
+stream finishes, held events are applied before the stream-end close-out, so the last text joins its turn. `send`
+applies held events before it records the user message, so a reply row whose first text is still held cannot land below
+a message sent mid-stream. Only how often the view updates changes; every event still reaches the model in order.
 
 ## Send order
 
@@ -357,8 +380,9 @@ only when a setting takes effect:
   changes at once, the model shows the new value, and `onRequestChanged` fires. The next open passes it as a launch
   flag, never also as a control.
 - **Opening:** the setting is queued and the call returns. When the open succeeds, the queued settings join the
-  delivery chain (see [Send order](#send-order)) in the same main-actor step, after the messages queued while
-  opening, in the order they were made; a later send waits for them. When the open fails they are folded into the
+  delivery chain (see [Send order](#send-order)) in the same main-actor step: those made before any message was queued
+  first, so that message never runs under a looser mode the user had replaced, then the messages, then the settings
+  made after one; a later send waits for them. When the open fails they are folded into the
   request in order, as on an idle controller. A close drops them, as it drops queued messages.
 - **Open:** sent as a control on the delivery chain: each waits for every earlier message and setting, and every
   later message and setting waits for it, so they reach the session in the order made and an extra folder's list is
@@ -518,6 +542,9 @@ working); the app shows it as it is and never knows a version number. `resumeSet
 [Controls before the first message](#controls-before-the-first-message). `modeOption(for:)` names a mode id the catalog
 may not list. All three default to nil. `RequiresReopen`, thrown
 by `LiveSession.perform`, means the change is possible, but only in a new process.
+
+`opensAhead` (false by default) allows opening a saved session before a message is sent (see [Opening while the user
+types](#opening-while-the-user-types)).
 
 `noFolderModes` are the modes a session without a folder may have; none by default (see [No folder](#no-folder)).
 
@@ -1118,9 +1145,30 @@ first turn would start without the opt-in. So while the request leaves fast mode
 `get_settings` reply is outstanding, `ClaudeLiveSession` holds user lines in order (`send` returns at once, without
 waiting for the write). A control or approval reply made after a held line is held behind it, so the send order
 stays as made; one made with nothing held goes out at once, as before. The held lines go out on the settings reply
-(after the opt-in when it is sent), on an `initialize` failure, at close or the session's end, or 2 s after the first
-was held. The CLI answers `get_settings` within milliseconds of `initialize` (Q14 §2), so a held message normally
-waits about the 0.14 to 0.38 s the two replies take.
+(after the opt-in when it is sent) and once the servers are connected (see [The first message waits for the
+tools](#the-first-message-waits-for-the-tools)), on an `initialize` failure, at close or the session's end, or 3 s after
+the first was held. The CLI answers `get_settings` within milliseconds of `initialize` (Q14 §2), so for the settings a
+held message normally waits about the 0.14 to 0.38 s the two replies take.
+
+## The first message waits for the tools
+
+The CLI connects its MCP servers after it has started, and a message that comes first starts its turn without their
+tools. In a resumed session that also costs tokens: the CLI tells the model that the tools it knew are gone, and with
+the next message lists them again with their servers' instructions. Both stay in the conversation. With five servers,
+which take 1.1 to 1.4 s (CLI 2.1.356), a message sent right after `initialize` added 1,500 to 5,000 tokens over the
+first two messages after a resume; one sent once they were connected added about 80. The rest of the conversation comes
+from the prompt cache either way, for an hour, so closing an idle process costs no tokens by itself.
+
+Only a session whose request sets fast mode sends that early. In the others the message waits for the settings and then
+in the CLI's own queue behind `get_usage` and `get_context_usage`, which take about as long as the servers, so they lost
+0 to 260 tokens. That was luck, not design.
+
+So `ClaudeLiveSession` holds the first user line of a process, behind the wait for the settings, until `mcp_status`
+names no server as `pending`. It asks only once a line is held, again 100 ms after an answer that names one, and never
+after the first line went out: servers that connect while the user still types cost one quick question. A failed server
+or one that needs a sign-in is not waited for. An error answer releases the line, and so does the 3 s limit, so a server
+that never connects delays a process's first message and no other. The reply holds each server's configuration, which
+can name secrets; `NarrowServersReply` keeps the `status` alone.
 
 ## Starting from the user's settings
 
@@ -1700,14 +1748,58 @@ SwiftUI may shift the text by a few lines, as the rows above them grow or shrink
 correction that misses moves them further than the shift does. A panel over the thread leaves its width alone and moves
 nothing.
 
-`ScrollTrigger` changes with the row count, the last row, the item count, the running turn's tool results (a second
-file in an existing card, a result in Full) and its total text length (text streaming above a changed-files card), the
+`ScrollTrigger` changes with the row count, the last row, the item count, the running turn's tool results (a second file
+in an existing card, a result in Full) and its total text length (text streaming above a changed-files card), the
 running state, the error and the end. While following, each change and each scroll request above goes through
-`ScrollThrottle` 50 ms later: a pending scroll is never postponed, so a stream at the coalescer's 50 ms pace still
-scrolls, and the scroll is dropped if following stopped meanwhile. The anchors are explicit: bottom for the initial
-offset, top for alignment (a short thread starts at the top) and top for size changes, so content growing below never
-moves a reader who scrolled up. Only the running turn's last item streams (`RunningTurn.streamingItemID`) when it is
-text or thinking; earlier text renders settled.
+`ScrollThrottle`: it scrolls at once, in the pass that laid out the change, unless a scroll went in the last 50 ms; then
+it goes when those have passed, together with any others, and is dropped if following stopped meanwhile. A key that
+scrolls starts such a wait too, because AppKit reports the key's first movement a moment later and a scroll to the end
+before it would pull the reader back (`pageUpWhileAReplyStreamsStaysUp`). The anchors are explicit: bottom for the
+initial offset, top for alignment (a short thread starts at the top) and top for size changes, so content growing below
+never moves a reader who scrolled up. Only the running turn's last item streams (`RunningTurn.streamingItemID`) when it
+is text or thinking; earlier text renders settled.
+
+## What a streamed word costs
+
+While a reply streams, everything on screen is SwiftUI's to update, and nearly all of the cost is there: decoding a line
+takes about 10 µs, building the rows under 1 ms, but one redraw of a long thread tens of ms on the main thread. What
+keeps it down, each found with `sample` and checked by counting instructions (CPU time misleads: a lighter load runs at
+a lower clock):
+
+- **Fewer redraws.** The coalescer hands text on every 150 ms, and the thread scrolls in the same pass.
+- **Only what changed.** `ThreadRowView` and `RenderGroupView` are `Equatable`, so an update builds the row and the
+  paragraph that grew. The actions a row gets are left out of the comparison: they are the same for one thread. A view
+  that only asks whether there is a message reads `SessionModel.hasItems`, which changes once, not `items`.
+- **`PlainBox`** around each row and around the whole thread. A stack asks its children for alignment guides, and each
+  passes the question down through everything in it, in every row, on every update. `PlainBox` answers that there are
+  none. With `fills` it also takes the size it is offered, so dividing the window's height between the thread and the
+  composer doesn't measure the thread at several sizes.
+- **No `ViewThatFits` for a table of up to four columns.** It lays out both of its candidates again on every update
+  around it, also when the table is finished, and four columns fit wherever a reply shows.
+- **Highlighted code is cached** (`SyntaxHighlighter`), and neighboring tokens of a kind share a run.
+
+What is left is mostly SwiftUI moving a long thread: each row stays laid out (see **Row heights** under [Following the
+thread](#following-the-thread)), and selectable text has a view of its own.
+
+## Streaming markdown
+
+A streaming reply is parsed again with every redraw, but only from its last settled point: `StreamingMarkdownParser`
+keeps the groups before it. A point is settled at the start of a complete line when no code fence is open and the block
+before it ends its group (a heading, list item, code block, table or rule): text added later can't change what comes
+before. Paragraphs and quotes don't settle, because the ones that follow join their group. The line after the point has
+to be complete since a table is only known by its second line. The result is the same as a parse of the whole text at
+every step (`aStreamedReplyGetsTheSameGroupsAsItsWholeText`). A text that doesn't begin with the one before starts over.
+
+`MarkdownView` is one view whether the text streams or not. When the reply ends it takes the groups of a whole parse,
+which equal the ones on screen, so nothing is laid out again; two views would build the whole reply twice.
+
+## Animations that run while an agent works
+
+The pulse beside "Working" and the spinner of a running task or step are Core Animation layers (`LoopingLayerView`), not
+SwiftUI animations. SwiftUI computes every frame in the app: three small rings kept the main thread at 14% of a core for
+as long as an agent ran, with nothing else happening. Layers are animated by WindowServer, whose own work grows with the
+frame rate, so the pulse, which takes 3 s to grow, runs at 15 frames a second and the spinner at 20. With Reduce Motion
+both stand still. A layer loses its animations when its view leaves the window, so they start again when it comes back.
 
 ## Reading the CLI's session history
 
@@ -1735,12 +1827,20 @@ load or delete another folder's session.
 interruption, a message from another session or a real assistant line. The file's modification date is not used, because
 the CLI and the desktop app append bookkeeping lines (`mode`, `cost-state`) to old sessions, often many at once. A local
 command (`/context`) does not count either; a prompt command counts through its reply. The desktop app dates its threads
-the same way, except for activity it keeps only in its own files. The line is looked for in the last 64 KB, then in a
-window 16 times larger each time; a session of only commands has its last command's time, and one with no message at all
-its modification date. The title is the last `custom-title` line's `customTitle` (set by `rename_session`), else the
-last `ai-title`'s `aiTitle`, else the first line of the first user message the thread would show (80 characters), else
-"New session". `hasTitle` is true for the first two. Titles come from the first 400 lines and the last 64 KB only, and
-are cached with `updatedAt` by the file's modification date and size.
+the same way, except for activity it keeps only in its own files. The line is looked for from the end, in steps of 64 KB
+to 1 MB (more inside one longer line) that are let go as soon as they are read; a session of only commands has its last
+command's time, and one with no message at all its modification date. The title is the last `custom-title` line's
+`customTitle` (set by `rename_session`), else the last `ai-title`'s `aiTitle`, else the first line of the first user
+message the thread would show (80 characters), else "New session". `hasTitle` is true for the first two. Titles come
+from the first 400 lines and the last 64 KB only (a line over 16 KB holds output or an image, never a title), and are
+cached with `updatedAt` by the file's modification date and size.
+
+**What a listing costs.** A listing runs at launch, after each reply and every 2 s while an agent writes, over every
+session of every project, so its cost is Shuttle's idle cost. The files are read with system calls, since `FileHandle`
+hands out autoreleased data that piled up to 1 GB over a project of 89 long sessions, and side by side. The root's
+directories are read once per listing, with their names, and kept by the root's modification date: `URL` works out
+`lastPathComponent` anew on every call, and sorting 328 directories by it was four fifths of a listing. `BytePattern`
+(`memmem`) stands in for `Data.range(of:)`, and `JSONLines.forEachLine(in:)` for `Data.split`, for the same reason.
 
 **Asking for a title.** `makeTitle(for:)` sends `generate_session_title` with the message as `description` and
 `persist` true: Claude Code writes the name and saves it itself as an `ai-title` line, so it comes back with the
@@ -1927,22 +2027,22 @@ doesn't exist until it is used; one that can't be made fails the open. A project
 session opens with is under [Session defaults](#session-defaults).
 
 **Listing.** `refresh()` asks every engine once for all sections' folders, all engines at the same time, and keeps the
-answers by project and engine (`summaries`). Each engine's rows show as soon as it answers; `refresh()` returns when
-all have. A listing that throws changes nothing: the engine's earlier rows stay, and a project it never listed stays
-"not listed yet", which is not the same as listed with no sessions. Everything that asks whether a session or a
-project is listed asks about the ref's own engine. A summary belongs to the project whose folder has the same
-`FolderPath.key`, so a trailing slash makes no difference, and a project added through a symlink works because an
-engine answers with the folder it was given. The list is rebuilt from that cache, the overrides and the live
-controllers, so `newSession`, `rename` and `removeProject` show at once without a refresh. A session's title is its
-override, else the next name in [Session titles](#session-titles); renaming to an empty or blank title removes the
-override. A controller the workspace started whose session the engine does not list yet appears as "New session" (or
-its typed or generated name), dated when it was created; once the engine lists it, the engine's entry replaces it. Each
-project's list is newest first. When any
-hosted controller's turn stops running (`onTurnEnded`), the workspace refreshes, so a session that finished in the
-background gets its saved title and time. Projects are matched by standardized path without a trailing slash
-(`FolderPath.key`), so adding a folder twice, whether picked or dropped, returns the first project. A row's id is its
-whole `SessionRef`, not the session id: a session file with no recorded folder in a shared directory is listed under
-two projects, and a bare session id would give two rows of one `List` the same id.
+answers by project and engine (`summaries`). Each engine's rows show as soon as it answers; `refresh()` returns when all
+have. A listing that throws changes nothing: the engine's earlier rows stay, and a project it never listed stays "not
+listed yet", which is not the same as listed with no sessions. Everything that asks whether a session or a project is
+listed asks about the ref's own engine. A summary belongs to the project whose folder has the same `FolderPath.key`, so
+a trailing slash makes no difference, and a project added through a symlink works because an engine answers with the
+folder it was given. The list is rebuilt from that cache, the overrides and the live controllers, so `newSession`,
+`rename` and `removeProject` show at once without a refresh. A session's title is its override, else the next name in
+[Session titles](#session-titles); renaming to an empty or blank title removes the override. A controller the workspace
+started whose session the engine does not list yet appears as "New session" (or its typed or generated name), dated when
+it was created; once the engine lists it, the engine's entry replaces it. Each project's list is newest first. When any
+hosted controller's turn stops running (`onTurnEnded`), the workspace asks that session's engine again, so a session
+that finished in the background gets its saved title and time. The other engine is left alone: asking Codex starts a
+server. Projects are matched by standardized path without a trailing slash (`FolderPath.key`), so adding a folder twice,
+whether picked or dropped, returns the first project. A row's id is its whole `SessionRef`, not the session id: a
+session file with no recorded folder in a shared directory is listed under two projects, and a bare session id would
+give two rows of one `List` the same id.
 
 **Saved history.** `hasSavedHistory` is false for a session the engine's last listing lacks and whose controller holds
 no message yet (a new session before its first send), so the delete confirmation says "It has no saved history."
@@ -1950,27 +2050,26 @@ instead of "Its history moves to the Trash." A session with a message is treated
 lists it, since the delete asks the engine afresh.
 
 **Controllers.** Keyed by engine and session id, not by project: a session file with no recorded folder in a shared
-directory can be listed under two projects, and one session must never run in two processes. A controller still
-runs only in the folder of the project it was made for. When the ref asks for another project's folder, an unused
-history controller (idle, nothing unsent) is closed and replaced by one for that folder; a controller that started,
-or holds unsent messages, stays, and the other project gets a closed, read-only controller with the history and
-"This session is open in <project>. Continue it there." Delete and busy checks stay by session id. `newSession` passes a fresh
-lowercase UUID as `newSessionID` (history matches ids by exact string) and the engine's defaults (see
-[Session defaults](#session-defaults)), and starts the controller synchronously.
-`controller(for:)` returns the existing controller, after its history load if one is in flight, or makes one with
-`resumeSessionID` and loads its history; nothing starts until a send (or an undo). A history controller that never
-started is closed and dropped when the selection moves away from it or its project is removed, so a view still
-holding it cannot start a process the workspace does not know; selecting it again loads it again. A suspended history
-controller is idle and unused again, so it is dropped the same way once its task list is written (see
-[Saved task lists](#saved-task-lists)). One whose open
-failed while it holds unsent messages is kept (it is not unused): the messages and the error stay until a send
-delivers them or the session is deleted. An open failure with nothing unsent (an undo's) is not kept; it was shown in
-the card. A started
-controller stays, and `terminateAllNow()` reaches it, until its session has ended and the engine lists the session:
-then `controller(for:)` closes it and returns a fresh history controller, so the thread can be resumed instead of
-answering "The session has ended." A session that ended before anything was saved keeps its ended controller.
-A ref whose project or engine is gone gets a controller whose open, history and delete fail with "This session's
-project or agent is not available."
+directory can be listed under two projects, and one session must never run in two processes. A controller still runs
+only in the folder of the project it was made for. When the ref asks for another project's folder, an unused history
+controller (idle, nothing unsent) is closed and replaced by one for that folder; a controller that started, or holds
+unsent messages, stays, and the other project gets a closed, read-only controller with the history and "This session is
+open in <project>. Continue it there." Delete and busy checks stay by session id. `newSession` passes a fresh lowercase
+UUID as `newSessionID` (history matches ids by exact string) and the engine's defaults (see [Session
+defaults](#session-defaults)), and starts the controller synchronously. `controller(for:)` returns the existing
+controller, after its history load if one is in flight, or makes one with `resumeSessionID` and loads its history;
+nothing starts until a send (or an undo), or the first typed character where the engine allows it (see [Opening while
+the user types](#opening-while-the-user-types)). A history controller that never started is closed and dropped when the
+selection moves away from it or its project is removed, so a view still holding it cannot start a process the workspace
+does not know; selecting it again loads it again. A suspended history controller is idle and unused again, so it is
+dropped the same way once its task list is written (see [Saved task lists](#saved-task-lists)). One whose open failed
+while it holds unsent messages is kept (it is not unused): the messages and the error stay until a send delivers them or
+the session is deleted. An open failure with nothing unsent (an undo's) is not kept; it was shown in the card. A started
+controller stays, and `terminateAllNow()` reaches it, until its session has ended and the engine lists the session: then
+`controller(for:)` closes it and returns a fresh history controller, so the thread can be resumed instead of answering
+"The session has ended." A session that ended before anything was saved keeps its ended controller. A ref whose project
+or engine is gone gets a controller whose open, history and delete fail with "This session's project or agent is not
+available."
 
 **Running.** `isRunning` (the sidebar's dot) is true while the controller's model has a running turn or a running
 task; `isActive` also while a tool, plan or question card waits, its turn over or not (see [Session
@@ -2475,7 +2574,8 @@ that begins with anything else counts as unreadable. The tested version is a con
 the upgrade command come from `HomebrewInstall`; a copy from anywhere else shows its path and gets no command.
 `Workspace.installations` is gathered with the advisories by `refreshInstallations`: at launch, whenever the app comes
 to the front (`appBecameActive`) and each time the Settings window becomes active, so a `brew upgrade` done while
-Shuttle is open shows without a restart. It runs only `--version`.
+Shuttle is open shows without a restart. It runs only `--version`, and only once per file: `CLIVersion.output` keeps the
+answer by the executable's inode, size and modification date, links followed, and an upgrade is another file.
 
 **A new version.** `refreshInstallations` compares each version with the last one read, whoever called it. For an engine
 whose version differs it moves the open sessions over (see [Idle shutdown](#idle-shutdown)), calls the engine's
@@ -3047,7 +3147,7 @@ the view's `.task`, so it ends when the detail closes or the session changes.
   [Following the thread](#following-the-thread)): new output scrolls to the end while the reader is there, an upward
   move stops that, and coming back to the end starts it again. Here only a movement stops it, not a wheel event that
   moves nothing: with the end still in view the reader would count as away, and a long log would stand still. The log
-  scrolls to its end 50 ms after it grew, as the thread does: at once, it would scroll before AppKit reports the first
+  scrolls to its end 50 ms after it grew: at once, it would scroll before AppKit reports the first
   movement of a Page Up, and pull the reader back. Text added below never moves a reader who scrolled up, but past 256
   KB every read also drops the oldest lines, which would slide the text under them while the offset stays the same. So
   while the reader is away and the file is longer than the panel shows, the loader holds back what it read and reads

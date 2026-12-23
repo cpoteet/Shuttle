@@ -44,7 +44,7 @@ public struct ThreadView: View {
         ScrollView {
             stack(isLazy: stackChoice.isLazy(controller, density, rowCount: rows.count)) {
                 ForEach(rows) { row in
-                    rowView(row, running: running)
+                    PlainBox { rowView(row, running: running) }
                 }
                 footer(showsWorking: model.isTurnRunning && !rows.contains(where: \.isRunningWork),
                        startedAt: running.startedAt)
@@ -53,7 +53,7 @@ public struct ThreadView: View {
             .padding(.horizontal, 24)
             .frame(maxWidth: .infinity)
             .padding(.vertical, 28)
-            .background { ReaderScrollObserver { follow.readerScrolled($0) } }
+            .background { ReaderScrollObserver(onScroll: readerScrolled) }
         }
         .onGeometryChange(for: CGSize.self) { $0.size } action: { viewport = $0 }
         .scrollPosition($scrollPosition)
@@ -105,53 +105,22 @@ public struct ThreadView: View {
         }
     }
 
-    @ViewBuilder
     private func rowView(_ row: ThreadRow, running: RunningTurn) -> some View {
-        switch row {
-        case .user(_, let text, let attachments, let isCommand, let isQueued, let sentAt):
-            UserMessageView(text: text, attachments: attachments, isCommand: isCommand, isQueued: isQueued,
-                            sentAt: sentAt, skillNames: skillNames, bytes: bytes(of:), onOpenImage: open)
-        case .item(let item):
-            itemView(item, isRunning: running.itemIDs.contains(item.id),
-                     isStreaming: running.streamingItemID == item.id)
-        case .work(_, let summary, let items, let isRunning, let startedAt):
-            WorkSummaryView(summary: summary, items: items, isRunning: isRunning,
-                            streamingItemID: running.streamingItemID, startedAt: startedAt,
-                            folder: controller.request.folder)
-        case .changedFiles(let turnID, let files, let ranCommands):
-            ChangedFilesCard(files: files, folder: controller.request.folder, agentName: controller.agentName,
-                             availability: controller.undoAvailability(turnID: turnID),
-                             ranCommands: ranCommands,
-                             isUndoing: undo.busyTurnID == turnID, undoLocked: undo.isBusy,
-                             error: undo.errors[turnID],
-                             onUndo: { undo.start(turnID: turnID, controller: controller) },
-                             onOpen: onOpenFile)
-        case .notice(_, let kind, let text):
-            NoticeRowView(kind: kind, text: text)
-        case .commandOutput(_, let text):
-            CommandOutputView(text: text)
-        case .taskChips(_, let chips):
-            TaskChipsView(chips: chips, onShow: onShowTask)
-        }
+        ThreadRowView(row: row, thread: ObjectIdentifier(controller), folder: controller.request.folder,
+                      agentName: controller.agentName, skillNames: skillNames,
+                      isRunning: row.itemID.map(running.itemIDs.contains) ?? false,
+                      streamingItemID: row.isRunningNow(running) ? running.streamingItemID : nil,
+                      undo: undoState(of: row),
+                      actions: ThreadRowActions(bytes: bytes(of:), openImage: open, openFile: onOpenFile,
+                                                showTask: onShowTask,
+                                                undo: { undo.start(turnID: $0, controller: controller) }))
+            .equatable()
     }
 
-    @ViewBuilder
-    private func itemView(_ item: ThreadItem, isRunning: Bool, isStreaming: Bool) -> some View {
-        switch item {
-        case .assistant(_, let text):
-            MarkdownView(text, isStreaming: isStreaming)
-                .textSelection(.enabled)
-        case .thinking(_, let text, let durationMs):
-            ThinkingRowView(text: text, durationMs: durationMs, isStreaming: isStreaming)
-        case .tool(let call, let result):
-            ToolRowView(call: call, result: result, isRunning: isRunning)
-        case .notice(_, let kind, let text):
-            NoticeRowView(kind: kind, text: text)
-        case .commandOutput(_, let text):
-            CommandOutputView(text: text)
-        case .user(let message):
-            UserMessageView(text: message.text, isQueued: false, sentAt: message.sentAt, skillNames: skillNames)
-        }
+    private func undoState(of row: ThreadRow) -> RowUndoState? {
+        guard case .changedFiles(let turnID, _, _) = row else { return nil }
+        return RowUndoState(availability: controller.undoAvailability(turnID: turnID),
+                            isUndoing: undo.busyTurnID == turnID, isLocked: undo.isBusy, error: undo.errors[turnID])
     }
 
     private func bytes(of attachment: ThreadAttachment) -> Data? {
@@ -201,11 +170,23 @@ public struct ThreadView: View {
 
     private func scrollToBottomSoon() {
         guard throttle.request() else { return }
+        if follow.isFollowing { scrollPosition.scrollTo(edge: .bottom) }
+        endThrottleSoon()
+    }
+
+    private func endThrottleSoon() {
         Task {
             try? await Task.sleep(for: .milliseconds(50))
-            throttle.fired()
-            if follow.isFollowing { scrollPosition.scrollTo(edge: .bottom) }
+            if throttle.fired() { scrollToBottomSoon() }
         }
+    }
+
+    private func readerScrolled(_ scroll: ReaderScroll) {
+        follow.readerScrolled(scroll)
+        // The key's first movement comes a moment later, and a scroll to the end before it would cancel it.
+        guard scroll == .key else { return }
+        throttle.wait()
+        endThrottleSoon()
     }
 
     private func readerToggledRow(expanding: Bool) {
@@ -220,6 +201,83 @@ public struct ThreadView: View {
 }
 
 // MARK: - Rows
+
+private struct RowUndoState: Equatable {
+    let availability: UndoAvailability?
+    let isUndoing: Bool
+    let isLocked: Bool
+    let error: String?
+}
+
+private struct ThreadRowActions {
+    let bytes: (ThreadAttachment) -> Data?
+    let openImage: (ThreadAttachment) -> Void
+    let openFile: (FileChange) -> Void
+    let showTask: (String) -> Void
+    let undo: (String) -> Void
+}
+
+/// Equatable, so an update of the thread builds only the rows it changed. The actions are the same for one thread.
+private struct ThreadRowView: View, Equatable {
+    let row: ThreadRow
+    let thread: ObjectIdentifier
+    let folder: URL
+    let agentName: String
+    let skillNames: Set<String>
+    let isRunning: Bool
+    let streamingItemID: String?
+    let undo: RowUndoState?
+    let actions: ThreadRowActions
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.row == rhs.row && lhs.thread == rhs.thread && lhs.isRunning == rhs.isRunning
+            && lhs.streamingItemID == rhs.streamingItemID && lhs.undo == rhs.undo && lhs.folder == rhs.folder
+            && lhs.agentName == rhs.agentName && lhs.skillNames == rhs.skillNames
+    }
+
+    var body: some View {
+        switch row {
+        case .user(_, let text, let attachments, let isCommand, let isQueued, let sentAt):
+            UserMessageView(text: text, attachments: attachments, isCommand: isCommand, isQueued: isQueued,
+                            sentAt: sentAt, skillNames: skillNames, bytes: actions.bytes, onOpenImage: actions.openImage)
+        case .item(let item):
+            itemView(item)
+        case .work(_, let summary, let items, let isRunning, let startedAt):
+            WorkSummaryView(summary: summary, items: items, isRunning: isRunning, streamingItemID: streamingItemID,
+                            startedAt: startedAt, folder: folder)
+        case .changedFiles(let turnID, let files, let ranCommands):
+            ChangedFilesCard(files: files, folder: folder, agentName: agentName, availability: undo?.availability,
+                             ranCommands: ranCommands, isUndoing: undo?.isUndoing ?? false,
+                             undoLocked: undo?.isLocked ?? false, error: undo?.error,
+                             onUndo: { actions.undo(turnID) }, onOpen: actions.openFile)
+        case .notice(_, let kind, let text):
+            NoticeRowView(kind: kind, text: text)
+        case .commandOutput(_, let text):
+            CommandOutputView(text: text)
+        case .taskChips(_, let chips):
+            TaskChipsView(chips: chips, onShow: actions.showTask)
+        }
+    }
+
+    @ViewBuilder
+    private func itemView(_ item: ThreadItem) -> some View {
+        switch item {
+        case .assistant(_, let text):
+            MarkdownView(text, isStreaming: streamingItemID == item.id)
+                .textSelection(.enabled)
+        case .thinking(_, let text, let durationMs):
+            ThinkingRowView(text: text, durationMs: durationMs, isStreaming: streamingItemID == item.id)
+        case .tool(let call, let result):
+            ToolRowView(call: call, result: result, isRunning: isRunning)
+        case .notice(_, let kind, let text):
+            NoticeRowView(kind: kind, text: text)
+        case .commandOutput(_, let text):
+            CommandOutputView(text: text)
+        case .user(let message):
+            UserMessageView(text: message.text, isQueued: false, sentAt: message.sentAt, skillNames: skillNames)
+        }
+    }
+}
 
 private struct ShownImage: Identifiable {
     let attachment: ThreadAttachment
@@ -411,24 +469,44 @@ extension EnvironmentValues {
     }
 }
 
-/// At most one pending scroll; a request while one is pending joins it.
+/// A request goes at once unless one went, or a wait began, a moment ago; then it goes when the last wait ends.
 struct ScrollThrottle {
-    private(set) var isPending = false
+    private var waits = 0
+    private var isAskedAgain = false
 
     mutating func request() -> Bool {
-        guard !isPending else { return false }
-        isPending = true
+        guard waits == 0 else {
+            isAskedAgain = true
+            return false
+        }
+        wait()
         return true
     }
 
-    mutating func fired() {
-        isPending = false
+    mutating func wait() { waits += 1 }
+
+    /// One wait ended; whether a request may go now.
+    @discardableResult
+    mutating func fired() -> Bool {
+        waits -= 1
+        guard waits == 0 else { return false }
+        defer { isAskedAgain = false }
+        return isAskedAgain
     }
 }
 
 extension ThreadRow {
     var isRunningWork: Bool {
         if case .work(_, _, _, true, _) = self { true } else { false }
+    }
+
+    fileprivate var itemID: String? {
+        if case .item(let item) = self { item.id } else { nil }
+    }
+
+    /// Whether the item being streamed is in this row.
+    fileprivate func isRunningNow(_ running: RunningTurn) -> Bool {
+        isRunningWork || itemID != nil && itemID == running.streamingItemID
     }
 }
 
