@@ -321,5 +321,28 @@
     "subAgentActivity",
     "userMessage",
     "webSearch"
+  ],
+  "commandApproval": [
+    "additionalPermissions",
+    "approvalId",
+    "availableDecisions",
+    "command",
+    "commandActions",
+    "cwd",
+    "environmentId",
+    "itemId",
+    "kind",
+    "kind=command",
+    "kind=humanCommand",
+    "kind=writeStdin",
+    "networkApprovalContext",
+    "networkApprovalContext.host",
+    "networkApprovalContext.protocol",
+    "proposedExecpolicyAmendment",
+    "proposedNetworkPolicyAmendments",
+    "reason",
+    "startedAtMs",
+    "threadId",
+    "turnId"
   ]
 }

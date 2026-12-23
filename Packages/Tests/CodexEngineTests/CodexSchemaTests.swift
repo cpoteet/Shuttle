@@ -10,6 +10,7 @@ import Testing
         let serverRequests: Set<String>
         let serverNotifications: Set<String>
         let itemTypes: Set<String>
+        let commandApproval: Set<String>
     }
 
     private static let named = ProcessInfo.processInfo.environment["SHUTTLE_CODEX_SCHEMA"]
@@ -64,6 +65,13 @@ import Testing
         try #require(types.subtracting(known).sorted() == [])
         try #require(known.subtracting(types).sorted() == [])
         print("REAL SCHEMA items, \(Self.source): all \(types.count) types are known")
+    }
+
+    @Test func everyFieldOfACommandApprovalIsInTheSchema() throws {
+        let read: Set<String> = ["command", "itemId", "kind", "kind=writeStdin", "networkApprovalContext",
+                                 "networkApprovalContext.host", "networkApprovalContext.protocol", "reason", "threadId"]
+        try #require(read.subtracting(try Self.summary().commandApproval).sorted() == [])
+        print("REAL SCHEMA command approvals, \(Self.source): all \(read.count) parts that Shuttle reads are there")
     }
 
     /// Every method-shaped literal in the engine's sources is one Shuttle sends or one it receives.

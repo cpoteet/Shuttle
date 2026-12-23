@@ -365,6 +365,7 @@ private struct ApprovalSlot: View {
     var body: some View {
         if let request = controller.model.pendingApprovals.first {
             ApprovalView(request: request, agentName: controller.agentName, call: toolCall(for: request),
+                         folder: controller.request.hasNoFolder ? nil : controller.request.folder,
                          keys: keys, chooseFolder: chooseFolder) { decision in
                 Task { await controller.respond(to: request.id, with: decision) }
             }

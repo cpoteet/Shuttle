@@ -207,6 +207,34 @@ enum CodexItems {
         }
     }
 
+    static func proposed(_ change: Change) -> ProposedChange {
+        let effect: ProposedChange.Effect = switch change.kind {
+        case "add": FileLookup.at(change.path) == .absent ? .create : .overwrite
+        case "delete": .delete
+        default: change.movePath.map { .move(to: $0) } ?? .edit
+        }
+        var places = change.kind == "update" ? unifiedHunks(change.diff, marksMissingLineBreaks: true).map(\.lines)
+            : change.fileChange.hunks.map(\.lines)
+        if places.isEmpty, !change.diff.isEmpty {
+            places = [lines(change.diff).map { DiffLine(kind: .context, text: $0) }]
+        }
+        return ProposedChange(path: change.path, effect: effect,
+                              note: change.movePath.flatMap { replacement(movingTo: $0, from: change.path) },
+                              places: places)
+    }
+
+    /// Codex moves over a file that is there without a word.
+    private static func replacement(movingTo target: String, from path: String) -> String? {
+        guard !FileLookup.isSameFile(path, target) else { return nil }
+        return switch FileLookup.at(target) {
+        case .present: "Replaces the file there"
+        case .unknown: "May replace a file there"
+        case .absent: nil
+        }
+    }
+
+    static let noFinalLineBreak = "(no line break at the end)"
+
     static func lines(_ content: String) -> [String] {
         guard !content.isEmpty else { return [] }
         var lines = content.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map(String.init)
@@ -223,7 +251,7 @@ enum CodexItems {
             : [DiffHunk(oldStart: 1, oldLines: lines.count, newStart: 0, newLines: 0, lines: diffLines)]
     }
 
-    static func unifiedHunks(_ diff: String) -> [DiffHunk] {
+    static func unifiedHunks(_ diff: String, marksMissingLineBreaks: Bool = false) -> [DiffHunk] {
         var hunks: [DiffHunk] = []
         var header: (Int, Int, Int, Int)?
         var body: [DiffLine] = []
@@ -244,7 +272,8 @@ enum CodexItems {
             switch raw.first {
             case "+": body.append(DiffLine(kind: .added, text: String(raw.dropFirst())))
             case "-": body.append(DiffLine(kind: .removed, text: String(raw.dropFirst())))
-            case "\\": continue
+            case "\\":
+                if marksMissingLineBreaks { body.append(DiffLine(kind: .context, text: noFinalLineBreak)) }
             case " ": body.append(DiffLine(kind: .context, text: String(raw.dropFirst())))
             default: body.append(DiffLine(kind: .context, text: raw))
             }
@@ -283,22 +312,12 @@ enum CodexItems {
 
     // MARK: - Text
 
-    /// The command a shell wrapper (`/bin/zsh -lc '…'`) runs, or the command itself.
+    /// The script of a `zsh -lc …` line as the shell gets it; any other command as sent.
     static func displayCommand(_ command: String) -> String {
-        let pattern = #"^(?:\S*/)?(?:ba|z|da)?sh -l?c (.*)$"#
-        guard let match = command.firstMatch(of: try! Regex(pattern).dotMatchesNewlines()),
-              let argument = match.output[1].substring else { return command }
-        return unquote(String(argument))
-    }
-
-    private static func unquote(_ argument: String) -> String {
-        if argument.count >= 2, argument.hasPrefix("'"), argument.hasSuffix("'") {
-            return String(argument.dropFirst().dropLast()).replacingOccurrences(of: #"'\''"#, with: "'")
-        }
-        if argument.count >= 2, argument.hasPrefix("\""), argument.hasSuffix("\"") {
-            return String(argument.dropFirst().dropLast()).replacingOccurrences(of: #"\""#, with: "\"")
-        }
-        return argument
+        guard let words = ShellWords.split(command), words.count == 3, ["-lc", "-c"].contains(words[1]),
+              let shell = words[0].split(separator: "/").last, ["sh", "bash", "zsh", "dash"].contains(shell)
+        else { return command }
+        return words[2]
     }
 
     static func display(_ path: String, cwd: String?) -> String {

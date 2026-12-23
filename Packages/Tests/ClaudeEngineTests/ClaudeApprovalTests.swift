@@ -56,6 +56,24 @@ import Testing
         #expect(request.toolCallID?.hasPrefix("toolu_0179") == true, "\(request.toolCallID ?? "-")")
     }
 
+    @Test(arguments: [
+        (#""description":"Read it","decision_reason":"Path is outside allowed working directories""#,
+         "Read it\nWhy it asks: Path is outside allowed working directories"),
+        (#""decision_reason":"It can delete files","decision_reason_type":"rule""#, "Why it asks: It can delete files"),
+        (#""decision_reason_type":"rule""#, "Why it asks: a permission rule says to ask"),
+        (#""description":"Read it","decision_reason_type":"other""#, "Read it"),
+        (#""description":" a.txt ","decision_reason":"  ""#, nil),
+        (#""decision_reason":"No verdict","auto_mode_unchecked":true"#, ClaudeApprovals.uncheckedNote),
+    ] as [(String, String?)])
+    func theCardSaysWhyItAsks(fields: String, expected: String?) throws {
+        var mapper = ClaudeEventMapper()
+        let line = #"{"type":"control_request","request_id":"p1","request":{"subtype":"can_use_tool","#
+            + #""tool_name":"Read","input":{"file_path":"a.txt"},\#(fields)}}"#
+        let request = try #require(Self.requests(mapper.map(line: Data(line.utf8))).first)
+        #expect(request.kind == .tool(name: "Read", summary: "a.txt", detail: expected, sessionRule: nil,
+                                      switchMode: nil))
+    }
+
     @Test func allowAndDenyMatchTheSpike() throws {
         var mapper = try Self.replay("claude-permission-prompts-stdio").mapper
         let allow = try Self.require(mapper.reply(to: Self.firstPromptID, with: .allow))

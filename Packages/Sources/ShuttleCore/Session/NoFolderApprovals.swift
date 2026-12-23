@@ -30,7 +30,17 @@ public enum NoFolderApprovals {
         }
         return ApprovalRequest(id: request.id, toolCallID: request.toolCallID, kind: kind,
                                requester: request.requester, toolKind: request.toolKind, files: request.files,
-                               place: place, link: request.link, takesNote: request.takesNote)
+                               changes: request.changes.map { full($0, in: ownFolder.path) }, place: place, link: request.link, takesNote: request.takesNote)
+    }
+
+    private static func full(_ change: ProposedChange, in folder: String) -> ProposedChange {
+        let effect: ProposedChange.Effect = if case .move(let target) = change.effect {
+            .move(to: FilePath.full(target, in: folder))
+        } else {
+            change.effect
+        }
+        return ProposedChange(path: FilePath.full(change.path, in: folder), effect: effect, note: change.note,
+                              places: change.places)
     }
 
     static func adjusted(_ decision: ApprovalDecision, modes: [String]) -> ApprovalDecision {

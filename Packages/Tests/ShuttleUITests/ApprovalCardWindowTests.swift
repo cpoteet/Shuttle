@@ -335,6 +335,18 @@ struct ApprovalCardWindowTests {
         #expect(long - one <= ApprovalLook.command.cap)
     }
 
+    @Test func aCommandOutOfSightSaysSo() async {
+        #expect(ApprovalLook.scrollHint(for: Self.lines(20)) == "20 lines. Scroll to read them all.")
+        #expect(ApprovalLook.scrollHint(for: "one") == "Scroll to read all of it.")
+        let line = await Self.frames(Self.bash(5), windowHeight: 2000).card.height
+            - Self.frames(Self.bash(4), windowHeight: 2000).card.height
+        let eight = await Self.frames(Self.bash(8), windowHeight: 2000).card.height
+        let seven = await Self.frames(Self.bash(7), windowHeight: 2000).card.height
+        let nine = await Self.frames(Self.bash(9), windowHeight: 2000).card.height
+        #expect(abs(eight - seven - line) < 2)
+        #expect(nine - eight >= 15)
+    }
+
     @Test func commandBlockKeepsItsHeightWhenTheNoteOpens() async {
         let one = await Self.frames(Self.bash(1), windowHeight: 650)
         let long = await Self.frames(Self.bash(20), windowHeight: 650)

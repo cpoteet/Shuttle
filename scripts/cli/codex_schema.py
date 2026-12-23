@@ -17,7 +17,7 @@ import tempfile
 FOREIGN = ("CLAUDE", "ANTHROPIC", "MCP_", "CODEX_", "OPENAI_")
 LISTS = {"clientRequests": "ClientRequest", "serverRequests": "ServerRequest",
          "serverNotifications": "ServerNotification"}
-KEYS = (*LISTS, "itemTypes")
+KEYS = (*LISTS, "itemTypes", "commandApproval")
 
 
 def methods(path):
@@ -38,6 +38,17 @@ def item_types(path):
     return sorted(found)
 
 
+def command_approval(path):
+    """The fields of a command approval, those of its network part, and its kinds."""
+    with open(path) as file:
+        schema = json.load(file)
+    network = schema["definitions"]["NetworkApprovalContext"]["properties"]
+    kinds = [kind for choice in schema["definitions"]["CommandExecutionApprovalKind"]["oneOf"]
+             for kind in choice["enum"]]
+    return sorted([*schema["properties"], *(f"networkApprovalContext.{name}" for name in network),
+                   *(f"kind={kind}" for kind in kinds)])
+
+
 def summarize(codex, environment):
     folder = tempfile.mkdtemp(prefix="shuttle-codex-schema-")
     try:
@@ -51,6 +62,8 @@ def summarize(codex, environment):
         for key, name in LISTS.items():
             summary[key] = methods(os.path.join(folder, name + ".json"))
         summary["itemTypes"] = item_types(os.path.join(folder, "ServerNotification.json"))
+        summary["commandApproval"] = command_approval(
+            os.path.join(folder, "CommandExecutionRequestApprovalParams.json"))
         return summary
     except (OSError, subprocess.TimeoutExpired, ValueError, KeyError):
         return None

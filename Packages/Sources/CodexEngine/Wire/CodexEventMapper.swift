@@ -41,6 +41,7 @@ struct CodexEventMapper {
     private var backgroundCommands: Set<String> = []
     private var stoppedCommands: Set<String> = []
     private var processIDs: [String: String] = [:]
+    private var commandsByProcess: [String: String] = [:]
     private var fileChangeItems: [String: JSONValue] = [:]
     private var children: [String: ChildAgent] = [:]
     private var baseline = CodexUsage.TokenTotals.zero
@@ -367,7 +368,11 @@ struct CodexEventMapper {
     private mutating func item(_ params: JSONValue, completed: Bool) -> [EngineEvent] {
         guard let item = params["item"], let id = item["id"]?.stringValue else { return [] }
         let type = item["type"]?.stringValue
-        if type == "commandExecution", let process = item["processId"]?.stringValue { processIDs[id] = process }
+        if type == "commandExecution", let process = item["processId"]?.stringValue {
+            processIDs[id] = process
+            commandsByProcess[process] = CodexItems.firstLine(
+                CodexItems.displayCommand(item["command"]?.stringValue ?? ""))
+        }
 
         // See docs/notes/implementation-notes.md#codex-events
         if backgroundCommands.contains(id) {
@@ -642,12 +647,13 @@ struct CodexEventMapper {
         let kind: ApprovalRequest.Kind
         var toolKind = ToolKind.command
         var files: [String] = []
+        var proposed: [ProposedChange] = []
         var link: URL?
         switch method {
         case "item/commandExecution/requestApproval":
-            let command = CodexItems.displayCommand(params["command"]?.stringValue ?? "")
-            kind = .tool(name: "Command", summary: command, detail: reason, sessionRule: "this exact command",
-                         switchMode: nil)
+            let request = CodexCommandRequest(params, commandsByProcess: commandsByProcess)
+            toolKind = request.toolKind
+            kind = request.kind
             pending[id] = .command(rpcID: rpcID)
         case "item/fileChange/requestApproval":
             let started = child.map { children[$0]?.fileChangeItems ?? strangers[$0] ?? [:] } ?? fileChangeItems
@@ -656,7 +662,9 @@ struct CodexEventMapper {
             let paths = changes.map { CodexItems.display($0.path, cwd: snapshot?.cwd) }
             toolKind = .edit
             files = changes.flatMap { [$0.path, $0.movePath].compactMap { $0 } }
-            kind = .tool(name: "Edit", summary: paths.isEmpty ? "File changes" : paths.joined(separator: ", "),
+            proposed = changes.map(CodexItems.proposed)
+            kind = .tool(name: changes.count > 1 ? "Edit \(changes.count) files" : "Edit",
+                         summary: paths.isEmpty ? "File changes" : paths.joined(separator: ", "),
                          detail: Self.joined(reason, params["grantRoot"]?.stringValue.map(Self.coverage(ofRoot:))),
                          sessionRule: "edits to these files", switchMode: nil)
             pending[id] = .fileChange(rpcID: rpcID)
@@ -692,7 +700,7 @@ struct CodexEventMapper {
         if child == nil { itemOfRequest[id] = itemID }
         return [.approvalRequested(ApprovalRequest(id: id, toolCallID: child == nil ? itemID : nil, kind: kind,
                                                    requester: child.map { children[$0]?.name ?? "a subagent" },
-                                                   toolKind: toolKind, files: files, link: link))]
+                                                   toolKind: toolKind, files: files, changes: proposed, link: link))]
     }
 
     static let writingCoverage = "Allow lets Codex write there without asking again for the rest of this reply, "

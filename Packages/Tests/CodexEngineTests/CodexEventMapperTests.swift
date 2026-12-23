@@ -318,7 +318,10 @@ import Testing
             kind: .tool(name: "Edit", summary: "note.txt", detail: nil, sessionRule: "edits to these files",
                         switchMode: nil),
             toolKind: .edit, files: ["/Users/user/Documents/Claude/Shuttle/.superpowers/spikes/runs/"
-                + "p6a-approve-patch-accept-hold/note.txt"])])
+                + "p6a-approve-patch-accept-hold/note.txt"],
+            changes: [ProposedChange(path: "/Users/user/Documents/Claude/Shuttle/.superpowers/spikes/runs/"
+                + "p6a-approve-patch-accept-hold/note.txt", effect: .create,
+                                     places: [[DiffLine(kind: .added, text: "hello")]])])])
 
         let permissions = try MapperHarness.run("codex-approval-permissions-request")
         #expect(permissions.events.compactMap(\.approval) == [ApprovalRequest(

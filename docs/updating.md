@@ -92,6 +92,8 @@ feature is tested on sessions recorded from older versions and nothing looks at 
 | The first message waits until the MCP servers are connected | `theServersStatusIsReadable` | |
 | Streaming replies | | `replyStreamsIntoOneRow`, `streamsTextInPieces` |
 | Approvals and questions | | `approveDenyAndAllowForSession`, `questionAcceptsFreeText` |
+| Approvals: why it asks (`decision_reason`) | | `aCardSaysWhyItAsks` |
+| Approvals: what an edit would change | | `anEditCardCarriesTheChange` |
 | Interrupting, and sending while it works | | `interruptStopsAForegroundCommand`, `sendWhileWorkingQueues` |
 | Background tasks: start, finish, stop, quit | | `backgroundTaskEndToEnd`, `stopTaskEndsABackgroundCommand`, `terminateNowStopsClaudeAndItsBackgroundCommand` |
 | Subagents | | `subagentRunsAsATask` |
@@ -138,6 +140,8 @@ notice for servers that failed or need a sign-in, and a switch to another model 
 | Steering a running turn | | `liveAnswerReachesTheRunningTurn` |
 | Command approvals: allow, and decline with a note | | `noFolderAsksThenSaves`, `noFolderSaveElsewhere` |
 | Approvals from a subagent | | `liveSubagentApproval` |
+| Command approvals: the exact command, and why it asks | Codex schema (`everyFieldOfACommandApprovalIsInTheSchema`) | `liveForcedDeleteSaysWhyItAsks` |
+| File approvals: what an edit would change | | `liveEditCardCarriesTheChange` |
 | Computer use: asking for an app, remembered for the session (needs the ChatGPT app) | Codex schema (`mcpServer/elicitation/request`) | `liveComputerUseAsksOnceForASession` |
 | Full access asks instead of refusing | `fullAccessLetsAppRequestsThrough` | |
 | Tool server questions: form, yes or no, link, and a no | `toolServerQuestionsAreAnswered` | |
@@ -161,7 +165,7 @@ notice for servers that failed or need a sign-in, and a switch to another model 
 Recorded only: file approvals (`record_codex.py --scenario approval` re-records them), warnings, and running a plugin's
 command. Generated images, images Codex looks at and pictures from a tool server are tested with made-up messages in the
 schema's shape, since making an image uses a lot of the plan. Also tested with made-up messages only, because none has been seen: questions that hold up the reply
-(`item/tool/requestUserInput`), requests from a subagent's own subagent, a review that ran out of time, a switch to
+(`item/tool/requestUserInput`), approvals for network access and for input to a running command, requests from a subagent's own subagent, a review that ran out of time, a switch to
 another model (`model/rerouted`), and writing beyond one save without a folder.
 
 For both agents the interface itself (notifications, the Activity panel, menus) is tested on recorded data only.

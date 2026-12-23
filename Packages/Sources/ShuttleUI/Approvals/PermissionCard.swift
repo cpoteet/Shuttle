@@ -15,6 +15,7 @@ struct PermissionCard: View {
     let keys: ApprovalKeyRouter?
     let place: SavePlace?
     let link: URL?
+    let changes: [ProposedChangeRows]
     let takesNote: Bool
     let chooseFolder: () async -> URL?
     let respond: (ApprovalDecision) -> Void
@@ -75,7 +76,11 @@ struct PermissionCard: View {
                         .textSelection(.enabled)
                 }
             }
-            if summary != name { summaryBlock }
+            if !changes.isEmpty {
+                changesBlock
+            } else if summary != name {
+                summaryBlock
+            }
             if let link {
                 Button("Open in Browser") { openURL(link) }
                     .help(link.absoluteString)
@@ -101,8 +106,18 @@ struct PermissionCard: View {
     }
 
     private var summaryBlock: some View {
-        ApprovalScrollBlock(limits: ApprovalLook.command) { summaryText }
+        ApprovalScrollBlock(limits: ApprovalLook.command, scrollHint: ApprovalLook.scrollHint(for: summary)) {
+            summaryText
+        }
             .background(ShuttleTheme.codeBackground, in: ApprovalLook.rowShape)
+    }
+
+    private var changesBlock: some View {
+        ApprovalScrollBlock(limits: ApprovalLook.changes, scrollHint: ProposedChangeRows.scrollHint(changes)) {
+            ProposedChangesView(files: changes)
+        }
+        .background(ShuttleTheme.codeBackground)
+        .clipShape(ApprovalLook.rowShape)
     }
 
     private var summaryText: some View {

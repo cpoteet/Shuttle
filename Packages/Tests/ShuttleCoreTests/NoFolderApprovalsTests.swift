@@ -48,6 +48,18 @@ import Testing
         #expect(child.place == .command && child.requester == "Atlas")
     }
 
+    @Test func aChangeKeepsItsLinesAndNamesTheFullPath() {
+        let lines = [[DiffLine(kind: .added, text: "a")]]
+        let request = ApprovalRequest(id: "r", toolCallID: nil, kind: Self.tool(.edit).kind, toolKind: .edit,
+                                      files: ["../a.md", "/x/./b.md"], changes: [
+                                          ProposedChange(path: "../a.md", effect: .move(to: "/x/./b.md"), note: "n",
+                                                         places: lines),
+                                      ])
+        #expect(Self.adjusted(request).changes == [
+            ProposedChange(path: "/nonexistent/Shuttle/a.md", effect: .move(to: "/x/b.md"), note: "n", places: lines),
+        ])
+    }
+
     @Test func aPlanKeepsOnlyApprovalsIntoTheSessionsModes() {
         let ask = ModeSwitch(title: "Approve, ask before edits", modeID: "ask")
         let plan = ApprovalRequest(id: "p", toolCallID: nil, kind: .plan(text: "1. Do it", approvals: [

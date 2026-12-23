@@ -102,6 +102,34 @@ import UniformTypeIdentifiers
     // MARK: - Controls and approvals
 
     @Test(.enabled(if: enabled), .timeLimit(.minutes(3)))
+    func aCardSaysWhyItAsks() async throws {
+        try await withLiveSession("why-it-asks", mode: "default") { session, log, _ in
+            let turn = try await Self.runTurn(session, log, "Read the file /etc/hosts once with the Read tool. If that "
+                + "is refused, reply done and try nothing else.")
+            let card = try #require(turn.approvals.first)
+            guard case .tool(_, "/etc/hosts", let detail?, _, _) = card.kind else {
+                throw LiveTestFailure(description: "another card: \(card.kind)")
+            }
+            #expect(detail.contains("Why it asks: "))
+        }
+    }
+
+    @Test(.enabled(if: enabled), .timeLimit(.minutes(3)))
+    func anEditCardCarriesTheChange() async throws {
+        try await withLiveSession("edit-card", mode: "default") { session, log, folder in
+            let file = folder.appendingPathComponent("list.txt")
+            try Data("one\ntwo\nthree\n".utf8).write(to: file)
+            let turn = try await Self.runTurn(session, log, "Read list.txt, then use the Edit tool once to change the "
+                + "line two to 2. If that is refused, reply done and try nothing else.")
+            let change = try #require(turn.approvals.first { $0.toolKind == .edit }?.changes.first)
+            #expect(change.path.hasSuffix("/list.txt") && change.effect == .edit)
+            #expect(change.places.joined().filter { $0.kind != .context }
+                == [DiffLine(kind: .removed, text: "two"), DiffLine(kind: .added, text: "2")])
+            #expect(try String(contentsOf: file, encoding: .utf8) == "one\ntwo\nthree\n")
+        }
+    }
+
+    @Test(.enabled(if: enabled), .timeLimit(.minutes(3)))
     func approveDenyAndAllowForSession() async throws {
         let userSettings = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude/settings.json")
         let userSettingsDate = Self.modificationDate(userSettings)

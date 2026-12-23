@@ -45,6 +45,20 @@ struct ApprovalViewSmokeTests {
                      agentName: "Agent", keys: ApprovalKeyRouter(settleTime: .zero)) { _ in }
     }
 
+    @Test func aChangeTakesThePlaceOfThePath() {
+        func height(_ places: [[DiffLine]]?) -> CGFloat {
+            let changes = places.map { [ProposedChange(path: "/tmp/a.md", effect: .create, places: $0)] } ?? []
+            return Self.host(ApprovalView(request: ApprovalRequest(
+                id: "r", toolCallID: nil, kind: .tool(name: "Write", summary: "/tmp/a.md", detail: nil,
+                                                      sessionRule: nil, switchMode: nil),
+                toolKind: .edit, changes: changes), agentName: "Agent",
+                                          keys: ApprovalKeyRouter(settleTime: .zero)) { _ in }).height
+        }
+        let lines = Array(repeating: DiffLine(kind: .added, text: "a"), count: 5)
+        #expect(height([lines]) - height([[lines[0]]]) >= 50)
+        #expect(height([lines]) > height(nil))
+    }
+
     @Test func requesterLineShows() {
         #expect(Self.host(Self.toolCard(requester: "Atlas")).height > Self.host(Self.toolCard(requester: nil)).height)
         #expect(ApprovalLook.askedBy("Atlas") == "Asked by Atlas")

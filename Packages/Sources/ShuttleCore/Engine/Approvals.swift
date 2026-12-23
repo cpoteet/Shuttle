@@ -54,6 +54,37 @@ public enum SavePlace: Sendable, Equatable {
     case ownFolder
 }
 
+/// One file's part of an edit that waits for a yes. It has no line numbers, since an agent may not give them.
+public struct ProposedChange: Sendable, Equatable {
+    public enum Effect: Sendable, Equatable {
+        case edit, create, delete
+        /// The whole content, over a file that is there or may be.
+        case overwrite
+        case move(to: String)
+    }
+
+    public let path: String
+    public let effect: Effect
+    /// What the lines alone don't say, in the engine's words.
+    public let note: String?
+    /// The lines at each place in the file that changes.
+    public let places: [[DiffLine]]
+
+    public init(path: String, effect: Effect, note: String? = nil, places: [[DiffLine]]) {
+        self.path = path
+        self.effect = effect
+        self.note = note
+        self.places = places
+    }
+
+    public var added: Int { count(.added) }
+    public var removed: Int { count(.removed) }
+
+    private func count(_ kind: DiffLine.Kind) -> Int {
+        places.reduce(0) { total, lines in total + lines.count { $0.kind == kind } }
+    }
+}
+
 public struct ApprovalRequest: Sendable, Equatable, Identifiable {
     public enum Kind: Sendable, Equatable {
         /// `sessionRule`: what "Allow for session" grants, as display text; nil when it is not offered.
@@ -71,6 +102,8 @@ public struct ApprovalRequest: Sendable, Equatable, Identifiable {
     public let toolKind: ToolKind?
     /// The files an edit would touch, as absolute paths.
     public let files: [String]
+    /// What an edit would change; empty when the engine can't tell.
+    public let changes: [ProposedChange]
     /// Set by the session core, only without a folder.
     public let place: SavePlace?
     /// A web address the request asks the user to open.
@@ -79,7 +112,7 @@ public struct ApprovalRequest: Sendable, Equatable, Identifiable {
     public let takesNote: Bool
 
     public init(id: String, toolCallID: String?, kind: Kind, requester: String? = nil, toolKind: ToolKind? = nil,
-                files: [String] = [], place: SavePlace? = nil, link: URL? = nil,
+                files: [String] = [], changes: [ProposedChange] = [], place: SavePlace? = nil, link: URL? = nil,
                 takesNote: Bool = true) {
         self.id = id
         self.toolCallID = toolCallID
@@ -87,6 +120,7 @@ public struct ApprovalRequest: Sendable, Equatable, Identifiable {
         self.requester = requester
         self.toolKind = toolKind
         self.files = files
+        self.changes = changes
         self.place = place
         self.link = link
         self.takesNote = takesNote

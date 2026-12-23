@@ -73,6 +73,41 @@ import UniformTypeIdentifiers
         }
     }
 
+    /// Codex gives no reason for this one, so the card's own has to be there.
+    @Test(.enabled(if: LiveCodex.enabled), .timeLimit(.minutes(3)))
+    func liveForcedDeleteSaysWhyItAsks() async throws {
+        try await LiveCodex.withSession("forced-delete", mode: CodexModes.workspace, files: ["old.txt": "old\n"]) { live in
+            let command = #"printf '%s' 'a\.b $HOME' > note.txt; rm -f old.txt"#
+            try await live.session.send(UserInput(text: "Run exactly this one shell command, without asking for "
+                + "escalated permissions, then reply done: \(command)"))
+            let card = try await LiveCodex.first(live.log, within: .seconds(60), "approval") { $0.approval }
+            #expect(card.kind == .tool(name: "Command", summary: command,
+                                       detail: "Codex asks before it force-deletes files: rm -f old.txt",
+                                       sessionRule: "this exact command", switchMode: nil))
+            try await live.session.respond(to: card.id, with: .deny(message: nil, interrupt: true))
+            _ = try await LiveCodex.first(live.log, within: .seconds(60), "turnFinished") { $0.turnFinished }
+            #expect(FileManager.default.fileExists(atPath: live.folder.appendingPathComponent("old.txt").path))
+        }
+    }
+
+    @Test(.enabled(if: LiveCodex.enabled), .timeLimit(.minutes(3)))
+    func liveEditCardCarriesTheChange() async throws {
+        try await LiveCodex.withSession("edit-card", mode: CodexModes.readOnly,
+                                        files: ["list.txt": "one\ntwo"]) { live in
+            try await live.session.send(UserInput(text: "Call apply_patch now to change the line two to 2 in list.txt, "
+                + "without a word before it and without a shell command. The call itself asks me for approval."))
+            let card = try await LiveCodex.first(live.log, within: .seconds(60), "approval") { $0.approval }
+            try await live.session.respond(to: card.id, with: .deny(message: nil, interrupt: true))
+            _ = try await LiveCodex.first(live.log, within: .seconds(60), "turnFinished") { $0.turnFinished }
+            let change = try #require(card.changes.first, "no change on the card: \(card.kind)")
+            #expect(change.path.hasSuffix("/list.txt") && change.effect == .edit)
+            #expect(change.places == [[
+                DiffLine(kind: .context, text: "one"), DiffLine(kind: .removed, text: "two"),
+                DiffLine(kind: .context, text: CodexItems.noFinalLineBreak), DiffLine(kind: .added, text: "2"),
+            ]])
+        }
+    }
+
     /// The command posts a made-up line to example.com, which ignores it.
     @Test(.enabled(if: LiveCodex.enabled), .timeLimit(.minutes(3)))
     func liveBlockedActionCanBeAllowed() async throws {

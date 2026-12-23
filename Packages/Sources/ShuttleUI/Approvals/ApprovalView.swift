@@ -78,16 +78,20 @@ public struct ApprovalView: View {
     private let request: ApprovalRequest
     private let agentName: String
     private let call: ToolCall?
+    private let folder: URL?
     private let keys: ApprovalKeyRouter?
     private let chooseFolder: () async -> URL?
     private let respond: (ApprovalDecision) -> Void
 
+    /// `folder`: the one paths are shown from.
     /// `call` is the thread's tool call behind the request, for its kind and full input.
-    public init(request: ApprovalRequest, agentName: String, call: ToolCall? = nil, keys: ApprovalKeyRouter? = nil,
+    public init(request: ApprovalRequest, agentName: String, call: ToolCall? = nil, folder: URL? = nil,
+                keys: ApprovalKeyRouter? = nil,
                 chooseFolder: @escaping () async -> URL? = { nil }, respond: @escaping (ApprovalDecision) -> Void) {
         self.request = request
         self.agentName = agentName
         self.call = call
+        self.folder = folder
         self.keys = keys
         self.chooseFolder = chooseFolder
         self.respond = respond
@@ -100,6 +104,7 @@ public struct ApprovalView: View {
                 PermissionCard(id: request.id, name: name, summary: summary, detail: detail, sessionRule: sessionRule,
                                switchMode: switchMode, requester: request.requester, call: call, agentName: agentName,
                                keys: keys, place: request.place, link: request.link,
+                               changes: ProposedChangeRows.files(request.changes, in: folder),
                                takesNote: request.takesNote && request.requester == nil, chooseFolder: chooseFolder,
                                respond: respond)
             case .questions(let questions):
@@ -121,15 +126,22 @@ enum ApprovalLook {
     static let titleFont = Font.system(size: 13.5, weight: .semibold)
     static let bodyFont = Font.system(size: 13)
     static let detailFont = Font.system(size: 12)
+    static let hintFont = Font.system(size: 11)
     static let codeFont = Font.system(size: 12, design: .monospaced)
     static let rowShape = RoundedRectangle(cornerRadius: 7, style: .continuous)
     static let plan = BlockLimits(floor: 100, cap: 360)
     static let question = BlockLimits(floor: 100, cap: 360)
     static let command = BlockLimits(floor: ceil(codeLineHeight * 4 + 16), cap: ceil(codeLineHeight * 8 + 16))
+    static let changes = BlockLimits(floor: command.floor + 28, cap: command.cap + 28)
     static let input = BlockLimits(floor: 60, cap: 200)
     private static let codeLineHeight = NSLayoutManager()
         .defaultLineHeight(for: .monospacedSystemFont(ofSize: 12, weight: .regular))
     static let border = ShuttleTheme.hairline
+
+    static func scrollHint(for text: String) -> String {
+        let count = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).count
+        return count > 1 ? "\(count) lines. Scroll to read them all." : "Scroll to read all of it."
+    }
 
     static func askedBy(_ requester: String) -> String { "Asked by \(requester)" }
 
@@ -157,19 +169,33 @@ struct BlockLimits {
 /// Its content at natural height up to `cap`, scrolling beyond; a short window can take it down to `floor`, no lower.
 struct ApprovalScrollBlock<Content: View>: View {
     let limits: BlockLimits
+    /// Shown below the content while some of it is out of sight.
+    var scrollHint: String?
     @ViewBuilder let content: () -> Content
 
     @State private var height: CGFloat = 0
+    @State private var visibleHeight: CGFloat = 0
 
     var body: some View {
         let natural = max(height, 1)
-        ScrollView {
-            content()
-                .onGeometryChange(for: CGFloat.self, of: \.size.height) { height = $0 }
+        VStack(alignment: .leading, spacing: 0) {
+            ScrollView {
+                content()
+                    .onGeometryChange(for: CGFloat.self, of: \.size.height) { height = $0 }
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(minHeight: min(natural, limits.floor), idealHeight: min(natural, limits.cap),
+                   maxHeight: min(natural, limits.cap))
+            .onGeometryChange(for: CGFloat.self, of: \.size.height) { visibleHeight = $0 }
+            if let scrollHint, visibleHeight > 0, height > visibleHeight + 1 {
+                Divider()
+                Text(verbatim: scrollHint)
+                    .font(ApprovalLook.hintFont)
+                    .foregroundStyle(ShuttleTheme.secondaryText)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+            }
         }
-        .scrollBounceBehavior(.basedOnSize)
-        .frame(minHeight: min(natural, limits.floor), idealHeight: min(natural, limits.cap),
-               maxHeight: min(natural, limits.cap))
     }
 }
 

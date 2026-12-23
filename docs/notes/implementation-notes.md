@@ -848,6 +848,11 @@ keeps each pending request's `input` and its rebuilt session rules by request id
 is built or the CLI withdraws the request with `control_cancel_request`. So a reply is built at most once, and an
 answer to a withdrawn request writes nothing: `respond` throws `ApprovalNotPending`.
 
+The card's detail is the agent's `description`, unless it only repeats the summary, and then why the CLI asks:
+`decision_reason` as sent, or a line about a permission rule when `decision_reason_type` is `rule` and there are no
+words. An ordinary prompt in Manual has neither. Of 59 recorded prompts 21 carry a reason, such as a path outside the
+working folders or a variable that can't be checked.
+
 The CLI's `permission_suggestions` are never passed back, not even in part: echoing them once wrote
 `.claude/settings.local.json` at the git root and switched the session's mode (spike Q1). Shuttle reads three things
 from them and builds every reply itself:
@@ -984,6 +989,9 @@ fields read "Tell <agent> what to do differently" and "Tell <agent> what to chan
 passed in (`ApprovalView(agentName:)`), so ShuttleUI never names an agent. Only 1–9 are keys; a choice or option
 past the ninth is picked by click.
 
+A command that doesn't fit its block has a line under it with its number of lines, since a scroll bar that hides leaves
+nothing to show that the part that matters may be below.
+
 A tool card whose request has a `requester` (a subagent asks) says "Asked by <requester>" above the detail and takes no
 note: the session's own agent would get it, not the one that asked. Its Deny row has no chevron and always sends the
 bare Deny, and Tab is used up without doing anything, so it types no tab into the message box. A question card says who
@@ -1063,6 +1071,25 @@ which could not be driven. Guesses about the desktop app's cards, for Chris to c
 - "Cancel" on the Submit tab goes back a tab; the terminal's Cancel was never pressed.
 - A bare Deny always ends the turn, also for a subagent's prompt, where the terminal did not end the main turn.
 - File prompts show the path only: the request carries no content or diff, where the terminal shows both.
+
+## Edit cards
+
+An edit's card shows the change in place of the path. The engine puts it in `ApprovalRequest.changes`, one
+`ProposedChange` per file, and the card draws them (`ProposedChangeRows`, `ProposedChangesView`), with the file's name
+pinned while its lines scroll. A request without changes shows its summary, as before.
+
+There are no line numbers: Claude sends only the old and the new text, not where it is.
+
+- **Claude** (`ClaudeProposedChange`) reads the tool's input. The old and the new text are compared line by line, up to
+  2,000 lines in all, beyond which every old line counts as removed. `Write` sends only the new content, so the engine
+  looks whether the file is there (`FileLookup`): "New file" if not, else "Writes the whole file", also for a path it
+  can't look up. A
+  notebook edit names its cell's fate and shows the new source, since the old one isn't sent.
+- **Codex** sends a diff with the `fileChange` item that starts before the request. A diff that can't be read is shown
+  as sent. Codex 0.180.0 calls it `add`, or a move, also when a file is already there, and writes over it: the card
+  looks and says so. A missing line break at the end of a file has a line of its own, since the lines around it can be
+  the same.
+- **Without a folder** the paths are the full ones, as in the summary.
 
 ## Approvals without a folder
 
@@ -3184,14 +3211,14 @@ The free checks send no message to a model:
   depend on the user's setup. It never prints a value from the account block. This is the check for `--bare`
   becoming the default for `-p`: with `--extra-arg=--bare` it fails on the sign-in, the skill and the command.
 - **Codex schema** (`scripts/cli/codex_schema.py`, `CodexSchemaTests`). Generates the installed server's schema with
-  `--experimental` (Shuttle sends `experimentalApi: true`), reduces it to the three method lists and the item types, and prints what was
+  `--experimental` (Shuttle sends `experimentalApi: true`), reduces it to the three method lists, the item types and the parts of a command approval, and prints what was
   added or removed against the committed summary, `Fixtures/codex-schema-methods.json`. The tests then check that
   every request Shuttle sends, and every notification and server request in `CodexWireDrift`'s lists, is in the
   schema, and that the list of sent methods matches the method-shaped literals in the engine's sources. An item type in
   the schema that `CodexWireDrift` doesn't list fails `everyItemTypeIsKnown`, because the thread would show nothing for
   it: that is how generated images went missing. `unseenItems` holds the ones left for when they are seen. They read the
   installed summary when `SHUTTLE_CODEX_SCHEMA` names it, else the committed one, so the same tests guard a normal
-  `swift test`. The three tests that compare print a `REAL SCHEMA` line that says which summary they read, and the script
+  `swift test`. The four tests that compare print a `REAL SCHEMA` line that says which summary they read, and the script
   requires each line for the installed one. The full schema is about 6.7 MB and is not committed. Update the summary with `--update` when the
   recorded baseline should move.
 - **Features that need no reply** (`RealClaudeTests`, `RealCodexTests`, on with `SHUTTLE_REAL_CLI=1`). Shuttle's own
@@ -3905,6 +3932,24 @@ could be reversed.
 - **A normal message** answers whatever plan or question cards are open: they are withdrawn and the message is sent.
 - **Anything else** the server asks (a method Shuttle has no card for, questions it can't read) gets a `-32601` error, so
   the server never waits, and a line in the thread.
+
+## Codex command requests
+
+`CodexCommandRequest` words the card for `item/commandExecution/requestApproval`. A card must say what a yes allows.
+
+- **The command as it runs.** Codex sends `/bin/zsh -lc <script>` joined by Rust's `shlex`, which can quote one word in
+  several pieces and escapes `\`, `$`, `` ` `` and `"` between double quotes. `ShellWords` undoes all of it; a line that
+  isn't a shell, `-lc` or `-c`, and one script is shown as sent. Undoing only `\"` showed `\\.png` for a command
+  that ran `\.png`.
+- **Why it asks.** Codex's `reason` when there is one. It sends none when its own check stops a command, which on a Mac
+  is `rm` with a force flag (`is_dangerous_command.rs` in 0.180.0), in every mode, Full access included. The card
+  then quotes those `rm` calls, found by their text, so one inside a here-document counts too. If there is none it says
+  that Codex gave no reason.
+- **Network access** (`networkApprovalContext`) comes without a command, so the card names the host.
+- **Input to a running command** (`kind: "writeStdin"`) comes as `write_stdin --session-id <id> <input>`. The card shows
+  the input with its control characters escaped, and the running command it goes to (`processId` on its item), else the
+  terminal's number. This and the network request are from the schema and Codex's source;
+  neither has been seen.
 
 ## Codex auto-review
 
