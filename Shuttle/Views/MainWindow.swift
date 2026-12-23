@@ -146,6 +146,8 @@ private struct SessionDetail: View {
     private var draftKey: String { ref.sessionID }
     private var capabilities: EngineCapabilities? { engines.first { $0.id == ref.engine }?.capabilities }
 
+    private var sideChatNote: String { engines.first { $0.id == ref.engine }?.sideChatNote ?? "" }
+
     private var hasNoFolder: Bool { workspace.isNoFolder(ref) }
 
     private var catalog: EngineCatalog {
@@ -165,6 +167,8 @@ private struct SessionDetail: View {
                 activityPanel
             } else {
                 DetailPanel(details: details, currentTask: currentTask, loadTranscript: loadTranscript,
+                            sideChat: SideChatPanel(chat: controller.sideChat, note: sideChatNote, onAddToChat: addToChat,
+                                                    onContinue: continueSideChat),
                             onClose: closePanel)
             }
         }
@@ -192,6 +196,23 @@ private struct SessionDetail: View {
 
     private func closePanel() {
         activityPanelShown = details.close(isActivityOn: activityPanelShown)
+    }
+
+    // MARK: - Side chat
+
+    private func openSideChat(asking question: String) {
+        details.show(.sideChat)
+        controller.sideChat.send(question)
+    }
+
+    private func addToChat(_ exchange: SideExchange) {
+        drafts.draft(for: draftKey).append(paragraph: SideChatText.quoted(exchange))
+    }
+
+    private func continueSideChat() {
+        let exchanges = controller.sideChat.exchanges
+        let new = workspace.copySession(ref, title: SideChatText.title(exchanges))
+        drafts.draft(for: new.sessionID).append(paragraph: SideChatText.opening(exchanges))
     }
 
     private func showTask(_ id: String) {
@@ -268,6 +289,8 @@ private struct SessionDetail: View {
             folders.command(choose: chooseExtraFolder)
         case .newSession:
             workspace.selection = workspace.newSession(like: ref)
+        case .openSideChat(let question):
+            openSideChat(asking: question)
         }
     }
 
@@ -426,14 +449,22 @@ private struct ActivityToolbarItem: ToolbarContent {
 
     var body: some ToolbarContent {
         if #available(macOS 26.0, *) {
-            ToolbarItem(placement: .primaryAction) { chip }
+            ToolbarItem(placement: .primaryAction) { sideChat }
+                .sharedBackgroundVisibility(.hidden)
+            ToolbarItem(placement: .primaryAction) { activity }
                 .sharedBackgroundVisibility(.hidden)
         } else {
-            ToolbarItem(placement: .primaryAction) { chip }
+            ToolbarItem(placement: .primaryAction) { sideChat }
+            ToolbarItem(placement: .primaryAction) { activity }
         }
     }
 
-    private var chip: some View {
+    private var sideChat: some View {
+        SideChatToolbarChip(details: details)
+            .disabled(controller == nil)
+    }
+
+    private var activity: some View {
         ActivityCount(isActivityOn: $isActivityOn, details: details, controller: controller)
     }
 }

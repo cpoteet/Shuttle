@@ -35,7 +35,7 @@ import Testing
         #expect(haiku45.effortLevels.isEmpty)
         #expect(catalog.model(matching: "claude-opus-5-5")?.id == "opus")
 
-        #expect(catalog.commands.filter(\.isAvailable).count == 54)
+        #expect(catalog.commands.filter(\.isAvailable).count == 55)
         #expect(catalog.commands.filter { !$0.isAvailable }.map(\.name)
             == ["help", "status", "permissions", "memory", "add-dir"])
         let compact = try #require(catalog.commands.first { $0.name == "compact" })
@@ -69,7 +69,8 @@ import Testing
             command.action.map { (command.name, $0) }
         })
         #expect(actions == ["model": .chooseModel, "fast": .toggleFast, "clear": .newSession,
-                            "help": .openCommandList, "permissions": .openPermissionModes, "add-dir": .addFolder])
+                            "help": .openCommandList, "permissions": .openPermissionModes, "add-dir": .addFolder,
+                            "btw": .openSideChat])
         #expect(catalog.commands.first { $0.name == "clear" }?.aliases == ["reset", "new"])
 
         let bundled = ClaudeBundledCatalog.catalog.commands
@@ -126,9 +127,9 @@ import Testing
         let catalog = try #require(ClaudeInitialize.catalog(from: reported))
         #expect(catalog.commands.map(\.name)
             == ["compact", "frontend-design:frontend-design", "impeccable", "odd", "help", "status", "permissions",
-                "memory", "add-dir"])
+                "memory", "add-dir", "btw"])
         #expect(catalog.commands.map(\.group)
-            == [.command, .plugin, .skill, .skill, .command, .command, .command, .command, .command])
+            == [.command, .plugin, .skill, .skill, .command, .command, .command, .command, .command, .command])
 
         let merged = ClaudeInitialize.commands(named: ["compact", "plugin:impeccable", "fresh", "other:thing"],
                                                over: Array(catalog.commands.prefix(3)))
@@ -183,7 +184,7 @@ import Testing
         #expect(catalog.more.count == 8)
         #expect(catalog.commands.map(\.name)
             == ["compact", "clear", "model", "impeccable", "frontend-design:frontend-design", "p6t3-probe", "help",
-                "status", "permissions", "memory", "add-dir"])
+                "status", "permissions", "memory", "add-dir", "btw"])
         #expect(catalog.commands.prefix(6).map(\.group) == [.command, .command, .command, .skill, .plugin, .skill])
         #expect(catalog.commands.first { $0.name == "clear" }?.action == .newSession)
         #expect(catalog.commands.first { $0.name == "frontend-design:frontend-design" }?.aliases == ["frontend-design"])
@@ -211,12 +212,12 @@ import Testing
         #expect(catalog.more.isEmpty)
         #expect(catalog.commands.filter { !$0.isAvailable }.map(\.name)
             == ["help", "status", "permissions", "memory", "add-dir"])
-        #expect(catalog.commands.filter(\.isAvailable).map(\.name) == ["model", "fast", "clear"])
+        #expect(catalog.commands.filter(\.isAvailable).map(\.name) == ["model", "fast", "clear", "btw"])
         #expect(catalog.commands.filter(\.isAvailable).allSatisfy { $0.action != nil })
         #expect(catalog.commands.first { $0.name == "clear" }?.aliases == ["reset", "new"])
         #expect(catalog.commands.allSatisfy { $0.group == .command })
         #expect(catalog.commands.compactMap(\.action)
-            == [.openCommandList, .openPermissionModes, .addFolder, .chooseModel, .toggleFast, .newSession])
+            == [.openCommandList, .openPermissionModes, .addFolder, .chooseModel, .toggleFast, .newSession, .openSideChat])
         #expect(ClaudeEngine().descriptor.bundledCatalog == catalog)
     }
 

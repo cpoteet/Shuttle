@@ -127,6 +127,13 @@ public final class ComposerDraft {
         replace(selection, with: text)
     }
 
+    /// After what is there already; the message box then takes the focus.
+    public func append(paragraph: String) {
+        let kept = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        text = kept.isEmpty ? paragraph : kept + "\n\n" + paragraph
+        focusRequests += 1
+    }
+
     /// The folder's path at the end of the selection, which stays; the message box then takes the focus.
     public func insert(folder: URL) {
         replace(NSRange(location: NSMaxRange(selection), length: 0), with: FolderMenuItems.absolutePath(folder))

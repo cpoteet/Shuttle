@@ -170,6 +170,26 @@ struct RealClaudeTests {
         }
     }
 
+    /// The question is no text, so the CLI refuses it by naming what it takes, and no model is asked.
+    @Test(.timeLimit(.minutes(2)))
+    func theSideQuestionRequestIsKnown() async throws {
+        try await Self.withProject { project in
+            let line = try ClaudeSideQuestion.requestLine(id: "shuttle-1", question: "Q",
+                                                          earlier: [SideExchange(question: "Q", answer: "A")])
+            let broken = String(decoding: line, as: UTF8.self).replacing("\"question\":\"Q\",\"subtype\"",
+                                                                         with: "\"question\":1,\"subtype\"")
+            try #require(broken.contains("\"question\":1"))
+            let replies = try await Self.ask([try ClaudeInitialize.requestLine(), Data(broken.utf8)],
+                                             awaiting: ["shuttle-1"], in: project)
+            guard case .error(let message)? = replies["shuttle-1"] else {
+                throw NoAnswer(description: "not refused: \(String(describing: replies["shuttle-1"]))")
+            }
+            try #require(message.contains("side_question") && message.contains("{question, response}"),
+                         "the CLI takes something else: \(message)")
+            print("REAL CLI claude side question: request known, takes a question and earlier answers")
+        }
+    }
+
     /// `mode` is looser than allowed, so what the CLI reports is what the arguments made of it.
     @Test(.timeLimit(.minutes(2)))
     func aNoFolderSessionAsksAndAllowsTheWeb() async throws {

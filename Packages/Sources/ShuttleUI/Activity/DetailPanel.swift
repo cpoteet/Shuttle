@@ -6,13 +6,16 @@ public struct DetailPanel: View {
     private let details: PanelDetails
     private let currentTask: (String) -> TaskItem?
     private let loadTranscript: (TaskOutput) async -> SessionController?
+    private let sideChat: SideChatPanel?
     private let onClose: () -> Void
     @State private var loaders = Loaders()
 
     /// `currentTask` reads a task's row as it stands, nil once it is gone.
     public init(details: PanelDetails, currentTask: @escaping (String) -> TaskItem?,
-                loadTranscript: @escaping (TaskOutput) async -> SessionController?, onClose: @escaping () -> Void) {
+                loadTranscript: @escaping (TaskOutput) async -> SessionController?, sideChat: SideChatPanel? = nil,
+                onClose: @escaping () -> Void) {
         self.details = details
+        self.sideChat = sideChat
         self.currentTask = currentTask
         self.loadTranscript = loadTranscript
         self.onClose = onClose
@@ -53,6 +56,8 @@ public struct DetailPanel: View {
             }
         case .file(let change, _):
             FileDiffView(change: change)
+        case .sideChat:
+            sideChat
         }
     }
 
@@ -77,6 +82,11 @@ public struct DetailPanel: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             if case .task(let task) = entry.detail {
                 RefreshButton(loader: loader(of: task, in: entry))
+            }
+            if entry.detail == .sideChat, let chat = sideChat?.chat, !chat.entries.isEmpty {
+                Button("Clear") { chat.clear() }
+                    .buttonStyle(ActivityLinkButtonStyle())
+                    .padding(.horizontal, 6)
             }
             Button(action: onClose) { glyph("xmark") }
                 .buttonStyle(ActivityChipButtonStyle())
@@ -111,6 +121,9 @@ public struct DetailPanel: View {
         case .file(let change, _):
             Text(verbatim: URL(fileURLWithPath: change.path).lastPathComponent)
                 .font(.system(size: 14, weight: .semibold))
+        case .sideChat:
+            Text("Side chat")
+                .font(.system(size: 14, weight: .semibold))
         }
     }
 
@@ -132,6 +145,8 @@ public struct DetailPanel: View {
                 LineCounts(added: change.added, removed: change.removed)
                     .fixedSize()
             }
+        case .sideChat:
+            Text("Beside the main conversation")
         }
     }
 

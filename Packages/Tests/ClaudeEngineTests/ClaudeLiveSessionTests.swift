@@ -662,7 +662,8 @@ func withTempFolder<T>(_ body: (URL) async throws -> T) async throws -> T {
                                                               usagePageURL: URL(string: "https://claude.ai/settings/usage"),
                                                               companionApp: CompanionApp(
                                                                   name: "Claude Desktop",
-                                                                  sessionLinkPrefix: "claude://resume?session=")))
+                                                                  sessionLinkPrefix: "claude://resume?session="),
+            sideChatNote: "It knows what was said here, but can't open files or run anything."))
     }
 
     @Test func overrideIsInstalled() async {

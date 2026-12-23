@@ -50,12 +50,14 @@ public struct EngineCapabilities: Sendable, Equatable {
     public let assignsSessionIDs: Bool
     /// The mode ids offered without a folder; the first is what such a session starts in.
     public let noFolderModes: [String]
+    /// A copied session is saved when it opens, not with its first message.
+    public let savesCopiesAtOpen: Bool
 
     public init(acceptsInputMidTurn: Bool, canInterrupt: Bool, canStopTasks: Bool, changesModelInPlace: Bool,
                 changesEffortInPlace: Bool, canUndoFiles: Bool, permissionModes: [PermissionModeOption],
                 supportsFastMode: Bool, attachmentKinds: Set<Attachment.Kind>, addsFoldersInPlace: Bool,
                 reportsBackgroundTasks: Bool = true, reportsPlanUsage: Bool = true, assignsSessionIDs: Bool = false,
-                noFolderModes: [String] = []) {
+                noFolderModes: [String] = [], savesCopiesAtOpen: Bool = false) {
         self.acceptsInputMidTurn = acceptsInputMidTurn
         self.canInterrupt = canInterrupt
         self.canStopTasks = canStopTasks
@@ -70,6 +72,7 @@ public struct EngineCapabilities: Sendable, Equatable {
         self.reportsPlanUsage = reportsPlanUsage
         self.assignsSessionIDs = assignsSessionIDs
         self.noFolderModes = noFolderModes
+        self.savesCopiesAtOpen = savesCopiesAtOpen
     }
 }
 
@@ -99,10 +102,13 @@ public struct EngineDescriptor: Sendable, Equatable {
     /// The delete confirmation's note for a session with saved history.
     public let deletedHistoryNote: String
     public let companionApp: CompanionApp?
+    /// What a side chat knows and can do.
+    public let sideChatNote: String
 
     public init(id: EngineID, displayName: String, cliName: String, capabilities: EngineCapabilities,
                 bundledCatalog: EngineCatalog, usagePageURL: URL? = nil,
-                deletedHistoryNote: String = "Its history moves to the Trash.", companionApp: CompanionApp? = nil) {
+                deletedHistoryNote: String = "Its history moves to the Trash.", companionApp: CompanionApp? = nil,
+                sideChatNote: String = "") {
         self.id = id
         self.displayName = displayName
         self.cliName = cliName
@@ -111,6 +117,7 @@ public struct EngineDescriptor: Sendable, Equatable {
         self.usagePageURL = usagePageURL
         self.deletedHistoryNote = deletedHistoryNote
         self.companionApp = companionApp
+        self.sideChatNote = sideChatNote
     }
 }
 
@@ -124,6 +131,8 @@ public struct SessionRequest: Sendable, Equatable {
     public var resumeSessionID: String?
     /// The id a new session takes; ignored when resuming.
     public var newSessionID: String?
+    /// A new session starts as a copy of this one; ignored when resuming.
+    public var copiedSessionID: String?
     public var model: String?
     public var effort: String?
     public var permissionMode: String?
@@ -144,10 +153,12 @@ public struct SessionRequest: Sendable, Equatable {
     public init(folder: URL, resumeSessionID: String? = nil, newSessionID: String? = nil, model: String? = nil,
                 effort: String? = nil, permissionMode: String? = nil, previousPermissionMode: String? = nil,
                 fastMode: Bool? = nil, extraFolders: [URL] = [], droppedFolders: [URL] = [],
-                shownPermissionMode: String? = nil, undoneMessageIDs: Set<UUID> = [], hasNoFolder: Bool = false) {
+                shownPermissionMode: String? = nil, undoneMessageIDs: Set<UUID> = [], hasNoFolder: Bool = false,
+                copiedSessionID: String? = nil) {
         self.folder = folder
         self.resumeSessionID = resumeSessionID
         self.newSessionID = newSessionID
+        self.copiedSessionID = copiedSessionID
         self.model = model
         self.effort = effort
         self.permissionMode = permissionMode
@@ -254,6 +265,8 @@ public protocol LiveSession: AnyObject, Sendable {
     func undoFiles(before messageID: UUID, preview: Bool) async throws -> FileUndo
     /// Names the session after `message` where the agent keeps its names; nil when it gave none.
     func makeTitle(for message: String) async throws -> String?
+    /// Answers from the conversation as it is now and leaves it as it was; cancelling gives the answer up.
+    func askSideQuestion(_ question: String, after earlier: [SideExchange]) async throws -> String
     // See docs/notes/implementation-notes.md#livesession-close-contract
     func close() async
     // See docs/notes/implementation-notes.md#process-group-on-quit
@@ -262,4 +275,7 @@ public protocol LiveSession: AnyObject, Sendable {
 
 extension LiveSession {
     public func makeTitle(for message: String) async throws -> String? { nil }
+    public func askSideQuestion(_ question: String, after earlier: [SideExchange]) async throws -> String {
+        throw SideQuestionRefused("This agent can't answer side questions.")
+    }
 }

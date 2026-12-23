@@ -94,6 +94,7 @@ import Testing
         #expect(table["new"]?.action == .newSession)
         #expect(table["new"]?.aliases == ["clear"])
         #expect(table["add-dir"]?.action == .addFolder)
+        #expect(table["btw"]?.action == .openSideChat)
         #expect(table["compact"]?.summary == "Summarize the conversation to free context")
         #expect(table["review"]?.summary == "Review the current changes")
         #expect(table["compact"]?.action == nil && table["review"]?.action == nil)

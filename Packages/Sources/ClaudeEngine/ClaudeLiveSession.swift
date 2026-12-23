@@ -43,6 +43,7 @@ actor ClaudeLiveSession: LiveSession {
     private let killGrace: Duration
     private let drainAfterExit: Duration
     private let controlTimeout: Duration
+    private let sideQuestionTimeout = Duration.seconds(300)
 
     private var buffer = NDJSONLineBuffer()
     private var mapper: ClaudeEventMapper
@@ -227,6 +228,29 @@ actor ClaudeLiveSession: LiveSession {
         ClaudeTitle.title(from: try await sendControl(nil) { try ClaudeTitle.requestLine(id: $0, message: message) })
     }
 
+    // See docs/notes/implementation-notes.md#side-chat
+    func askSideQuestion(_ question: String, after earlier: [SideExchange]) async throws -> String {
+        guard closing == nil, !hasEnded, exitCode == nil else { throw ClaudeEngineError.sessionNotRunning }
+        controlsSent += 1
+        let id = "shuttle-\(controlsSent)"
+        let line = try ClaudeSideQuestion.requestLine(id: id, question: question, earlier: earlier)
+        let result: Result<JSONValue?, ClaudeEngineError> = await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                queueControl(nil, id: id, line: line, timeout: sideQuestionTimeout) { continuation.resume(returning: $0) }
+            }
+        } onCancel: {
+            Task { await self.giveUpSideQuestion(id) }
+        }
+        try Task.checkCancellation()
+        return try ClaudeSideQuestion.answer(from: result.get())
+    }
+
+    private func giveUpSideQuestion(_ id: String) {
+        guard controlWaiters[id] != nil, let line = try? ClaudeSideQuestion.cancelLine(id: id) else { return }
+        if !hold(line, isUserLine: false, done: { _ in }) { stdin.write(line) { _ in } }
+        settleControl(id, .failure(.controlTimedOut))
+    }
+
     /// The reply's `response`. See docs/notes/implementation-notes.md#control-requests
     private func sendControl(_ control: SessionControl?, line makeLine: (String) throws -> Data) async throws
         -> JSONValue? {
@@ -241,10 +265,10 @@ actor ClaudeLiveSession: LiveSession {
     }
 
     /// Stores the waiter and queues the write in one actor step, so the reply can't come first.
-    private func queueControl(_ control: SessionControl?, id: String, line: Data,
+    private func queueControl(_ control: SessionControl?, id: String, line: Data, timeout: Duration? = nil,
                               resume: @escaping @Sendable (Result<JSONValue?, ClaudeEngineError>) -> Void) {
         if control == .interrupt { mapper.noteInterruptSent() }
-        let timeout = controlTimeout
+        let timeout = timeout ?? controlTimeout
         let timer = Task { [weak self] in
             try? await Task.sleep(for: timeout)
             guard !Task.isCancelled else { return }

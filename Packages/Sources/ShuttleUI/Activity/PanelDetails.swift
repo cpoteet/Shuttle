@@ -5,6 +5,7 @@ import ShuttleCore
 public enum PanelDetail: Equatable {
     case task(TaskItem)
     case file(FileChange, folder: URL)
+    case sideChat
 }
 
 // See docs/notes/implementation-notes.md#detail-panel
@@ -39,6 +40,10 @@ public final class PanelDetails {
 
     public func closeAll() {
         entries = []
+    }
+
+    public func toggleSideChat() {
+        if current == .sideChat { closeAll() } else { show(.sideChat) }
     }
 
     /// The toolbar button: returns whether Activity shows afterwards.

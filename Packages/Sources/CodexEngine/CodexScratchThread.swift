@@ -27,7 +27,7 @@ struct CodexScratchThread {
     }
 
     /// Closes the connection on every path; cancelling closes it at once, which ends the request in flight.
-    private func run<Value: Sendable>(_ body: @Sendable (CodexConnection) async throws -> Value) async throws -> Value {
+    func run<Value: Sendable>(_ body: @Sendable (CodexConnection) async throws -> Value) async throws -> Value {
         let connection = try await connect()
         return try await withTaskCancellationHandler {
             do {
@@ -107,13 +107,17 @@ extension CodexScratchThread {
         ]
         turn["effort"] = effort.map(JSONValue.string)
         _ = try await connection.request("turn/start", .object(turn))
-        return try await finishedReply(of: threadID, in: connection.incoming)
+        return try await finishedReply(of: threadID, in: connection).flatMap(titleField)
     }
 
-    private static func finishedReply(of threadID: String, in incoming: AsyncStream<CodexIncoming>) async throws
-        -> String? {
+    /// A request from the server is refused, so that nothing in the thread waits for the user.
+    static func finishedReply(of threadID: String, in connection: CodexConnection) async throws -> String? {
         var reply: String?
-        for await item in incoming {
+        for await item in connection.incoming {
+            if case .serverRequest(let id, let method, _) = item {
+                try? await connection.respondError(to: id, code: -32601, message: "Shuttle does not handle \(method) here.")
+                continue
+            }
             guard case .notification(let method, let params) = item,
                   params["threadId"]?.stringValue == threadID else { continue }
             if method == "item/completed", params["item"]?["type"]?.stringValue == "agentMessage" {
@@ -121,9 +125,9 @@ extension CodexScratchThread {
             }
             guard method == "turn/completed" else { continue }
             guard params["turn"]?["status"]?.stringValue == "completed" else {
-                throw CodexError.rejected(code: 0, message: "the title was not finished")
+                throw CodexError.rejected(code: 0, message: "the reply was not finished")
             }
-            return reply.flatMap(titleField)
+            return reply
         }
         throw CodexError.closed
     }

@@ -504,6 +504,52 @@ import UniformTypeIdentifiers
         #expect(try await !engine.history(of: id, in: folder).isEmpty)
     }
 
+    @Test(.enabled(if: LiveCodex.enabled), .timeLimit(.minutes(3)))
+    func liveASideQuestionLeavesTheThreadAlone() async throws {
+        try await LiveCodex.withSession("side", mode: CodexModes.workspace) { live in
+            _ = try await LiveCodex.runTurn(live, UserInput(text: "Remember the code word TANGERINE. Reply with "
+                + "exactly: ok"))
+            let answer = try await live.session.askSideQuestion(
+                "Repeat your last answer in lower case, then the code word.",
+                after: [SideExchange(question: "Say WALNUT.", answer: "WALNUT")])
+            #expect(answer.contains("walnut") && answer.contains("TANGERINE"), "answer: \(answer)")
+            let usage = live.wire.lines.compactMap { line -> JSONValue? in
+                guard let params = line.message["params"], let id = params["threadId"]?.stringValue,
+                      id != live.threadID else { return nil }
+                return params["tokenUsage"]?["last"]
+            }.last
+            let input = usage?["inputTokens"]?.numberValue ?? 0
+            let cached = usage?["cachedInputTokens"]?.numberValue ?? 0
+            print("LIVE[side]| input \(input), cached \(cached)")
+            #expect(cached > input / 2, "the copy lost the prompt cache")
+
+            let request = SessionRequest(folder: live.folder, permissionMode: CodexModes.readOnly,
+                                         copiedSessionID: live.threadID)
+            let copy = try await live.engine.open(request)
+            try await copy.send(UserInput(text: "What is the code word? One word, no commands."))
+            var said = ""
+            var copyID = ""
+            for await event in copy.events {
+                if case .sessionStarted(let id, _) = event { copyID = id }
+                if let text = event.assistantText?.text { said = text }
+                if event.turnFinished != nil { break }
+            }
+            await copy.close()
+            #expect(said.contains("TANGERINE"), "the copy said \(said)")
+            #expect(!copyID.isEmpty && copyID != live.threadID)
+            let texts = { (id: String) in
+                try await live.engine.history(of: id, in: live.folder).filter {
+                    if case .userMessage = $0 { true } else { false }
+                }.count
+            }
+            #expect(try await texts(live.threadID) == 1)
+            if !copyID.isEmpty, copyID != live.threadID {
+                #expect(try await texts(copyID) == 2)
+                try await live.engine.deleteSession(copyID, in: live.folder)
+            }
+        }
+    }
+
     /// The title's own thread is looked for by its id where it runs, the home folder.
     @Test(.enabled(if: LiveCodex.enabled), .timeLimit(.minutes(3)))
     func liveASessionGetsATitle() async throws {

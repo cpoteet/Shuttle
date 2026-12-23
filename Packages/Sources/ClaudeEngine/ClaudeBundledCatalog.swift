@@ -15,7 +15,15 @@ enum ClaudeBundledCatalog {
             command("model", "Choose the model for this session", hint: "[model]"),
             command("fast", "Turn fast mode on or off", hint: "[on|off]"),
             command("clear", "Start a new session with empty context", aliases: ["reset", "new"]),
+            command(sideChat, "Ask a side question without adding to the conversation", hint: "[question]"),
         ])
+
+    private static let sideChat = "btw"
+
+    /// The CLI lists neither what it can't do here nor what Shuttle does in its place.
+    static func staysUnreported(_ command: SlashCommand) -> Bool {
+        !command.isAvailable || command.action == .openSideChat
+    }
 
     // See docs/notes/implementation-notes.md#catalog-from-initialize
     static func action(for name: String) -> CommandAction? {
@@ -26,6 +34,7 @@ enum ClaudeBundledCatalog {
         case "help": .openCommandList
         case "add-dir": .addFolder
         case "clear": .newSession
+        case sideChat: .openSideChat
         default: nil
         }
     }

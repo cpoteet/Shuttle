@@ -14,9 +14,11 @@ public struct CodexEngine: AgentEngine {
             changesEffortInPlace: true, canUndoFiles: true,
             permissionModes: CodexModes.options(profiles: nil, collaborationModes: nil), supportsFastMode: true,
             attachmentKinds: [.image], addsFoldersInPlace: true, reportsBackgroundTasks: true, reportsPlanUsage: true,
-            assignsSessionIDs: true, noFolderModes: CodexNoFolder.modes),
+            assignsSessionIDs: true, noFolderModes: CodexNoFolder.modes, savesCopiesAtOpen: true),
         bundledCatalog: EngineCatalog(current: [], more: [], commands: CodexCatalog.commandTable),
-        deletedHistoryNote: "It is archived in Codex, where it can be restored.")
+        deletedHistoryNote: "It is archived in Codex, where it can be restored.",
+        sideChatNote: "It's told to answer only from what was said here. It could still read files, "
+            + "but it runs in a read-only sandbox.")
 
     private let locator: CLILocator
     private let executableOverride: URL?
@@ -96,7 +98,7 @@ public struct CodexEngine: AgentEngine {
     public func open(_ request: SessionRequest) async throws -> any LiveSession {
         let request = CodexNoFolder.request(request)
         var resume: CodexResume?
-        if let id = request.resumeSessionID, CodexModes.needsLastSettings(request) {
+        if let id = request.resumeSessionID ?? request.copiedSessionID, CodexModes.needsLastSettings(request) {
             do {
                 resume = try await utility.resume(of: id, in: request.folder)
                 resume?.shownSandbox = request.shownPermissionMode.flatMap {

@@ -99,6 +99,7 @@ feature is tested on sessions recorded from older versions and nothing looks at 
 | Compacting | | `compactKeepsTheSessionGoing` |
 | A local command's output (`/context`) | | `localCommandIsOutput` |
 | A title for the session | `theTitleRequestIsAccepted` | `aSessionGetsATitle`, `noFolderSessionGetsATitle` |
+| Side chat, and continuing it as its own session | `theSideQuestionRequestIsKnown` | `aSideQuestionLeavesTheThreadAlone` |
 | No folder: asking first, web allowed | `aNoFolderSessionAsksAndAllowsTheWeb` | |
 | No folder: research without cards | | `noFolderResearchNeverAsks` |
 | No folder: asks, then saves where told | | `noFolderAsksThenSaves` |
@@ -135,6 +136,7 @@ servers beyond their count.
 | Running skills, several in one message, and the typed `/name` in saved history | | `liveTwoSkillsInOneMessage` |
 | Checklist | | `liveChecklistAppears` |
 | A title for the session, from a throwaway thread | Codex schema (`thread/name/set`), `theTitleThreadIsIsolated` | `liveASessionGetsATitle`, `noFolderSessionGetsATitle` |
+| Side chat, and continuing it as its own session | Codex schema (`thread/fork`) | `liveASideQuestionLeavesTheThreadAlone` |
 | No folder: read-only and asking first, also under Plan | `aNoFolderThreadOpensReadOnly` | |
 | No folder: research without cards | | `noFolderResearchNeverAsks` |
 | No folder: asks, then saves where told | | `noFolderAsksThenSaves` |

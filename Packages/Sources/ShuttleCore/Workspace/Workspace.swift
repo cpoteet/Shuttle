@@ -110,7 +110,9 @@ public final class Workspace {
         var hasFinished: Bool { !controller.isIdle && !controller.mayHaveProcess }
         var isUnused: Bool { fromHistory && controller.isIdle && !controller.hasUnsentMessages }
         /// Nothing the agent could have saved. A history load that failed also shows no message, so it doesn't count.
-        var isBlank: Bool { !fromHistory && !wasListed && controller.model.items.isEmpty }
+        var isBlank: Bool {
+            !fromHistory && !wasListed && (controller.model.items.isEmpty || controller.isUnsentCopy)
+        }
     }
 
     /// Models app-wide; bundled until a session reports some. Commands here are the bundled ones.
@@ -168,6 +170,8 @@ public final class Workspace {
     private var controllers: [SessionKey: Hosted] = [:]
     private var deletingSessionIDs: Set<String> = []
     /// Dropped controllers whose close has not finished, still reached by `terminateAllNow()`.
+    /// By session, since a controller goes while its session is idle; kept until the app quits.
+    @ObservationIgnored private var sideChats: [SessionKey: SideChat] = [:]
     @ObservationIgnored private var closing: [ObjectIdentifier: SessionController] = [:]
     @ObservationIgnored var refreshGenerations: [ListingKey: Int] = [:]
     /// Checked against its engine's first listing of its project; see docs/notes/implementation-notes.md#workspace
@@ -296,6 +300,7 @@ public final class Workspace {
         for key in matching.keys {
             saveTasksNow(key)
             controllers[key] = nil
+            sideChats[key] = nil
         }
         let closes = beginClosing(matching.values.map(\.controller))
         projects.removeAll { $0.id == id }
@@ -319,6 +324,34 @@ public final class Workspace {
     /// Same folder and settings, for a fresh conversation.
     public func newSession(like ref: SessionRef) -> SessionRef {
         startSession(in: ref.projectID, engine: ref.engine, settings: settingsToCopy(of: ref, to: ref.projectID))
+    }
+
+    /// A session of its own that starts with everything said in `ref`, in the same folder and settings.
+    // See docs/notes/implementation-notes.md#side-chat
+    public func copySession(_ ref: SessionRef, title: String) -> SessionRef {
+        var settings = settingsToCopy(of: ref, to: ref.projectID)
+        if let source = controllers[SessionKey(ref)]?.controller {
+            settings.model = settings.model ?? source.model.model
+            settings.effort = settings.effort ?? source.model.effort
+            settings.permissionMode = source.permissionMode ?? settings.permissionMode
+        }
+        let new = SessionRef(engine: ref.engine, sessionID: UUID().uuidString.lowercased(), projectID: ref.projectID)
+        let (agent, folder) = resolve(new)
+        var request = landed(settings.request(folder: folder, newSessionID: new.sessionID), as: new)
+        request.copiedSessionID = agentSessionID(of: ref)
+        let controller = SessionController(engine: agent, request: request, now: now)
+        observe(controller, ref: new)
+        let undoneMessages = undone[ref.sessionID] ?? []
+        undone[new.sessionID] = undone[ref.sessionID]
+        let historyLoaded = Task {
+            await controller.loadHistory(undone: undoneMessages)
+            controller.beginStart()
+        }
+        controllers[SessionKey(new)] = Hosted(controller: controller, ref: new, createdAt: now(), fromHistory: false,
+                                              historyLoaded: historyLoaded)
+        rename(new, to: title)
+        selection = new
+        return new
     }
 
     // See docs/notes/implementation-notes.md#workspace
@@ -514,6 +547,7 @@ public final class Workspace {
         sessionSettings[ref.sessionID] = nil
         aliases[ref.sessionID] = nil
         activityStore.removeTasks(of: ref.sessionID)
+        sideChats[SessionKey(ref)] = nil
         for key in summaries.keys where key.engine == ref.engine {
             summaries[key]?.removeAll { $0.id == agentID }
         }
@@ -826,6 +860,7 @@ public final class Workspace {
             _ = beginClosing([hosted.controller])
         }
         activityStore.removeTasks(of: ref.sessionID)
+        sideChats[SessionKey(ref)] = nil
         titles[ref.sessionID] = nil
         generatedTitles[ref.sessionID] = nil
         titlesGivenUp.remove(ref.sessionID)
@@ -839,6 +874,11 @@ public final class Workspace {
 
     private func observe(_ controller: SessionController, ref: SessionRef) {
         let sessionID = ref.sessionID
+        if let chat = sideChats[SessionKey(ref)] {
+            controller.takeOver(chat)
+        } else {
+            sideChats[SessionKey(ref)] = controller.sideChat
+        }
         controller.model.catalog = catalog(for: ref.engine, folder: controller.request.folder)
         controller.onUndone = { [weak self] messageIDs in
             guard let self else { return }

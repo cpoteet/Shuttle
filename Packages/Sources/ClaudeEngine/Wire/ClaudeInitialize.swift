@@ -32,7 +32,7 @@ enum ClaudeInitialize {
         return EngineCatalog(current: current, more: more, commands: commands(from: payload?["commands"]))
     }
 
-    /// The reported command entries, then the bundled unavailable ones the CLI did not report.
+    /// The reported command entries, then the bundled ones that stay although the CLI did not report them.
     static func commands(from entries: JSONValue?) -> [SlashCommand] {
         let commands = (entries?.arrayValue ?? []).compactMap { entry -> SlashCommand? in
             guard let name = entry["name"]?.stringValue, !name.isEmpty else { return nil }
@@ -45,7 +45,7 @@ enum ClaudeInitialize {
         }
         let reportedNames = Set(commands.map(\.name))
         return commands + ClaudeBundledCatalog.catalog.commands.filter {
-            !$0.isAvailable && !reportedNames.contains($0.name)
+            ClaudeBundledCatalog.staysUnreported($0) && !reportedNames.contains($0.name)
         }
     }
 
@@ -100,7 +100,7 @@ enum ClaudeInitialize {
                                            argumentHint: command.argumentHint, aliases: command.aliases,
                                            isAvailable: command.isAvailable,
                                            group: synced.contains(command.name) ? command.group : .plugin))
-            } else if !command.isAvailable {
+            } else if ClaudeBundledCatalog.staysUnreported(command) {
                 merged.append(command)
             }
         }

@@ -56,6 +56,7 @@ public final class SessionController {
     private var rewindsInFlight = 0
     /// Chained deliveries and setting changes, controls and approval replies still waiting for the session.
     private var workInFlight = 0
+    private var sideQuestionsInFlight = 0
     /// Chained work that has not started; see docs/notes/implementation-notes.md#controls-before-the-first-message
     private var waitingWork: [WaitingWork] = []
     private var seenApprovalIDs: Set<String> = []
@@ -158,9 +159,19 @@ public final class SessionController {
         return result
     }
 
-    /// A resume without a requested model launches with the one history showed.
+    /// The session whose history the thread starts with.
+    private var shownSessionID: String? { request.resumeSessionID ?? request.copiedSessionID }
+
+    /// A copy the agent has saved nothing of yet.
+    var isUnsentCopy: Bool { request.copiedSessionID != nil && !hasDelivered && !isSavedCopy }
+
+    private var isSavedCopy: Bool {
+        request.copiedSessionID != nil && engine.descriptor.capabilities.savesCopiesAtOpen && model.sessionID != nil
+    }
+
+    /// A resume or copy without a requested model launches with the one history showed.
     private var modelToLaunch: String? {
-        guard request.model == nil, request.resumeSessionID != nil else { return request.model }
+        guard request.model == nil, shownSessionID != nil else { return request.model }
         return historyModel
     }
 
@@ -192,7 +203,7 @@ public final class SessionController {
         let engine = engine
         var opened = request
         opened.undoneMessageIDs = undoneMessageIDs
-        if request.permissionMode == nil, request.resumeSessionID != nil, let shownMode {
+        if request.permissionMode == nil, shownSessionID != nil, let shownMode {
             opened.shownPermissionMode = shownMode
             opened.previousPermissionMode = modeBeneath(shownMode)
         }
@@ -251,8 +262,8 @@ public final class SessionController {
 
     /// `undone`: message ids from `onUndone`; see docs/notes/implementation-notes.md#session-controller-lifecycle
     public func loadHistory(undone: Set<UUID> = []) async {
-        guard let sessionID = request.resumeSessionID, isIdle, model.items.isEmpty else { return }
-        model.sessionID = sessionID
+        guard let sessionID = shownSessionID, isIdle, model.items.isEmpty else { return }
+        model.sessionID = request.resumeSessionID
         do {
             let entries = try await engine.history(of: sessionID, in: request.folder)
             guard isIdle, model.items.isEmpty else { return }
@@ -485,6 +496,59 @@ public final class SessionController {
     func makeTitle() async -> String? {
         guard let session = liveSession, let text = firstMessageText else { return nil }
         return try? await session.makeTitle(for: text)
+    }
+
+    // MARK: - Side chat
+
+    // See docs/notes/implementation-notes.md#side-chat
+    public private(set) lazy var sideChat = SideChat(ask: sideAsk)
+
+    private var sideAsk: SideChat.Ask {
+        { [weak self] question, earlier in
+            guard let self else { throw CancellationError() }
+            return try await askSideQuestion(question, after: earlier)
+        }
+    }
+
+    /// Goes on with the side chat of an earlier controller of the same session.
+    func takeOver(_ chat: SideChat) {
+        chat.ask = sideAsk
+        sideChat = chat
+    }
+
+    private func stopSideQuestion() {
+        if sideQuestionsInFlight > 0 { sideChat.stop() }
+    }
+
+    /// Opens an idle session, and keeps it open until the answer is there.
+    private func askSideQuestion(_ question: String, after earlier: [SideExchange]) async throws -> String {
+        guard model.items.contains(where: { if case .user = $0 { true } else { false } }) else {
+            throw SideQuestionRefused("Send a message in the main conversation first, then ask about it here.")
+        }
+        // Opening again would deliver it.
+        if openFailure != nil, hasUnsentMessages {
+            throw SideQuestionRefused("A message in the main conversation is still waiting to be sent. Send again to "
+                + "deliver it, then ask here.")
+        }
+        lastActivityAt = now()
+        sideQuestionsInFlight += 1
+        defer {
+            sideQuestionsInFlight -= 1
+            lastActivityAt = now()
+        }
+        await startOrWaitForOpen()
+        try Task.checkCancellation()
+        guard let session = liveSession else { throw SideQuestionRefused(noSessionText) }
+        try await newestMessageSeen()
+        return try await session.askSideQuestion(question, after: earlier)
+    }
+
+    /// Until its reply starts, the agent may answer without the newest message.
+    private func newestMessageSeen() async throws {
+        let deadline = ContinuousClock.now + .seconds(20)
+        while awaitsReply, isBusy, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(50))
+        }
     }
 
     private func dropTitleRequest() {
@@ -943,6 +1007,7 @@ public final class SessionController {
         waitingWork = []
         unanswered = []
         dropTitleRequest()
+        stopSideQuestion()
         let work: Task<Void, Never>
         switch phase {
         case .idle:
@@ -979,6 +1044,7 @@ public final class SessionController {
     public func terminateNow() {
         terminateRequested = true
         dropTitleRequest()
+        stopSideQuestion()
         openedSession?.terminateNow()
     }
 
@@ -1011,14 +1077,14 @@ public final class SessionController {
 
     /// Open and resumable, and the session has nothing left to answer.
     private var isSettledExceptWaitingWork: Bool {
-        guard case .open = phase, !sessionEnded, !isWorking,
+        guard case .open = phase, !sessionEnded, !isWorking, sideQuestionsInFlight == 0,
               unanswered.isSubset(of: waitingMessages.map(\.id)) else { return false }
         return idToResume != nil || !hasDelivered
     }
 
     /// The id the next open resumes; nil keeps the request, since a new session given no message saved nothing.
     private var idToResume: String? {
-        guard request.resumeSessionID != nil || hasDelivered else { return nil }
+        guard request.resumeSessionID != nil || hasDelivered || isSavedCopy else { return nil }
         return model.sessionID ?? request.resumeSessionID ?? request.newSessionID
     }
 
@@ -1062,6 +1128,7 @@ public final class SessionController {
             var resumed = request
             resumed.resumeSessionID = resumeID
             resumed.newSessionID = nil
+            resumed.copiedSessionID = nil
             changeRequest(to: resumed)
         }
         while case .setting(let setting)? = waitingWork.first?.work {

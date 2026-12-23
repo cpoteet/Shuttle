@@ -25,7 +25,7 @@ import Testing
     static let sent: Set<String> = [
         "account/rateLimits/read", "collaborationMode/list", "config/read", "initialize", "model/list",
         "permissionProfile/list", "review/start", "skills/list", "thread/archive",
-        "thread/backgroundTerminals/terminate", "thread/compact/start", "thread/list", "thread/name/set",
+        "thread/backgroundTerminals/terminate", "thread/compact/start", "thread/fork", "thread/list", "thread/name/set",
         "thread/prepareApprovedPlan", "thread/read", "thread/resume", "thread/settings/update", "thread/start",
         "thread/turns/list", "turn/interrupt", "turn/start", "turn/steer",
     ]

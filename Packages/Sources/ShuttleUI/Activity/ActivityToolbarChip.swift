@@ -41,6 +41,30 @@ public struct ActivityToolbarChip: View {
     }
 }
 
+public struct SideChatToolbarChip: View {
+    private let details: PanelDetails
+
+    public init(details: PanelDetails) {
+        self.details = details
+    }
+
+    public var body: some View {
+        let isOn = details.current == .sideChat
+        Button(action: details.toggleSideChat) {
+            HStack(spacing: 6) {
+                Image(systemName: "bubble.left.and.bubble.right")
+                    .font(.system(size: 13))
+                Text("Side chat")
+            }
+            .font(.system(size: 12.5))
+            .foregroundStyle(ActivityPalette.chipText)
+        }
+        .buttonStyle(ActivityChipStyle(isOn: isOn))
+        .help(isOn ? "Hide the side chat" : "Ask about this conversation without adding to it")
+        .accessibilityAddTraits(isOn ? .isSelected : [])
+    }
+}
+
 private struct ActivityChipStyle: ButtonStyle {
     let isOn: Bool
 

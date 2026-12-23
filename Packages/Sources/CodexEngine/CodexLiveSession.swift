@@ -61,7 +61,8 @@ actor CodexLiveSession: LiveSession {
         do {
             let cliVersion = try await connection.initialize(clientName: "shuttle", version: clientVersion)
             let lists = await CodexLists.read(for: request.folder, through: connection)
-            let method = request.resumeSessionID == nil ? "thread/start" : "thread/resume"
+            let method = request.resumeSessionID != nil ? "thread/resume"
+                : request.copiedSessionID != nil ? "thread/fork" : "thread/start"
             let mode = try CodexOpeningMode(request, resume, lists)
             var answer = try await connection.request(method, openParams(request, mode))
             guard let threadID = answer["thread"]?["id"]?.stringValue else {
@@ -91,7 +92,7 @@ actor CodexLiveSession: LiveSession {
         self.cliVersion = cliVersion
         self.threadID = threadID
         self.folder = request.folder
-        self.isResumed = request.resumeSessionID != nil
+        self.isResumed = request.resumeSessionID != nil || request.copiedSessionID != nil
         self.hasNoFolder = request.hasNoFolder
         self.lists = lists
         mapper = CodexEventMapper(threadID: threadID, hasNoFolder: request.hasNoFolder)
@@ -106,16 +107,23 @@ actor CodexLiveSession: LiveSession {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
     }
 
+    // See docs/notes/implementation-notes.md#codex-checklist
+    static let threadConfig: JSONValue = ["tools": ["update_plan": ["enabled": true]]]
+
     private static func openParams(_ request: SessionRequest, _ mode: CodexOpeningMode) -> JSONValue {
         var params: [String: JSONValue] = request.resumeSessionID.map {
             ["threadId": .string($0), "excludeTurns": true]
         } ?? ["cwd": .string(request.folder.path)]
+        if request.resumeSessionID == nil, let copied = request.copiedSessionID {
+            params["threadId"] = .string(copied)
+            params["excludeTurns"] = true
+        }
         params["model"] = request.model.map(JSONValue.string)
-        // See docs/notes/implementation-notes.md#codex-checklist
-        params["config"] = ["tools": ["update_plan": ["enabled": true]]]
+        params["config"] = threadConfig
         if request.fastMode == true { params["serviceTier"] = "priority" }
         // See docs/notes/implementation-notes.md#codex-sessions
-        if !request.extraFolders.isEmpty || !request.droppedFolders.isEmpty {
+        let isCopy = request.resumeSessionID == nil && request.copiedSessionID != nil
+        if !isCopy, !request.extraFolders.isEmpty || !request.droppedFolders.isEmpty {
             params["runtimeWorkspaceRoots"] = .array(([request.folder] + request.extraFolders).map { .string($0.path) })
         }
         if request.hasNoFolder { params["developerInstructions"] = .string(CodexNoFolder.instruction) }
@@ -639,6 +647,21 @@ actor CodexLiveSession: LiveSession {
         try checkIsRunning()
         _ = try await connection.request("thread/name/set", ["threadId": .string(threadID), "name": .string(title)])
         return title
+    }
+
+    // MARK: - Side questions
+
+    // See docs/notes/implementation-notes.md#side-chat
+    func askSideQuestion(_ question: String, after earlier: [SideExchange]) async throws -> String {
+        try checkIsRunning()
+        guard let scratch else { throw CodexError.closed }
+        let settings = mapper.settings.map { CodexSettings($0) }
+        let picks = unreported.merged(with: pending)
+        let tier = picks.isFast.map { JSONValue.string($0 ? "priority" : "default") } ?? settings?.serviceTier
+        let side = CodexSideQuestion(threadID: threadID, folder: folder, hasNoFolder: hasNoFolder,
+                                     model: picks.model ?? settings?.model, effort: picks.effort ?? settings?.effort,
+                                     serviceTier: tier)
+        return try await scratch.answer(question, after: earlier, about: side)
     }
 
     // MARK: - The end

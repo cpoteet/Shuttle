@@ -188,6 +188,7 @@ REAL CLI claude controls|RealClaudeTests/aNewSessionTakesEveryControlBeforeAMess
 REAL CLI claude readings|RealClaudeTests/usageContextAndSettingsAreReadable
 REAL CLI claude defaults|RealClaudeTests/defaultsInEffectAreReadable
 REAL CLI claude title|RealClaudeTests/theTitleRequestIsAccepted
+REAL CLI claude side question|RealClaudeTests/theSideQuestionRequestIsKnown
 REAL CLI claude no folder|RealClaudeTests/aNoFolderSessionAsksAndAllowsTheWeb
 REAL CLI codex catalog|RealCodexTests/catalogListsModelsModesAndCommands
 REAL CLI codex thread|RealCodexTests/aNewThreadReportsUsageAndTakesSettings

@@ -51,6 +51,8 @@ public enum CommandAction: String, Sendable, Equatable, Codable {
     case openCommandList
     case addFolder
     case newSession
+    /// With an argument it also asks that question.
+    case openSideChat
 }
 
 public enum CommandGroup: String, Sendable, Equatable, Codable {

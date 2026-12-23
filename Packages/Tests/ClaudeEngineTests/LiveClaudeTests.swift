@@ -617,6 +617,49 @@ import UniformTypeIdentifiers
         #expect(listed?.title == title)
     }
 
+    // MARK: - Side chat
+
+    @Test(.enabled(if: enabled), .timeLimit(.minutes(3)))
+    func aSideQuestionLeavesTheThreadAlone() async throws {
+        var id = ""
+        try await withLiveSession("side", run: "side-live", mode: "auto") { session, log, _ in
+            _ = try await Self.runTurn(session, log, "Remember the code word TANGERINE. Reply with exactly: ok")
+            let before = log.events.count
+            let first = try await session.askSideQuestion("What is the code word? One word.", after: [])
+            let next = try await session.askSideQuestion("Repeat your last answer in lower case.",
+                                                         after: [SideExchange(question: "Say WALNUT.", answer: "WALNUT")])
+            #expect(first.contains("TANGERINE") && next.contains("walnut"), "answers: \(first) | \(next)")
+            #expect(!log.events.dropFirst(before).contains {
+                if case .turnStarted = $0 { true } else if case .assistantText = $0 { true } else { false }
+            })
+            id = try await Self.first(log, after: 0, within: .seconds(5), "sessionStarted") {
+                if case .sessionStarted(let id, _) = $0 { id } else { nil }
+            }
+        }
+        let folder = Self.scratchFolder(run: "side-live", "side")
+        let engine = ClaudeEngine(executableOverride: Self.executable)
+        let users = { (id: String) in
+            try await engine.history(of: id, in: folder).compactMap {
+                if case .userMessage(let message) = $0 { message.text } else { nil }
+            }
+        }
+        let asked = try await users(id)
+        #expect(asked.count == 1, "saved in the thread: \(asked)")
+
+        let copy = UUID().uuidString.lowercased()
+        let request = SessionRequest(folder: folder, newSessionID: copy, model: "haiku", permissionMode: "auto",
+                                     copiedSessionID: id)
+        // Opened twice: a copy that got no message starts over from the original.
+        try await withLiveSession("side-copy", request) { _, _ in try await Task.sleep(for: .seconds(1)) }
+        try await withLiveSession("side-copy", request) { session, log in
+            _ = try await Self.runTurn(session, log, "What is the code word? One word.")
+            let texts = log.events.compactMap { if case .assistantText(_, let text) = $0 { text } else { nil } }
+            #expect(texts.last?.contains("TANGERINE") == true, "the copy said \(texts)")
+        }
+        #expect(try await users(copy).count == 2)
+        #expect(try await users(id).count == 1)
+    }
+
     // MARK: - No folder
 
     @Test(.enabled(if: enabled), .timeLimit(.minutes(4)))

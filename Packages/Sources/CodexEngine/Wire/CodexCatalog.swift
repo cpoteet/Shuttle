@@ -20,6 +20,8 @@ enum CodexCatalog {
         command("new", "Start a new session", aliases: ["clear"], action: .newSession),
         command("add-dir", "Add a folder to work in", hint: "<path>", action: .addFolder),
         command("review", "Review the current changes", hint: "[instructions]"),
+        command("btw", "Ask a side question without adding to the conversation", hint: "[question]",
+                action: .openSideChat),
     ]
 
     /// `models`: one `model/list` reply, or an array of the pages in order. Each list may be nil when it was not read.

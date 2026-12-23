@@ -51,7 +51,8 @@ public struct ClaudeEngine: AgentEngine {
             supportsFastMode: true, attachmentKinds: [.image, .document, .file], addsFoldersInPlace: true,
             noFolderModes: ClaudeNoFolder.modes),
         bundledCatalog: ClaudeBundledCatalog.catalog, usagePageURL: URL(string: "https://claude.ai/settings/usage"),
-        companionApp: CompanionApp(name: "Claude Desktop", sessionLinkPrefix: "claude://resume?session="))
+        companionApp: CompanionApp(name: "Claude Desktop", sessionLinkPrefix: "claude://resume?session="),
+        sideChatNote: "It knows what was said here, but can't open files or run anything.")
 
     private let locator: CLILocator
     private let executableOverride: URL?

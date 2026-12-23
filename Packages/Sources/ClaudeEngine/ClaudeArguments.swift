@@ -10,6 +10,7 @@ enum ClaudeArguments {
         if let resume = nonEmpty(request.resumeSessionID) {
             arguments += ["--resume", resume]
         } else if let newSessionID = nonEmpty(newSessionID) {
+            if let copied = nonEmpty(request.copiedSessionID) { arguments += ["--resume", copied, "--fork-session"] }
             arguments += ["--session-id", newSessionID]
         }
         if let model = nonEmpty(request.model) { arguments += ["--model", model] }

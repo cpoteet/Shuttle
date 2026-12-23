@@ -2944,6 +2944,9 @@ What Shuttle takes for granted about the two CLIs, where it lives, and what noti
 | Every method Shuttle sends or handles exists | `CodexSchemaTests.sent`, `CodexWireDrift` | Codex schema check |
 | `tools.update_plan.enabled` in the opening `config` turns on Codex's plan tool | `CodexLiveSession.openParams` | Live `liveChecklistAppears` |
 | `initialize` answers with a `userAgent` that carries the server's version | `CodexWireDrift.version(inUserAgent:)` | Fixture `codex-initialize`; without it drift entries only lose their version |
+| `side_question` answers from the thread without adding to it, takes earlier answers as `history`, and marks a text of its own with `synthetic` | `ClaudeSideQuestion` | Free `theSideQuestionRequestIsKnown`; live `aSideQuestionLeavesTheThreadAlone` |
+| `--fork-session` with `--resume` and `--session-id` starts a copy under the new id, also a second time while it has no message | `ClaudeArguments` | Live `aSideQuestionLeavesTheThreadAlone` |
+| An ephemeral `thread/fork` with the thread's own settings keeps the prompt cache under another sandbox | `CodexSideQuestion` | Live `liveASideQuestionLeavesTheThreadAlone` |
 | `generate_session_title` names a session during a reply and saves the name as an `ai-title` line | `ClaudeTitle`, `ClaudeHistoryReader` | Free `theTitleRequestIsAccepted`; live `aSessionGetsATitle` |
 | A Codex thread started with `ephemeral` is never listed, also after a turn; `outputSchema` shapes its reply; `thread/name/set` works during a turn | `CodexScratchThread`, `CodexLiveSession.makeTitle` | Live `liveASessionGetsATitle`; Codex schema check for the method |
 | `isolatedDynamicTools` leaves a Codex thread without tools, MCP servers and the user's instructions, and is refused when its conditions aren't met | `CodexScratchThread` | The answer to `thread/start`: without its word for it no title is asked for; free `theTitleThreadIsIsolated`; live `liveASessionGetsATitle` (no tool item) |
@@ -3070,6 +3073,52 @@ shows its status and duration as Activity does. A row that is gone reads as the 
 still running. The loader reads the row's output again at every load (`currentTask`'s, else the opened row's), since a
 task notification may replace a computed transcript URL while the detail is open (see [Task events](#task-events)).
 `currentTask` has to read observable state, or a change in the row won't reach `source`.
+
+## Side chat
+
+`/btw`, `/btw <question>` and the "Side chat" button in the toolbar open a panel that answers questions about the
+session without adding to it. It answers from what the conversation holds; what the agent could do beyond that is the
+engine's to say (`EngineDescriptor.sideChatNote`), since Claude gets no tools there and Codex keeps its own.
+
+**Why it works this way.** The cost of a side question is the reading of the thread, so all that counts is that the
+prompt cache still fits. A Claude fork with the session's own settings reads it from the cache; one with fewer tools
+does not. Measured on 2.1.356 with Haiku and a thread of about 37,000 tokens, per question: `side_question` about 500
+new tokens, a plain fork about 350, a fork with `--disallowedTools Edit,Write,NotebookEdit` 23,700, a fork with `--tools
+Read,Grep,Glob` about 122,600. A read-only fork is therefore not an option for Claude. Every question still reads the
+whole thread at the cached rate, and at the full rate once the cache has expired; neither long threads nor an expired
+cache were measured.
+
+**Claude.** The control request `side_question` takes `question` and `history` (`[{question, response}]`) and answers
+`{response, synthetic}`. It isn't documented. The CLI answers it from the thread as it is at that moment, also during a
+reply, and saves nothing. Asked in the moment between a message and the start of its reply it can miss that message (a
+first question once found an empty conversation), so `SessionController` waits up to 20 seconds for the reply to start.
+During a reply it sees finished steps; whether it knows the step still running varies.
+`synthetic: true` marks a text the CLI wrote in place of an answer, which shows as a failure.
+`control_cancel_request` with the request's id gives it up. It gets five minutes, not the 30 seconds of other controls.
+The CLI doesn't list `/btw` under `-p`, so the bundled entry stays when the reported commands replace the others
+(`ClaudeBundledCatalog.staysUnreported`).
+
+**Codex.** Each question runs in a throwaway copy (`thread/fork` with `ephemeral` and `excludeTurns`) on a connection
+of its own, so it also starts from the thread as it is. The copy takes the thread's model, effort, speed, `config` and
+instructions, because a difference there costs the cache, and only the sandbox (`read-only`) and the approval policy
+(`never`) are its own. 95 to 99% of the input came from the cache on 0.179.0. Earlier side questions go in as text.
+The copy still has its tools: the prompt tells it not to use them, but asked outright it read a file (0.179.0). Whether
+the sandbox holds back MCP servers wasn't tested. Taking the tools away would cost the cache. Any request it makes to the user is
+refused. Picks the server doesn't have yet count too, so the speed is always named.
+
+**State.** The workspace keeps one `SideChat` per session and hands it to each new `SessionController`, because an idle
+one is dropped when another session is selected. Nothing is written to disk, so quitting drops it. Closing the session
+gives a waiting question up. A question never opens a session that still has an unsent message, since that would
+deliver it. The last 20 answered questions go along with the next one. A question opens an idle session, and the
+session is not suspended while an answer is on its way (`sideQuestionsInFlight`). A session without a message is not
+asked. Nothing reaches the main thread by itself: "Add to chat" puts question and answer in the message box.
+
+**Continue as its own session.** `Workspace.copySession` makes a session with `SessionRequest.copiedSessionID`: Claude
+gets `--resume <id> --fork-session --session-id <new id>`, Codex a saved `thread/fork`. It takes over the model, effort
+and mode that were shown. The thread shows the original's history, and the side chat goes in the message box, unsent.
+Until its first message a Claude copy has saved nothing, so reopening it copies the original again (`isUnsentCopy`).
+Codex saves the copy when it opens (`savesCopiesAtOpen`), so that one resumes itself; copying again would leave the
+first behind.
 
 ## Colors
 
