@@ -10,6 +10,8 @@ nonisolated enum ActivityPalette {
     static let background = dynamic(0xFBFBFC, 0x19191B)
     static let card = dynamic(0xFFFFFF, 0x252528)
     static let logBox = dynamic(0xF4F4F6, 0x151517)
+    static let sidebarButton = dynamic(0xF9F9FA, 0x36363A)
+    static let searchField = Color.primary.opacity(0.065)
     static let hover = dynamic(0xEDEDF0, 0x303035)
     static let taskChip = dynamic(0xEEF1FD, 0x232A45)
     static let bubble = dynamic(0xEFEFF2, 0x2D2D31)

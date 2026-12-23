@@ -41,13 +41,13 @@ public struct SidebarView: View {
 
     public var body: some View {
         VStack(spacing: 0) {
-            VStack(spacing: 6) {
+            VStack(spacing: 14) {
                 newSessionRow
-                SidebarSearchField(text: $searchText, focusRequest: searchFocusRequest)
+                searchRow
             }
             .padding(.horizontal, 10)
             .padding(.top, 6)
-            .padding(.bottom, 4)
+            .padding(.bottom, 8)
 
             sectionList
 
@@ -85,15 +85,45 @@ public struct SidebarView: View {
 
     private var newSessionRow: some View {
         Button(action: newSession) {
-            Label("New session", systemImage: "square.and.pencil")
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
+            HStack(spacing: 8) {
+                Image(systemName: "plus")
+                    .frame(width: 14)
+                Text("New session")
+                Spacer(minLength: 8)
+                Text(verbatim: "⌘N")
+                    .font(.system(size: 12))
+                    .foregroundStyle(ActivityPalette.secondary)
+                    .accessibilityHidden(true)
+            }
+            .font(.system(size: 13, weight: .medium))
+            .foregroundStyle(ActivityPalette.text)
+            .padding(.horizontal, 10)
+            .frame(height: 34)
+            .background(ActivityPalette.sidebarButton, in: Self.controlShape)
+            .overlay(Self.controlShape.strokeBorder(ActivityPalette.outline))
+            .contentShape(Self.controlShape)
         }
-        .buttonStyle(.borderless)
-        .padding(.horizontal, 6)
-        .padding(.vertical, 4)
+        .buttonStyle(.plain)
         .help("New session (⌘N)")
     }
+
+    private var searchRow: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(ActivityPalette.value)
+                .frame(width: 14)
+                .accessibilityHidden(true)
+            SidebarSearchField(text: $searchText, focusRequest: searchFocusRequest)
+        }
+        .padding(.horizontal, 10)
+        .frame(height: 30)
+        .background(ActivityPalette.searchField, in: Self.controlShape)
+        .contentShape(Self.controlShape)
+        .onTapGesture { searchFocusRequest &+= 1 }
+    }
+
+    private static let controlShape = RoundedRectangle(cornerRadius: 8, style: .continuous)
 
     private var sectionList: some View {
         let grouped = workspace.filtered(searchText)
@@ -408,11 +438,14 @@ private struct SidebarSearchField: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NSSearchField {
         let field = NSSearchField()
-        field.placeholderString = "Search"
+        field.placeholderString = "Search sessions"
         field.delegate = context.coordinator
         field.sendsSearchStringImmediately = true
-        field.controlSize = .regular
-        field.focusRingType = .default
+        field.font = .systemFont(ofSize: 13)
+        field.isBezeled = false
+        field.drawsBackground = false
+        field.focusRingType = .none
+        (field.cell as? NSSearchFieldCell)?.searchButtonCell = nil
         context.coordinator.lastFocusRequest = focusRequest
         return field
     }

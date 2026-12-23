@@ -86,6 +86,8 @@ import Testing
     static let hover = Surface(name: "panel hover", layers: [ActivityPalette.hover])
     static let logBox = Surface(name: "log box", layers: [ActivityPalette.logBox])
     static let chip = Surface(name: "task chip", layers: [ActivityPalette.taskChip])
+    static let sidebarButton = Surface(name: "sidebar button", layers: [ActivityPalette.sidebarButton])
+    static let searchField = window.with("sidebar search field", ActivityPalette.searchField)
     static let bubble = window.with("sent message bubble", ShuttleTheme.bubble)
     static let hoveredChip = window.with("hovered task chip", ActivityPalette.taskChip.opacity(0.8))
 
@@ -127,6 +129,10 @@ import Testing
         Pair("panel text", ActivityPalette.text, on: activity + [hover, highlightedRow], text),
         Pair("panel secondary", ActivityPalette.secondary, on: activity + [hover, highlightedRow, logBox], text),
         Pair("panel value", ActivityPalette.value, on: [panel], text),
+        Pair("sidebar button text", ActivityPalette.text, on: [sidebarButton], text),
+        Pair("sidebar button shortcut", ActivityPalette.secondary, on: [sidebarButton], text),
+        Pair("search text", .primary, on: [searchField], text),
+        Pair("search icon", ActivityPalette.value, on: [searchField], muted),
         Pair("log text", ActivityPalette.logText, on: [logBox], text),
         Pair("chip text", ActivityPalette.chipText, on: [window, panel, card, hover], text),
         Pair("link", ActivityPalette.link, on: activity, text),
