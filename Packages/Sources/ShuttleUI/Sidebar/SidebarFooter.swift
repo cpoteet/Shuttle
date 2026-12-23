@@ -79,7 +79,8 @@ struct UpdateRow: View {
                 .accessibilityHidden(true)
             Text(verbatim: update.text)
                 .foregroundStyle(ShuttleTheme.secondaryText)
-                .fixedSize(horizontal: false, vertical: true)
+                .lineLimit(3)
+                .help(Text(verbatim: update.text))
             Spacer(minLength: 0)
             Button(action: copy) {
                 ZStack {

@@ -2754,6 +2754,10 @@ the only project, else No folder. So a new session never needs a folder panel; o
 sentence as the tooltip), then "Add project…" and "Settings". It takes the updates, the texts and two closures;
 the sidebar opens the folder panel itself and passes Settings on through `onSettings`, which the window answers with
 `openSettings`.
+Every text in it has a line limit, never a vertical `fixedSize`: the split view also measures the sidebar at a width
+near zero, where unlimited text wraps to a letter a line. Two update rows then asked for 867 pt, and SwiftUI centred the
+taller content in the window, which cut off the sidebar's top and foot and the message box. `SidebarFooterTests` holds
+this.
 
 **Accent.** The asset catalog's `AccentColor` is the palette's accent, so system controls use the same blue as
 Shuttle's own views, each where macOS wants it: switches, the default button, focus, the selection. It is not a
