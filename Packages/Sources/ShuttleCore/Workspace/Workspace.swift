@@ -455,6 +455,29 @@ public final class Workspace {
             && !controllers.contains { $0.key.sessionID == ref.sessionID && $0.value.controller.isBusy }
     }
 
+    // MARK: - Companion app
+
+    /// nil when the engine has no such app or has not listed the session, which then may have nothing saved.
+    public func companionLink(to ref: SessionRef) -> (app: CompanionApp, url: URL)? {
+        guard isListed(ref), let app = engines[ref.engine]?.descriptor.companionApp,
+              let url = app.link(to: agentSessionID(of: ref)) else { return nil }
+        return (app, url)
+    }
+
+    // See docs/notes/implementation-notes.md#opening-a-session-in-the-companion-app
+    public func releaseForCompanion(_ ref: SessionRef) async throws {
+        await suspendSessions { $0.ref.sessionID == ref.sessionID }
+        guard !hasProcess(ref.sessionID) else { throw SessionIsRunning() }
+        for (key, hosted) in controllers
+        where key.sessionID == ref.sessionID && !hosted.controller.hasUnsentMessages {
+            saveTasksNow(key)
+            hosted.controller.beginClose()
+            controllers[key] = nil
+        }
+        if selection?.sessionID == ref.sessionID { selection = nil }
+        rebuildSessions()
+    }
+
     // See docs/notes/implementation-notes.md#workspace
     public func delete(_ ref: SessionRef) async throws {
         guard canDelete(ref) else { throw SessionIsRunning() }

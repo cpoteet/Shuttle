@@ -165,6 +165,11 @@ public struct SidebarView: View {
             renameText = session.title
             renaming = session
         }
+        if let (app, url) = workspace.companionLink(to: session.ref),
+           NSWorkspace.shared.urlForApplication(toOpen: url) != nil {
+            Button("Open in \(app.name)") { open(session.ref, at: url) }
+                .disabled(workspace.isDeleting(session.ref))
+        }
         Divider()
         Button("Delete…", role: .destructive) {
             if workspace.canDelete(session.ref) {
@@ -200,6 +205,7 @@ public struct SidebarView: View {
     // MARK: - Actions
 
     private static let stopBeforeDeleting = "Stop the session before deleting it."
+    private static let stopBeforeOpening = "Wait for the session to finish, or stop it, before opening it in another app."
     private static let stopBeforeRemoving = "Stop the session before removing the project."
 
     private var deletionTitle: String {
@@ -241,6 +247,17 @@ public struct SidebarView: View {
                 failure = error.localizedDescription
             }
             onDeleteFinished()
+        }
+    }
+
+    private func open(_ ref: SessionRef, at url: URL) {
+        Task {
+            do {
+                try await workspace.releaseForCompanion(ref)
+                NSWorkspace.shared.open(url)
+            } catch {
+                refusal = Self.stopBeforeOpening
+            }
         }
     }
 

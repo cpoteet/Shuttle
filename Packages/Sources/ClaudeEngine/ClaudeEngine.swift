@@ -50,7 +50,8 @@ public struct ClaudeEngine: AgentEngine {
             ],
             supportsFastMode: true, attachmentKinds: [.image, .document, .file], addsFoldersInPlace: true,
             noFolderModes: ClaudeNoFolder.modes),
-        bundledCatalog: ClaudeBundledCatalog.catalog, usagePageURL: URL(string: "https://claude.ai/settings/usage"))
+        bundledCatalog: ClaudeBundledCatalog.catalog, usagePageURL: URL(string: "https://claude.ai/settings/usage"),
+        companionApp: CompanionApp(name: "Claude Desktop", sessionLinkPrefix: "claude://resume?session="))
 
     private let locator: CLILocator
     private let executableOverride: URL?

@@ -1877,6 +1877,21 @@ failure on the folder leaves the session fully listed. Nothing else in the direc
 must parse as a UUID before any path is built, so it can't name another file; an id with no file throws
 `sessionNotFound`. If the id has a file in more than one of the folder's directories, each is trashed.
 
+## Opening a session in the companion app
+
+An engine can name another app that continues its sessions (`EngineDescriptor.companionApp`: a name and the start of a
+link, which the session id completes). For Claude that is the desktop app, with `claude://resume?session=<id>`: it
+adds the session to its own list, or unarchives and shows it when it has it already. The link was read from version
+19.39161.7 of the app and is not documented, so an update may change it. `/desktop` can't be used: the CLI has it only in
+its terminal interface.
+
+The app refuses a session that is running elsewhere, and two processes must not write one file, so
+`releaseForCompanion` first suspends the session's process (see [Idle shutdown](#idle-shutdown)) and throws
+`SessionIsRunning` when one is left. It then drops the session's controller and deselects the session, so choosing it
+again loads what the other app added. A controller with an unsent message is kept. The menu item shows only when the
+engine has listed the session (`hasSavedHistory` also counts messages not saved yet) and an installed app takes the
+link.
+
 ## Workspace
 
 `Workspace` owns the projects, the sidebar's session list, title overrides, the selection, and every controller the

@@ -73,6 +73,20 @@ public struct EngineCapabilities: Sendable, Equatable {
     }
 }
 
+/// Another app that can continue the engine's sessions.
+public struct CompanionApp: Sendable, Equatable {
+    public let name: String
+    private let sessionLinkPrefix: String
+
+    /// `sessionLinkPrefix` followed by a session id is the link that opens it.
+    public init(name: String, sessionLinkPrefix: String) {
+        self.name = name
+        self.sessionLinkPrefix = sessionLinkPrefix
+    }
+
+    public func link(to sessionID: String) -> URL? { URL(string: sessionLinkPrefix + sessionID) }
+}
+
 public struct EngineDescriptor: Sendable, Equatable {
     public let id: EngineID
     public let displayName: String
@@ -84,10 +98,11 @@ public struct EngineDescriptor: Sendable, Equatable {
     public let usagePageURL: URL?
     /// The delete confirmation's note for a session with saved history.
     public let deletedHistoryNote: String
+    public let companionApp: CompanionApp?
 
     public init(id: EngineID, displayName: String, cliName: String, capabilities: EngineCapabilities,
                 bundledCatalog: EngineCatalog, usagePageURL: URL? = nil,
-                deletedHistoryNote: String = "Its history moves to the Trash.") {
+                deletedHistoryNote: String = "Its history moves to the Trash.", companionApp: CompanionApp? = nil) {
         self.id = id
         self.displayName = displayName
         self.cliName = cliName
@@ -95,6 +110,7 @@ public struct EngineDescriptor: Sendable, Equatable {
         self.bundledCatalog = bundledCatalog
         self.usagePageURL = usagePageURL
         self.deletedHistoryNote = deletedHistoryNote
+        self.companionApp = companionApp
     }
 }
 

@@ -110,6 +110,7 @@ feature is tested on sessions recorded from older versions and nothing looks at 
 | A refused call still marked after reopening (`permissionDecision` on the saved line): not checked, free or live | | |
 | The project's `CLAUDE.md` | reported by Claude startup | `projectInstructionsAreLoaded` |
 | Message types Shuttle doesn't know | Drift record, as you work | |
+| Open in Claude Desktop: not checked, since the link belongs to the desktop app and would add a thread to it | | |
 
 Recorded only: thinking blocks, PDF attachments, permission-denied notices, running a plugin's command, and MCP
 servers beyond their count.

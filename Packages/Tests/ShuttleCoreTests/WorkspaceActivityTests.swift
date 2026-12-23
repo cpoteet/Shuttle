@@ -22,7 +22,7 @@ private final class ActivityFakeEngine: AgentEngine {
                                          changesModelInPlace: false, changesEffortInPlace: false,
                                          canUndoFiles: false, permissionModes: [], supportsFastMode: false,
                                          attachmentKinds: [], addsFoldersInPlace: false),
-        bundledCatalog: .empty)
+        bundledCatalog: .empty, companionApp: CompanionApp(name: "Other App", sessionLinkPrefix: "other://open?id="))
     private let state = Mutex(State())
 
     var sessions: [SuspendFakeSession] { state.withLock { $0.sessions } }
@@ -560,6 +560,56 @@ final class WorkspaceActivityTests {
         let saved = try JSONDecoder().decode([String: PlanUsage].self, from: Data(contentsOf: file))
         #expect(Set(saved.keys) == ["fake", "other-fake"])
         #expect(saved["other-fake"]?.readAt == Date(timeIntervalSinceReferenceDate: 3000))
+        workspace.terminateAllNow()
+    }
+
+    // MARK: - Companion app
+
+    @Test func companionLinkNeedsSavedHistoryAndNamesTheSession() async throws {
+        engine.list("saved", in: folder)
+        let workspace = makeWorkspace()
+        let project = workspace.addProject(folder)
+        await workspace.refresh()
+        let saved = SessionRef(engine: .fake, sessionID: "saved", projectID: project.id)
+        #expect(workspace.companionLink(to: saved)?.url == URL(string: "other://open?id=saved"))
+        #expect(workspace.companionLink(to: saved)?.app.name == "Other App")
+        let (unsaved, controller, _) = try await liveSession(workspace, in: project)
+        await controller.send("not saved yet")
+        #expect(workspace.hasSavedHistory(unsaved))
+        #expect(workspace.companionLink(to: unsaved) == nil)
+        workspace.terminateAllNow()
+    }
+
+    @Test func onlyAnIdleSessionIsReleasedForItsCompanionApp() async throws {
+        let workspace = makeWorkspace()
+        let project = workspace.addProject(folder)
+        let (idleRef, idle, idleSession) = try await liveSession(workspace, in: project)
+        let (busyRef, busy, busySession) = try await liveSession(workspace, in: project)
+        busySession.emit(backgroundTask("t1", "Build"))
+        await waitFor { busy.model.tasks.count == 1 }
+
+        try await workspace.releaseForCompanion(idleRef)
+        #expect(!idle.mayHaveProcess && idleSession.closeCalls == 1)
+        await #expect(throws: SessionIsRunning()) { try await workspace.releaseForCompanion(busyRef) }
+        #expect(!busy.isIdle && busySession.closeCalls == 0)
+        workspace.terminateAllNow()
+    }
+
+    @Test func aReleasedSessionReloadsWhatItsCompanionAppAdded() async throws {
+        engine.list("saved", in: folder)
+        engine.setHistory([.userMessage(UserMessage(text: "here"))], of: "saved")
+        let workspace = makeWorkspace()
+        let project = workspace.addProject(folder)
+        await workspace.refresh()
+        let ref = SessionRef(engine: .fake, sessionID: "saved", projectID: project.id)
+        workspace.selection = ref
+        #expect(await workspace.controller(for: ref).model.items.count == 1)
+
+        try await workspace.releaseForCompanion(ref)
+        #expect(workspace.selection == nil)
+        engine.setHistory([.userMessage(UserMessage(text: "here")), .userMessage(UserMessage(text: "there"))],
+                          of: "saved")
+        #expect(await workspace.controller(for: ref).model.items.count == 2)
         workspace.terminateAllNow()
     }
 

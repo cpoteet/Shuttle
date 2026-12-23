@@ -659,7 +659,10 @@ func withTempFolder<T>(_ body: (URL) async throws -> T) async throws -> T {
         #expect(ClaudeEngine().descriptor == EngineDescriptor(id: .claude, displayName: "Claude", cliName: "claude",
                                                               capabilities: capabilities,
                                                               bundledCatalog: ClaudeBundledCatalog.catalog,
-                                                              usagePageURL: URL(string: "https://claude.ai/settings/usage")))
+                                                              usagePageURL: URL(string: "https://claude.ai/settings/usage"),
+                                                              companionApp: CompanionApp(
+                                                                  name: "Claude Desktop",
+                                                                  sessionLinkPrefix: "claude://resume?session=")))
     }
 
     @Test func overrideIsInstalled() async {
