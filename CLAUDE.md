@@ -5,9 +5,17 @@ Shuttle is a native SwiftUI Mac app that wraps the Claude Code and Codex CLIs in
 ## Commands
 
 - Test the packages: `cd Packages && swift test`
-- Build the app (optimized, signed): `scripts/build.sh` -> `build/Shuttle.app`; `--debug` builds it unoptimized
+- Build the test app (optimized, signed): `scripts/build.sh` -> `build/Shuttle Dev.app`; `--debug` builds it unoptimized
+- Update Chris's own copy, only when he asks: `scripts/install.sh` -> `/Applications/Shuttle.app` (see "Two apps")
 - Test in a VM instead, when Chris wants his screen free: `scripts/vm-test.sh` (see "Testing in a VM")
 - Check the installed CLIs: `scripts/check-clis.sh` (free); add `--live` for the tests that use the plan
+
+## Two apps
+
+Chris uses `/Applications/Shuttle.app` (`com.siolon.Shuttle`). Every other build is Shuttle Dev
+(`com.siolon.Shuttle.dev`), with its own settings and Application Support folder. Build, launch and test only Shuttle
+Dev. Never open, quit or drive Shuttle, or change its data, unless Chris asks. Details:
+`docs/notes/implementation-notes.md`, "Shuttle and Shuttle Dev".
 
 ## Testing in a VM
 
@@ -15,8 +23,8 @@ Optional. The default is this Mac: `swift test` and `scripts/build.sh`, as alway
 thread's UI tests and computer use go there:
 
 - `scripts/vm-test.sh` builds here at low priority and runs the suite in VMPal's VM; `--filter PATTERN` runs part of it.
-- `scripts/vm-test.sh --app` opens Shuttle there. Drive it with the `vmpal` tools, never this Mac's computer use, and
-  run `scripts/vm-test.sh --suspend` when done.
+- `scripts/vm-test.sh --app` opens Shuttle Dev there. Drive it with the `vmpal` tools, never this Mac's computer use,
+  and run `scripts/vm-test.sh --suspend` when done.
 
 A thread about to take over the screen for a while may offer the VM first. It skips live tests and doesn't replace
 `scripts/check-clis.sh`. Details: `docs/notes/implementation-notes.md`, "Tests in a VM".

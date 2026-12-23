@@ -6,7 +6,7 @@ set -euo pipefail
 usage() {
     cat <<'USAGE'
 Usage: scripts/vm-test.sh [--filter PATTERN]   Build here, run the test suite in the VM.
-       scripts/vm-test.sh --app                Build here, open Shuttle in the VM and leave the VM running.
+       scripts/vm-test.sh --app                Build here, open Shuttle Dev in the VM and leave the VM running.
        scripts/vm-test.sh --suspend            Suspend the VM when you're done with the app.
 
   SHUTTLE_VM=<name or ID>   Another VM than the one called macOS.
@@ -82,10 +82,10 @@ if [ "$mode" = tests ] && [ "$state" != running ]; then started=1; fi
 vmpal start "$vm" --background --wait > /dev/null
 
 if [ "$mode" = app ]; then
-    in_vm 'pkill -x Shuttle; while pgrep -qx Shuttle; do sleep 0.1; done
-        mkdir -p ~/Applications && rm -rf ~/Applications/Shuttle.app'
-    vmpal cp "$root/build/Shuttle.app" "$vm:Applications/" > /dev/null
-    in_vm 'open ~/Applications/Shuttle.app'
+    in_vm 'pkill -x "Shuttle Dev"; while pgrep -qx "Shuttle Dev"; do sleep 0.1; done
+        mkdir -p ~/Applications && rm -rf ~/Applications/"Shuttle Dev.app"'
+    vmpal cp "$root/build/Shuttle Dev.app" "$vm:Applications/" > /dev/null
+    in_vm 'open ~/Applications/"Shuttle Dev.app"'
     echo "Opened in $vm. Run scripts/vm-test.sh --suspend when you're done."
     exit 0
 fi

@@ -494,7 +494,7 @@ modes it met). Both engines report a session's catalog again whenever its comman
 first message, always with the models the session opened with. `SessionController` therefore drops the models and the
 modes that one open reports a second time unchanged, or each message in an older session would bring old models back.
 
-`CatalogStore` writes `<storage>/catalog.json` (Application Support/Shuttle): by engine id, the models and the
+`CatalogStore` writes `<storage>/catalog.json` (the app's Application Support folder): by engine id, the models and the
 commands by folder, each command with its `action`. Every field is read if present, and an action Shuttle doesn't
 know reads as none. A command saved without an action takes the action of the bundled command with the same name, so
 a file written before commands carried actions still routes `/clear`. A file that can't be read or decoded is renamed
@@ -2753,6 +2753,36 @@ Stdout is drained while the shell runs, so a shell that writes more than the pip
 waits on the pipe, so a child holding it open leaks nothing. The termination handler is set before `run()`, so an
 exit can never be missed. Chunks reach the buffer in order, and EOF only after the last one.
 
+## Shuttle and Shuttle Dev
+
+Chris uses the Shuttle in Applications while the next one is built, so the two are separate apps:
+
+| | Shuttle | Shuttle Dev |
+|---|---|---|
+| Built by | `scripts/install.sh` | everything else: `scripts/build.sh`, Xcode |
+| Identifier, and so its settings and macOS permissions | `com.siolon.Shuttle` | `com.siolon.Shuttle.dev` |
+| Folder in Application Support | `Shuttle` | `Shuttle Dev` |
+| Icon | `AppIcon` (dark) | `AppIconDev` (light) |
+| `get-task-allow`, which lets a debugger attach | no | yes |
+
+With one identity they would share those files. Each app writes its whole state from memory, so the last to save would
+undo the other's changes, and each launch deletes the attachments stored before it, the other's unsent ones included.
+
+`SHUTTLE_EDITION` in `Shuttle.xcconfig` picks the column. It is `DEV` there and only `install.sh` passes `INSTALLED`, so
+a build made any other way can't be the installed app. `AppIdentity` follows the same rule: any identifier but
+`com.siolon.Shuttle` gets the `Shuttle Dev` folder. The process names differ too, so `pkill -x "Shuttle Dev"` leaves
+Chris's app alone. The module is called `Shuttle` in both.
+
+Both apps list the same sessions, because those belong to the CLIs. A session should be open in only one of them.
+
+`install.sh` builds in `build/install-DD`, checks the signature, the identifier and that `get-task-allow` is gone, and
+only then moves the app into place. It stops when Shuttle is open. It deletes its own build product, because macOS can
+open any app with the right identifier when a notification is clicked. It registers the installed app with `lsregister`:
+right after the first install, macOS didn't find the app by its identifier yet. The app is not notarized: macOS asks for
+that only when an app was downloaded. The icons come from `scripts/make-icon.swift` (`retro-dark` and `retro`).
+
+`check-clis.sh` reads the drift record of Shuttle, not of Shuttle Dev, since that is the one in daily use.
+
 ## Window restoration is off
 
 macOS restores no windows: a saved window from an older build otherwise failed to restore and left the app with no
@@ -2771,7 +2801,7 @@ that stale frame over the resized one. A stale `NSWindow Frame ShuttleMain` key 
 ## Main window
 
 One `Window` scene, and the [Settings](#settings) window. The app delegate builds the `Workspace` with the engines
-(the only place they are named; storage `~/Library/Application Support/Shuttle/`) and the `AttachmentIntake` (store
+(the only place they are named; storage: see [Shuttle and Shuttle Dev](#shuttle-and-shuttle-dev)) and the `AttachmentIntake` (store
 `<storage>/Attachments/`) and owns them for the app's life, so closing the window closes no session; the app keeps
 running with no window, and a Dock click opens it again through the `openWindow` action the window captured when it
 first appeared, also when only Settings is open. The sidebar's New session and search are reached from the menus
@@ -3149,8 +3179,8 @@ take over the screen. It is optional and nothing else depends on it.
   turns the wheel again. The script runs the failures of a bundle once more, alone, and names the ones that passed only
   that way. A crash isn't run again.
 
-`vmpal_tree` reads Shuttle's controls once the VM allows it: System & App Protection Override, VMPal Tools, Shuttle,
-Always.
+`vmpal_tree` reads Shuttle Dev's controls once the VM allows it: System & App Protection Override, VMPal Tools,
+Shuttle Dev, Always.
 
 ## CLI assumptions
 

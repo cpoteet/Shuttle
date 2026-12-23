@@ -85,8 +85,9 @@ struct MainWindow: View {
     }
 
     private var title: String {
-        guard let selection = workspace.selection else { return "Shuttle" }
-        return workspace.sessions[selection.projectID]?.first { $0.ref == selection }?.title ?? "Shuttle"
+        guard let selection = workspace.selection else { return AppIdentity.current.name }
+        return workspace.sessions[selection.projectID]?.first { $0.ref == selection }?.title
+            ?? AppIdentity.current.name
     }
 
     private var projectName: String {

@@ -15,7 +15,7 @@ struct ShuttleApp: App {
     }
 
     var body: some Scene {
-        Window("Shuttle", id: AppDelegate.mainWindowID) {
+        Window(AppIdentity.current.name, id: AppDelegate.mainWindowID) {
             MainWindowRoot(appDelegate: appDelegate)
         }
         .defaultSize(width: 1240, height: 780)
@@ -98,7 +98,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     override init() {
         let storage = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appending(path: "Shuttle", directoryHint: .isDirectory)
+            .appending(path: AppIdentity.current.name, directoryHint: .isDirectory)
         drift = DriftRecorder(file: storage.appending(path: "drift.json"))
         workspace = Workspace(engines: [ClaudeEngine(drift: drift), CodexEngine(drift: drift)], storage: storage,
                               drift: drift, releases: HomebrewReleases())

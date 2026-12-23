@@ -45,8 +45,8 @@ This page is the routine for each update. Why the checks are built the way they 
    scripts/check-clis.sh --live --record-tested
    ```
 
-   This uses a little of your plan (haiku, and `gpt-6-luna` at low effort). Rebuild with `scripts/build.sh` and
-   Settings says "Tested".
+   This uses a little of your plan (haiku, and `gpt-6-luna` at low effort). Quit Shuttle and
+   run `scripts/install.sh`, and its Settings says "Tested".
 
 5. If something fails, give the output and `build/cli-check/` to an agent. It should read the release notes, record
    the changed behavior (`scripts/cli/README.md`), write a failing test, fix the engine module and run everything

@@ -357,6 +357,6 @@ if [ "$record" = 1 ]; then
         echo "The tested versions could not be written." >&2
         exit 1
     fi
-    echo "Recorded as tested: claude $claude_version, codex $codex_version. Run scripts/build.sh to show it in Settings."
+    echo "Recorded as tested: claude $claude_version, codex $codex_version. Run scripts/install.sh to show it in Shuttle's Settings."
 fi
 echo "OK"
