@@ -1,0 +1,4 @@
+{"type":"control_request","request_id":"i1","request":{"subtype":"initialize"}}
+{"type":"user","message":{"role":"user","content":"Run these with Bash, one call at a time, never in the background yourself, and before each call tell me in three or more sentences what you found and what comes next: 1) sed -i '' 's/one/uno/' a.txt 2) python3 -c 'import time; time.sleep(20); print(5)' 3) cat a.txt. Then reply done."},"uuid":"6c658ebf-3d15-4242-a20e-56c8eeca617f"}
+{"type":"user","message":{"role":"user","content":"how are you doing?"},"uuid":"42a59d96-d456-4946-a555-6dd3ec50c9fe"}
+{"type":"control_request","request_id":"n1","request":{"subtype":"background_tasks"}}

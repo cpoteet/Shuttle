@@ -6,6 +6,8 @@ enum ClaudeControl {
     static func requestLine(id: String, _ control: SessionControl) throws -> Data {
         let request: JSONValue = switch control {
         case .interrupt: ["subtype": "interrupt"]
+        // See docs/notes/implementation-notes.md#send-now
+        case .sendNow: ["subtype": "background_tasks"]
         case .setModel(let model): ["subtype": "set_model", "model": .string(model)]
         case .setEffort(let effort): ["subtype": "apply_flag_settings", "settings": ["effortLevel": .string(effort)]]
         case .setPermissionMode(let mode): ["subtype": "set_permission_mode", "mode": .string(mode)]
@@ -69,7 +71,7 @@ enum ClaudeControl {
         case .setEffort(let effort): [.effortChanged(effort)]
         case .setPermissionMode(let mode): [.permissionModeChanged(payload?["mode"]?.stringValue ?? mode)]
         case .setExtraFolders(let folders): [.extraFoldersChanged(folders)]
-        case .interrupt, .stopTask, .setFastMode: []
+        case .interrupt, .sendNow, .stopTask, .setFastMode: []
         }
     }
 }

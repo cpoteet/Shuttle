@@ -210,6 +210,13 @@ struct ClaudeHistoryReader {
             entries.append(.event(.commandOutput(id: head.uuid ?? "local-command-\(localOutputs)", text: output)))
             chipTarget = nil
             note(head.timestamp)
+        case "attachment" where head.midTurnMessage != nil:
+            guard let sent = head.midTurnMessage else { return }
+            let id = sent.id.flatMap(UUID.init(uuidString:)) ?? UUID()
+            chipTarget = entries.count
+            entries.append(.userMessage(UserMessage(id: id, text: sent.text,
+                                                    attachments: Self.attachments(sent.media, of: id),
+                                                    sentAt: head.timestamp)))
         case "attachment":
             guard let path = head.attachedFile, let index = chipTarget,
                   case .userMessage(let message) = entries[index],
@@ -466,6 +473,8 @@ private struct HistoryLine: Decodable {
     let systemContent: String?
     /// The path of an `attachment` line of type `file`.
     let attachedFile: String?
+    /// A message the user sent while a turn ran, which the CLI saves only as an attachment of that turn.
+    let midTurnMessage: MidTurnMessage?
     /// The model an `assistant` line reports, without the CLI's `<synthetic>` stand-in.
     let assistantModel: String?
     let assistantMessageID: String?
@@ -491,6 +500,7 @@ private struct HistoryLine: Decodable {
         hasToolResult = message?.hasToolResult ?? false
         let attached = type == "attachment" ? container.lenient(Attached.self, forKey: .attachment) : nil
         attachedFile = attached?.type == "file" ? attached?.filename : nil
+        midTurnMessage = attached?.midTurnMessage
         let assistant = type == "assistant" ? container.lenient(AssistantMessage.self, forKey: .message) : nil
         assistantModel = assistant?.model.flatMap { $0.isEmpty || $0 == "<synthetic>" ? nil : $0 }
         assistantMessageID = assistant?.id.flatMap { $0.isEmpty ? nil : $0 }
@@ -583,14 +593,43 @@ private struct HistoryLine: Decodable {
         }
     }
 
+    struct MidTurnMessage {
+        let id: String?
+        let text: String
+        let media: [Media]
+    }
+
     struct Attached: Decodable {
         let type: String?
         let filename: String?
+        let midTurnMessage: MidTurnMessage?
         init(from decoder: Decoder) throws {
             let container = try decoder.container(keyedBy: CodingKeys.self)
             type = container.lenient(String.self, forKey: .type)
             filename = container.lenient(String.self, forKey: .filename)
+            midTurnMessage = type == "queued_command" ? Self.midTurnMessage(container) : nil
         }
-        enum CodingKeys: String, CodingKey { case type, filename }
+
+        /// Task notices, relays and other agents' messages are saved the same way.
+        private static func midTurnMessage(_ container: KeyedDecodingContainer<CodingKeys>) -> MidTurnMessage? {
+            guard container.lenient(String.self, forKey: .commandMode) == "prompt",
+                  container.lenient(Bool.self, forKey: .isMeta) != true else { return nil }
+            if container.contains(.origin) {
+                let origin = try? container.nestedContainer(keyedBy: OriginKeys.self, forKey: .origin)
+                guard origin?.lenient(String.self, forKey: .kind) == "human" else { return nil }
+            }
+            let id = container.lenient(String.self, forKey: .source_uuid)
+            if let text = container.lenient(String.self, forKey: .prompt) {
+                return MidTurnMessage(id: id, text: text, media: [])
+            }
+            guard let blocks = container.lossyArray(of: Block.self, forKey: .prompt)?.elements, !blocks.isEmpty else {
+                return nil
+            }
+            return MidTurnMessage(id: id, text: blocks.compactMap { $0.type == "text" ? $0.text : nil }
+                                      .joined(separator: "\n\n"), media: blocks.compactMap(\.media))
+        }
+
+        enum CodingKeys: String, CodingKey { case type, filename, commandMode, isMeta, origin, source_uuid, prompt }
+        enum OriginKeys: String, CodingKey { case kind }
     }
 }

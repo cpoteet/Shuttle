@@ -249,6 +249,8 @@ public enum EngineEvent: Sendable, Equatable {
     case thinking(id: String, text: String, durationMs: Int?)
     case toolCall(ToolCall)
     case toolResult(ToolResult)
+    /// After the command's result, when the engine finds its changes on its own.
+    case commandChanges(toolCallID: String, files: [FileChange])
     case turnFinished(TurnUsage)
     case taskStarted(TaskSnapshot)
     case taskUpdated(id: String, status: TaskStatus, endedAt: Date?)

@@ -40,6 +40,8 @@ struct ClaudeEventMapper {
     // See docs/notes/implementation-notes.md#task-events
     private let projectDirectory: URL?
     private var hiddenTaskIDs: Set<String> = []
+    /// The session's own tasks a turn waits for; the CLI can still move them to the background.
+    private var foregroundTasks: [String: WireTaskStarted] = [:]
     private var startedTaskKinds: [String: TaskKind] = [:]
     private var taskIDsByToolUse: [String: String] = [:]
     private var outputPathsByToolUse: [String: String] = [:]
@@ -200,7 +202,7 @@ struct ClaudeEventMapper {
         case let .commandLifecycle(commandID, state):
             return lifecycle(commandID.lowercased(), state: state)
 
-        case let .assistant(message, thinkingDurationMs):
+        case let .assistant(message, thinkingDurationMs, updates):
             var events = openAgentTurn()
             let key: MessageKey
             if let id = message.id, !id.isEmpty {
@@ -209,13 +211,20 @@ struct ClaudeEventMapper {
                 anonymousLines += 1
                 key = .anonymous(anonymousLines)
             }
-            for block in message.content {
+            for (place, block) in message.content.enumerated() {
                 let index = rowOfFinalBlock(block, key: key)
                 switch block.type {
                 case "text":
                     if let text = block.text, !text.isEmpty {
                         events.append(.assistantText(messageID: Self.messageID(key, block: index), text: text))
                     }
+                case "thinking" where updates.contains(place) && !Self.isBlank(block.thinking):
+                    let id = Self.messageID(key, block: index)
+                    // See docs/notes/implementation-notes.md#progress-updates
+                    if streamed.hasStreamed(row: index, in: message.id) {
+                        events.append(.thinking(id: id, text: "", durationMs: nil))
+                    }
+                    events.append(.assistantText(messageID: id, text: Self.trimmed(block.thinking)))
                 case "thinking":
                     events.append(.thinking(id: Self.messageID(key, block: index), text: block.thinking ?? "",
                                             durationMs: thinkingDurationMs))
@@ -270,17 +279,20 @@ struct ClaudeEventMapper {
 
         case let .backgroundTasksChanged(tasks):
             for task in tasks where !(task.parent_task_id ?? "").isEmpty { hiddenTaskIDs.insert(task.task_id) }
-            return [.runningTasks(tasks.filter { !hiddenTaskIDs.contains($0.task_id) }.map {
+            let moved = tasks.flatMap { movedToBackground($0.task_id) }
+            return moved + [.runningTasks(tasks.filter { !hiddenTaskIDs.contains($0.task_id) }.map {
                 TaskSnapshot(id: $0.task_id, kind: Self.kind($0.task_type), description: $0.description ?? "",
                              toolCallID: nil, startedAt: $0.start_time.map(Self.date))
             })]
 
         case let .taskUpdated(update):
-            guard !hiddenTaskIDs.contains(update.task_id), let status = update.patch?.status else { return [] }
-            return [.taskUpdated(id: update.task_id, status: Self.status(status),
+            let moved = update.patch?.is_backgrounded == true ? movedToBackground(update.task_id) : []
+            guard !hiddenTaskIDs.contains(update.task_id), let status = update.patch?.status else { return moved }
+            return moved + [.taskUpdated(id: update.task_id, status: Self.status(status),
                                  endedAt: update.patch?.end_time.map(Self.date))]
 
         case let .taskNotification(note):
+            foregroundTasks.removeValue(forKey: note.task_id)
             if note.owned_by_subagent == true { hide(note.task_id) }
             guard !hiddenTaskIDs.contains(note.task_id) else { return [] }
             return notifiedOutput(note) + [.taskFinished(id: note.task_id, status: Self.status(note.status),
@@ -309,8 +321,9 @@ struct ClaudeEventMapper {
         let kind = Self.kind(task.task_type)
         if kind == .subagent, let name = task.description, !name.isEmpty { subagentNames[task.task_id] = name }
         let isBackground = task.is_backgrounded ?? true
-        if task.owned_by_subagent == true || !(task.parent_task_id ?? "").isEmpty
-            || (task.task_type == "local_bash" && !isBackground) {
+        let isSubagents = task.owned_by_subagent == true || !(task.parent_task_id ?? "").isEmpty
+        if !isSubagents, !isBackground { foregroundTasks[task.task_id] = task }
+        if isSubagents || (task.task_type == "local_bash" && !isBackground) {
             hide(task.task_id)
             return []
         }
@@ -333,6 +346,14 @@ struct ClaudeEventMapper {
         let held = heldProgress.removeValue(forKey: task.task_id)
         let newOutput = outputs[task.task_id] != nil ? nil : output ?? held?.output
         return [.taskStarted(snapshot)] + progress(task.task_id, activity: held?.activity, output: newOutput)
+    }
+
+    // See docs/notes/implementation-notes.md#task-events
+    private mutating func movedToBackground(_ taskID: String) -> [EngineEvent] {
+        guard var task = foregroundTasks.removeValue(forKey: taskID) else { return [] }
+        task.is_backgrounded = true
+        hiddenTaskIDs.remove(taskID)
+        return taskStarted(task)
     }
 
     private mutating func hide(_ taskID: String) {
@@ -569,7 +590,10 @@ struct ClaudeEventMapper {
                               text: Self.shownText(ClaudeTools.resultText(wire.content), isError: wire.isError),
                               refusedBy: single ? ClaudeTools.refuser(toolCallID: wire.toolUseID, meta: line.meta,
                                                                       saved: line.permissionDecision) : nil,
-                              fileChange: fileChange, images: images,
+                              fileChange: fileChange,
+                              commandChanges: single ? call.map {
+                                  ClaudeTools.commandChanges(toolName: $0.name, result: line.toolUseResult)
+                              } ?? [] : [], images: images,
                               outputs: wire.isError ? [] : call.map {
                                   ClaudeTools.outputs(toolName: $0.name, input: $0.input, content: wire.content,
                                                       result: single ? line.toolUseResult : nil, looks: looks)
@@ -583,6 +607,12 @@ struct ClaudeEventMapper {
         guard isError, let text, text.hasPrefix(introduction) else { return text }
         return String(text.dropFirst(introduction.count))
     }
+
+    private static func trimmed(_ text: String?) -> String {
+        text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    }
+
+    private static func isBlank(_ text: String?) -> Bool { trimmed(text).isEmpty }
 
     private static func date(milliseconds: Double) -> Date { Date(timeIntervalSince1970: milliseconds / 1000) }
 

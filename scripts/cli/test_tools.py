@@ -139,6 +139,20 @@ class ScrubTests(unittest.TestCase):
         cleaned = self.scrub.text("cwd is /private/tmp/shuttle-record-x/edit here", scratch="/private/tmp/shuttle-record-x/edit")
         self.assertEqual(cleaned, "cwd is /work here")
 
+    def test_the_scratch_folders_dashed_name_goes_too(self):
+        scratch = "/private/var/folders/aa/x_y/T/shuttle-record-send-now-ab_1"
+        dashed = "-private-var-folders-aa-x-y-T-shuttle-record-send-now-ab-1"
+        self.assertEqual(self.scrub.text(f"/private/tmp/claude-502/{dashed}/s/tasks/b.output", scratch),
+                         "/tmp/capture/s/tasks/b.output")
+        self.assertEqual(self.scrub.text(f"projects/{dashed}/s.jsonl", scratch), "projects/-work/s.jsonl")
+
+    def test_pieces_of_tool_input_are_blanked(self):
+        line = {"type": "stream_event", "event": {"type": "content_block_delta", "index": 1,
+                                                  "delta": {"type": "input_json_delta", "partial_json": "var-fol"}}}
+        self.assertEqual(self.scrub.claude_line(line)["event"]["delta"], {"type": "input_json_delta", "partial_json": ""})
+        words = {"type": "stream_event", "event": {"delta": {"type": "text_delta", "text": "hi"}}}
+        self.assertEqual(self.scrub.claude_line(words), words)
+
     def test_claude_account_block_keeps_only_approved_fields(self):
         answer = {"type": "control_response", "response": {"subtype": "success", "request_id": "i1", "response": {
             "models": [{"value": "haiku"}], "commands": [{"name": "mine"}], "agents": [{"name": "mine"}],
@@ -242,6 +256,11 @@ class PrivateCheckTests(unittest.TestCase):
 
     def test_the_user_name_fails(self):
         self.assertEqual(self.check("written by " + os.path.basename(os.path.expanduser("~"))).returncode, 1)
+
+    def test_the_temporary_folder_fails(self):
+        self.assertIn("temporary folder", self.check("/tmp/-private-var-folders-aa-b/x").stdout)
+        self.assertIn("temporary folder", self.check("/private/var/folders/aa/" + "b" * 30 + "/T").stdout)
+        self.assertIn("temporary folder", self.check("/var/folders/aa/" + "b" * 30 + "/T").stdout)
 
     def test_an_email_address_fails(self):
         self.assertIn("email address", self.check('{"email":"someone@example.org"}').stdout)

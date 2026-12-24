@@ -466,6 +466,17 @@ public final class SessionController {
 
     public func interrupt() async { await perform(.interrupt) }
 
+    // See docs/notes/implementation-notes.md#send-now
+    public func sendNow() async {
+        guard canSendNow, !model.isSendingNow else { return }
+        model.isSendingNow = true
+        if await !perform(.sendNow) { model.isSendingNow = false }
+    }
+
+    public var canSendNow: Bool {
+        engine.descriptor.capabilities.canSendNow && model.isTurnRunning && !model.queuedMessageIDs.isEmpty
+    }
+
     public func setModel(_ model: String) async { await change(.model(model)) }
 
     public func setEffort(_ effort: String) async { await change(.effort(effort)) }
@@ -532,15 +543,18 @@ public final class SessionController {
         }
     }
 
-    private func perform(_ control: SessionControl) async {
+    @discardableResult
+    private func perform(_ control: SessionControl) async -> Bool {
         lastActivityAt = now()
-        guard let session = liveSession else { return }
+        guard let session = liveSession else { return false }
         workInFlight += 1
         defer { workInFlight -= 1 }
         do {
             try await session.perform(control)
+            return true
         } catch {
             report(error)
+            return false
         }
     }
 
@@ -773,7 +787,7 @@ public final class SessionController {
             request.permissionMode = mode
         case .setFastMode(let on): request.fastMode = on
         case .setExtraFolders(let folders): request.extraFolders = folders
-        case .interrupt, .stopTask: break
+        case .interrupt, .sendNow, .stopTask: break
         }
     }
 
@@ -835,7 +849,7 @@ public final class SessionController {
         case .setPermissionMode(let mode): .permissionModeChanged(mode)
         case .setFastMode(let on): .fastModeChanged(isOn: on, unavailableReason: nil)
         case .setExtraFolders(let folders): .extraFoldersChanged(folders)
-        case .interrupt, .stopTask: nil
+        case .interrupt, .sendNow, .stopTask: nil
         }
     }
 
@@ -865,7 +879,10 @@ public final class SessionController {
 
     /// nil when the turn changed no files.
     public func undoAvailability(turnID: String) -> UndoAvailability? {
-        guard !isReadOnly, let turn = model.turn(id: turnID), !model.changedFiles(of: turn).isEmpty else { return nil }
+        guard !isReadOnly, let turn = model.turn(id: turnID) else { return nil }
+        guard !model.changedFiles(of: turn).isEmpty else {
+            return ChangedFiles.shown(model.items(of: turn)).isEmpty ? nil : .onlyCommands
+        }
         if !engine.descriptor.capabilities.canUndoFiles { return .unsupported }
         if turn.isUndone { return .undone }
         guard let anchor = model.undoAnchor(of: turn) else { return .noUndoPoint }
@@ -964,6 +981,7 @@ public final class SessionController {
         switch undoAvailability(turnID: turnID) {
         case nil: "This reply changed no files."
         case .unsupported: "This agent can't undo file changes."
+        case .onlyCommands: "Undo doesn't restore changes made by commands."
         case .undone: "This reply was already undone."
         case .noUndoPoint: "The agent started this reply before any message, so it has no undo point."
         case .running: "Wait for the current reply to finish, then undo."

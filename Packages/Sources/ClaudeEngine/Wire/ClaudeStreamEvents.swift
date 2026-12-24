@@ -74,6 +74,7 @@ struct StreamedBlocks {
         let row: Int
         var buffer = ""
         var matched = false
+        var hasDeltas = false
     }
 
     private(set) var openMessage: String?
@@ -94,6 +95,7 @@ struct StreamedBlocks {
               let position = blocks[message]?.lastIndex(where: { $0.apiIndex == apiIndex }),
               var block = blocks[message]?[position], block.type == type else { return nil }
         block.buffer += text
+        block.hasDeltas = true
         blocks[message]?[position] = block
         return (block.row, block.buffer)
     }
@@ -103,6 +105,10 @@ struct StreamedBlocks {
         blocks[message]?[position].matched = true
         if let finalText { blocks[message]?[position].buffer = finalText }
         return blocks[message]?[position].row
+    }
+
+    func hasStreamed(row: Int, in message: String?) -> Bool {
+        message.flatMap { blocks[$0] }?.contains { $0.row == row && $0.hasDeltas } ?? false
     }
 
     mutating func reset() {

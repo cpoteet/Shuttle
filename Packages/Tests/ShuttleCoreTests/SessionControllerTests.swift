@@ -447,6 +447,20 @@ private struct NoFolderEngine: HistorylessEngine {
     func open(_ request: SessionRequest) async throws -> any LiveSession { session }
 }
 
+private struct SendNowEngine: HistorylessEngine {
+    let descriptor = EngineDescriptor(
+        id: .fake, displayName: "Fake", cliName: "fake",
+        capabilities: EngineCapabilities(acceptsInputMidTurn: true, canInterrupt: true, canStopTasks: true,
+                                         changesModelInPlace: true, changesEffortInPlace: true, canUndoFiles: true,
+                                         permissionModes: [], supportsFastMode: false, attachmentKinds: [],
+                                         addsFoldersInPlace: true, canSendNow: true),
+        bundledCatalog: .empty)
+    let session: FakeLiveSession
+
+    func availability() async -> EngineAvailability { .missing(cliName: "fake") }
+    func open(_ request: SessionRequest) async throws -> any LiveSession { session }
+}
+
 private final class HistoryEngine: AgentEngine {
     let descriptor = EngineDescriptor(id: .fake, displayName: "Fake", cliName: "fake", capabilities: .fake,
                                       bundledCatalog: .empty)
@@ -1255,6 +1269,51 @@ struct SessionControllerTests {
         #expect(fake.performed == [.interrupt, .setModel("sonnet"), .setEffort("low"), .setPermissionMode("plan"),
                                    .stopTask(id: "b1")])
         #expect(controller.model.lastError == nil)
+        await controller.close()
+    }
+
+    @Test func sendNowIsForAMessageThatWaits() async throws {
+        let fake = FakeLiveSession(emitting: [.sessionStarted(id: "s1", model: nil), .turnStarted(.user)],
+                                   finishing: false)
+        let controller = SessionController(engine: SendNowEngine(session: fake), request: request)
+        await controller.start()
+        await waitUntil { controller.model.isTurnRunning }
+        await controller.sendNow()
+        #expect(!controller.canSendNow && fake.performed.isEmpty)
+
+        let waiting = UUID()
+        fake.emit(.userMessage(id: waiting, delivery: .queued))
+        await waitUntil { controller.canSendNow }
+        await controller.sendNow()
+        await controller.sendNow()
+        #expect(fake.performed == [.sendNow])
+        #expect(controller.model.isSendingNow)
+
+        fake.emit(.userMessage(id: waiting, delivery: .started))
+        await waitUntil { !controller.model.isSendingNow }
+        #expect(!controller.canSendNow && !controller.model.isSendingNow)
+        await controller.close()
+    }
+
+    @Test func aFailedSendNowCanBeTriedAgain() async {
+        let fake = FakeLiveSession(emitting: [.turnStarted(.user), .userMessage(id: UUID(), delivery: .queued)],
+                                   finishing: false, controlFailure: (.sendNow, CocoaError(.fileNoSuchFile)))
+        let controller = SessionController(engine: SendNowEngine(session: fake), request: request)
+        await controller.start()
+        await waitUntil { controller.canSendNow }
+        await controller.sendNow()
+        #expect(controller.canSendNow && !controller.model.isSendingNow)
+        #expect(controller.model.lastError != nil)
+        await controller.close()
+    }
+
+    @Test func sendNowIsNotOfferedByEveryEngine() async {
+        let fake = FakeLiveSession(emitting: [.turnStarted(.user), .userMessage(id: UUID(), delivery: .queued)],
+                                   finishing: false)
+        let controller = SessionController(engine: FakeEngine(session: fake), request: request)
+        await controller.start()
+        await waitUntil { !controller.model.queuedMessageIDs.isEmpty }
+        #expect(!controller.canSendNow)
         await controller.close()
     }
 

@@ -49,7 +49,7 @@ public struct ClaudeEngine: AgentEngine {
                                      summary: "Runs everything without asking"),
             ],
             supportsFastMode: true, attachmentKinds: [.image, .document, .file], addsFoldersInPlace: true,
-            noFolderModes: ClaudeNoFolder.modes, opensAhead: true),
+            noFolderModes: ClaudeNoFolder.modes, opensAhead: true, canSendNow: true),
         bundledCatalog: ClaudeBundledCatalog.catalog, usagePageURL: URL(string: "https://claude.ai/settings/usage"),
         companionApp: CompanionApp(name: "Claude Desktop", sessionLinkPrefix: "claude://resume?session="),
         sideChatNote: "It knows what was said here, but can't open files or run anything.")
@@ -126,6 +126,7 @@ public struct ClaudeEngine: AgentEngine {
         // See docs/notes/implementation-notes.md#cli-feature-variables
         environment["CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING"] = "1"
         environment["CLAUDE_CODE_ENABLE_TODO_TOOLS"] = "1"
+        environment["CLAUDE_CODE_BASH_EDIT_DIFF"] = "1"
         environment.merge(extraEnvironment) { _, extra in extra }
         // An empty resume id counts as none, as in `ClaudeArguments`; the CLI's own ids are lowercase.
         let resuming = !(request.resumeSessionID ?? "").isEmpty

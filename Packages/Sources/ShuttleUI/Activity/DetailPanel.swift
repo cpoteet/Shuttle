@@ -142,8 +142,15 @@ public struct DetailPanel: View {
                         .fontWeight(.medium)
                         .fixedSize()
                 }
-                LineCounts(added: change.added, removed: change.removed)
-                    .fixedSize()
+                if change.isDeleted {
+                    Text("Deleted")
+                        .fontWeight(.medium)
+                        .fixedSize()
+                }
+                if change.lineCount != .unknown {
+                    LineCounts(added: change.added, removed: change.removed)
+                        .fixedSize()
+                }
             }
         case .sideChat:
             Text("Beside the main conversation")

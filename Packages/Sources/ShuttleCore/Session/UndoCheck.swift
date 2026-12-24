@@ -53,6 +53,8 @@ public enum UndoAvailability: Sendable, Equatable {
     /// The agent started the turn and no earlier turn has a message to rewind to.
     case noUndoPoint
     case undone, unsupported
+    /// Only commands changed files in the turn, which Undo doesn't restore.
+    case onlyCommands
 }
 
 public struct UndoPlan: Sendable, Equatable {

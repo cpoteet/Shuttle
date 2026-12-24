@@ -54,12 +54,15 @@ public struct EngineCapabilities: Sendable, Equatable {
     public let savesCopiesAtOpen: Bool
     /// Opening a saved session changes nothing in it, so it may open before a message is sent.
     public let opensAhead: Bool
+    /// A message sent mid-turn can wait behind a running command, and `SessionControl.sendNow` gets it read.
+    public let canSendNow: Bool
 
     public init(acceptsInputMidTurn: Bool, canInterrupt: Bool, canStopTasks: Bool, changesModelInPlace: Bool,
                 changesEffortInPlace: Bool, canUndoFiles: Bool, permissionModes: [PermissionModeOption],
                 supportsFastMode: Bool, attachmentKinds: Set<Attachment.Kind>, addsFoldersInPlace: Bool,
                 reportsBackgroundTasks: Bool = true, reportsPlanUsage: Bool = true, assignsSessionIDs: Bool = false,
-                noFolderModes: [String] = [], savesCopiesAtOpen: Bool = false, opensAhead: Bool = false) {
+                noFolderModes: [String] = [], savesCopiesAtOpen: Bool = false, opensAhead: Bool = false,
+                canSendNow: Bool = false) {
         self.acceptsInputMidTurn = acceptsInputMidTurn
         self.canInterrupt = canInterrupt
         self.canStopTasks = canStopTasks
@@ -76,6 +79,7 @@ public struct EngineCapabilities: Sendable, Equatable {
         self.noFolderModes = noFolderModes
         self.savesCopiesAtOpen = savesCopiesAtOpen
         self.opensAhead = opensAhead
+        self.canSendNow = canSendNow
     }
 }
 
@@ -210,6 +214,7 @@ public struct UserInput: Sendable, Equatable {
 
 public enum SessionControl: Sendable, Equatable {
     case interrupt
+    case sendNow
     case setModel(String)
     case setEffort(String)
     case setPermissionMode(String)

@@ -1691,7 +1691,47 @@ replayed line.
 
 `ClaudeEngine.open` sets `CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING=1` (file checkpoints, for rewinding files) and
 `CLAUDE_CODE_ENABLE_TODO_TOOLS=1` (Claude's task checklist tools) in the CLI's environment. Both are off under `-p`
-otherwise (spike Q2, Q8). `extraEnvironment` still wins over them.
+otherwise (spike Q2, Q8). `CLAUDE_CODE_BASH_EDIT_DIFF=1` makes every Bash result say what the command changed (see
+[Changes made by commands](#changes-made-by-commands)); without it, in 2.1.357, Opus got the report and Haiku and Sonnet
+didn't. It adds 10 to 70 ms to a command. `extraEnvironment` still wins over them.
+
+## Progress updates
+
+Claude's newer models write what they tell the user between tool calls as `thinking` blocks, not as text: the API calls
+them progress updates. Until December 2026 Shuttle folded them away with the reasoning, so an answer to a message sent
+mid-turn was never seen. The mapper turns them into `.assistantText`, so they show wherever a reply does.
+
+- **Live**, the `assistant` line names them: `narration_block_indexes` holds their places in that line's `content` (one
+  block per line, so `[0]`), not the API's block indexes.
+- **Saved lines** don't have that field. `staysIfReplyIsCut` stands on updates only (1,805 of 1,805 in Chris's
+  sessions, none on reasoning; written since about 2.1.331). With `thinkingDisplay: "updates"` every thinking block with
+  text is one, as the API documents. Older `summarized` lines can't be told apart and stay thinking.
+- **Streaming.** Nothing in the deltas says that a block is an update, so it streams as thinking until its final line, 1
+  or 2 ms later. The mapper then blanks that thinking row, which never shows, and sends the text under the same block id.
+- The text is the API's summary of what the model wrote, so small talk in it can be lost. A line in the system prompt
+  that asks for a plain answer to messages sent mid-turn made no difference in eight tries, so there is none.
+
+Codex sends such notes as ordinary `agentMessage` items (phase `commentary`), which have always shown.
+
+## Send now
+
+A message sent mid-turn reaches Claude only when the running tool returns, however long that takes. "Send now" under
+the waiting message (`EngineCapabilities.canSendNow`, `SessionControl.sendNow`) moves what the turn waits for to the
+background with `background_tasks`, the terminal's Ctrl+B: the tool returns at once, the message is read, the turn goes
+on and the command runs to its end, listed as a background task.
+
+- The CLI also has `interrupt` with `send_now: true`. Under `-p` it answered `stopped` in every try: the command was
+  killed and Claude dropped its task. Stop already does that.
+- The CLI can move a command only once it has reported it with `task_started`, about 3 seconds after it starts; before
+  that the request succeeds and does nothing. So the session remembers the request and repeats it at each foreground
+  `task_started`, until a message is reported `started` or the turn ends. A repeat never sets the flag again.
+- It speeds up nothing while Claude writes text or thinks: the message is read at the next tool call.
+
+Codex has no button, since its server has no request to end a wait. `turn/steer` hands it the message at once, and while
+a command runs it usually stops waiting for the command and answers within 1 to 4 s
+(`liveSteeringIsReadDuringACommand`). Not always: a message sent while Codex still decided on the command waited for all
+of it in 4 of 8 tries. `/compact`, `/review` and what follows them wait too (see [Codex sessions](#codex-sessions)),
+until the turn ends.
 
 ## Turns in the model
 
@@ -1913,6 +1953,21 @@ On the largest real session measured (1,231 items), building the rows takes a me
 update in a release build and parsing the markdown 0.5 ms. That is well inside a frame, so the rows are rebuilt on
 every update with no cache.
 
+### Changes made by commands
+
+`ToolResult.commandChanges` holds what a command changed in the repository. `ChangedFiles.shown` merges it with the
+agent's own edits for the card; `ChangedFiles.collect`, which every undo path uses, takes the edits alone, since neither
+agent's undo restores what a command did. A row only commands touched has a terminal icon and `isFromCommand`. A file
+made and deleted within the turn is left out. When only commands changed files, availability is `.onlyCommands` and the
+card says why it has no Undo. Deleted files come after the others, and files in a
+temporary folder last, unless the session's own folder is in one. Of more
+than four files the card shows three and "Show N more"; the header has the lines of all of them.
+
+Claude reports the changes in `tool_use_result.bashEditDiff`, saved with the session: `files` has the diffs of at most
+five files, `changedFiles` every path, and `changedLines` (when it is there, parallel to `changedFiles`) the counts. A
+file without a diff shows its counts, or none when they are unknown, and says "No preview of this change". For Codex see
+[Codex command changes](#codex-command-changes).
+
 ## Following the thread
 
 `ThreadView` follows the end of the thread while the reader is there, and only the reader's own actions change
@@ -1948,7 +2003,7 @@ that. `ScrollFollow` (a pure type) decides from intent, not from geometry alone:
   one landing while the end was 120 pt or more away (a taller bottom area) could switch following off.
 - **Sending** (a new user message in the model, which only a send records after history loads) follows and scrolls to
   the end.
-- **Expanding or collapsing a row** (work summary, tool, thinking) is reported by the row through `RowToggleRelay`
+- **Expanding or collapsing a row** (work summary, tool, thinking, changed files) is reported by the row through `RowToggleRelay`
   before it toggles, with its direction, and never scrolls the thread. An expand stops following at once; 350 ms
   after the last toggle following comes back only if it was on and the end of the thread is still in view (the
   expanded row ends at the bottom). A collapse while following (or while an expand that was following settles, as in a
@@ -2113,7 +2168,11 @@ or its text blocks joined (Shuttle sends text blocks, and the CLI may record the
   that message is still its turn's last row, and only when the text's trailing lines, each exactly `@"<path>"` or
   `@<path>` with an absolute path, include one for the same standardized path. That line is removed, so the text is
   what Chris typed, as live shows it, and a files-only message ends with empty text. A mention typed inside the text
-  (`@/abs/note.txt What is…`) stays as written with no chip, as live shows it. Other `attachment` types are skipped.
+  (`@/abs/note.txt What is…`) stays as written with no chip, as live shows it.
+  An `attachment` of type `queued_command` is a message sent while a turn ran, which has no user line: it shows in
+  that turn, under its `source_uuid`, and starts none. Only `commandMode: "prompt"` from a person counts (origin kind
+  `human`, or no origin); task notices, relays and other agents' messages are saved the same way. Other `attachment`
+  types are skipped.
   The title drops trailing mention lines too, so a session is never titled `@"…"`.
 - `system/compact_boundary`: `.compacted`, held until it has a place. The CLI writes the boundary before the
   `/compact` command line, so the notice is emitted as soon as the next turn has started (after its user message,
@@ -2714,7 +2773,9 @@ commands and every top-level subagent, foreground or background. The mapper hide
 every later event for it (updates, notifications, progress, list entries) when:
 
 - its `task_started` has `owned_by_subagent: true` or a `parent_task_id`, or is a `local_bash` with
-  `is_backgrounded: false` (a foreground command, which is already a thread tool row);
+  `is_backgrounded: false` (a foreground command, which is already a thread tool row), until the CLI moves it to the
+  background (see [Send now](#send-now)): the list that names it, or `task_updated` with `is_backgrounded: true`, then
+  brings its `.taskStarted`;
 - a `background_tasks_changed` entry has a `parent_task_id` (a subagent's background command is listed before its
   `task_started`, and the entry has no `owned_by_subagent`);
 - a `task_notification` has `owned_by_subagent: true`.
@@ -3938,6 +3999,31 @@ could be reversed.
   undo to a message it has not seen live. A turn seen live keeps its live record.
 - **Not covered:** files that commands changed, and a subagent's own patches, which arrive on its thread. When either
   touched the same lines, the undo refuses. An `add` over an existing file does not say what was there.
+
+## Codex command changes
+
+Codex reports what its patches changed, in `fileChange` items and `turn/diff/updated`, and nothing of what a command
+did. So `CodexCommandChanges` compares the repository before and after commands, and sends `.commandChanges` a moment
+after the command's result.
+
+- **Snapshots.** `RepositorySnapshots` keeps a bare git folder of its own in the temporary folder, with a copy of the
+  repository's index and its objects as alternates, and writes a tree there with `git add --all` and `write-tree`. The
+  repository's index, refs and config are not touched, and its filters and fsmonitor are off, so nothing a repository
+  configures runs. Line-ending rules stay on, as the copied index was made with them. Ignored files are not seen. Git may refresh the date of an object that is
+  already there. The folder goes with the session; its name carries the app's process id, so the next one made removes
+  what an app that has quit left.
+- **When.** `turn/started` takes the baseline; each finished command compares and moves it on. Codex can report a fast
+  command's start after it has ended, so there is no snapshot "before" a command. Commands Codex classes as only
+  reading, listing or searching are skipped, and so is one of an earlier turn that ends later. The baseline takes 20 to
+  70 ms in Chris's repositories, and no command has started sooner than a second after its turn.
+- **Credit.** Files patched since the last look are left out, since their patch lists them; a refused or failed patch
+  hides nothing. An edit Chris makes while
+  the turn runs is credited to the next command.
+- **Limits.** Above 100 files or 20,000 lines the card has counts without diffs. A git call that takes over 10 s ends it
+  for the session. A folder outside a repository reports nothing, and is looked at again with each turn.
+- **Not saved.** Codex's history has no trace of these changes, so a thread opened again after a relaunch lists only the
+  patches.
+- `/usr/bin/git` is never run: without the developer tools it opens an installer.
 
 ## Codex approvals and questions
 

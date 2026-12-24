@@ -749,6 +749,24 @@ struct SessionModelTests {
         #expect(model.items[0].id == "thinking-m#0")
     }
 
+    @Test func aCommandsChangesJoinItsResult() {
+        let model = SessionModel()
+        let change = FileChange(path: "/p/a", isNewFile: false, isFromCommand: true, hunks: [],
+                                lineCount: .totals(added: 5, removed: 2))
+        model.apply(.turnStarted(.user))
+        model.apply(.toolCall(ToolCall(id: "c", name: "Bash", kind: .command, summary: "x")))
+        model.apply(.toolResult(ToolResult(toolCallID: "c", isError: false, text: "out")))
+        model.apply(.commandChanges(toolCallID: "c", files: [change]))
+        model.apply(.commandChanges(toolCallID: "c", files: [change]))
+        #expect(model.stats.linesAdded == 5 && model.stats.linesRemoved == 2)
+        guard case .tool(_, let result?) = model.items.last else { Issue.record("no result"); return }
+        #expect(result.text == "out" && result.commandChanges == [change])
+
+        model.apply(.toolCall(ToolCall(id: "d", name: "Bash", kind: .command, summary: "y")))
+        model.apply(.toolResult(ToolResult(toolCallID: "d", isError: false, commandChanges: [change])))
+        #expect(model.stats.linesAdded == 10 && model.stats.linesRemoved == 4)
+    }
+
     @Test func toolResultCarriesFileChange() throws {
         let model = SessionModel()
         let change = edit("/p/a.swift", added: 2, removed: 1)

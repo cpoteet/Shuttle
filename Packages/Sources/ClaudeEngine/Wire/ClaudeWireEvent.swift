@@ -15,7 +15,8 @@ enum ClaudeWireEvent {
     case taskNotification(WireTaskNotification)
     case taskProgress(WireTaskProgress)
     case backgroundTasksChanged([WireTask])
-    case assistant(WireAssistantMessage, thinkingDurationMs: Int?)
+    /// `updates`: the thinking blocks that are notes to the user, by their place in the line's content.
+    case assistant(WireAssistantMessage, thinkingDurationMs: Int?, updates: Set<Int>)
     /// A local command's output, which the CLI sends as an assistant line of its own.
     case commandOutput(id: String, text: String)
     case streamEvent(WireStreamEvent)
@@ -73,7 +74,7 @@ enum ClaudeWireEvent {
             if head.isSubagentLine { return subagentCalls(line, decoder) }
             guard let wire = try? decoder.decode(WireAssistantLine.self, from: line) else { return nil }
             if let output = wire.commandOutput { return .commandOutput(id: output.id, text: output.text) }
-            return .assistant(wire.message, thinkingDurationMs: wire.thinking_duration_ms)
+            return .assistant(wire.message, thinkingDurationMs: wire.thinking_duration_ms, updates: wire.updates)
         case "stream_event":
             guard !head.isSubagentLine else { return nil }
             return WireStreamEvent.decode(line, decoder).map { .streamEvent($0) }
@@ -299,7 +300,7 @@ struct WireTaskStarted: Decodable {
     let start_time: Double?
     /// nil when missing or unreadable. See docs/notes/implementation-notes.md#foreground-agent-start-time
     let written_at: Date?
-    let is_backgrounded: Bool?
+    var is_backgrounded: Bool?
     let owned_by_subagent: Bool?
     let parent_task_id: String?
     let session_id: String?
@@ -334,12 +335,14 @@ struct WireTaskUpdated: Decodable {
     struct Patch: Decodable {
         let status: String?
         let end_time: Double?
+        let is_backgrounded: Bool?
         init(from decoder: Decoder) throws {
             let container = try decoder.container(keyedBy: CodingKeys.self)
             status = container.lenient(String.self, forKey: .status)
             end_time = container.lenient(Double.self, forKey: .end_time)
+            is_backgrounded = container.lenient(Bool.self, forKey: .is_backgrounded)
         }
-        enum CodingKeys: String, CodingKey { case status, end_time }
+        enum CodingKeys: String, CodingKey { case status, end_time, is_backgrounded }
     }
     let task_id: String
     let patch: Patch?
@@ -425,6 +428,7 @@ struct WireAssistantMessage: Decodable {
 private struct WireAssistantLine: Decodable {
     let message: WireAssistantMessage
     let thinking_duration_ms: Int?
+    let updates: Set<Int>
     let commandOutput: (id: String, text: String)?
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -432,6 +436,11 @@ private struct WireAssistantLine: Decodable {
         thinking_duration_ms = (container.lenient(Double.self, forKey: .thinking_duration_ms)
             ?? container.lenient(Double.self, forKey: .thinkingDurationMs))
             .flatMap { Int(exactly: $0.rounded()) }
+        // See docs/notes/implementation-notes.md#progress-updates
+        let isSavedUpdate = container.lenient(Bool.self, forKey: .staysIfReplyIsCut) == true
+            || container.lenient(String.self, forKey: .thinkingDisplay) == "updates"
+        updates = isSavedUpdate ? Set(message.content.indices)
+            : Set(container.lossyArray(of: Int.self, forKey: .narration_block_indexes)?.elements ?? [])
         // See docs/notes/implementation-notes.md#local-command-output
         if message.model == "<synthetic>", container.contains(.local_command_source),
            !((try? container.decodeNil(forKey: .local_command_source)) ?? true) {
@@ -442,7 +451,10 @@ private struct WireAssistantLine: Decodable {
         }
     }
     /// `thinkingDurationMs` is the history file's name for the field.
-    enum CodingKeys: String, CodingKey { case message, thinking_duration_ms, thinkingDurationMs, local_command_source }
+    enum CodingKeys: String, CodingKey {
+        case message, thinking_duration_ms, thinkingDurationMs, local_command_source
+        case narration_block_indexes, staysIfReplyIsCut, thinkingDisplay
+    }
 }
 
 enum LocalCommandText {

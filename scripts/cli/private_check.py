@@ -3,7 +3,7 @@
 
 Usage: python3 -I scripts/cli/private_check.py FILE...
 Exit 1 and one line per finding (file, line number and what kind, never the text itself) when a file holds the
-home folder, the user name, an email address or a token-shaped string. See scripts/cli/README.md
+home folder, this Mac's temporary folder, the user name, an email address or a token-shaped string. See scripts/cli/README.md
 """
 import os
 import re
@@ -15,6 +15,7 @@ ALLOWED_EMAILS = {"me@example.com", "user@example.com", "noreply@anthropic.com"}
 EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}")
 CHECKS = [
     ("home folder", re.compile(re.escape(HOME) + r"\b|-Users-" + re.escape(USER) + "-")),
+    ("temporary folder", re.compile(r"-var-folders-|/var/folders/\w\w/\w{20,}")),
     ("user name", re.compile(rf"(?<![A-Za-z0-9]){re.escape(USER)}(?![A-Za-z0-9])", re.IGNORECASE)),
     ("token", re.compile(r"Bearer [A-Za-z0-9._~+/=-]{16,}|\b(?:gh[pousr]|github_pat)_[A-Za-z0-9_]{20,}|\b(?:sk|ctx7sk|xox[abp])-[A-Za-z0-9_-]{16,}")),
 ]

@@ -52,18 +52,36 @@ public struct DiffHunk: Sendable, Equatable {
 }
 
 public struct FileChange: Sendable, Equatable {
-    public let path: String
-    public let isNewFile: Bool
-    public let hunks: [DiffHunk]
-
-    public init(path: String, isNewFile: Bool, hunks: [DiffHunk]) {
-        self.path = path
-        self.isNewFile = isNewFile
-        self.hunks = hunks
+    public enum LineCount: Sendable, Equatable {
+        case inHunks
+        case totals(added: Int, removed: Int)
+        case unknown
     }
 
-    public var added: Int { count(.added) }
-    public var removed: Int { count(.removed) }
+    public let path: String
+    public let isNewFile: Bool
+    public let isDeleted: Bool
+    /// Changed by a command, so the agent's own undo doesn't cover it.
+    public let isFromCommand: Bool
+    public let hunks: [DiffHunk]
+    public let lineCount: LineCount
+
+    public init(path: String, isNewFile: Bool, isDeleted: Bool = false, isFromCommand: Bool = false,
+                hunks: [DiffHunk], lineCount: LineCount = .inHunks) {
+        self.path = path
+        self.isNewFile = isNewFile
+        self.isDeleted = isDeleted
+        self.isFromCommand = isFromCommand
+        self.hunks = hunks
+        self.lineCount = lineCount
+    }
+
+    public var added: Int {
+        if case .totals(let added, _) = lineCount { added } else { count(.added) }
+    }
+    public var removed: Int {
+        if case .totals(_, let removed) = lineCount { removed } else { count(.removed) }
+    }
 
     private func count(_ kind: DiffLine.Kind) -> Int {
         hunks.reduce(0) { total, hunk in total + hunk.lines.count { $0.kind == kind } }
@@ -100,17 +118,20 @@ public struct ToolResult: Sendable, Equatable {
     /// nil for a call nobody refused.
     public let refusedBy: Refuser?
     public let fileChange: FileChange?
+    /// What a command changed in the repository.
+    public var commandChanges: [FileChange]
     public let images: [Attachment]
     public let outputs: [ToolOutput]
 
     public init(toolCallID: String, isError: Bool, text: String? = nil, refusedBy: Refuser? = nil,
-                fileChange: FileChange? = nil, images: [Attachment] = [],
+                fileChange: FileChange? = nil, commandChanges: [FileChange] = [], images: [Attachment] = [],
                 outputs: [ToolOutput] = []) {
         self.toolCallID = toolCallID
         self.isError = isError
         self.text = text
         self.refusedBy = refusedBy
         self.fileChange = fileChange
+        self.commandChanges = commandChanges
         self.images = images
         self.outputs = outputs
     }

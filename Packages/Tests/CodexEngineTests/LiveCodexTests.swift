@@ -348,6 +348,57 @@ import UniformTypeIdentifiers
         }
     }
 
+    /// Codex sometimes waits for the command first: docs/notes/implementation-notes.md#send-now
+    @Test(.enabled(if: LiveCodex.enabled), .timeLimit(.minutes(4)))
+    func liveSteeringIsReadDuringACommand() async throws {
+        for attempt in 1...3 {
+            if try await Self.isSteeringReadDuringACommand() { return }
+            print("LIVE[steer]| attempt \(attempt): Codex waited for the command")
+        }
+        Issue.record("no message was read while a command ran, in three tries")
+    }
+
+    private static func isSteeringReadDuringACommand() async throws -> Bool {
+        var isRead = false
+        try await LiveCodex.withSession("steer", mode: CodexModes.workspace) { live in
+            let start = await live.log.events.count
+            try await live.session.send(UserInput(text: "Run exactly this shell command and wait for it to finish: "
+                + "sleep 40. Then reply with the single word done."))
+            _ = try await LiveCodex.waitForProcess(running: "sleep 40", within: .seconds(60))
+            try await Task.sleep(for: .seconds(2))
+            try await live.session.send(UserInput(text: "Before anything else, tell me the word BANANA."))
+            let deadline = ContinuousClock.now + .seconds(20)
+            while !isRead, ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(100))
+                isRead = await live.log.events.dropFirst(start).contains { $0.assistantText?.text.contains("BANANA") == true }
+            }
+            try await live.session.perform(.interrupt)
+            _ = try await LiveCodex.first(live.log, after: start, within: .seconds(30), "turnFinished") {
+                $0.turnFinished
+            }
+        }
+        return isRead
+    }
+
+    @Test(.enabled(if: LiveCodex.enabled), .timeLimit(.minutes(3)))
+    func liveCommandChangesAreFound() async throws {
+        try await LiveCodex.withSession("command-changes", mode: CodexModes.workspace) { live in
+            let git = Process()
+            git.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+            git.arguments = ["init", "--quiet", live.folder.path]
+            try git.run()
+            git.waitUntilExit()
+            try Data("x\n".utf8).write(to: live.folder.appending(path: "made.txt"))
+            let events = try await LiveCodex.runTurn(live, UserInput(text: "Run exactly this shell command: "
+                + "`printf 'y\\n' >> made.txt`. Then reply with the single word done."))
+            let changes = events.compactMap { event in
+                if case .commandChanges(_, let files) = event { files } else { nil }
+            }.flatMap { $0 }
+            #expect(changes.map { ($0.path as NSString).lastPathComponent } == ["made.txt"])
+            #expect(changes.first?.added == 1 && changes.first?.removed == 0)
+        }
+    }
+
     /// Nothing is sent after the reopen: were the mode wrong, a turn would run in the config's full access.
     @Test(.enabled(if: LiveCodex.enabled), .timeLimit(.minutes(3)))
     func liveResumeKeepsTheStricterMode() async throws {

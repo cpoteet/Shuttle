@@ -114,6 +114,32 @@ import Testing
         #expect(ClaudeTools.fileChange(toolName: "Bash", input: nil, result: patch) == nil)
     }
 
+    @Test func aCommandReportsWhatItChanged() throws {
+        let result = try Self.json(#"""
+        {"stdout":"","bashEditDiff":{"files":[
+          {"filePath":"/p/a.txt","hunks":[{"oldStart":1,"oldLines":1,"newStart":1,"newLines":1,"lines":["-x","+y"]}]},
+          {"filePath":"/p/new.txt","created":true,"hunks":[{"oldStart":0,"oldLines":0,"newStart":1,"newLines":1,"lines":["+n"]}]},
+          {"filePath":"/p/old.txt","deleted":true,"hunks":[{"oldStart":1,"oldLines":1,"newStart":0,"newLines":0,"lines":["-o"]}]}],
+          "moreFiles":1,"changedFiles":["/p/a.txt","/p/new.txt","/p/old.txt","/p/big.txt"],
+          "changedLines":[{"added":1,"removed":1},{"added":1,"removed":0},{"added":0,"removed":1},{"added":217,"removed":220}]}}
+        """#)
+        let changes = ClaudeTools.commandChanges(toolName: "Bash", result: result)
+        #expect(changes.map(\.path) == ["/p/a.txt", "/p/new.txt", "/p/old.txt", "/p/big.txt"])
+        #expect(changes.map(\.isNewFile) == [false, true, false, false])
+        #expect(changes.map(\.isDeleted) == [false, false, true, false])
+        #expect(changes.map(\.added) == [1, 1, 0, 217] && changes.map(\.removed) == [1, 0, 1, 220])
+        #expect(changes.allSatisfy { $0.isFromCommand })
+    }
+
+    @Test func aCommandsFilesWithoutCountsSayTheyAreUnknown() throws {
+        let named = try Self.json(#"{"bashEditDiff":{"files":[],"moreFiles":1,"changedFiles":["/p/i.icns"]}}"#)
+        #expect(ClaudeTools.commandChanges(toolName: "Bash", result: named)
+            == [FileChange(path: "/p/i.icns", isNewFile: false, isFromCommand: true, hunks: [], lineCount: .unknown)])
+        let unavailable = try Self.json(#"{"bashEditDiff":{"files":[],"moreFiles":0,"shared":true,"unavailable":true}}"#)
+        #expect(ClaudeTools.commandChanges(toolName: "Bash", result: unavailable).isEmpty)
+        #expect(ClaudeTools.commandChanges(toolName: "Bash", result: "Error: Exit code 1").isEmpty)
+    }
+
     @Test func failedEditHasNoFileChange() {
         let events = Self.map([
             Self.toolUse("t1", "Edit", input: #"{"file_path":"/p/a.txt","old_string":"x","new_string":"y"}"#),

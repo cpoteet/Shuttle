@@ -95,6 +95,8 @@ feature is tested on sessions recorded from older versions and nothing looks at 
 | Approvals: why it asks (`decision_reason`) | | `aCardSaysWhyItAsks` |
 | Approvals: what an edit would change | | `anEditCardCarriesTheChange` |
 | Interrupting, and sending while it works | | `interruptStopsAForegroundCommand`, `sendWhileWorkingQueues` |
+| Send now (`background_tasks`): a waiting message is read and the command goes on | `aNewSessionTakesEveryControlBeforeAMessage` (that the request is known) | `sendNowGetsAMessageReadDuringACommand` |
+| Changed files card: what a command changed (`CLAUDE_CODE_BASH_EDIT_DIFF`, `bashEditDiff`) | | `aCommandsChangesAreReported` |
 | Background tasks: start, finish, stop, quit | | `backgroundTaskEndToEnd`, `stopTaskEndsABackgroundCommand`, `terminateNowStopsClaudeAndItsBackgroundCommand` |
 | Subagents | | `subagentRunsAsATask` |
 | Checklist | | `checklistAppears` |
@@ -121,7 +123,8 @@ feature is tested on sessions recorded from older versions and nothing looks at 
 | Message types Shuttle doesn't know | Drift record, as you work | |
 | Open in Claude Desktop: not checked, since the link belongs to the desktop app and would add a thread to it | | |
 
-Recorded only: thinking blocks, PDF attachments, permission-denied notices (that they name a subagent is tested with
+Recorded only: thinking blocks, progress updates (`narration_block_indexes`; on saved lines `staysIfReplyIsCut` and
+`thinkingDisplay`, tested with made-up lines), PDF attachments, permission-denied notices (that they name a subagent is tested with
 made-up lines), running a plugin's command, and MCP servers beyond their count. Tested with made-up lines only: the
 notice for servers that failed or need a sign-in, and a switch to another model (`model_fallback`,
 `model_refusal_fallback`, `model_consent_fallback`), which can't be brought about on purpose.
@@ -138,7 +141,8 @@ notice for servers that failed or need a sign-in, and a switch to another model 
 | Interrupting, and background commands | | `liveInterruptLeavesTaskThenStop` |
 | Undo | | `liveUndoRestoresPatch` |
 | Compact and review | | `liveCompactAndReviewWaitForTheRunningTurn` |
-| Steering a running turn | | `liveAnswerReachesTheRunningTurn` |
+| Steering a running turn, also during a command | | `liveAnswerReachesTheRunningTurn`, `liveSteeringIsReadDuringACommand` |
+| Changed files card: what a command changed | | `liveCommandChangesAreFound` |
 | Command approvals: allow, and decline with a note | | `noFolderAsksThenSaves`, `noFolderSaveElsewhere` |
 | Approvals from a subagent | | `liveSubagentApproval` |
 | Command approvals: the exact command, and why it asks | Codex schema (`everyFieldOfACommandApprovalIsInTheSchema`) | `liveForcedDeleteSaysWhyItAsks` |

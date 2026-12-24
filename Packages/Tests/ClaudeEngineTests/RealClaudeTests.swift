@@ -96,6 +96,7 @@ struct RealClaudeTests {
                 try await session.perform(.setEffort("low"))
                 try await session.perform(.setFastMode(false))
                 try await session.perform(.setExtraFolders([other]))
+                try await session.perform(.sendNow)
                 try await session.perform(.interrupt)
                 let events = log.events
                 try #require(events.contains { if case .modelChanged(let model) = $0 { model.contains("sonnet") } else { false } })
@@ -109,7 +110,7 @@ struct RealClaudeTests {
             await session.close()
             #expect(await log.waitUntilFinished())
             if let failure { throw failure }
-            print("REAL CLI claude controls: model, mode, effort, fast mode, folders and interrupt taken")
+            print("REAL CLI claude controls: model, mode, effort, fast mode, folders, send now and interrupt taken")
         }
     }
 

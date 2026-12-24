@@ -31,8 +31,9 @@ import Testing
     // MARK: - Layout
 
     private static func message(_ text: String, attachments: [ThreadAttachment] = [], isQueued: Bool = false,
-                                sentAt: Date? = sentAt, hovered: Bool = false) -> UserMessageView {
-        UserMessageView(text: text, attachments: attachments, isQueued: isQueued, sentAt: sentAt,
+                                sentAt: Date? = sentAt, sendNow: SendNowState? = nil,
+                                hovered: Bool = false) -> UserMessageView {
+        UserMessageView(text: text, attachments: attachments, isQueued: isQueued, sentAt: sentAt, sendNow: sendNow,
                         hover: MessageHover(isOver: hovered))
     }
 
@@ -260,6 +261,19 @@ import Testing
             "You said: both", time, time, "Copy message", "Queued",
             "You said: untimed", "Copy message",
         ])
+    }
+
+    @Test func aWaitingMessageOffersSendNow() async throws {
+        let host = Self.host(VStack {
+            Self.message("waits", isQueued: true, sendNow: .offered)
+            Self.message("pressed", isQueued: true, sendNow: .sending)
+        })
+        let time = MessageTime.text(for: Self.sentAt, now: Date())
+        #expect(try await AccessibilityText.read(in: host) == [
+            "You said: waits", time, "Queued", "Send now", "You said: pressed", time, "Sending…",
+        ])
+        #expect(Self.host(Self.message("ok", isQueued: true, sendNow: .offered)).fittingSize.height
+            == Self.host(Self.message("ok")).fittingSize.height)
     }
 
     // MARK: - Attachments

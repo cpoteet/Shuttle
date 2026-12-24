@@ -70,6 +70,27 @@ enum ClaudeTools {
         return FileChange(path: path, isNewFile: false, hunks: patch.compactMap(hunk))
     }
 
+    // See docs/notes/implementation-notes.md#changes-made-by-commands
+    static func commandChanges(toolName: String, result: JSONValue?) -> [FileChange] {
+        guard toolName == "Bash", let report = result?["bashEditDiff"] else { return [] }
+        let names = (report["changedFiles"]?.arrayValue ?? []).compactMap(\.stringValue)
+        let created = Set((report["createdFiles"]?.arrayValue ?? []).compactMap(\.stringValue))
+        let counts = report["changedLines"]?.arrayValue ?? []
+        let shown = (report["files"]?.arrayValue ?? []).compactMap { file -> FileChange? in
+            guard let path = file["filePath"]?.stringValue, !path.isEmpty else { return nil }
+            return FileChange(path: path, isNewFile: file["created"]?.boolValue == true || created.contains(path),
+                              isDeleted: file["deleted"]?.boolValue == true, isFromCommand: true,
+                              hunks: (file["hunks"]?.arrayValue ?? []).compactMap(hunk))
+        }
+        let shownPaths = Set(shown.map(\.path))
+        return shown + names.enumerated().filter { !shownPaths.contains($1) }.map { index, path in
+            let lines = counts.count == names.count
+                ? both(counts[index]["added"]?.numberValue, counts[index]["removed"]?.numberValue) : nil
+            return FileChange(path: path, isNewFile: created.contains(path), isFromCommand: true, hunks: [],
+                              lineCount: lines.map { .totals(added: Int($0), removed: Int($1)) } ?? .unknown)
+        }
+    }
+
     static func outputs(toolName: String, input: JSONValue?, content: JSONValue?, result: JSONValue?,
                         looks: [String: PictureLook] = [:]) -> [ToolOutput] {
         if let drawing = drawing(tool: toolName, input: input) {

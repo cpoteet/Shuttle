@@ -40,4 +40,31 @@ struct TurnRecordTests {
     @Test func noChangesCollectNothing() {
         #expect(ChangedFiles.collect([.assistant(id: "m#0", text: "hi"), editItem("e1", nil)]).isEmpty)
     }
+
+    private func command(_ id: String, _ changes: [FileChange]) -> ThreadItem {
+        .tool(call: ToolCall(id: id, name: "Bash", kind: .command, summary: id),
+              result: ToolResult(toolCallID: id, isError: false, commandChanges: changes))
+    }
+
+    private func change(_ path: String, isNew: Bool = false, isDeleted: Bool = false,
+                        _ count: FileChange.LineCount) -> FileChange {
+        FileChange(path: path, isNewFile: isNew, isDeleted: isDeleted, isFromCommand: true, hunks: [], lineCount: count)
+    }
+
+    @Test func shownFilesIncludeWhatCommandsChanged() {
+        let edit = FileChange(path: "/p/a", isNewFile: false, hunks: [])
+        let items = [
+            editItem("e", edit),
+            command("c1", [change("/p/a", .totals(added: 2, removed: 1)), change("/p/b", .totals(added: 1, removed: 0)),
+                           change("/p/scratch", isNew: true, .totals(added: 9, removed: 0))]),
+            command("c2", [change("/p/b", .totals(added: 3, removed: 4)), change("/p/c", .unknown),
+                           change("/p/scratch", isDeleted: true, .totals(added: 0, removed: 9))]),
+        ]
+        let shown = ChangedFiles.shown(items)
+        #expect(shown.map(\.path) == ["/p/a", "/p/b", "/p/c"])
+        #expect(shown.map(\.isFromCommand) == [false, true, true])
+        #expect(shown.map(\.added) == [2, 4, 0] && shown.map(\.removed) == [1, 4, 0])
+        #expect(shown[2].lineCount == .unknown)
+        #expect(ChangedFiles.collect(items) == [edit])
+    }
 }

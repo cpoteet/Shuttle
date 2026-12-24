@@ -70,7 +70,7 @@ struct FileDiffView: View {
     private var content: some View {
         if let rows {
             if rows.isEmpty {
-                Text("No changes")
+                Text(change.lineCount == .inHunks ? "No changes" : "No preview of this change")
                     .font(.system(size: 13))
                     .foregroundStyle(ShuttleTheme.secondaryText)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -156,11 +156,11 @@ struct LineCounts: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            Text(verbatim: "+\(added)").foregroundStyle(ShuttleTheme.added)
-            Text(verbatim: "\u{2212}\(removed)").foregroundStyle(ShuttleTheme.removed)
+            Text(verbatim: "+\(added.formatted())").foregroundStyle(ShuttleTheme.added)
+            Text(verbatim: "\u{2212}\(removed.formatted())").foregroundStyle(ShuttleTheme.removed)
         }
         .font(.system(size: 12, design: .monospaced))
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text("\(added) added, \(removed) removed"))
+        .accessibilityLabel(Text(verbatim: "\(added.formatted()) added, \(removed.formatted()) removed"))
     }
 }

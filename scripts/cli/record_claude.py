@@ -44,15 +44,16 @@ def is_expected_write(request, folder):
 class Session:
     """One claude process started with Shuttle's arguments; every line in either direction is kept."""
 
-    def __init__(self, claude, folder, mode=None, extra=(), resume=None):
+    def __init__(self, claude, folder, mode=None, extra=(), resume=None, model="haiku", environment=None):
         self.session_id = resume or str(uuid.uuid4())
         arguments = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
                      "--include-partial-messages", "--thinking-display", "summarized",
-                     "--resume" if resume else "--session-id", self.session_id, "--model", "haiku"]
+                     "--resume" if resume else "--session-id", self.session_id, "--model", model]
         if mode:
             arguments += ["--permission-mode", mode]
         arguments += ["--permission-prompt-tool", "stdio", "--allow-dangerously-skip-permissions", *extra]
-        self.process = subprocess.Popen([claude, *arguments], cwd=folder, env=record_common.clean_environment(),
+        self.process = subprocess.Popen([claude, *arguments], cwd=folder,
+                                        env={**record_common.clean_environment(), **(environment or {})},
                                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                         start_new_session=True)
         self.received, self.sent, self.incoming = [], [], queue.Queue()
@@ -207,8 +208,34 @@ def questions(claude, folder):
     return [session]
 
 
+def send_now(claude, folder):
+    """A message that waits behind a command, and the request that moves the command to the background.
+
+    Sonnet, since haiku writes no progress updates."""
+    with open(os.path.join(folder, "a.txt"), "w") as file:
+        file.write("one\ntwo\n")
+    for command in (["init", "-q"], ["add", "-A"],
+                    ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "first"]):
+        subprocess.run(["git", *command], cwd=folder, check=True)
+    session = Session(claude, folder, mode="auto", extra=["--allowedTools", "Bash", "--effort", "low"], model="sonnet",
+                      environment={"CLAUDE_CODE_BASH_EDIT_DIFF": "1"})
+    session.control("i1", subtype="initialize")
+    session.wait_control("i1")
+    session.user("Run these with Bash, one call at a time, never in the background yourself, and before each call tell "
+                 "me in three or more sentences what you found and what comes next: 1) sed -i '' 's/one/uno/' a.txt "
+                 "2) python3 -c 'import time; time.sleep(20); print(5)' 3) cat a.txt. Then reply done.")
+    session.wait(lambda line: line.get("subtype") == "task_started" and line.get("is_backgrounded") is False)
+    session.user("how are you doing?")
+    time.sleep(1)
+    session.control("n1", subtype="background_tasks")
+    session.wait_control("n1")
+    session.wait_result()
+    return [session]
+
+
 SCENARIOS = {"initialize": initialize, "edit": edit, "approval": approval, "background-task": background_task,
-             "interrupt": interrupt, "resume": resume, "questions": questions}
+             "interrupt": interrupt, "resume": resume, "questions": questions,
+             "send-now": send_now}
 
 
 def main():

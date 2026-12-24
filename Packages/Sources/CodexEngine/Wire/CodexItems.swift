@@ -200,7 +200,8 @@ enum CodexItems {
             let movePath = entry["kind"]?["move_path"]?.stringValue
             let fileChange = switch kind {
             case "add": FileChange(path: path, isNewFile: true, hunks: wholeFile(diff, as: .added))
-            case "delete": FileChange(path: path, isNewFile: false, hunks: wholeFile(diff, as: .removed))
+            case "delete":
+                FileChange(path: path, isNewFile: false, isDeleted: true, hunks: wholeFile(diff, as: .removed))
             default: FileChange(path: movePath ?? path, isNewFile: false, hunks: unifiedHunks(diff))
             }
             return Change(path: path, kind: kind, diff: diff, movePath: movePath, fileChange: fileChange)

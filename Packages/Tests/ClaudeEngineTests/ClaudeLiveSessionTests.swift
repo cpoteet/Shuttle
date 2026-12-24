@@ -44,6 +44,7 @@ final class EventLog: Sendable {
         case let .thinking(id, text, _): "thinking \(id): \(text.prefix(80))"
         case let .toolCall(call): "toolCall \(call.name) [\(call.id)]: \(call.summary)"
         case let .toolResult(result): "toolResult [\(result.toolCallID)] isError=\(result.isError)"
+        case let .commandChanges(id, files): "commandChanges [\(id)]: \(files.map(\.path))"
         case let .turnFinished(usage):
             "turnFinished out=\(usage.outputTokens) ms=\(usage.durationMs.map(String.init) ?? "-") outcome=\(usage.outcome)"
         case let .taskStarted(task): "taskStarted \(task.id) \(task.kind): \(task.description)"
@@ -242,13 +243,13 @@ func withTempFolder<T>(_ body: (URL) async throws -> T) async throws -> T {
         try await withFakeSession(["FAKE_STDERR": "stop", "FAKE_ENV_LOG": "env.log"]) { _, log, folder in
             #expect(await log.waitUntilFinished())
             let written = try String(contentsOf: folder.appendingPathComponent("env.log"), encoding: .utf8)
-            #expect(written == "checkpointing=1\ntodos=1\n")
+            #expect(written == "checkpointing=1\ntodos=1\nchanges=1\n")
         }
         try await withFakeSession(["FAKE_STDERR": "stop", "FAKE_ENV_LOG": "env.log",
                                    "CLAUDE_CODE_ENABLE_TODO_TOOLS": "0"]) { _, log, folder in
             #expect(await log.waitUntilFinished())
             let written = try String(contentsOf: folder.appendingPathComponent("env.log"), encoding: .utf8)
-            #expect(written == "checkpointing=1\ntodos=0\n")
+            #expect(written == "checkpointing=1\ntodos=0\nchanges=1\n")
         }
     }
 
@@ -293,6 +294,40 @@ func withTempFolder<T>(_ body: (URL) async throws -> T) async throws -> T {
         }
     }
 
+    /// The CLI can move a command to the background only once it reports it, a few seconds after its start.
+    @Test(.timeLimit(.minutes(1)))
+    func sendNowIsRepeatedForACommandReportedLater() async throws {
+        let command = #"{"type":"system","subtype":"task_started","task_id":"t","task_type":"local_bash","is_backgrounded":false}"#
+        func says(_ text: String) -> String {
+            #"{"type":"assistant","message":{"id":"\#(text)","content":[{"type":"text","text":"\#(text)"}]}}"#
+        }
+        let script = #"""
+        answer() {
+            read -r line
+            id=$(printf '%s' "$line" | sed 's/.*"request_id":"\([^"]*\)".*/\1/')
+            printf '{"type":"control_response","response":{"subtype":"success","request_id":"%s","response":{}}}\n' "$id"
+        }
+        echo '\#(Self.readyLine)'
+        answer
+        echo '\#(command)'
+        answer
+        echo '\#(says("repeated"))'
+        echo '{"type":"command_lifecycle","command_uuid":"m","state":"started"}'
+        echo '\#(command)'
+        echo '\#(says("read"))'
+        read -r line && echo '\#(says("repeated-after"))'
+        """#
+        try await withShellSession(script) { session, log in
+            #expect(await log.wait { $0.contains(.sessionStarted(id: "ready", model: nil)) })
+            try await session.perform(.sendNow)
+            func said(_ text: String) -> EngineEvent { .assistantText(messageID: text + "#0", text: text) }
+            #expect(await log.wait { $0.contains(said("read")) })
+            #expect(log.events.contains(said("repeated")))
+            try await Task.sleep(for: .milliseconds(200))
+            #expect(!log.events.contains(said("repeated-after")))
+        }
+    }
+
     /// A write to a child that closed its stdin throws; it never kills the test process.
     @Test(.timeLimit(.minutes(1)))
     func sendToClosedStdinThrows() async throws {
@@ -300,6 +335,7 @@ func withTempFolder<T>(_ body: (URL) async throws -> T) async throws -> T {
             #expect(await log.wait { $0.contains(.sessionStarted(id: "ready", model: nil)) })
             await #expect(throws: ClaudeEngineError.sessionNotRunning) { try await session.send(UserInput(text: "go")) }
             await session.close()
+            #expect(await log.waitUntilFinished())
             #expect(log.events.last == .ended(exitCode: 128 + SIGTERM))
         }
     }
@@ -656,7 +692,7 @@ func withTempFolder<T>(_ body: (URL) async throws -> T) async throws -> T {
                                               changesModelInPlace: true, changesEffortInPlace: true,
                                               canUndoFiles: true, permissionModes: modes, supportsFastMode: true,
                                               attachmentKinds: [.image, .document, .file], addsFoldersInPlace: true,
-                                              noFolderModes: ["default", "plan"], opensAhead: true)
+                                              noFolderModes: ["default", "plan"], opensAhead: true, canSendNow: true)
         #expect(ClaudeEngine().descriptor == EngineDescriptor(id: .claude, displayName: "Claude", cliName: "claude",
                                                               capabilities: capabilities,
                                                               bundledCatalog: ClaudeBundledCatalog.catalog,

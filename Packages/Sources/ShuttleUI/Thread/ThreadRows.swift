@@ -175,7 +175,7 @@ private struct TurnPlan {
          chipsByToolCall: [String: [TaskChip]]) {
         self.turn = turn
         self.isRunning = isRunning
-        changedFiles = ChangedFiles.collect(items)
+        changedFiles = ChangedFiles.shown(items)
         ranCommands = items.contains { if case .tool(let call, _) = $0 { call.kind == .command } else { false } }
         chips = chipsByToolCall.isEmpty ? [] : items.flatMap { item -> [TaskChip] in
             if case .tool(let call, _) = item { chipsByToolCall[call.id] ?? [] } else { [] }

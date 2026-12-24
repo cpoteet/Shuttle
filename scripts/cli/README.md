@@ -28,8 +28,8 @@ python3 -I scripts/cli/record_claude.py --claude /opt/homebrew/bin/claude --scen
 python3 -I scripts/cli/record_codex.py --codex /opt/homebrew/bin/codex --scenario approval --out build/recordings
 ```
 
-Scenarios: `initialize`, `edit`, `approval`, `interrupt`, `resume`, `questions`, for Claude `background-task` and for
-Codex `review-denied`. `questions` uses `question_server.py`, a small tool server that asks, and no plan. Each runs in a
+Scenarios: `initialize`, `edit`, `approval`, `interrupt`, `resume`, `questions`, for Claude `background-task` and
+`send-now` (on sonnet, since haiku writes no progress updates) and for Codex `review-denied`. `questions` uses `question_server.py`, a small tool server that asks, and no plan. Each runs in a
 scratch folder of its own with the session's `CLAUDE*`, `ANTHROPIC*`, `MCP_*`, `CODEX_*` and `OPENAI_*` variables
 unset, on the smallest model (haiku; `gpt-6-luna` at low effort). A Codex thread picks its sandbox before the first
 message and is archived at the end. Claude leaves the scratch session in `~/.claude/projects`, as any session does.

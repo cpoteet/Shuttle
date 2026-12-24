@@ -309,6 +309,36 @@ import Testing
         }
     }
 
+    /// The CLI saves a message sent mid-turn as an attachment of the turn, next to notices of its own.
+    @Test func aMessageSentDuringATurnShowsInIt() async throws {
+        func attachment(_ fields: String) -> String {
+            #"{"type":"attachment","uuid":"\#(UUID())","timestamp":"2026-12-24T02:48:28.286Z","attachment":{"type":"queued_command",\#(fields)}}"#
+        }
+        let sent = UUID()
+        var lines = try Self.fixtureLines()
+        let result = try #require(lines.firstIndex { $0.contains(#""tool_result""#) })
+        lines.insert(contentsOf: [
+            attachment(#""commandMode":"prompt","prompt":"how are you doing?","source_uuid":"\#(sent)""#),
+            attachment(#""commandMode":"prompt","origin":{"kind":"human"},"prompt":[{"type":"text","text":"Look"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw0KGgo="}}]"#),
+            attachment(#""commandMode":"prompt","origin":{"kind":"peer"},"isMeta":true,"prompt":"<agent-message>hidden</agent-message>""#),
+            attachment(#""commandMode":"prompt","origin":{"kind":"task-notification"},"prompt":"<relay>hidden</relay>""#),
+            attachment(#""commandMode":"task-notification","prompt":"<task-notification>hidden</task-notification>""#),
+        ], at: result + 1)
+        try await Self.withRoot { root in
+            try Self.write(try Self.fixture(), id: Self.otherID, root: root)
+            try Self.write(lines.joined(separator: "\n") + "\n", root: root)
+            let engine = Self.engine(root)
+            let before = Self.loaded(try await engine.history(of: Self.otherID, in: Self.fixtureFolder))
+            let model = Self.loaded(try await engine.history(of: Self.sessionID, in: Self.fixtureFolder))
+            #expect(model.turns.map(\.itemIDs.count) == before.turns.map(\.itemIDs.count), "it starts no turn")
+            let added = Self.userTexts(model).filter { !Self.userTexts(before).contains($0) }
+            #expect(added == ["how are you doing?", "Look"])
+            let messages = model.items.compactMap { if case .user(let message) = $0 { message } else { nil } }
+            #expect(messages.contains { $0.id == sent && $0.sentAt != nil })
+            #expect(messages.first { $0.text == "Look" }?.attachments.map(\.kind) == [.image])
+        }
+    }
+
     @Test func truncatedLastLineIsSkipped() async throws {
         let text = try Self.fixture()
         let lastLong = try #require(try Self.fixtureLines().last { $0.count > 200 })

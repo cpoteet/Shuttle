@@ -30,6 +30,10 @@ CODEX_APPROVED = {
 def text(value, scratch=None):
     if scratch:
         value = value.replace(os.path.realpath(scratch), "/work").replace(scratch, "/work")
+        # Claude names its own folder for the project after the path, with dashes.
+        dashed = re.sub(r"[^A-Za-z0-9]", "-", os.path.realpath(scratch))
+        value = re.sub(r"/private/tmp/claude-\d+/" + re.escape(dashed), "/tmp/capture", value)
+        value = value.replace(dashed, "-work")
     value = value.replace(HOME, "/Users/me").replace(f"-Users-{USER}-", "-Users-me-")
     value = value.replace(f"/Users/{USER}", "/Users/me")
     value = TOKEN.sub("REDACTED", value)
@@ -93,7 +97,18 @@ def claude_line(line, scratch=None):
             if trimmed is not None:
                 trimmed["_trimmed"] = "only approved fields are kept"
                 line = dict(line, response=dict(response, response=trimmed))
+    elif kind == "stream_event":
+        line = without_tool_input_pieces(line)
     return walk(line, scratch)
+
+
+def without_tool_input_pieces(line):
+    """A tool's input streams in pieces that split names and paths, so nothing private in them can be found."""
+    event = line.get("event") or {}
+    delta = event.get("delta")
+    if not isinstance(delta, dict) or "partial_json" not in delta:
+        return line
+    return dict(line, event=dict(event, delta=dict(delta, partial_json="")))
 
 
 def codex_line(line, requests, scratch=None):

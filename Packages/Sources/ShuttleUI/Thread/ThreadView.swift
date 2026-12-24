@@ -116,12 +116,18 @@ public struct ThreadView: View {
                       agentName: controller.agentName, skillNames: skillNames,
                       isRunning: row.itemID.map(running.itemIDs.contains) ?? false,
                       streamingItemID: row.isRunningNow(running) ? running.streamingItemID : nil,
-                      undo: undoState(of: row),
+                      undo: undoState(of: row), sendNow: sendNowState(of: row),
                       actions: ThreadRowActions(bytes: bytes(of:), openImage: open, openFile: onOpenFile,
                                                 showTask: onShowTask,
                                                 undo: { undo.start(turnID: $0, controller: controller) },
-                                                allowBlocked: { id in Task { await controller.allowBlocked(id) } }))
+                                                allowBlocked: { id in Task { await controller.allowBlocked(id) } },
+                                                sendNow: { Task { await controller.sendNow() } }))
             .equatable()
+    }
+
+    private func sendNowState(of row: ThreadRow) -> SendNowState? {
+        guard case .user(_, _, _, _, isQueued: true, _) = row, controller.canSendNow else { return nil }
+        return model.isSendingNow ? .sending : .offered
     }
 
     private func undoState(of row: ThreadRow) -> RowUndoState? {
@@ -223,6 +229,7 @@ private struct ThreadRowActions {
     let showTask: (String) -> Void
     let undo: (String) -> Void
     let allowBlocked: (String) -> Void
+    let sendNow: () -> Void
 }
 
 /// Equatable, so an update of the thread builds only the rows it changed. The actions are the same for one thread.
@@ -235,19 +242,21 @@ private struct ThreadRowView: View, Equatable {
     let isRunning: Bool
     let streamingItemID: String?
     let undo: RowUndoState?
+    let sendNow: SendNowState?
     let actions: ThreadRowActions
 
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.row == rhs.row && lhs.thread == rhs.thread && lhs.isRunning == rhs.isRunning
-            && lhs.streamingItemID == rhs.streamingItemID && lhs.undo == rhs.undo && lhs.folder == rhs.folder
-            && lhs.agentName == rhs.agentName && lhs.skillNames == rhs.skillNames
+            && lhs.streamingItemID == rhs.streamingItemID && lhs.undo == rhs.undo && lhs.sendNow == rhs.sendNow
+            && lhs.folder == rhs.folder && lhs.agentName == rhs.agentName && lhs.skillNames == rhs.skillNames
     }
 
     var body: some View {
         switch row {
         case .user(_, let text, let attachments, let isCommand, let isQueued, let sentAt):
             UserMessageView(text: text, attachments: attachments, isCommand: isCommand, isQueued: isQueued,
-                            sentAt: sentAt, skillNames: skillNames, bytes: actions.bytes, onOpenImage: actions.openImage)
+                            sentAt: sentAt, skillNames: skillNames, bytes: actions.bytes, onOpenImage: actions.openImage,
+                            sendNow: sendNow, onSendNow: actions.sendNow)
         case .item(let item):
             itemView(item)
         case .work(_, let summary, let items, let isRunning, let startedAt):

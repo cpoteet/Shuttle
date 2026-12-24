@@ -1,6 +1,9 @@
 import AppKit
 import SwiftUI
 
+/// For a message that waits behind what the agent is running.
+enum SendNowState: Equatable, Sendable { case offered, sending }
+
 struct UserMessageView: View {
     let text: String
     let attachments: [ThreadAttachment]
@@ -10,6 +13,8 @@ struct UserMessageView: View {
     let skillNames: Set<String>
     let bytes: (ThreadAttachment) -> Data?
     let onOpenImage: (ThreadAttachment) -> Void
+    let sendNow: SendNowState?
+    let onSendNow: () -> Void
 
     static let footerHeight: CGFloat = 20
 
@@ -18,7 +23,8 @@ struct UserMessageView: View {
     init(text: String, attachments: [ThreadAttachment] = [], isCommand: Bool = false, isQueued: Bool,
          sentAt: Date? = nil, skillNames: Set<String> = [],
          bytes: @escaping (ThreadAttachment) -> Data? = { _ in nil },
-         onOpenImage: @escaping (ThreadAttachment) -> Void = { _ in }, hover: MessageHover = MessageHover()) {
+         onOpenImage: @escaping (ThreadAttachment) -> Void = { _ in }, sendNow: SendNowState? = nil,
+         onSendNow: @escaping () -> Void = {}, hover: MessageHover = MessageHover()) {
         self.text = text
         self.attachments = attachments
         self.isCommand = isCommand
@@ -27,6 +33,8 @@ struct UserMessageView: View {
         self.skillNames = skillNames
         self.bytes = bytes
         self.onOpenImage = onOpenImage
+        self.sendNow = sendNow
+        self.onSendNow = onSendNow
         _hover = State(initialValue: hover)
     }
 
@@ -50,7 +58,8 @@ struct UserMessageView: View {
             Color.clear
                 .frame(height: Self.footerHeight)
                 .overlay(alignment: .trailing) {
-                    MessageFooter(text: text, isQueued: isQueued, sentAt: sentAt, hover: hover)
+                    MessageFooter(text: text, isQueued: isQueued, sentAt: sentAt, sendNow: sendNow,
+                                  onSendNow: onSendNow, hover: hover)
                 }
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
@@ -84,6 +93,8 @@ private struct MessageFooter: View {
     let text: String
     let isQueued: Bool
     let sentAt: Date?
+    let sendNow: SendNowState?
+    let onSendNow: () -> Void
     @Bindable var hover: MessageHover
 
     var body: some View {
@@ -92,12 +103,25 @@ private struct MessageFooter: View {
                 if let sentAt { Text(verbatim: MessageTime.text(for: sentAt, now: Date())) }
                 if !text.isEmpty { copyButton }
             }
-            if isQueued { Text("Queued") }
+            if isQueued { Text(sendNow == .sending ? "Sending…" : "Queued") }
+            if isQueued, sendNow == .offered { sendNowButton }
         }
         .font(.system(size: 11.5))
         .foregroundStyle(ShuttleTheme.tertiaryText)
         .fixedSize()
         .hidesCopyMark($hover.copyMark)
+    }
+
+    private var sendNowButton: some View {
+        Button(action: onSendNow) {
+            Text("Send now")
+                .fontWeight(.medium)
+                .foregroundStyle(ShuttleTheme.accent)
+                .frame(height: UserMessageView.footerHeight)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("Have this read now. A command that is running goes on in the background.")
     }
 
     private var copyButton: some View {

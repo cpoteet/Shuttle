@@ -77,6 +77,8 @@ actor ClaudeLiveSession: LiveSession {
     private let readsSettings: Bool
     private var settingsRequestsSent = 0
     private var pendingSettingsRequests: [String: SettingsRead] = [:]
+    // See docs/notes/implementation-notes.md#send-now
+    private var isSendingNow = false
     private var fastModeDecided: Bool
     // See docs/notes/implementation-notes.md#fast-mode
     private var awaitsSettings: Bool
@@ -220,7 +222,18 @@ actor ClaudeLiveSession: LiveSession {
             throw RequiresReopen()
         }
         if case .setFastMode = control { fastModeDecided = true }
-        _ = try await sendControl(control) { try ClaudeControl.requestLine(id: $0, control) }
+        if case .sendNow = control { isSendingNow = true }
+        do {
+            _ = try await sendControl(control) { try ClaudeControl.requestLine(id: $0, control) }
+        } catch {
+            if case .sendNow = control { isSendingNow = false }
+            throw error
+        }
+    }
+
+    private func repeatSendNow() async {
+        guard isSendingNow else { return }
+        _ = try? await sendControl(.sendNow) { try ClaudeControl.requestLine(id: $0, .sendNow) }
     }
 
     // See docs/notes/implementation-notes.md#undo
@@ -443,7 +456,12 @@ actor ClaudeLiveSession: LiveSession {
                             cliVersion: cliVersion)
             }
             refuse(id)
+        case .taskStarted(let task) where isSendingNow && task.is_backgrounded == false:
+            Task { await repeatSendNow() }
+        case .commandLifecycle(_, state: "started"):
+            isSendingNow = false
         case .result:
+            isSendingNow = false
             requestUsage()
             requestContext(after: .growth)
         case .compactBoundary:

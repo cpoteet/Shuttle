@@ -464,6 +464,54 @@ import UniformTypeIdentifiers
     }
 
     @Test(.enabled(if: enabled), .timeLimit(.minutes(3)))
+    func sendNowGetsAMessageReadDuringACommand() async throws {
+        try await withLiveSession("sendnow", mode: "auto",
+                                  extraArguments: ["--allowedTools", "Bash"]) { session, log, _ in
+            let start = log.events.count
+            try await session.send(UserInput(text: "Use one foreground Bash call to run exactly: "
+                + "python3 -c 'import time; time.sleep(45); print(5)'\nThen reply with the number it printed."))
+            _ = try await Self.first(log, after: start, within: .seconds(60), "the command") {
+                if case .toolCall(let call) = $0, call.kind == .command { true } else { nil }
+            }
+            let second = UserInput(text: "Also tell me the word BANANA.")
+            try await session.send(second)
+            _ = try await Self.first(log, after: start, within: .seconds(20), "queued") {
+                $0 == .userMessage(id: second.id, delivery: .queued) ? true : nil
+            }
+            try await session.perform(.sendNow)
+            _ = try await Self.first(log, after: start, within: .seconds(15), "read") {
+                $0 == .userMessage(id: second.id, delivery: .started) ? true : nil
+            }
+            let outcomes = log.events.compactMap { if case .turnFinished(let usage) = $0 { usage.outcome } else { nil } }
+            #expect(outcomes.isEmpty, "the turn goes on")
+            _ = try await Self.first(log, after: start, within: .seconds(90), "the end") {
+                if case .taskFinished(_, let status, _, _) = $0 { status } else { nil }
+            }
+            #expect(log.events.contains { if case .taskFinished(_, .completed, _, _) = $0 { true } else { false } },
+                    "the command ran to its end")
+        }
+    }
+
+    @Test(.enabled(if: enabled), .timeLimit(.minutes(2)))
+    func aCommandsChangesAreReported() async throws {
+        try await withLiveSession("commandchanges", mode: "auto", extraArguments: ["--allowedTools", "Bash"],
+                                  files: ["a.txt": "one\ntwo\n"]) { session, log, folder in
+            let git = Process()
+            git.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+            git.arguments = ["init", "--quiet", folder.path]
+            try git.run()
+            git.waitUntilExit()
+            try await session.send(UserInput(text: "Use the Bash tool to run exactly: sed -i '' 's/one/uno/' a.txt\n"
+                + "Then reply with the single word done."))
+            let changes = try await Self.first(log, after: 0, within: .seconds(60), "the command's result") {
+                if case .toolResult(let result) = $0 { result.commandChanges } else { nil }
+            }
+            #expect(changes.map { ($0.path as NSString).lastPathComponent } == ["a.txt"])
+            #expect(changes.first?.added == 1 && changes.first?.removed == 1)
+        }
+    }
+
+    @Test(.enabled(if: enabled), .timeLimit(.minutes(3)))
     func stopTaskEndsABackgroundCommand() async throws {
         try await withLiveSession("stoptask", mode: "auto", extraArguments: ["--allowedTools", "Bash"]) { session, log, _ in
             let cli = try #require(session.processID)

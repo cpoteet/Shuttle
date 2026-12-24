@@ -29,6 +29,8 @@ actor CodexLiveSession: LiveSession {
     /// Picks the server took but has not reported yet.
     private var unreported = CodexPendingSettings()
     private var undo: CodexUndo
+    /// nil without a folder of the user's.
+    private var commandChanges: CodexCommandChanges?
     private var hasReadHistory = false
     /// Plans and questions waiting for the user.
     private var openCards: [String: ApprovalRequest] = [:]
@@ -182,6 +184,11 @@ actor CodexLiveSession: LiveSession {
         noteCustomMode()
         emitCatalog()
         emit(pending.replacing(in: opened))
+        if !hasNoFolder {
+            commandChanges = CodexCommandChanges(snapshots: RepositorySnapshots(folder: folder)) { [weak self] itemID, files in
+                await self?.emit([.commandChanges(toolCallID: itemID, files: files)])
+            }
+        }
         // Started only now, so the answer is mapped before anything read around it.
         let incoming = connection.incoming
         pump = Task { [weak self] in
@@ -365,6 +372,7 @@ actor CodexLiveSession: LiveSession {
         }
         switch control {
         case .interrupt: try await interrupt()
+        case .sendNow: break
         case .stopTask(let id): try await stopTask(id)
         case .setModel(let model): try await change { $0.model = model }
         case .setEffort(let effort): try await change { $0.effort = effort }
@@ -732,6 +740,7 @@ actor CodexLiveSession: LiveSession {
         guard !hasEnded else { return }
         hasEnded = true
         held = []
+        commandChanges = nil
         emit(last)
         continuation.finish()
         releaseTurnEndWaiters()
@@ -755,6 +764,7 @@ actor CodexLiveSession: LiveSession {
         case .notification(let method, let params):
             let isMine = params["threadId"]?.stringValue == threadID
             if isMine { recordForUndo(method, params) }
+            if isMine { commandChanges?.note(method, params) }
             if isMine, method == "thread/settings/updated" { unreported = CodexPendingSettings() }
             emit(pending.replacing(in: mapper.map(item)))
             if isMine, method == "thread/settings/updated", noteCustomMode() { emitCatalog() }

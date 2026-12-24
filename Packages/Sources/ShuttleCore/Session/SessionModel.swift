@@ -113,7 +113,11 @@ public final class SessionModel {
     private var turnStartedAt: Date?
     /// The running turn's latest tool call, in a few words.
     public private(set) var currentStep: String?
-    public internal(set) var queuedMessageIDs: Set<UUID> = []
+    public internal(set) var queuedMessageIDs: Set<UUID> = [] {
+        didSet { if queuedMessageIDs.isEmpty { isSendingNow = false } }
+    }
+    /// The user asked that the waiting messages be read now.
+    public internal(set) var isSendingNow = false
     public internal(set) var stoppingTaskIDs: Set<String> = []
     public internal(set) var hasEnded = false
     /// Set by `SessionController`; a bare model never sends.
@@ -291,10 +295,14 @@ public final class SessionModel {
             if let index = itemIndexes["tool-" + result.toolCallID],
                case .tool(let call, let earlier) = items[index] {
                 items[index] = .tool(call: call, result: result)
-                if earlier == nil, let change = result.fileChange {
-                    stats.linesAdded += change.added
-                    stats.linesRemoved += change.removed
-                }
+                if earlier == nil { countLines(of: (result.fileChange.map { [$0] } ?? []) + result.commandChanges) }
+            }
+
+        case .commandChanges(let toolCallID, let files):
+            if let index = itemIndexes["tool-" + toolCallID], case .tool(let call, var result?) = items[index] {
+                countLines(of: files, replacing: result.commandChanges)
+                result.commandChanges = files
+                items[index] = .tool(call: call, result: result)
             }
 
         case .compacted:
@@ -303,6 +311,7 @@ public final class SessionModel {
 
         case .turnFinished(let usage):
             isTurnRunning = false
+            isSendingNow = false
             setCurrentStep(nil)
             if usage.tokensKnown {
                 stats.inputTokens += usage.inputTokens
@@ -529,6 +538,11 @@ public final class SessionModel {
         }
         if accepted { tasks[index].status = status }
         if let endedAt, accepted || tasks[index].endedAt == nil { tasks[index].endedAt = endedAt }
+    }
+
+    private func countLines(of changes: [FileChange], replacing earlier: [FileChange] = []) {
+        stats.linesAdded += changes.reduce(0) { $0 + $1.added } - earlier.reduce(0) { $0 + $1.added }
+        stats.linesRemoved += changes.reduce(0) { $0 + $1.removed } - earlier.reduce(0) { $0 + $1.removed }
     }
 
     private func merge(_ snapshot: TaskSnapshot) {

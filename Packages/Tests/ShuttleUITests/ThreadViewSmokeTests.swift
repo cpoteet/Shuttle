@@ -242,7 +242,7 @@ import Testing
     @Test func cardBuildsForEveryAvailability() {
         let folder = URL(fileURLWithPath: "/p")
         let states: [UndoAvailability?] = [nil, .available, .availableFromEarlierReply, .running, .noUndoPoint, .undone,
-                                           .unsupported]
+                                           .unsupported, .onlyCommands]
         for state in states {
             #expect(Self.render(Self.card([Self.change], state, folder: folder)).height > 0,
                     "\(String(describing: state))")
@@ -634,6 +634,48 @@ import Testing
             == ["Fake started this reply, so Undo also restores files the reply before it changed."])
         #expect(lines(.noUndoPoint) == ["Fake started this reply before any message of yours, so it can't be undone."])
         #expect(lines(.available) == [])
+    }
+
+    @Test func theCardTellsCommandsFromEdits() {
+        let command = FileChange(path: "/p/b.swift", isNewFile: false, isFromCommand: true, hunks: [],
+                                 lineCount: .unknown)
+        let scratch = FileChange(path: "/tmp/rig/x.sh", isNewFile: true, hunks: [])
+        func card(_ files: [FileChange], _ availability: UndoAvailability?, folder: String = "/p") -> ChangedFilesCard {
+            ChangedFilesCard(files: files, folder: URL(fileURLWithPath: folder), agentName: "Fake",
+                             availability: availability, ranCommands: true, isUndoing: false, undoLocked: false,
+                             error: nil, onUndo: {}, onOpen: { _ in })
+        }
+        let deleted = FileChange(path: "/p/old.swift", isNewFile: false, isDeleted: true, hunks: [])
+        #expect(card([scratch, deleted, Self.change, command], .available).orderedFiles
+            == [Self.change, command, deleted, scratch])
+        #expect(card([scratch, command], .available, folder: "/tmp/rig").orderedFiles == [scratch, command])
+        #expect(card([Self.change], .available).footnoteLines.map(\.text)
+            == ["Changes made by commands to other files aren't undone."])
+        #expect(card([Self.change, command], .available).footnoteLines.map(\.text)
+            == ["Undo doesn't restore files changed by commands (terminal icon)."])
+        #expect(card([command], .onlyCommands).footnoteLines.map(\.text)
+            == ["Commands made these changes, so they can't be undone here."])
+        #expect(!card([command], .onlyCommands).offersUndo && card([command], nil).footnoteLines.isEmpty)
+    }
+
+    @Test func aLongListOfChangedFilesIsFolded() async throws {
+        func card(_ count: Int) -> ChangedFilesCard {
+            let files = (1...count).map { number in
+                FileChange(path: "/p/f\(number).swift", isNewFile: false, hunks: [],
+                           lineCount: .totals(added: 400, removed: number))
+            }
+            return ChangedFilesCard(files: files, folder: URL(fileURLWithPath: "/p"), agentName: "Fake",
+                                    availability: nil, ranCommands: false, isUndoing: false, undoLocked: false,
+                                    error: nil, onUndo: {}, onOpen: { _ in })
+        }
+        #expect(card(4).shownFiles(all: false).count == 4)
+        #expect(card(47).shownFiles(all: false).map(\.path) == ["/p/f1.swift", "/p/f2.swift", "/p/f3.swift"])
+        #expect(card(47).shownFiles(all: true).count == 47)
+        #expect(Self.render(card(47)).height < Self.render(card(6)).height + 1)
+        let host = NSHostingView(rootView: card(5).frame(width: 600))
+        host.frame = CGRect(origin: .zero, size: host.fittingSize)
+        let texts = try await AccessibilityText.read(in: host)
+        #expect(texts.contains("Show 2 more") && texts.contains("2,000 added, 15 removed"), "\(texts)")
     }
 
     @Test func workingLine() {
