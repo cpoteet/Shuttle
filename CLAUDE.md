@@ -2,6 +2,11 @@
 
 Shuttle is a native SwiftUI Mac app that wraps the Claude Code and Codex CLIs in one calm window: a project and session sidebar, a narrow reading thread, a message box and an Activity panel. Sessions are threads, and the app carries work between Chris and the agents. It borrows good parts of Clarc (https://github.com/ttnear/Clarc, Apache 2.0) but is a new app. Design spec: `docs/superpowers/specs/2026-12-19-shuttle-design.md`.
 
+## Updates
+
+- If ask for a change with an example from one agent (let's say Claude), please see if that change would be applicable to the other agent (Codex).
+- When adding new features or items, make sure the check CLI script is accounting for them if necessary.
+
 ## Commands
 
 - Test the packages: `cd Packages && swift test`
