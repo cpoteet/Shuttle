@@ -5,14 +5,17 @@ import SwiftUI
 struct LoopingLayers<Drawn: LoopingLayerView>: NSViewRepresentable {
     let make: () -> Drawn
     let isStill: Bool
+    var tint: Color?
 
     func makeNSView(context: Context) -> Drawn {
         let view = make()
+        view.tint = tint
         view.isStill = isStill
         return view
     }
 
     func updateNSView(_ view: Drawn, context: Context) {
+        view.tint = tint
         view.isStill = isStill
     }
 }
@@ -22,6 +25,10 @@ class LoopingLayerView: NSView {
 
     var isStill = false {
         didSet { if isStill != oldValue { restartLoops() } }
+    }
+
+    var tint: Color? {
+        didSet { if tint != oldValue { needsDisplay = true } }
     }
 
     // MARK: - For subclasses

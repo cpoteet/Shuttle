@@ -1470,8 +1470,8 @@ set after each change and left alone while text is marked. The view stays a plai
 follow the character before the cursor, so what is typed after a name isn't colored, and a copy carries no color. The
 draft never sees it.
 
-`SlashSections` groups commands by the engine's `group` ("Commands", also for a command without one, then "Plugins",
-then "Skills"); a single section gets no header. `SlashCompletion.matches` returns every match in that order, prefix
+`SlashSections` groups commands by the engine's `group` ("Commands", also for a command without one, then "Skills",
+then "Plugins"); a single section gets no header. `SlashCompletion.matches` returns every match in that order, prefix
 matches first inside each section, so an index into it is a row of the list. The row picked before any arrow key is the
 name typed in full, else the first prefix match, wherever its section is: "/co" picks a skill "commit" over a command
 "recount".
@@ -1481,6 +1481,21 @@ About 100 commands match "/". The list is a plain stack, since a lazy one guesse
 and `scrollTo` then lands a row or two off after a long jump. Rows have fixed heights (`SlashListRow`), so the list
 knows its own up to 320 pt, and they compare equal without their action, so an arrow key redraws two rows; the action
 goes through `LatestPick`, because a row that skipped its redraw would otherwise keep the previous session's.
+
+**Tabs** (`SlashTabs`) sit at the top of both lists: All, then each section with its count, none with a single section.
+`SlashTabs.shown` is what the views draw and what the keys count in, so the tab is state of the list's owner
+(`MessageBox`, `PlusMenu`), never of the list. A tab with nothing left falls back to All; a change of the text, another
+draft or a closed menu goes back to All too. The rows keep All's height on every tab, or the card would shrink and the
+tabs move away from the pointer. The box's list is 320 pt high at most and never higher than the thread above the box
+(`SlashListLayout.height`): in the smallest window a long draft would otherwise push the tabs over the toolbar and out
+of the window. No key changes the tab: in the box the arrows and Tab are taken, in the + menu left
+closes the submenu.
+
+**The heading of the section on top stays in view** (`PinnedHeading`), placed by the rows' fixed heights, since only a
+lazy stack can pin its headers. The headings lie over the rows inside the scrolling content, each with a visual effect
+that moves it down as far as its section goes. Laid over the scroll view instead, the wheel did nothing on them. One
+covers the top 24 pt of the rows, so the keyboard's row scrolls to a frame that starts that much higher.
+
 A section's header belongs to its first row, so selecting that row shows both. The keyboard's row scrolls only when it
 is out of view, and hovering never moves it. The shadow sits on the background shape: on the whole view it darkens the
 inside of the scrolling part.
@@ -1534,7 +1549,7 @@ late timer can't reopen it.
 **Arrow keys** (`MenuKeys`): up and down wrap, right opens a row's submenu and moves in, also where it is drawn on the
 left, left closes it and returns to its row, and Return picks (on a row with a submenu it does what right does). The rows
 come from `PlusMenuItem.rows` and `ModelPickerItem.rows`, which leave out disabled and hidden ones; a submenu's row is
-an index into what it shows, which for the command list is `SlashCommandList.shown`, not the catalog's order. The keys'
+an index into what it shows, which for the command list is `SlashTabs.shown`, not the catalog's order. The keys'
 row and the pointer's never show or count at once: keys turn off the pointer's highlight, and moving the pointer forgets
 the keys' row, so Return can't pick a row that no longer looks selected.
 
@@ -1998,11 +2013,13 @@ which equal the ones on screen, so nothing is laid out again; two views would bu
 
 ## Animations that run while an agent works
 
-The pulse beside "Working" and the spinner of a running task or step are Core Animation layers (`LoopingLayerView`), not
-SwiftUI animations. SwiftUI computes every frame in the app: three small rings kept the main thread at 14% of a core for
-as long as an agent ran, with nothing else happening. Layers are animated by WindowServer, whose own work grows with the
-frame rate, so the pulse, which takes 3 s to grow, runs at 15 frames a second and the spinner at 20. With Reduce Motion
-both stand still. A layer loses its animations when its view leaves the window, so they start again when it comes back.
+The pulse beside "Working" and the spinner of a running task, step or session are Core Animation layers
+(`LoopingLayerView`), not SwiftUI animations. SwiftUI computes every frame in the app: three small rings kept the main
+thread at 14% of a core for as long as an agent ran, with nothing else happening. Layers are animated by WindowServer,
+whose own work grows with the frame rate, so the pulse, which takes 3 s to grow, runs at 15 frames a second and the
+spinner at 20. With Reduce Motion both stand still. In the sidebar, three working sessions (six spinners) cost Shuttle
+nothing measurable and WindowServer about 5% of a core (2026-12-23, the sidebar shown and hidden in turn). A layer loses
+its animations when its view leaves the window, so they start again when it comes back.
 
 ## Reading the CLI's session history
 

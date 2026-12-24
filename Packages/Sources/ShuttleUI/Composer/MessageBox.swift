@@ -21,9 +21,11 @@ public struct MessageBox<Plus: View, Bar: View>: View {
 
     /// The row the arrow keys moved to; nil until they do.
     @State private var movedSelection: Int?
+    @State private var tab = SlashTab.all
     /// The leading edges of the text and of the "/" in it, in the box's space.
     @State private var textLeading: CGFloat = 0
     @State private var slashLeading: CGFloat = 0
+    @State private var spaceAbove: CGFloat = .infinity
     @State private var focusRequest = 0
     @State private var isDropTargeted = false
     @Environment(\.panelBack) private var panelBack
@@ -62,11 +64,11 @@ public struct MessageBox<Plus: View, Bar: View>: View {
         .animation(.easeOut(duration: 0.15), value: draft.notice)
         .onAppear { focusRequest += 1 }
         .onChange(of: draftKey) {
-            movedSelection = nil
+            show(.all)
             focusRequest += 1
         }
         .onChange(of: draft.text) {
-            movedSelection = nil
+            show(.all)
             // Many commands never reach the agent.
             if let first = draft.text.first(where: { !$0.isWhitespace }), first != "/" { controller.openAhead() }
         }
@@ -101,10 +103,14 @@ public struct MessageBox<Plus: View, Bar: View>: View {
         .shadow(color: .black.opacity(0.04), radius: 1, y: 1)
         .onDrop(of: [.fileURL, .image], isTargeted: $isDropTargeted, perform: drop)
         .coordinateSpace(.named(ComposerLook.boxSpace))
-        .opensAbove(gap: 6) {
+        .onGeometryChange(for: CGFloat.self) {
+            $0.frame(in: .named(ComposerLook.sessionSpace)).minY
+        } action: { spaceAbove = $0 }
+        .opensAbove(gap: SlashListLayout.gap) {
             if let list = openList {
                 SlashListLayout(slash: textLeading + slashLeading) {
-                    SlashCompletionList(commands: list.matches, selection: selection(in: list)) {
+                    SlashCompletionList(tabs: list.tabs, selection: selection(in: list),
+                                        maxHeight: SlashListLayout.height(spaceAbove: spaceAbove), onTab: show) {
                         accept($0, for: list.token)
                     }
                 }
@@ -188,15 +194,20 @@ public struct MessageBox<Plus: View, Bar: View>: View {
 
     // MARK: - Keys and completion
 
-    private var openList: (token: SlashToken, matches: [SlashCommand])? {
+    private var openList: (token: SlashToken, tabs: SlashTabs)? {
         guard let token = draft.openToken else { return nil }
         let matches = SlashCompletion.matches(for: token, in: catalog.commands)
-        return matches.isEmpty ? nil : (token, matches)
+        return matches.isEmpty ? nil : (token, SlashTabs(matches, selected: tab))
     }
 
-    private func selection(in list: (token: SlashToken, matches: [SlashCommand])) -> Int {
-        movedSelection.map { min($0, list.matches.count - 1) }
-            ?? SlashCompletion.firstChoice(list.matches, for: list.token)
+    private func selection(in list: (token: SlashToken, tabs: SlashTabs)) -> Int {
+        movedSelection.map { min($0, list.tabs.shown.count - 1) }
+            ?? SlashCompletion.firstChoice(list.tabs.shown, for: list.token)
+    }
+
+    private func show(_ tab: SlashTab) {
+        self.tab = tab
+        movedSelection = nil
     }
 
     /// After the start, nothing is left to pick once the name stands there in full, so Return sends.
@@ -224,7 +235,8 @@ public struct MessageBox<Plus: View, Bar: View>: View {
         if key == .send, isRepeat { return true }
         if key == .escape { return escape(isRepeat: isRepeat) }
         if let list = openList {
-            let count = list.matches.count
+            let shown = list.tabs.shown
+            let count = shown.count
             let current = selection(in: list)
             switch key {
             case .up:
@@ -236,14 +248,14 @@ public struct MessageBox<Plus: View, Bar: View>: View {
             case .right where NSMaxRange(list.token.range) < draft.text.utf16.count:
                 return false
             case .tab, .right:
-                complete(list.token, with: list.matches[current])
+                complete(list.token, with: shown[current])
                 return true
-            case .send where isFinished(list.token, as: list.matches[current]):
+            case .send where isFinished(list.token, as: shown[current]):
                 draft.closeListUntilTyping()
                 submit()
                 return true
             case .send:
-                accept(list.matches[current], for: list.token)
+                accept(shown[current], for: list.token)
                 return true
             case .escape, .commandPeriod, .digit:
                 break

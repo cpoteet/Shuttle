@@ -3,7 +3,8 @@ import SwiftUI
 
 /// A status as the sidebar and the notice pill show it; an idle session has none.
 nonisolated struct StatusLook: Equatable {
-    let symbol: String
+    /// nil for the spinner.
+    let symbol: String?
     let symbolSize: CGFloat
     let color: Color
     /// For the status area.
@@ -16,13 +17,13 @@ nonisolated struct StatusLook: Equatable {
         case .approval: self.init("shield", 12.5, ActivityPalette.waiting, "Needs approval", "Approve")
         case .question: self.init("questionmark.circle", 12, ActivityPalette.waiting, "Has a question", "Question")
         case .failed: self.init("exclamationmark.circle", 12, ActivityPalette.failed, "Stopped with an error", "Error")
-        case .working: self.init("rays", 11, ActivityPalette.link, "Working", "Working")
+        case .working: self.init(nil, 0, ActivityPalette.link, "Working", "Working")
         case .finished: self.init("checkmark.circle", 12, ActivityPalette.finished, "Finished", "Finished")
         case .idle: return nil
         }
     }
 
-    private init(_ symbol: String, _ symbolSize: CGFloat, _ color: Color, _ reason: String, _ word: String) {
+    private init(_ symbol: String?, _ symbolSize: CGFloat, _ color: Color, _ reason: String, _ word: String) {
         self.symbol = symbol
         self.symbolSize = symbolSize
         self.color = color
@@ -47,9 +48,14 @@ struct StatusIcon: View {
     var body: some View {
         ZStack {
             if let look {
-                Image(systemName: look.symbol)
-                    .font(.system(size: look.symbolSize, weight: .semibold))
-                    .foregroundStyle(color ?? look.color)
+                if let symbol = look.symbol {
+                    Image(systemName: symbol)
+                        .font(.system(size: look.symbolSize, weight: .semibold))
+                        .foregroundStyle(color ?? look.color)
+                } else {
+                    ActivitySpinner(tint: color)
+                        .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1.5 }
+                }
             }
         }
         .frame(width: SidebarMetrics.icon)

@@ -317,6 +317,7 @@ struct ComposerMenuTests {
 
     private struct BoxHost: View {
         @Bindable var state: MenuState
+        var commands = catalog.commands
         let drafts = ComposerDrafts()
 
         var body: some View {
@@ -329,7 +330,7 @@ struct ComposerMenuTests {
                                request: SessionRequest(folder: FileManager.default.temporaryDirectory)),
                            catalog: catalog, intake: AttachmentIntake(store: FileManager.default.temporaryDirectory),
                            drafts: drafts, draftKey: "a", onRoute: { _ in }, onExtraFolder: { _ in }) {
-                    PlusMenu(menu: $state.menu, modes: modes, permissionMode: "auto", commands: catalog.commands,
+                    PlusMenu(menu: $state.menu, modes: modes, permissionMode: "auto", commands: commands,
                              onAddFiles: {}, onAddFolder: {}, onPickCommand: { state.picked.append($0.name) },
                              onPickMode: { state.picked.append($0) })
                 } bar: {
@@ -425,6 +426,34 @@ struct ComposerMenuTests {
             await Self.settle()
         }
         #expect(state.picked == ["context", "context"])
+    }
+
+    @Test func theKeysFollowThePlusMenusTab() async throws {
+        let commands = [("compact", ShuttleCore.CommandGroup.command), ("commit", .skill), ("cook", .skill)].map {
+            SlashCommand(name: $0.0, summary: "", argumentHint: nil, aliases: [], isAvailable: true, group: $0.1)
+        }
+        let state = MenuState()
+        let window = Self.window(BoxHost(state: state, commands: commands), width: 728)
+        defer { window.close() }
+        await Self.settle()
+        for _ in 0..<2 {
+            state.menu = .plus(.slashCommands)
+            await Self.settle()
+            let panel = try #require(window.childWindows?.first)
+            let height = panel.frame.height
+            try await AccessibilityText.click("Skills, 2", in: panel)
+            await Self.settle()
+            #expect(state.menu == .plus(.slashCommands))
+            #expect(panel.frame.height == height)
+            #expect(Self.press(Arrow.down, Arrow.down, Arrow.confirm, in: window))
+            await Self.settle()
+        }
+        #expect(state.picked == ["cook", "cook"])
+
+        state.menu = .plus(.slashCommands)
+        await Self.settle()
+        #expect(Self.press(Arrow.down, Arrow.confirm, in: window))
+        #expect(state.picked.last == "compact")
     }
 
     @Test func downAfterACommandGoesToTheListsFirstRow() async throws {

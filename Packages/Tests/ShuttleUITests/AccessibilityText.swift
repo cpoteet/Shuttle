@@ -1,4 +1,5 @@
 import AppKit
+import Testing
 
 /// The texts and labels VoiceOver reads in a hosted view.
 @MainActor
@@ -38,6 +39,13 @@ enum AccessibilityText {
             try await Task.sleep(for: .milliseconds(50))
         }
         return false
+    }
+
+    /// A mouse click in the middle of the element VoiceOver reads as `label`.
+    static func click(_ label: String, in window: NSWindow) async throws {
+        let frame = try await frames(in: window.contentView!) { $0.contains(label) }.first { $0.text == label }?.frame
+        let found = try #require(frame, "\(label)")
+        await window.click(at: window.convertPoint(fromScreen: NSPoint(x: found.midX, y: found.midY)))
     }
 
     private static func press(_ label: String, under element: NSObject) -> Bool {

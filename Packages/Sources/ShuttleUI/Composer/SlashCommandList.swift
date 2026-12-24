@@ -2,43 +2,28 @@
 import ShuttleCore
 import SwiftUI
 
-public struct SlashCommandList: View {
-    private let rows: [SlashListRow]
-    private let selection: Int?
-    private let onHover: (Int, Bool) -> Void
-    private let onPick: (SlashCommand) -> Void
+struct SlashCommandList: View {
+    let tabs: SlashTabs
+    /// The keyboard's row, nil when the pointer picks; it and `onHover` count rows in `tabs.shown`.
+    var selection: Int?
+    var onTab: (SlashTab) -> Void = { _ in }
+    var onHover: (Int, Bool) -> Void = { _, _ in }
+    let onPick: (SlashCommand) -> Void
 
-    /// `selection` is the keyboard's row, nil when the pointer picks; it and `onHover` count rows in `shown(_:)`.
-    public init(commands: [SlashCommand], selection: Int? = nil, onHover: @escaping (Int, Bool) -> Void = { _, _ in },
-                onPick: @escaping (SlashCommand) -> Void) {
-        rows = Self.rows(of: commands)
-        self.selection = selection
-        self.onHover = onHover
-        self.onPick = onPick
-    }
-
-    /// The commands in the order of the list's rows.
-    nonisolated static func shown(_ commands: [SlashCommand]) -> [SlashCommand] {
-        rows(of: commands).map(\.command)
-    }
-
-    private nonisolated static func rows(of commands: [SlashCommand]) -> [SlashListRow] {
-        SlashListRow.rows(of: commands.filter(\.isAvailable))
-    }
-
-    public var body: some View {
+    var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if rows.first?.header == nil {
+            if tabs.items.isEmpty {
                 MenuSectionHeader(title: "Slash commands", top: 12)
                     .padding(.horizontal, SlashRowList.inset)
             }
-            if rows.isEmpty {
+            if tabs.all.isEmpty {
                 Text("No commands yet")
                     .font(.system(size: 13))
                     .foregroundStyle(ShuttleTheme.secondaryText)
                     .padding(16)
             } else {
-                SlashRowList(rows: rows, selection: selection, maxHeight: 372, onHover: onHover, onPick: onPick)
+                SlashTabbedRows(tabs: tabs, selection: selection, maxHeight: 372, onTab: onTab, onHover: onHover,
+                                onPick: onPick)
             }
         }
         .frame(width: 320, alignment: .leading)
@@ -50,12 +35,18 @@ public struct SlashCommandList: View {
 /// Puts the completion list's leading edge at the "/", or as near as the box's trailing edge allows.
 struct SlashListLayout: Layout {
     nonisolated static let width: CGFloat = 420
+    nonisolated static let gap: CGFloat = 6
 
     let slash: CGFloat
 
     nonisolated static func frame(slash: CGFloat, boxWidth: CGFloat) -> (leading: CGFloat, width: CGFloat) {
         let width = min(width, boxWidth)
         return (max(0, min(slash, boxWidth - width)), width)
+    }
+
+    /// The tabs and a row still fit in the least, which the thread's own least height leaves room for.
+    nonisolated static func height(spaceAbove: CGFloat) -> CGFloat {
+        min(max(spaceAbove - 2 * gap, 120), 320)
     }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
@@ -72,12 +63,14 @@ struct SlashListLayout: Layout {
 }
 
 struct SlashCompletionList: View {
-    let commands: [SlashCommand]
+    let tabs: SlashTabs
     let selection: Int
+    var maxHeight: CGFloat = 320
+    var onTab: (SlashTab) -> Void = { _ in }
     let onPick: (SlashCommand) -> Void
 
     var body: some View {
-        SlashRowList(rows: SlashListRow.rows(of: commands), selection: selection, maxHeight: 320, onPick: onPick)
+        SlashTabbedRows(tabs: tabs, selection: selection, maxHeight: maxHeight, onTab: onTab, onPick: onPick)
             .clipShape(ComposerLook.menuShape)
             .background {
                 ComposerLook.menuShape
@@ -90,10 +83,33 @@ struct SlashCompletionList: View {
     }
 }
 
+/// As high on every tab as on All, so the tabs stay under the pointer.
+private struct SlashTabbedRows: View {
+    let tabs: SlashTabs
+    let selection: Int?
+    let maxHeight: CGFloat
+    let onTab: (SlashTab) -> Void
+    var onHover: (Int, Bool) -> Void = { _, _ in }
+    let onPick: (SlashCommand) -> Void
+
+    var body: some View {
+        let strip = tabs.items.isEmpty ? 0 : SlashTabStrip.height
+        VStack(alignment: .leading, spacing: 0) {
+            if !tabs.items.isEmpty { SlashTabStrip(tabs: tabs, onPick: onTab) }
+            SlashRowList(rows: SlashListRow.rows(of: tabs.shown), selection: selection,
+                         height: min(SlashRowList.height(of: SlashListRow.rows(of: tabs.all)), maxHeight - strip),
+                         onHover: onHover, onPick: onPick)
+                .id(tabs.selected)
+        }
+    }
+}
+
 // MARK: - Rows
 
 nonisolated struct SlashListRow: Equatable {
     static let headerHeight: CGFloat = 24
+    /// Above the first row and below the last.
+    static let margin: CGFloat = 6
 
     let command: SlashCommand
     /// On a section's first row, when the list has several sections.
@@ -112,21 +128,79 @@ nonisolated struct SlashListRow: Equatable {
     }
 }
 
+/// A section's heading, which stays at the top of the list while its rows scroll by.
+nonisolated struct PinnedHeading: Equatable {
+    let title: String
+    /// Its own place among the rows.
+    let top: CGFloat
+    /// How far down it can go before the next section pushes it out.
+    let room: CGFloat
+
+    static func all(in rows: [SlashListRow]) -> [PinnedHeading] {
+        var headings: [PinnedHeading] = []
+        var top: CGFloat = 0
+        for row in rows {
+            if let header = row.header {
+                headings.append(PinnedHeading(title: header, top: top, room: row.commandHeight))
+            } else if let last = headings.popLast() {
+                headings.append(PinnedHeading(title: last.title, top: last.top, room: last.room + row.height))
+            }
+            top += row.height
+        }
+        return headings
+    }
+
+    /// `y`: its own place, from where the list's margin ends; it stays at the top of the margin.
+    static func shift(at y: CGFloat, room: CGFloat) -> CGFloat {
+        min(max(0, -y - SlashListRow.margin), room)
+    }
+}
+
+/// Inside the scrolling content, where the wheel works on it too.
+private struct PinnedHeadings: View {
+    let headings: [PinnedHeading]
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            ForEach(headings, id: \.top) { heading in
+                MenuSectionHeader(title: heading.title)
+                    .frame(maxWidth: .infinity, minHeight: SlashListRow.headerHeight,
+                           maxHeight: SlashListRow.headerHeight, alignment: .bottomLeading)
+                    .background(Color(nsColor: .textBackgroundColor))
+                    .contentShape(Rectangle())
+                    .visualEffect { [room = heading.room] content, proxy in
+                        content.offset(y: PinnedHeading.shift(at: proxy.frame(in: .scrollView).minY, room: room))
+                    }
+                    .padding(.top, heading.top)
+            }
+        }
+        .accessibilityHidden(true)
+    }
+}
+
 // See docs/notes/implementation-notes.md#composer
 private struct SlashRowList: View {
-    static let inset: CGFloat = 6
+    static let inset = SlashListRow.margin
+
+    /// Where a row is scrolled to: below the pinned heading.
+    private struct Reveal: Hashable { let index: Int }
 
     let rows: [SlashListRow]
     /// The keyboard's row; nil when the pointer picks.
     let selection: Int?
-    let maxHeight: CGFloat
-    var onHover: (Int, Bool) -> Void = { _, _ in }
+    let height: CGFloat
+    let onHover: (Int, Bool) -> Void
     let onPick: (SlashCommand) -> Void
     @State private var latest = LatestActions()
+
+    static func height(of rows: [SlashListRow]) -> CGFloat {
+        rows.map(\.height).reduce(0, +) + 2 * inset
+    }
 
     var body: some View {
         let _ = latest.pick = onPick
         let _ = latest.hover = onHover
+        let headingHeight = rows.first?.header == nil ? 0 : SlashListRow.headerHeight
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
@@ -135,13 +209,19 @@ private struct SlashRowList: View {
                                          highlightsOnHover: selection == nil,
                                          onHover: { latest.hover(index, $0) }) { latest.pick(row.command) }
                             .equatable()
+                            .background(alignment: .bottom) {
+                                Color.clear
+                                    .frame(height: row.commandHeight + headingHeight)
+                                    .id(Reveal(index: index))
+                            }
                     }
                 }
+                .overlay(alignment: .top) { PinnedHeadings(headings: PinnedHeading.all(in: rows)) }
                 .padding(.horizontal, Self.inset)
             }
             .contentMargins(.vertical, Self.inset, for: .scrollContent)
             .scrollBounceBehavior(.basedOnSize)
-            .frame(height: min(rows.map(\.height).reduce(0, +) + 2 * Self.inset, maxHeight))
+            .frame(height: height)
             .onAppear { reveal(proxy) }
             .onChange(of: selection) { reveal(proxy) }
             .onChange(of: rows) { reveal(proxy) }
@@ -149,7 +229,7 @@ private struct SlashRowList: View {
     }
 
     private func reveal(_ proxy: ScrollViewProxy) {
-        if let selection { proxy.scrollTo(selection) }
+        if let selection { proxy.scrollTo(Reveal(index: selection)) }
     }
 }
 

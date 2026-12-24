@@ -45,6 +45,7 @@ public struct PlusMenu: View {
     @State private var hover = SubmenuHover<PlusMenuSide>()
     @State private var keys = MenuKeys<PlusMenuItem, PlusMenuSide>()
     @State private var pointer = MenuPointer<PlusMenuItem, PlusMenuSide>()
+    @State private var tab = SlashTab.all
 
     /// Each pick closes the menu, then runs its closure; the two Add closures open their own panels.
     public init(menu: Binding<ComposerMenu?>, modes: [PermissionModeOption], permissionMode: String?,
@@ -68,7 +69,7 @@ public struct PlusMenu: View {
             } action: { reach = $0 }
             .composerMenu(isPresented: isOpen, edge: .leading, gap: 6, reach: reach, onDismiss: { menu = nil },
                           onKey: key) {
-                PlusMenuContent(side: menu?.plusSide, modes: modes, commands: commands, actions: actions,
+                PlusMenuContent(side: menu?.plusSide, modes: modes, commands: commands, tab: tab, actions: actions,
                                 hover: hover, keys: keys, pointer: pointer, onPointerMove: { keys = MenuKeys() })
             }
             .onChange(of: menu, initial: true) { follow() }
@@ -82,6 +83,7 @@ public struct PlusMenu: View {
             hover.reset()
             pointer.reset()
             keys = MenuKeys()
+            tab = .all
             return
         }
         guard hover.side != menu.plusSide else { return }
@@ -95,7 +97,7 @@ public struct PlusMenu: View {
 
     private func key(_ press: MenuKeyPress) -> Bool {
         guard let key = press.menuKey else { return false }
-        let shown = SlashCommandList.shown(commands)
+        let shown = SlashTabs(commands, selected: tab).shown
         let (result, side) = keys.press(key, rows: rows, openSide: hover.side, pointer: pointer.place) { side in
             switch side {
             case .slashCommands: shown.count
@@ -125,8 +127,16 @@ public struct PlusMenu: View {
             addFiles: { close(then: onAddFiles) },
             addFolder: { close(then: onAddFolder) },
             open: { hover.open($0) },
+            pickTab: show,
             pickCommand: { command in close { onPickCommand(command) } },
             pickMode: { id in close { onPickMode(id) } })
+    }
+
+    private func show(_ tab: SlashTab) {
+        self.tab = tab
+        keys = MenuKeys()
+        keys.enter(.slashCommands, rows: rows)
+        pointer.forgetRow(of: .slashCommands)
     }
 
     private func close(then action: () -> Void) {
@@ -140,6 +150,7 @@ struct PlusMenuContent: View {
         var addFiles: () -> Void = {}
         var addFolder: () -> Void = {}
         var open: (PlusMenuSide) -> Void = { _ in }
+        var pickTab: (SlashTab) -> Void = { _ in }
         var pickCommand: (SlashCommand) -> Void = { _ in }
         var pickMode: (String) -> Void = { _ in }
     }
@@ -147,6 +158,7 @@ struct PlusMenuContent: View {
     let side: PlusMenuSide?
     let modes: PermissionModeItems
     let commands: [SlashCommand]
+    var tab = SlashTab.all
     let actions: Actions
     var hover = SubmenuHover<PlusMenuSide>()
     var keys = MenuKeys<PlusMenuItem, PlusMenuSide>()
@@ -201,7 +213,8 @@ struct PlusMenuContent: View {
                 }
             case .slashCommands:
                 ComposerMenuCard(width: nil, padding: 0) {
-                    SlashCommandList(commands: commands, selection: keys.submenuRow,
+                    SlashCommandList(tabs: SlashTabs(commands, selected: tab), selection: keys.submenuRow,
+                                     onTab: actions.pickTab,
                                      onHover: { pointer.hover($1, at: $0, of: side) }, onPick: actions.pickCommand)
                 }
             }

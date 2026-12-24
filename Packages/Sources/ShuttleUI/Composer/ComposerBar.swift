@@ -157,6 +157,8 @@ enum ComposerLook {
     static let boxShape = RoundedRectangle(cornerRadius: 14, style: .continuous)
     static let menuShape = RoundedRectangle(cornerRadius: 12, style: .continuous)
     nonisolated static let boxSpace = "ComposerBox"
+    /// The thread and the composer under it, below the window's toolbar.
+    nonisolated static let sessionSpace = "Session"
     static let rowShape = RoundedRectangle(cornerRadius: 7, style: .continuous)
     static let maxWidth: CGFloat = 680
     static let buttonSize: CGFloat = 32

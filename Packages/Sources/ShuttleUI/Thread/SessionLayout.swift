@@ -60,6 +60,7 @@ public struct SessionLayout<Thread: View, Composer: View, Panel: View>: View {
                     .layoutPriority(1)
             }
             .frame(minWidth: PanelPlacement.threadMinWidth, maxWidth: .infinity, maxHeight: .infinity)
+            .coordinateSpace(.named(ComposerLook.sessionSpace))
             .padding(.trailing, placement == .docked ? width : 0)
             .overlayPreferenceValue(ThreadBounds.self, alignment: .topTrailing) { thread in
                 // One place for both placements, so a resize doesn't rebuild an open detail.

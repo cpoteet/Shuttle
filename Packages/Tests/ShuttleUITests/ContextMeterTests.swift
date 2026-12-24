@@ -42,8 +42,14 @@ enum ContextTestData {
 }
 
 extension NSWindow {
+    /// The app has one mouse, and tests of other suites run between a click's two events.
+    private static var isClicking = false
+
     /// A left click in window coordinates.
     func click(at point: NSPoint) async {
+        while Self.isClicking { try? await Task.sleep(for: .milliseconds(5)) }
+        Self.isClicking = true
+        defer { Self.isClicking = false }
         for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
             sendEvent(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
                                          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: windowNumber,

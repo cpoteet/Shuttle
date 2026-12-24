@@ -397,6 +397,6 @@ struct MenuKeysTests {
         }
         let commands = [command("skill", .skill), command("hidden", .command, isAvailable: false),
                         command("plugin", .plugin), command("compact", .command)]
-        #expect(SlashCommandList.shown(commands).map(\.name) == ["compact", "plugin", "skill"])
+        #expect(SlashTabs(commands).shown.map(\.name) == ["compact", "skill", "plugin"])
     }
 }

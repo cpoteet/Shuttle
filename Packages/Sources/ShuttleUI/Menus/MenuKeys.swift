@@ -137,6 +137,11 @@ final class MenuPointer<Row: Hashable, Side: Hashable> {
         }
     }
 
+    /// The submenu shows other rows.
+    func forgetRow(of side: Side) {
+        if isInSubmenu(side) { place = .submenu(side, nil) }
+    }
+
     func reset() {
         place = nil
     }

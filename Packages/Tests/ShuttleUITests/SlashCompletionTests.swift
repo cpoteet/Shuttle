@@ -76,9 +76,9 @@ struct SlashCompletionTests {
 
     @Test func sectionsInOrder() {
         let sections = SlashSections.sections(of: Self.mixed)
-        #expect(sections.map(\.title) == ["Commands", "Plugins", "Skills"])
+        #expect(sections.map(\.title) == ["Commands", "Skills", "Plugins"])
         #expect(sections.map { $0.commands.map(\.name) }
-                == [["recount", "compact", "mine"], ["team:code"], ["tidy", "commit"]])
+                == [["recount", "compact", "mine"], ["tidy", "commit"], ["team:code"]])
         #expect(SlashSections.sections(of: [Self.command("x", group: .skill)]).map(\.title) == ["Skills"])
         #expect(SlashSections.sections(of: []).isEmpty)
     }
@@ -88,7 +88,7 @@ struct SlashCompletionTests {
     }
 
     @Test func prefixMatchesLeadTheirSection() {
-        #expect(Self.names("/co", in: Self.mixed) == ["compact", "recount", "team:code", "commit"])
+        #expect(Self.names("/co", in: Self.mixed) == ["compact", "recount", "commit", "team:code"])
     }
 
     @Test func firstChoiceIsThePrefixMatch() throws {
@@ -102,16 +102,67 @@ struct SlashCompletionTests {
         }
     }
 
+    // MARK: - Tabs
+
+    @Test func tabsCountEachKindInTheOrderOfTheSections() {
+        let tabs = SlashTabs(Self.mixed)
+        #expect(tabs.items.map(\.title) == ["All", "Commands", "Skills", "Plugins"])
+        #expect(tabs.items.map(\.count) == [nil, 3, 2, 1])
+        #expect(tabs.selected == .all)
+        #expect(tabs.shown.map(\.name) == ["recount", "compact", "mine", "tidy", "commit", "team:code"])
+    }
+
+    @Test func aTabShowsItsKindAlone() {
+        let tabs = SlashTabs(Self.mixed, selected: .group(.skill))
+        #expect(tabs.selected == .group(.skill))
+        #expect(tabs.shown.map(\.name) == ["tidy", "commit"])
+        #expect(tabs.items == SlashTabs(Self.mixed).items)
+    }
+
+    @Test func aTabWithNothingLeftIsGoneAndAllShows() {
+        let tabs = SlashTabs(Self.mixed.filter { $0.group != .plugin }, selected: .group(.plugin))
+        #expect(tabs.items.map(\.title) == ["All", "Commands", "Skills"])
+        #expect(tabs.selected == .all)
+        #expect(tabs.shown.count == 5)
+    }
+
+    @Test func oneKindHasNoTabs() {
+        #expect(SlashTabs([Self.command("a"), Self.command("b")]).items.isEmpty)
+        #expect(SlashTabs([]).items.isEmpty)
+    }
+
+    @Test func tabsLeaveOutWhatIsUnavailable() {
+        let tabs = SlashTabs(Self.mixed + [Self.command("help", available: false, group: .command)])
+        #expect(tabs.items.map(\.count) == [nil, 3, 2, 1])
+        #expect(!tabs.shown.contains { $0.name == "help" })
+    }
+
+    // MARK: - Pinned heading
+
+    @Test func theHeadingOfTheSectionOnTopStaysUntilTheNextPushesItOut() {
+        let rows = SlashListRow.rows(of: Self.many)
+        let headings = PinnedHeading.all(in: rows)
+        let section = rows[..<40].map(\.height).reduce(0, +)
+        #expect(headings.map(\.title) == ["Commands", "Skills", "Plugins"])
+        #expect(headings.prefix(2).map(\.top) == [0, section])
+        #expect(headings[0].room == section - SlashListRow.headerHeight)
+        #expect(PinnedHeading.shift(at: 0, room: 500) == 0)
+        #expect(PinnedHeading.shift(at: -6, room: 500) == 0)
+        #expect(PinnedHeading.shift(at: -106, room: 500) == 100)
+        #expect(PinnedHeading.shift(at: -510, room: 500) == 500)
+        #expect(PinnedHeading.all(in: SlashListRow.rows(of: Array(Self.many.prefix(40)))).isEmpty)
+    }
+
     // MARK: - Anywhere in the text
 
     @Test func theStartListsEverything() {
         #expect(Self.names("/", in: Self.mixed)
-                == ["recount", "compact", "mine", "team:code", "tidy", "commit"])
+                == ["recount", "compact", "mine", "tidy", "commit", "team:code"])
     }
 
     @Test func laterOnlySkillsAndPlugins() {
-        #expect(Self.names("fix this /", in: Self.mixed) == ["team:code", "tidy", "commit"])
-        #expect(Self.names("fix\n/co", in: Self.mixed) == ["team:code", "commit"])
+        #expect(Self.names("fix this /", in: Self.mixed) == ["tidy", "commit", "team:code"])
+        #expect(Self.names("fix\n/co", in: Self.mixed) == ["commit", "team:code"])
         #expect(Self.names("fix /compact", in: Self.mixed).isEmpty)
     }
 
@@ -138,10 +189,10 @@ struct SlashCompletionTests {
     @Test func laterInTheTextOnlyTheStartOfANameMatches() {
         let commands = [Self.command("claude-api", group: .skill), Self.command("tools:api-check", group: .plugin),
                         Self.command("api", group: .skill)]
-        #expect(Self.names("check /api", in: commands) == ["tools:api-check", "api"])
+        #expect(Self.names("check /api", in: commands) == ["api", "tools:api-check"])
         #expect(Self.names("check /tools:a", in: commands) == ["tools:api-check"])
         #expect(Self.names("check /check", in: commands).isEmpty)
-        #expect(Self.names("/api", in: commands) == ["tools:api-check", "api", "claude-api"])
+        #expect(Self.names("/api", in: commands) == ["api", "claude-api", "tools:api-check"])
     }
 
     @Test func aFinishedNameIsTheFirstChoice() throws {
@@ -160,11 +211,11 @@ struct SlashCompletionTests {
     }
 
     private static let many = (1...100).map { number in
-        command("c\(number)", group: number <= 40 ? .command : number <= 70 ? .plugin : .skill)
+        command("c\(number)", group: number <= 40 ? .command : number <= 70 ? .skill : .plugin)
     }
 
     @Test func headersShowOnlyWithSeveralSections() {
-        #expect(SlashListRow.rows(of: Self.many).compactMap(\.header) == ["Commands", "Plugins", "Skills"])
+        #expect(SlashListRow.rows(of: Self.many).compactMap(\.header) == ["Commands", "Skills", "Plugins"])
         #expect(SlashListRow.rows(of: Array(Self.many.prefix(40))).allSatisfy { $0.header == nil })
         #expect(SlashListRow.rows(of: Self.many).map(\.command) == Self.many)
     }
@@ -191,7 +242,7 @@ struct SlashCompletionTests {
     }
 
     private static func list(_ selection: Int) -> AnyView {
-        AnyView(SlashCompletionList(commands: many, selection: selection) { _ in }
+        AnyView(SlashCompletionList(tabs: SlashTabs(many), selection: selection) { _ in }
             .fixedSize(horizontal: false, vertical: true))
     }
 
@@ -230,8 +281,50 @@ struct SlashCompletionTests {
             await hosted.settle()
             let row = frame(index)
             #expect(visible().lowerBound <= row.top + 1, "\(index)")
+            if rows[index].header == nil {
+                #expect(visible().lowerBound + SlashListRow.headerHeight <= row.top + 1, "under the heading: \(index)")
+            }
             #expect(visible().upperBound >= row.bottom - 1, "\(index)")
         }
+    }
+
+    @Test(arguments: [SlashTabStrip.height + 12, 200])
+    func theWheelScrollsOnTheHeadingToo(fromTop: CGFloat) async throws {
+        let hosted = Hosted(AnyView(Self.list(20).frame(maxHeight: .infinity, alignment: .top)))
+        defer { hosted.window.close() }
+        await hosted.settle()
+        let scroll = try #require(Self.scrollView(in: hosted.host))
+        let start = scroll.documentVisibleRect.minY
+        #expect(start > 100)
+        // An event made this way has no window, so its place on the screen counts; this window starts at 0, 0.
+        hosted.window.setFrameOrigin(.zero)
+        let wheel = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: 60,
+                                         wheel2: 0, wheel3: 0))
+        let screen = try #require(NSScreen.screens.first).frame.height
+        wheel.location = CGPoint(x: 100, y: screen - 500 + fromTop)
+        let event = try #require(NSEvent(cgEvent: wheel))
+        #expect(event.locationInWindow == NSPoint(x: 100, y: 500 - fromTop))
+        let target = try #require(hosted.host.hitTest(event.locationInWindow))
+        for _ in 0..<30 where scroll.documentVisibleRect.minY >= start {
+            target.scrollWheel(with: event)
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        #expect(scroll.documentVisibleRect.minY < start)
+    }
+
+    @Test func noRowShowsAboveOrBehindThePinnedHeading() async throws {
+        var picked: [String] = []
+        let hosted = Hosted(AnyView(SlashCompletionList(tabs: SlashTabs(Self.many), selection: 20) {
+            picked.append($0.name)
+        }.fixedSize(horizontal: false, vertical: true).frame(maxHeight: .infinity, alignment: .top)))
+        defer { hosted.window.close() }
+        await hosted.settle()
+        for y in [2, SlashListRow.headerHeight - 2] {
+            await hosted.window.click(at: NSPoint(x: 80, y: 500 - SlashTabStrip.height - y))
+        }
+        #expect(picked.isEmpty)
+        await hosted.window.click(at: NSPoint(x: 80, y: 500 - SlashTabStrip.height - SlashListRow.headerHeight - 8))
+        #expect(picked.count == 1)
     }
 
     @Test func aSelectionInALaterSectionShowsAtOnce() async throws {
@@ -242,10 +335,38 @@ struct SlashCompletionTests {
         #expect(scroll.documentVisibleRect.minY > 2_000)
     }
 
+    @Test func everyTabKeepsTheCardsHeight() {
+        func height(_ tab: SlashTab) -> CGFloat {
+            let few = [Self.command("a", group: .command), Self.command("b", group: .command),
+                       Self.command("c", group: .skill)]
+            let host = NSHostingView(rootView: SlashCompletionList(tabs: SlashTabs(few, selected: tab), selection: 0)
+                { _ in }.fixedSize(horizontal: false, vertical: true))
+            host.layoutSubtreeIfNeeded()
+            return host.fittingSize.height
+        }
+        #expect(height(.group(.skill)) == height(.all))
+        #expect(height(.group(.command)) == height(.all))
+    }
+
+    @Test func aTabStartsAtItsTop() async throws {
+        func list(_ tab: SlashTab, _ selection: Int) -> AnyView {
+            AnyView(SlashCompletionList(tabs: SlashTabs(Self.many, selected: tab), selection: selection) { _ in }
+                .fixedSize(horizontal: false, vertical: true))
+        }
+        let hosted = Hosted(list(.all, 80))
+        defer { hosted.window.close() }
+        await hosted.settle()
+        hosted.host.rootView = list(.group(.skill), 0)
+        await hosted.settle()
+        #expect(try #require(Self.scrollView(in: hosted.host)).documentVisibleRect.minY <= 0)
+    }
+
     @Test func anUnchangedRowPicksForTheLatestOwner() async {
         var picked: [String] = []
         func list(_ owner: String) -> AnyView {
-            AnyView(SlashCompletionList(commands: Self.many, selection: 0) { picked.append("\(owner) \($0.name)") }
+            AnyView(SlashCompletionList(tabs: SlashTabs(Self.many), selection: 0) {
+                picked.append("\(owner) \($0.name)")
+            }
                 .fixedSize(horizontal: false, vertical: true).frame(maxHeight: .infinity, alignment: .top))
         }
         let hosted = Hosted(list("a"))
@@ -253,7 +374,7 @@ struct SlashCompletionTests {
         await hosted.settle()
         hosted.host.rootView = list("b")
         await hosted.settle()
-        await hosted.window.click(at: NSPoint(x: 80, y: 500 - 6 - 24 - 14))
+        await hosted.window.click(at: NSPoint(x: 80, y: 500 - SlashTabStrip.height - 6 - 24 - 14))
         #expect(picked == ["b c1"])
     }
 }

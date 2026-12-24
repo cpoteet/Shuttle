@@ -77,7 +77,8 @@ struct MessageBoxSmokeTests {
     }
 
     @Test func commandListLaysOut() {
-        let host = NSHostingView(rootView: SlashCommandList(commands: ReportedClaudeCatalog.catalog.commands) { _ in })
+        let tabs = SlashTabs(ReportedClaudeCatalog.catalog.commands)
+        let host = NSHostingView(rootView: SlashCommandList(tabs: tabs) { _ in })
         host.layoutSubtreeIfNeeded()
         #expect(host.fittingSize.width == 320)
         #expect(host.fittingSize.height > 100)
@@ -280,6 +281,65 @@ struct MessageBoxSmokeTests {
         }
     }
 
+    @Test func aClickedTabKeepsTheTextAndItsRowsAreTheOnesPicked() async throws {
+        func command(_ name: String, _ group: ShuttleCore.CommandGroup) -> SlashCommand {
+            SlashCommand(name: name, summary: "", argumentHint: "x", aliases: [], isAvailable: true, group: group)
+        }
+        let catalog = EngineCatalog(current: [], more: [], commands: [
+            command("compact", .command), command("config", .command), command("commit", .skill),
+            command("cook", .skill), command("team:code", .plugin),
+        ])
+        let drafts = ComposerDrafts()
+        let (window, textView) = await Self.show(Self.box(drafts, catalog: catalog)
+            .frame(height: 400, alignment: .bottom))
+        defer { window.close() }
+        window.orderFront(nil)
+
+        Self.type("/", over: textView)
+        await Self.settle(textView)
+        try await AccessibilityText.click("Skills, 2", in: window)
+        await Self.settle(textView)
+        #expect(window.firstResponder === textView)
+        #expect(drafts.draft(for: "a").openToken != nil)
+        await Self.press(#selector(NSResponder.moveDown(_:)), in: textView)
+        await Self.press(#selector(NSResponder.insertNewline(_:)), in: textView)
+        #expect(drafts.draft(for: "a").text == "/cook ")
+
+        Self.type("/", over: textView)
+        await Self.settle(textView)
+        try await AccessibilityText.click("Skills, 2", in: window)
+        Self.type("/con", over: textView)
+        await Self.settle(textView)
+        await Self.press(#selector(NSResponder.insertNewline(_:)), in: textView)
+        #expect(drafts.draft(for: "a").text == "/config ")
+    }
+
+    /// At the smallest window's height, which leaves the thread its least.
+    @Test func theTabsStayInsideASmallWindow() async throws {
+        let catalog = EngineCatalog(current: [], more: [], commands: (1...60).map {
+            SlashCommand(name: "c\($0)", summary: "x", argumentHint: nil, aliases: [], isAvailable: true,
+                         group: $0 <= 40 ? .skill : .plugin)
+        })
+        let drafts = ComposerDrafts()
+        drafts.draft(for: "a").append([Attachment(kind: .file, name: "notes.md", mediaType: nil, fileURL: nil,
+                                                  data: nil)])
+        let (window, textView) = await Self.show(SessionLayout(content: .none) {
+            Color.clear
+        } composer: {
+            Self.box(drafts, catalog: catalog)
+        } panel: {
+            EmptyView()
+        }.frame(width: 680, height: 520))
+        defer { window.close() }
+        window.setContentSize(NSSize(width: 680, height: 520))
+        window.orderFront(nil)
+        Self.type(Array(repeating: "line", count: 7).joined(separator: "\n") + "\n/", over: textView)
+        await Self.settle(textView)
+        let tab = try #require(try await AccessibilityText.frames(in: window.contentView!) { $0.contains("Skills, 40") }
+            .first { $0.text == "Skills, 40" }).frame
+        #expect(tab.maxY <= window.convertToScreen(window.contentView!.frame).maxY)
+    }
+
     @Test func commandsTheSessionsCatalogDroppedStillRoute() async {
         var mapper = ClaudeEventMapper()
         _ = mapper.initialized([
@@ -408,7 +468,7 @@ struct MessageBoxSmokeTests {
                 .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { frames.base = $0 }
                 .opensAbove(gap: 6) {
                     if frames.base.height >= 0 {
-                        SlashCompletionList(commands: Array(ReportedClaudeCatalog.catalog.commands.prefix(8)),
+                        SlashCompletionList(tabs: SlashTabs(Array(ReportedClaudeCatalog.catalog.commands.prefix(8))),
                                             selection: 0) { _ in }
                             .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { frames.popup = $0 }
                     }
