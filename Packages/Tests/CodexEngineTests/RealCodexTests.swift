@@ -184,6 +184,47 @@ struct RealCodexTests {
         print("REAL CLI codex app requests: Full access takes and reports the policy that asks instead of refusing")
     }
 
+    /// In a Codex home of its own, with a profile and no reviewer: Codex's default decides, and may change.
+    @Test(.timeLimit(.minutes(2)))
+    func aProfileSaysWhoReviews() async throws {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("shuttle-reviewer-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let config = "approval_policy = \"on-request\"\n[permissions.dev]\nextends = \":workspace\"\n"
+        try Data(config.utf8).write(to: folder.appendingPathComponent("config.toml"))
+        let located = await CLILocator.shared.locate("codex")
+        let executable = try #require(LiveCodex.executable ?? located)
+        let environment = CodexEngine.serverEnvironment(await CLILocator.shared.environment(), codexHome: folder)
+        let wire = WireLog()
+        let engine = CodexEngine(codexHome: folder, transport: { folder in
+            RecordingTransport(try ProcessTransport(executable: executable, environment: environment, folder: folder),
+                               wire)
+        })
+
+        let opened = try await engine.open(SessionRequest(folder: folder, permissionMode: "profile:dev"))
+        let log = EventLog(try #require(opened as? CodexLiveSession))
+        let answer = wire.lines.compactMap { $0.message["result"] }.first { $0["sandbox"] != nil }
+        let reviewer = answer?["approvalsReviewer"]?.stringValue
+        let expected = reviewer == "user" ? "profile:dev" : "auto-review:profile:dev"
+        let isShown = await log.wait(timeout: .seconds(20)) { $0.compactMap(\.permissionMode).last == expected }
+        let start = await log.events.count
+        try await opened.perform(.setPermissionMode(CodexModes.autoReview))
+        try await opened.perform(.setPermissionMode("profile:dev"))
+        let isBack = await log.wait(timeout: .seconds(20)) {
+            $0.dropFirst(start).compactMap(\.permissionMode).last == "profile:dev"
+        }
+        await opened.close()
+        let reported = wire.lines.filter { $0.message["method"] == "thread/settings/updated" }
+            .map { $0.message["params"]?["threadSettings"]?["approvalsReviewer"]?.stringValue }
+
+        try #require(["user", "auto_review"].contains(reviewer), "the answer names no reviewer Shuttle knows")
+        try #require(isShown, "\(expected) is not shown while \(reviewer ?? "nobody") reviews")
+        try #require(isBack, "the review of Auto-review went on under the profile")
+        try #require(reported == ["auto_review", "user"], "a settings change reports other reviewers: \(reported)")
+        print("REAL CLI codex reviewer: a profile shows who reviews, and leaving Auto-review for it ends the review")
+    }
+
     /// A server started with these values on top of the user's config.
     private static func connection(in folder: URL, config: [String]) async throws -> CodexConnection {
         var executable = LiveCodex.executable

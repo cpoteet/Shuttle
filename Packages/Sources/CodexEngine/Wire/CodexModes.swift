@@ -54,6 +54,14 @@ struct CodexSettings: Equatable, Sendable {
         }
     }
 
+    /// `never` asks nothing, so there is nothing to review.
+    var isAutoReviewed: Bool { approvalsReviewer == "auto_review" && canBeReviewed }
+
+    /// False without a policy, which is then not known.
+    var leavesNothingToReview: Bool { policyName != nil && !canBeReviewed }
+
+    private var canBeReviewed: Bool { ["on-request", "granular"].contains(policyName) }
+
     var extraRoots: [String] {
         (runtimeWorkspaceRoots ?? []).filter { $0 != cwd }
     }
@@ -91,6 +99,7 @@ enum CodexModes {
 
     private static let customPrefix = "custom:"
     private static let profilePrefix = "profile:"
+    private static let reviewedPrefix = "auto-review:"
 
     private static let builtIns: [PermissionModeOption] = [
         PermissionModeOption(id: readOnly, name: "Read only",
@@ -140,7 +149,8 @@ enum CodexModes {
 
     static func id(for settings: CodexSettings, ignoringPlan: Bool = false) -> String {
         if !ignoringPlan, settings.collaborationMode == plan { return plan }
-        if let profile = settings.activeProfile, !profile.hasPrefix(":") { return profilePrefix + profile }
+        let reviewed = settings.isAutoReviewed ? reviewedPrefix : ""
+        if let profile = settings.activeProfile, !profile.hasPrefix(":") { return reviewed + profilePrefix + profile }
         let sandbox = settings.sandboxType ?? "unknown"
         let policy = settings.policyName ?? "unknown"
         let reviewer = settings.approvalsReviewer ?? "user"
@@ -149,8 +159,8 @@ enum CodexModes {
         case ("workspaceWrite", "on-request", "user"): return workspace
         case ("workspaceWrite", "on-request", "auto_review"): return autoReview
         case ("dangerFullAccess", "never", _): return fullAccess
-        case (_, "granular", _) where hasFullAccessPolicy(settings): return fullAccess
-        default: return "\(customPrefix)\(sandbox):\(policy)"
+        case (_, "granular", "user") where hasFullAccessPolicy(settings): return fullAccess
+        default: return "\(reviewed)\(customPrefix)\(sandbox):\(policy)"
         }
     }
 
@@ -163,6 +173,21 @@ enum CodexModes {
 
     static func isCustom(_ id: String) -> Bool { id.hasPrefix(customPrefix) }
 
+    /// A profile or custom mode whose approvals an automatic review answers; any other id comes back as it is.
+    private static func unreviewed(_ id: String) -> (id: String, isReviewed: Bool) {
+        let base = String(id.dropFirst(reviewedPrefix.count))
+        guard id.hasPrefix(reviewedPrefix), isCustom(base) || base.hasPrefix(profilePrefix) else { return (id, false) }
+        return (base, true)
+    }
+
+    /// Read back from the server and in no list of its own.
+    static func isReportedOnly(_ id: String) -> Bool { isCustom(id) || unreviewed(id).isReviewed }
+
+    /// True when `id` is what the thread has; a mode that names no reviewer leaves that to Codex.
+    static func isInForce(_ id: String, reported: String) -> Bool {
+        id == reported || unreviewed(reported) == (id, true)
+    }
+
     static func option(forCustom id: String) -> PermissionModeOption {
         let (sandbox, policy) = customParts(id)
         return PermissionModeOption(id: id, name: "Custom (from config)",
@@ -171,6 +196,12 @@ enum CodexModes {
 
     /// The option for any id a read-back can give, listed or not.
     static func option(for id: String) -> PermissionModeOption? {
+        if case (let base, true) = unreviewed(id) {
+            return option(for: base).map {
+                PermissionModeOption(id: id, name: "\($0.name) · Auto-review",
+                                     summary: "\($0.summary) · automatic review", isReportedOnly: true)
+            }
+        }
         if isCustom(id) { return option(forCustom: id) }
         guard id.hasPrefix(profilePrefix) else { return builtIns.first { $0.id == id } }
         let profile = String(id.dropFirst(profilePrefix.count))
@@ -184,6 +215,7 @@ enum CodexModes {
                           configDefaults: JSONValue? = nil) -> JSONValue? {
         let current = CodexSettings(settings)
         if id == plan { return collaboration(plan, current).map { ["collaborationMode": $0] } }
+        let (id, isReviewed) = unreviewed(id)
 
         var fields: [String: JSONValue] = [:]
         fields["collaborationMode"] = collaboration("default", current)
@@ -194,12 +226,18 @@ enum CodexModes {
                 return nil
             }
             fields["permissions"] = .string(profile)
+            if isReviewed {
+                fields["approvalsReviewer"] = "auto_review"
+                if current.leavesNothingToReview { fields["approvalPolicy"] = "on-request" }
+            } else if current.approvalsReviewer == "auto_review" {
+                fields["approvalsReviewer"] = "user"
+            }
             return .object(fields)
         }
 
         let sandbox: String
         let policy: JSONValue?
-        var reviewer = "user"
+        var reviewer = isReviewed ? "auto_review" : "user"
         switch id {
         case readOnly: (sandbox, policy) = ("readOnly", "on-request")
         case workspace: (sandbox, policy) = ("workspaceWrite", "on-request")
@@ -210,8 +248,8 @@ enum CodexModes {
             let parts = customParts(id)
             guard sandboxTypes.contains(parts.sandbox), policyNames.contains(parts.policy) else { return nil }
             sandbox = parts.sandbox
-            policy = parts.policy == "granular" ? current.approvalPolicy : .string(parts.policy)
-            reviewer = current.approvalsReviewer ?? "user"
+            let kept = isReviewed && current.leavesNothingToReview ? "on-request" : current.approvalPolicy
+            policy = parts.policy == "granular" ? kept : .string(parts.policy)
             guard policy != nil else { return nil }
         }
         fields["sandboxPolicy"] = sandboxPolicy(sandbox, from: current, configDefaults: configDefaults)
@@ -223,11 +261,12 @@ enum CodexModes {
     /// What `thread/start` and `thread/resume` can carry of a mode, nothing for Plan; nil for an id that is no mode.
     static func openFields(for id: String, profiles: JSONValue?) -> [String: JSONValue]? {
         if id == plan { return [:] }
-        if isCustom(id) {
-            let (sandbox, policy) = customParts(id)
+        if case (let base, let isReviewed) = unreviewed(id), isCustom(base) {
+            let (sandbox, policy) = customParts(base)
             guard let name = sandboxNames[sandbox] else { return nil }
             var fields: [String: JSONValue] = ["sandbox": .string(name)]
             if policy != "granular", policyNames.contains(policy) { fields["approvalPolicy"] = .string(policy) }
+            if isReviewed { fields["approvalsReviewer"] = "auto_review" }
             return fields
         }
         guard var fields = overrides(for: id, current: [:], profiles: profiles)?.objectValue else { return nil }
@@ -264,8 +303,9 @@ enum CodexModes {
         case fullAccess: return "dangerFullAccess"
         case plan: return beneath.flatMap { $0 == plan ? nil : sandboxType(ofMode: $0, beneath: nil) }
         default:
-            let type = customParts(id).sandbox
-            return isCustom(id) && sandboxNames[type] != nil ? type : nil
+            let base = unreviewed(id).id
+            let type = customParts(base).sandbox
+            return isCustom(base) && sandboxNames[type] != nil ? type : nil
         }
     }
 

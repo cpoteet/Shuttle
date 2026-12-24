@@ -183,7 +183,7 @@ actor CodexLiveSession: LiveSession {
                                        modeUnderPlan: modeUnderPlan)
         noteCustomMode()
         emitCatalog()
-        emit(pending.replacing(in: opened))
+        emit(requestedMode(request) + pending.replacing(in: opened))
         if !hasNoFolder {
             commandChanges = CodexCommandChanges(snapshots: RepositorySnapshots(folder: folder)) { [weak self] itemID, files in
                 await self?.emit([.commandChanges(toolCallID: itemID, files: files)])
@@ -198,6 +198,16 @@ actor CodexLiveSession: LiveSession {
             }
         }
         Task { [weak self] in await self?.readPlanUsage() }
+    }
+
+    // See docs/notes/implementation-notes.md#codex-modes
+    private func requestedMode(_ request: SessionRequest) -> [EngineEvent] {
+        guard let mode = request.permissionMode, let settings = mapper.settings else { return [] }
+        let isPlan = mode == CodexModes.plan
+        let reported = CodexModes.id(for: settings, ignoringPlan: true)
+        guard let named = isPlan ? request.previousPermissionMode : mode, named != reported,
+              CodexModes.isInForce(named, reported: reported) else { return [] }
+        return (isPlan ? [mode, reported, mode] : [mode]).map(EngineEvent.permissionModeChanged)
     }
 
     // MARK: - Sending
@@ -861,7 +871,7 @@ actor CodexLiveSession: LiveSession {
     private func noteCustomMode() -> Bool {
         guard let settings = mapper.settings, settings["sandboxPolicy"] != nil else { return false }
         let mode = CodexModes.id(for: settings, ignoringPlan: true)
-        guard CodexModes.isCustom(mode), !customModes.contains(mode) else { return false }
+        guard CodexModes.isReportedOnly(mode), !customModes.contains(mode) else { return false }
         customModes.append(mode)
         return true
     }
@@ -915,6 +925,11 @@ private struct CodexOpeningMode {
         if let named, named != CodexModes.plan {
             if let fields = CodexModes.openFields(for: named, profiles: lists.profiles) {
                 self.fields = fields
+                // See docs/notes/implementation-notes.md#codex-modes
+                if request.resumeSessionID != nil || request.copiedSessionID != nil,
+                   fields["approvalsReviewer"] == nil, fields["approvalPolicy"] != "never" {
+                    self.fields["approvalsReviewer"] = "user"
+                }
                 underPlan = isPlan ? named : nil
                 if request.hasNoFolder {
                     expectedSandbox = CodexModes.sandboxType(ofMode: CodexModes.readOnly, beneath: nil)
@@ -979,7 +994,7 @@ struct CodexLists: Sendable {
                                            collaborationModes: collaborationModes,
                                            workspaceDefaults: workspaceDefaults)
         return EngineCatalog(current: catalog.current, more: catalog.more, commands: catalog.commands,
-                             permissionModes: catalog.permissionModes + customModes.map(CodexModes.option(forCustom:)))
+                             permissionModes: catalog.permissionModes + customModes.compactMap(CodexModes.option(for:)))
     }
 }
 
@@ -1019,11 +1034,13 @@ struct CodexPendingSettings: Equatable {
         let settings = CodexSettings(opened)
         if let effort = request.effort, effort != settings.effort { self.effort = effort }
         if request.fastMode == false, settings.isFast { isFast = false }
-        if let mode = request.permissionMode, mode != CodexModes.id(for: settings),
+        if let mode = request.permissionMode,
+           !CodexModes.isInForce(mode, reported: CodexModes.id(for: settings)),
            CodexModes.overrides(for: mode, current: opened, profiles: profiles) != nil {
             self.mode = mode
         }
-        if let modeUnderPlan, modeUnderPlan != CodexModes.id(for: settings, ignoringPlan: true),
+        if let modeUnderPlan,
+           !CodexModes.isInForce(modeUnderPlan, reported: CodexModes.id(for: settings, ignoringPlan: true)),
            CodexModes.overrides(for: modeUnderPlan, current: opened, profiles: profiles) != nil {
             self.mode = CodexModes.plan
             self.modeUnderPlan = modeUnderPlan

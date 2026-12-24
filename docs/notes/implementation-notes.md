@@ -3493,6 +3493,7 @@ What Shuttle takes for granted about the two CLIs, where it lives, and what noti
 | History is `~/.claude/projects/<encoded folder>/<id>.jsonl`, with tasks in `~/.claude/tasks` and subagent transcripts beside the session | `ClaudeProjectDirectory`, `ClaudeHistoryReader`, `ClaudeChecklistStore` | Recent history check; live `historyMatchesTheLiveThread`, `resumeContinuesHistory` |
 | `codex app-server` starts with no arguments and accepts `experimentalApi: true` | `ProcessTransport`, `CodexConnection.initialize` | Every Codex live test; `record_codex.py --scenario initialize` |
 | Every method Shuttle sends or handles exists | `CodexSchemaTests.sent`, `CodexWireDrift` | Codex schema check |
+| Every answer to an open or a settings change names who reviews, `user` or `auto_review`, and a reviewer sent with a profile is taken | `CodexSettings.isAutoReviewed`, `CodexModes.overrides` | Free `aProfileSaysWhoReviews` |
 | `tools.update_plan.enabled` in the opening `config` turns on Codex's plan tool | `CodexLiveSession.openParams` | Live `liveChecklistAppears` |
 | `initialize` answers with a `userAgent` that carries the server's version | `CodexWireDrift.version(inUserAgent:)` | Fixture `codex-initialize`; without it drift entries only lose their version |
 | `side_question` answers from the thread without adding to it, takes earlier answers as `history`, and marks a text of its own with `synthetic` | `ClaudeSideQuestion` | Free `theSideQuestionRequestIsKnown`; live `aSideQuestionLeavesTheThreadAlone` |
@@ -3845,7 +3846,8 @@ sandbox type, approval policy and reviewer: `readOnly`/`on-request`/`user` Read 
 `user` Workspace, the same with `auto_review` Auto-review, `dangerFullAccess` with `never` or with
 `CodexModes.fullAccessPolicy` ("Codex app access") Full access. Anything else is
 `custom:<sandbox>:<policy>`, shown as "Custom (from config)" with its values and marked `isReportedOnly`, so it is
-never offered as a default. The mode before Plan is the same read-back ignoring the collaboration mode, since Plan
+never offered as a default. A profile or custom mode whose approvals Auto-review answers (`auto_review` under a policy
+that asks) is `auto-review:<that id>`, below. The mode before Plan is the same read-back ignoring the collaboration mode, since Plan
 changes only that; with no snapshot yet it is Workspace.
 
 Workspace's summary says it asks before internet access, unless the config's `sandbox_workspace_write.network_access`
@@ -3866,11 +3868,29 @@ Overrides (`overrides(for:current:profiles:configDefaults:)`) keep what the user
   carry the current model and effort (`settings.model` is required, and the collaboration mode takes precedence over
   the turn's model and effort), so a model or effort change sent with them must be written into it too. Plan before
   the model is known has no overrides.
+- **Leaving Auto-review for a user profile** also sends the reviewer `user`: Codex keeps the one it has, also against
+  the config's `approvals_reviewer`. From any other mode a profile names no reviewer.
 - **Leaving a user profile.** A built-in mode's `sandboxPolicy` clears the thread's `activePermissionProfile`, so the
   read-back never still names the profile (checked with a profile given on the command line, no turn).
 - **Unknown ids** give nil: anything that is not a built-in, a user profile the profile list allows, or a
   `custom:<sandbox>:<policy>` with a known sandbox type and policy. A read-back missing its sandbox or policy is
   `custom:unknown:…` and can't be re-applied. `on-failure` is no known policy: Codex no longer takes it.
+
+**Who reviews.** Since 0.180.0 a thread that can write in the workspace and asks on request gets Auto-review when
+neither the request nor the config names a reviewer; 0.179.0 gave it to the user. Shuttle's built-in modes always name
+one. A profile picked for a new session does not, so that the config or Codex's default decides, and a session opened
+without a mode names nothing. What Codex then reports is shown: `auto-review:profile:dev` is "dev · Auto-review".
+Being a mode of its own, it is sent back with its reviewer, and picking plain "dev" beside it ends the review.
+`isInForce` takes `profile:dev` as granted when Codex reports the reviewed one, so the first turn doesn't replace
+Codex's choice. Core takes an open's first report as the baseline and keeps only a change in the request, so the
+session then reports the requested mode before the reviewed one (`requestedMode`). In Plan it reports Plan, the
+reviewed mode beneath and Plan again, so that core has the reviewed one as `previousPermissionMode`. The request thus always says who
+reviews, and a resume or fork in plain "dev" can send `user`: Codex would keep the thread's reviewer, also when "dev"
+was picked while the session was suspended. One without a mode sends none and the reviewer stays.
+
+Under `never` nothing is asked, so the reviewer isn't shown. A reviewed profile or granular mode picked there, as after
+Change folder, also sends `on-request`: a profile keeps the thread's policy, and a granular one isn't in the id. Full access whose approvals are reviewed is not "Full access" but
+`auto-review:custom:dangerFullAccess:granular`.
 
 `openFields(for:profiles:)` is what `thread/start` and `thread/resume` can carry of a mode. Plan itself carries
 nothing (its collaboration mode goes with the first turn); the mode it runs in does, see "Codex resume mode". A custom

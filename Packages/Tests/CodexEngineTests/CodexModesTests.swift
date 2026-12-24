@@ -149,6 +149,95 @@ import Testing
         #expect(CodexModes.overrides(for: "profile:other", current: settings, profiles: profiles) == nil)
     }
 
+    private static func profiled(reviewer: String, policy: JSONValue = "on-request") -> JSONValue {
+        ["sandbox": ["type": "workspaceWrite"], "approvalPolicy": policy, "approvalsReviewer": .string(reviewer),
+         "activePermissionProfile": ["id": "dev"]]
+    }
+
+    private static let devProfiles: JSONValue = ["data": [["id": "dev", "allowed": true]]]
+
+    @Test func anAutomaticReviewIsPartOfTheMode() {
+        #expect(CodexModes.id(for: Self.profiled(reviewer: "auto_review")) == "auto-review:profile:dev")
+        #expect(CodexModes.id(for: Self.profiled(reviewer: "user")) == "profile:dev")
+        #expect(CodexModes.id(for: Self.profiled(reviewer: "auto_review", policy: "never")) == "profile:dev",
+                "nothing is asked, so nothing is reviewed")
+        #expect(CodexModes.id(for: ["sandbox": ["type": "workspaceWrite"], "approvalsReviewer": "auto_review",
+                                    "approvalPolicy": ["granular": ["rules": true]]])
+            == "auto-review:custom:workspaceWrite:granular")
+    }
+
+    @Test func anAutomaticReviewIsNamed() {
+        #expect(CodexModes.option(for: "auto-review:profile:dev") == PermissionModeOption(
+            id: "auto-review:profile:dev", name: "dev · Auto-review",
+            summary: "A permission profile from your config · automatic review", isReportedOnly: true))
+        #expect(CodexModes.option(for: "auto-review:custom:workspaceWrite:granular") == PermissionModeOption(
+            id: "auto-review:custom:workspaceWrite:granular", name: "Custom (from config) · Auto-review",
+            summary: "Workspace write · custom approvals · automatic review", isReportedOnly: true))
+        for id in ["auto-review:", "auto-review:workspace", "auto-review:profile:",
+                   "auto-review:auto-review:profile:dev"] {
+            #expect(CodexModes.option(for: id) == nil, "\(id)")
+        }
+    }
+
+    @Test func aReviewedModeIsSentWithItsReviewer() {
+        let profile = CodexModes.openFields(for: "auto-review:profile:dev", profiles: Self.devProfiles)
+        #expect(profile == ["permissions": "dev", "approvalsReviewer": "auto_review"])
+        #expect(CodexModes.openFields(for: "auto-review:custom:workspaceWrite:granular", profiles: nil)
+            == ["sandbox": "workspace-write", "approvalsReviewer": "auto_review"])
+        #expect(CodexModes.overrides(for: "auto-review:custom:workspaceWrite:on-request",
+                                     current: Self.workspaceCurrent)?["approvalsReviewer"] == "auto_review")
+        #expect(CodexModes.overrides(for: "auto-review:workspace", current: Self.workspaceCurrent) == nil)
+        #expect(CodexModes.sandboxType(ofMode: "auto-review:custom:readOnly:on-request", beneath: nil) == "readOnly")
+    }
+
+    @Test func fullAccessUnderAReviewIsNotShownAsFullAccess() {
+        func id(_ reviewer: String) -> String {
+            CodexModes.id(for: ["sandbox": ["type": "dangerFullAccess"], "approvalPolicy": CodexModes.fullAccessPolicy,
+                                "approvalsReviewer": .string(reviewer)])
+        }
+        #expect(id("auto_review") == "auto-review:custom:dangerFullAccess:granular")
+        #expect(id("user") == CodexModes.fullAccess)
+    }
+
+    /// Codex keeps `never` with a profile, and then nothing is asked that could be reviewed.
+    @Test func aReviewedProfileAsksAgain() {
+        func policy(_ mode: String, under policy: JSONValue?) -> JSONValue? {
+            var current: [String: JSONValue] = [:]
+            current["approvalPolicy"] = policy
+            return CodexModes.overrides(for: mode, current: .object(current),
+                                        profiles: Self.devProfiles)?["approvalPolicy"]
+        }
+        #expect(policy("auto-review:profile:dev", under: "never") == "on-request")
+        #expect(policy("auto-review:profile:dev", under: "on-request") == nil)
+        #expect(policy("auto-review:profile:dev", under: CodexModes.fullAccessPolicy) == nil)
+        #expect(policy("auto-review:profile:dev", under: nil) == nil)
+        #expect(policy("profile:dev", under: "never") == nil)
+    }
+
+    /// As when a session moves to a folder whose config never asks.
+    @Test func aReviewedCustomModeAsksAgain() {
+        func policy(under policy: JSONValue) -> JSONValue? {
+            CodexModes.overrides(for: "auto-review:custom:workspaceWrite:granular", current: [
+                "approvalPolicy": policy, "sandboxPolicy": ["type": "workspaceWrite"],
+            ])?["approvalPolicy"]
+        }
+        #expect(policy(under: "never") == "on-request")
+        #expect(policy(under: ["granular": ["rules": true]]) == ["granular": ["rules": true]])
+    }
+
+    /// Codex keeps the reviewer of the mode before, also when the config names the user.
+    @Test func leavingAnAutomaticReviewForAProfileEndsIt() {
+        func reviewer(from current: JSONValue) -> JSONValue? {
+            CodexModes.overrides(for: "profile:dev", current: current, profiles: Self.devProfiles)?["approvalsReviewer"]
+        }
+        #expect(reviewer(from: ["approvalsReviewer": "auto_review"]) == "user")
+        #expect(reviewer(from: ["approvalsReviewer": "user"]) == nil)
+        #expect(reviewer(from: [:]) == nil, "a new thread takes the config's reviewer, or Codex's default")
+        #expect(CodexModes.overrides(for: "custom:workspaceWrite:on-request", current: [
+            "approvalsReviewer": "auto_review", "sandboxPolicy": ["type": "workspaceWrite"],
+        ])?["approvalsReviewer"] == "user")
+    }
+
     static let workspaceCurrent: JSONValue = [
         "model": "gpt-6-luna", "effort": "low", "approvalPolicy": "never", "approvalsReviewer": "user",
         "sandboxPolicy": ["type": "workspaceWrite", "writableRoots": ["/extra/a", "/extra/b"],

@@ -117,6 +117,62 @@ import Testing
         #expect(await config.request("turn/start")?["serviceTier"] == .null)
     }
 
+    /// Codex 0.180.0 reviews by itself where the config names no reviewer.
+    @Test func aProfileCodexReviewsByItselfSaysSo() async throws {
+        let reviewed = "auto-review:custom:workspaceWrite:granular"
+        let harness = try await Harness.open(Self.request { $0.permissionMode = "custom:workspaceWrite:granular" },
+                                             thread: ["sandbox": ["type": "workspaceWrite"],
+                                                      "approvalPolicy": ["granular": ["rules": true]],
+                                                      "approvalsReviewer": "auto_review"])
+        #expect(await harness.log.wait(for: .permissionModeChanged(reviewed)))
+        #expect(await harness.log.events.compactMap(\.permissionMode) == ["custom:workspaceWrite:granular", reviewed],
+                "core takes the first report for what was asked, and keeps only a change")
+        let catalogs = await harness.log.events.compactMap { if case .catalog(let value) = $0 { value } else { nil } }
+        #expect(catalogs.last?.permissionModes.last == CodexModes.option(for: reviewed))
+        try await harness.session.send(Self.message("one"))
+        #expect(await harness.request("turn/start")?.keys == ["threadId", "input", "clientUserMessageId"],
+                "Codex's own reviewer is shown, not replaced")
+    }
+
+    /// The thread keeps its reviewer unless told, and the pick is all that says the review should end.
+    @Test func aModePickedWhileSuspendedEndsTheReview() async throws {
+        let profiles: [String: JSONValue] = ["result": ["data": [["id": "dev", "allowed": true]]]]
+        func reviewer(_ mode: String, resume: String?) async throws -> JSONValue? {
+            let harness = try await Harness.open(Self.request(resume: resume) { $0.permissionMode = mode },
+                                                 answers: { method, _ in
+                method == "permissionProfile/list" ? profiles : nil
+            })
+            return await harness.request(resume == nil ? "thread/start" : "thread/resume")?["approvalsReviewer"]
+        }
+        for mode in ["profile:dev", "custom:workspaceWrite:granular"] {
+            #expect(try await reviewer(mode, resume: Harness.threadID) == "user")
+            #expect(try await reviewer(mode, resume: nil) == nil)
+            #expect(try await reviewer("auto-review:" + mode, resume: Harness.threadID) == "auto_review")
+        }
+        #expect(try await reviewer("custom:workspaceWrite:never", resume: Harness.threadID) == nil)
+    }
+
+    /// Plan hides the mode beneath it, and a resume in the plain one would send the user as reviewer.
+    @Test func theReviewerBeneathPlanIsKept() async throws {
+        let opened = Harness.threadAnswer(["sandbox": ["type": "workspaceWrite"], "approvalsReviewer": "auto_review",
+                                           "approvalPolicy": ["granular": ["rules": true]]])
+        let engine = CodexEngine(codexHome: CodexEngineTests.home, transport: { _ in
+            ScriptedTransport { method, _ in ["result": method == "thread/start" ? opened : [:]] }
+        })
+        let controller = await SessionController(engine: engine, request: Self.request {
+            $0.permissionMode = CodexModes.plan; $0.previousPermissionMode = "custom:workspaceWrite:granular"
+        })
+        let reviewed = "auto-review:custom:workspaceWrite:granular"
+        await controller.start()
+        for _ in 0..<200 where await controller.request.previousPermissionMode != reviewed {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(await controller.request.previousPermissionMode == reviewed)
+        #expect(await controller.request.permissionMode == CodexModes.plan)
+        #expect(await controller.permissionMode == CodexModes.plan)
+        await controller.close()
+    }
+
     @Test func customModeIsOfferedAndSentAtOpen() async throws {
         let custom = "custom:workspaceWrite:never"
         let harness = try await Harness.open(Self.request { $0.permissionMode = custom }, thread: [

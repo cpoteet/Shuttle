@@ -149,6 +149,7 @@ notice for servers that failed or need a sign-in, and a switch to another model 
 | File approvals: what an edit would change | | `liveEditCardCarriesTheChange` |
 | Computer use: asking for an app, remembered for the session (needs the ChatGPT app) | Codex schema (`mcpServer/elicitation/request`) | `liveComputerUseAsksOnceForASession` |
 | Full access asks instead of refusing | `fullAccessLetsAppRequestsThrough` | |
+| A permission profile shows when Auto-review answers its approvals | `aProfileSaysWhoReviews` | |
 | Tool server questions: form, yes or no, link, and a no | `toolServerQuestionsAreAnswered` | |
 | A tool server that can't start is reported | `aServerThatCannotStartIsReported` | |
 | Auto-review: a block is shown, and "Allow anyway" | `theRecordOfABlockIsReadable` (the record's fields) | `liveBlockedActionCanBeAllowed` |

@@ -198,6 +198,7 @@ REAL CLI codex defaults|RealCodexTests/defaultsInEffectAreReadable
 REAL CLI codex title thread|RealCodexTests/theTitleThreadIsIsolated
 REAL CLI codex no folder|RealCodexTests/aNoFolderThreadOpensReadOnly
 REAL CLI codex app requests|RealCodexTests/fullAccessLetsAppRequestsThrough
+REAL CLI codex reviewer|RealCodexTests/aProfileSaysWhoReviews
 REAL CLI codex instructions|RealCodexTests/theUsersInstructionsAreReadable
 REAL CLI codex tool questions|RealCodexTests/toolServerQuestionsAreAnswered
 REAL CLI codex failed server|RealCodexTests/aServerThatCannotStartIsReported
