@@ -79,11 +79,12 @@ import Testing
     static let inlineCode = window.with("inline code", ShuttleTheme.inlineCodeBackground)
     static let addedLine = code.with("added line", ShuttleTheme.added.opacity(0.12))
     static let removedLine = code.with("removed line", ShuttleTheme.removed.opacity(0.12))
-    static let panel = Surface(name: "panel", layers: [ActivityPalette.background])
+    static let panel = Surface(name: "panel", layers: [ActivityPalette.panel])
     static let card = Surface(name: "panel card", layers: [ActivityPalette.card])
     static let highlightedCard = card.with("highlighted card", ShuttleTheme.accent.opacity(0.08))
     static let highlightedRow = panel.with("highlighted finished row", ShuttleTheme.accent.opacity(0.12))
-    static let hover = Surface(name: "panel hover", layers: [ActivityPalette.hover])
+    static let hover = panel.with("panel hover", ActivityPalette.hover)
+    static let toolbarHover = window.with("toolbar button", ActivityPalette.hover)
     static let logBox = Surface(name: "log box", layers: [ActivityPalette.logBox])
     static let chip = Surface(name: "task chip", layers: [ActivityPalette.taskChip])
     static let sidebarButton = Surface(name: "sidebar button", layers: [ActivityPalette.sidebarButton])
@@ -120,7 +121,8 @@ import Testing
         Pair("removed", ShuttleTheme.removed, on: [window, box, row, code, panel, panelRow], text),
         Pair("warning", ShuttleTheme.warning, on: [window, row, panel, panelRow], text),
         Pair("error", ShuttleTheme.error, on: [window, box, row, toolText, panel, panelToolText], text),
-        Pair("accent", ShuttleTheme.accent, on: thread + activity + [chip, hoveredChip, openChip, pressedRow],
+        // Nothing in the accent sits in a tool's output, the last of `thread`.
+        Pair("accent", ShuttleTheme.accent, on: thread.dropLast() + activity + [chip, hoveredChip, openChip, pressedRow],
              muted),
         Pair("reply link", ActivityPalette.link, on: [window, row, panel, panelRow], text),
         Pair("link in a bubble", ActivityPalette.link, on: [bubble, panelBubble], text),
@@ -130,11 +132,10 @@ import Testing
         Pair("panel secondary", ActivityPalette.secondary, on: activity + [hover, highlightedRow, logBox], text),
         Pair("panel value", ActivityPalette.value, on: [panel], text),
         Pair("sidebar button text", ActivityPalette.text, on: [sidebarButton], text),
-        Pair("sidebar button shortcut", ActivityPalette.secondary, on: [sidebarButton], text),
         Pair("search text", .primary, on: [searchField], text),
         Pair("search icon", ActivityPalette.value, on: [searchField], muted),
         Pair("log text", ActivityPalette.logText, on: [logBox], text),
-        Pair("chip text", ActivityPalette.chipText, on: [window, panel, card, hover], text),
+        Pair("chip text", ActivityPalette.chipText, on: [window, panel, card, hover, toolbarHover], text),
         Pair("link", ActivityPalette.link, on: activity, text),
         Pair("link hover", ActivityPalette.linkHover, on: activity, text),
         Pair("completed", ActivityPalette.completed, on: [panel], text),
@@ -190,11 +191,10 @@ import Testing
         func light(_ color: Color, _ appearance: NSAppearance.Name) -> Double { RGBA(color, appearance).luminance }
         let window = Color(nsColor: .windowBackgroundColor)
         for appearance in [NSAppearance.Name.aqua, .darkAqua] {
-            #expect(light(ActivityPalette.background, appearance) < light(window, appearance))
-            #expect(light(ActivityPalette.card, appearance) > light(ActivityPalette.background, appearance))
-            #expect(light(ActivityPalette.logBox, appearance) < light(ActivityPalette.background, appearance))
+            #expect(light(ActivityPalette.card, appearance) > light(ActivityPalette.panel, appearance))
+            #expect(light(ActivityPalette.logBox, appearance) < light(ActivityPalette.card, appearance))
         }
-        #expect(light(ActivityPalette.hover, .darkAqua) > light(ActivityPalette.card, .darkAqua))
+        #expect(light(ActivityPalette.panel, .aqua) < light(window, .aqua))
     }
 
     /// System controls take the app's accent color, which only the asset catalog can set.

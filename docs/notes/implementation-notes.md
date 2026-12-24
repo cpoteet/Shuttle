@@ -2045,6 +2045,15 @@ initial offset, top for alignment (a short thread starts at the top) and top for
 never moves a reader who scrolled up. Only the running turn's last item streams (`RunningTurn.streamingItemID`) when it
 is text or thinking; earlier text renders settled.
 
+## Jump to latest
+
+`JumpToLatest` shows over the end of the thread while the reader left it (`ScrollFollow.isAway`: not following, more
+than 120 pt from the end), and a click does what a send does: follow again and scroll to the
+end. Its dot means the agent added something since (`ScrollTrigger.hasNews`; a change of density doesn't count, the end of a reply does, as its last text can
+come with it) and goes near the end. `ThreadEnd` holds both and only the button reads it, so scrolling never rebuilds the thread.
+Where the panel lies over the thread, the button and the new session's start keep to the part left free
+(`widthUnderPanel`), and the start is left out below 260 pt.
+
 ## What a streamed word costs
 
 While a reply streams, everything on screen is SwiftUI's to update, and nearly all of the cost is there: decoding a line
@@ -2987,7 +2996,7 @@ Chris uses the Shuttle in Applications while the next one is built, so the two a
 | Built by | `scripts/install.sh` | everything else: `scripts/build.sh`, Xcode |
 | Identifier, and so its settings and macOS permissions | `com.siolon.Shuttle` | `com.siolon.Shuttle.dev` |
 | Folder in Application Support | `Shuttle` | `Shuttle Dev` |
-| Icon | `AppIcon` (dark) | `AppIconDev` (light) |
+| Icon | `AppIcon` (light) | `AppIconDev` (dark) |
 | `get-task-allow`, which lets a debugger attach | no | yes |
 
 With one identity they would share those files. Each app writes its whole state from memory, so the last to save would
@@ -3036,7 +3045,7 @@ defaults](#session-defaults)); for the rest the agent's own config decides, and 
 delete confirmation shows the session engine's `deletedHistoryNote`, or "It has no saved history."
 
 The detail shows the controller `Workspace.controller(for:)` returns for the current selection, fetched again when the
-selection changes and dropped at once, so a send can never reach the previous session. A fetch that returns after the
+selection changes (see [Switching sessions](#switching-sessions)). A fetch that returns after the
 selection moved is discarded: that controller was closed when the selection moved. After a delete attempt the
 controller is fetched again, since a delete closes the session's controllers and a failed one leaves the selection on
 a closed controller. The session list refreshes itself when any session's turn ends (see [Workspace](#workspace)).
@@ -3134,7 +3143,7 @@ the draft. The app delegate owns it, since `nextResponder` doesn't retain it and
 `ActivityPanel`; it is app-wide, so it stays as it was across sessions and launches. The title bar's primary-action
 item "Activity" is `ActivityToolbarChip`, a plain button that toggles that value, drawn as the mockup's chip: sidebar-right
 icon, "Activity" and a blue count badge of the shown session's `runningTasks` (hidden at 0), 28 pt high, radius 7, with
-the `#EDEDF0` fill (`ActivityPalette.hover`) while the panel shows or the pointer is over it and no fill otherwise. On
+the `ActivityPalette.hover` fill while the panel shows or the pointer is over it and no fill otherwise. On
 macOS 26 and later its toolbar item hides the shared glass background (`sharedBackgroundVisibility(.hidden)`), which
 otherwise wraps it in a capsule; a button-style toggle drew the open state as a filled blue capsule. The on state is
 exposed as the selected trait. The count is read in its own view, so task progress never rebuilds the window.
@@ -3159,6 +3168,29 @@ that is above zero.
 versions, rereads the models that are due (see [Catalog](#catalog)) and checks for updates when that is due (see
 [Update notice](#update-notice)). macOS calls it at launch too, beside the launch reading, which costs one more
 `--version` per CLI and no second check for updates.
+
+## Switching sessions
+
+The session on screen stays until the one picked has loaded, so a switch never blanks the window. Meanwhile
+(`SessionDetail.isLeaving`) nothing can reach the old one: clicks pass it by, its composer and approval card are
+disabled, so a send or an answer can't go to it, and the files and paste commands have no target. If loading takes more
+than 150 ms the old thread is hidden, so a conversation doesn't stand under another one's title; the message box and
+the panel stay. At launch there is no old session, and the detail is empty until the first one has loaded.
+
+## New session start
+
+`SessionStart` fills the thread of a session that has no saved history and no message yet: the folder's name, its path
+and "Change folder", which opens the folder chip's menu. New session uses the selected session's folder, so a wrong one
+is easy to miss, and a session can't move once it has started.
+
+## Right panel background
+
+The right panel has the sidebar's shade and, like it, runs behind the title bar: `PanelBackground` and its edge line
+ignore the top safe area. The sidebar is a system glass view whose style is private (`_variant` 18 on macOS 27), and
+the public `.sidebar` material doesn't look like it: on macOS 27.3 it was `#454547` in an active dark window, where the
+sidebar is `#25262A`. So the panel is painted in the sidebar's colors as measured there: `#EEECED` in light, `#F3F1F2`
+in an inactive light window, `#25262A` in dark. The desktop picture tints the real sidebar slightly, and the panel
+doesn't follow that.
 
 ## Session status
 
@@ -3622,11 +3654,13 @@ the WCAG formula in both appearances. A surface is a stack of layers painted on 
 depends on what is under it. Text needs 4.5:1; muted text, icons and the accent arc 3:1; hairlines stay between 1.15:1
 and 2:1. A new color or a new surface for an old one belongs in that table.
 
-- **Light** values are the mockup's, except where one fails: the secondary grey (`#65656D`, the mockup's `#6B6B73` is
-  under 4.5:1 on an open menu chip and a highlighted row) and the panel's header rule (the mockup's `#EFEFF2` is under
-  1.15:1). The muted grey has no mockup value.
-- **Dark** surfaces keep the light order: panel darker than the window, card lighter than the panel, log box darker
-  than both. Hover is lighter than the card.
+- **Light** values are the mockup's, except where one fails, mostly on the panel, which has the sidebar's shade: the
+  secondary grey (the mockup's `#6B6B73`), the completed green and the warning orange are darker. The muted grey has no
+  mockup value.
+- **Surfaces**: a card is lighter than the panel (see [Right panel background](#right-panel-background)), the log box
+  darker than a card.
+- **Lines, tracks and hover fills** are black or white at a few percent (`tint`), so one value shows on the window, a
+  card and the panel.
 - **System label and status colors** aren't used for text: on white, `secondaryLabelColor` measures 3.95:1,
   `tertiaryLabelColor` 1.9:1, and the system green, orange and red 2.2 to 3.6:1.
 - **The dark accent has almost no room.** White on it (the Tasks count) needs 4.5:1 and the accent itself 3:1 on a card
@@ -3636,7 +3670,7 @@ and 2:1. A new color or a new surface for an old one belongs in that table.
   carries primary text and the link color.
 - **Links** in replies are tinted with the panel's link color, not the system's link blue. Skill names in the message
   box and the bubble use it too, since the accent is too weak for text.
-- **Code colors** come from Clarc; the light comment, attribute and string colors are darker than there, same hue.
+- **Code colors** come from Clarc; the light keyword, comment, attribute and string colors are darker than there, same hue.
 - `outline` is a little stronger than `hairline` because menus draw it at 60%.
 
 The system surfaces (`windowBackgroundColor`, `textBackgroundColor`) are measured as the Mac running the tests draws

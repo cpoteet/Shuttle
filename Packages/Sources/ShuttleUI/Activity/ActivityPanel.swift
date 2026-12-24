@@ -81,10 +81,7 @@ public struct ActivityPanel: View {
         .frame(width: PanelWidth.activity)
         .frame(maxHeight: .infinity)
         .foregroundStyle(ActivityPalette.text)
-        .background(ActivityPalette.background)
-        .overlay(alignment: .leading) {
-            Rectangle().fill(ActivityPalette.hairline).frame(width: 1)
-        }
+        .background { PanelBackground() }
         .task(id: highlightedTaskID) {
             guard highlightedTaskID != nil else { return }
             try? await Task.sleep(for: .seconds(1.6))
@@ -112,9 +109,6 @@ public struct ActivityPanel: View {
         .padding(.leading, 18)
         .padding(.trailing, 12)
         .frame(height: 52)
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(ActivityPalette.headerRule).frame(height: 1)
-        }
     }
 
     private func focus(using proxy: ScrollViewProxy) async {

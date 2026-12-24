@@ -54,6 +54,7 @@ public struct SessionLayout<Thread: View, Composer: View, Panel: View>: View {
             let width = PanelWidth.of(content, available: proxy.size.width)
             VStack(spacing: 0) {
                 PlainBox(fills: true) { thread }
+                    .environment(\.widthUnderPanel, placement == .overThread ? width : 0)
                     .frame(minHeight: 120)
                     .anchorPreference(key: ThreadBounds.self, value: .bounds) { $0 }
                 composer
@@ -80,6 +81,11 @@ public struct SessionLayout<Thread: View, Composer: View, Panel: View>: View {
             }
         }
     }
+}
+
+extension EnvironmentValues {
+    /// How much of the thread's trailing side the panel covers.
+    @Entry var widthUnderPanel: CGFloat = 0
 }
 
 private struct ThreadBounds: PreferenceKey {

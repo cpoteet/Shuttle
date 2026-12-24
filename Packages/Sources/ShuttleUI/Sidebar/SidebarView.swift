@@ -92,11 +92,7 @@ public struct SidebarView: View {
                 Image(systemName: "plus")
                     .frame(width: 14)
                 Text("New session")
-                Spacer(minLength: 8)
-                Text(verbatim: "⌘N")
-                    .font(.system(size: 12))
-                    .foregroundStyle(ActivityPalette.secondary)
-                    .accessibilityHidden(true)
+                Spacer(minLength: 0)
             }
             .font(.system(size: 13, weight: .medium))
             .foregroundStyle(ActivityPalette.text)

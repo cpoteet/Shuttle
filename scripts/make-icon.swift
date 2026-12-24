@@ -107,7 +107,7 @@ func render(_ palette: Palette, _ layout: Layout) -> Data {
 }
 
 let arguments = CommandLine.arguments
-let name = arguments.count > 1 ? arguments[1] : "retro-dark"
+let name = arguments.count > 1 ? arguments[1] : "retro"
 guard let palette = palettes[name] else {
     print("Unknown palette \(name). Choose from: \(palettes.keys.sorted().joined(separator: ", "))")
     exit(1)

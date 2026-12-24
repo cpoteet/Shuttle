@@ -12,6 +12,7 @@ public struct ThreadView: View {
 
     @State private var scrollPosition = ScrollPosition()
     @State private var follow = ScrollFollow()
+    @State private var end = ThreadEnd()
     @State private var throttle = ScrollThrottle()
     @State private var rowToggles = RowToggleRelay()
     @State private var imageRelay = ImageRelay()
@@ -67,15 +68,17 @@ public struct ThreadView: View {
                           distanceFromBottom: geometry.contentSize.height - geometry.visibleRect.maxY)
         } action: { _, new in
             if follow.scrolled(to: new) { scrollToBottomSoon() }
+            end.update(isAway: follow.isAway)
         }
-        .onChange(of: ScrollTrigger(rows: rows, model: model, running: running)) {
+        .onChange(of: ScrollTrigger(rows: rows, model: model, running: running)) { old, new in
             if follow.isFollowing { scrollToBottomSoon() }
+            if new.hasNews(since: old) { end.newsArrived() }
         }
         .onChange(of: lastSentMessageID) { _, id in
             guard id != nil else { return }
-            follow.readerSent()
-            scrollToBottomSoon()
+            goToTheEnd()
         }
+        .overlay(alignment: .bottom) { JumpToLatest(end: end, onJump: goToTheEnd) }
         .environment(\.rowToggleRelay, rowToggles)
         .environment(\.imageRelay, imageRelay)
         .environment(\.programName, controller.programName)
@@ -88,6 +91,7 @@ public struct ThreadView: View {
             shownImage = nil
             scrollPosition = ScrollPosition(edge: .bottom)
             follow = ScrollFollow()
+            end.update(isAway: false)
         }
         .sheet(item: $shownImage) { shown in
             ImageViewer(attachment: shown.attachment, source: shown.source,
@@ -181,6 +185,12 @@ public struct ThreadView: View {
         }
     }
 
+    private func goToTheEnd() {
+        follow.readerSent()
+        end.update(isAway: false)
+        scrollToBottomSoon()
+    }
+
     private func scrollToBottomSoon() {
         guard throttle.request() else { return }
         if follow.isFollowing { scrollPosition.scrollTo(edge: .bottom) }
@@ -196,6 +206,7 @@ public struct ThreadView: View {
 
     private func readerScrolled(_ scroll: ReaderScroll) {
         follow.readerScrolled(scroll)
+        end.update(isAway: follow.isAway)
         // The key's first movement comes a moment later, and a scroll to the end before it would cancel it.
         guard scroll == .key else { return }
         throttle.wait()
@@ -209,6 +220,7 @@ public struct ThreadView: View {
         Task {
             try? await Task.sleep(for: ScrollFollow.toggleSettleTime)
             follow.toggleSettled(toggle)
+            end.update(isAway: follow.isAway)
         }
     }
 }
@@ -374,6 +386,13 @@ struct ScrollTrigger: Equatable {
         lastError = model.lastError
         hasEnded = model.hasEnded
     }
+
+    /// Whether the agent added something; a change of density alone doesn't. A reply's last text can come with its end.
+    func hasNews(since old: ScrollTrigger) -> Bool {
+        itemCount > old.itemCount || runningTextLength > old.runningTextLength
+            || runningToolResults > old.runningToolResults || lastError != nil && lastError != old.lastError
+            || hasEnded && !old.hasEnded || old.isTurnRunning && !isTurnRunning
+    }
 }
 
 struct ScrollMetrics: Equatable {
@@ -400,6 +419,8 @@ nonisolated struct ScrollFollow: Equatable {
     private var followsIfToggleEndsAtTheEnd: Bool?
 
     private var isAtTheEnd: Bool { distanceFromBottom <= Self.bottomSlack }
+
+    var isAway: Bool { !isFollowing && distanceFromBottom > Self.threshold }
 
     mutating func readerScrolled(_ scroll: ReaderScroll) {
         switch scroll {
@@ -432,6 +453,7 @@ nonisolated struct ScrollFollow: Equatable {
         return isFollowing && !isAtTheEnd
     }
 
+    /// A sent message or the jump button.
     mutating func readerSent() {
         isWheelTurnedUp = nil
         follow()

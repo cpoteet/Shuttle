@@ -38,10 +38,7 @@ public struct DetailPanel: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .foregroundStyle(ActivityPalette.text)
-        .background(ActivityPalette.background)
-        .overlay(alignment: .leading) {
-            Rectangle().fill(ActivityPalette.hairline).frame(width: 1)
-        }
+        .background { PanelBackground() }
         .onChange(of: entries.map(\.id)) { _, ids in loaders.keep(ids) }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Details")

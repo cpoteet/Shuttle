@@ -15,6 +15,8 @@ struct MainWindow: View {
     @AppStorage(ThreadDensity.storageKey) private var density = ThreadDensity.defaultValue
     @AppStorage(activityPanelKey) private var activityPanelShown = true
     @State private var shown: ShownSession?
+    /// See docs/notes/implementation-notes.md#switching-sessions
+    @State private var isSwitchSlow = false
     @State private var reload = 0
     @State private var drafts = ComposerDrafts()
     @State private var details = PanelDetails()
@@ -40,7 +42,8 @@ struct MainWindow: View {
                 .navigationSubtitle(projectName)
                 .toolbar {
                     ActivityToolbarItem(isActivityOn: $activityPanelShown, details: details,
-                                        controller: shownController)
+                                        controller: shownController,
+                                        isSwitching: shown?.ref != workspace.selection)
                 }
         }
         .frame(minWidth: 900, minHeight: 520)
@@ -60,10 +63,11 @@ struct MainWindow: View {
 
     @ViewBuilder
     private var detail: some View {
-        if let shown, shown.ref == workspace.selection {
+        if let shown, workspace.selection != nil {
             SessionDetail(workspace: workspace, notices: notices, ref: shown.ref, controller: shown.controller,
                           density: density, drafts: drafts, details: details, intake: intake,
-                          engines: workspace.engineDescriptors)
+                          engines: workspace.engineDescriptors, isLeaving: shown.ref != workspace.selection,
+                          hidesThread: isSwitchSlow)
                 .id(shown.ref)
         } else if workspace.selection == nil {
             Text("Choose a session or press ⌘N.")
@@ -76,8 +80,7 @@ struct MainWindow: View {
     }
 
     private var shownController: SessionController? {
-        guard let shown, shown.ref == workspace.selection else { return nil }
-        return shown.controller
+        workspace.selection == nil ? nil : shown?.controller
     }
 
     private var advisories: [String] {
@@ -108,9 +111,14 @@ struct MainWindow: View {
             shown = nil
             return
         }
-        if shown?.ref != ref { shown = nil }
+        let slow = Task {
+            try? await Task.sleep(for: .milliseconds(150))
+            if !Task.isCancelled, workspace.selection == ref, shown?.ref != ref { isSwitchSlow = true }
+        }
         let controller = await workspace.controller(for: ref)
+        slow.cancel()
         guard !Task.isCancelled, workspace.selection == ref else { return }
+        isSwitchSlow = false
         shown = ShownSession(ref: ref, controller: controller)
     }
 }
@@ -142,6 +150,9 @@ private struct SessionDetail: View {
     let details: PanelDetails
     let intake: AttachmentIntake
     let engines: [EngineDescriptor]
+    /// Another session is loading: this one still shows, but nothing can reach it.
+    let isLeaving: Bool
+    let hidesThread: Bool
 
     @AppStorage(activityPanelKey) private var activityPanelShown = true
     @State private var focusedTaskID: String?
@@ -167,9 +178,12 @@ private struct SessionDetail: View {
             ThreadView(controller: controller, density: density, skillNames: catalog.mentionableNames,
                        onShowTask: showTask,
                        onOpenFile: { details.show(.file($0, folder: controller.request.folder)) })
+                .overlay { StartSlot(workspace: workspace, ref: ref, controller: controller) { openMenu = .folder } }
+                .opacity(isLeaving && hidesThread ? 0 : 1)
                 .overlay(alignment: .top) { NoticePill(notices: notices, workspace: workspace) }
         } composer: {
             composer
+                .disabled(isLeaving)
         } panel: {
             if details.current == nil {
                 activityPanel
@@ -178,11 +192,14 @@ private struct SessionDetail: View {
                             sideChat: SideChatPanel(chat: controller.sideChat, note: sideChatNote, onAddToChat: addToChat,
                                                     onContinue: continueSideChat),
                             onClose: closePanel)
+                    .disabled(isLeaving)
             }
         }
         .panelBack(in: details)
         .opensLocalFiles(in: controller.request.folder)
-        .focusedSceneValue(\.composerActions, controller.canSend ? ComposerActions(addFiles: addFiles) : nil)
+        .allowsHitTesting(!isLeaving)
+        .focusedSceneValue(\.composerActions,
+                           controller.canSend && !isLeaving ? ComposerActions(addFiles: addFiles) : nil)
     }
 
     // MARK: - Panel
@@ -388,6 +405,21 @@ private struct ApprovalSlot: View {
     }
 }
 
+/// Asks whether there are messages in its own body, so the first one doesn't rebuild the session.
+private struct StartSlot: View {
+    let workspace: Workspace
+    let ref: SessionRef
+    let controller: SessionController
+    let onChangeFolder: () -> Void
+
+    var body: some View {
+        if !workspace.hasSavedHistory(ref) {
+            SessionStart(place: workspace.isNoFolder(ref) ? .noFolder : .folder, folder: controller.request.folder,
+                         agentName: controller.agentName, onChangeFolder: onChangeFolder)
+        }
+    }
+}
+
 /// Reads the thread's items in its own body, so streaming doesn't rebuild the whole composer.
 private struct FolderChip: View {
     @Binding var menu: ComposerMenu?
@@ -456,6 +488,7 @@ private struct ActivityToolbarItem: ToolbarContent {
     @Binding var isActivityOn: Bool
     let details: PanelDetails
     let controller: SessionController?
+    let isSwitching: Bool
 
     var body: some ToolbarContent {
         if #available(macOS 26.0, *) {
@@ -471,7 +504,7 @@ private struct ActivityToolbarItem: ToolbarContent {
 
     private var sideChat: some View {
         SideChatToolbarChip(details: details)
-            .disabled(controller == nil)
+            .disabled(controller == nil || isSwitching)
     }
 
     private var activity: some View {

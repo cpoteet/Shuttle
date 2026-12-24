@@ -326,21 +326,21 @@ private final class ComposerNSTextView: NSTextView {
     }
 
     override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
-        if item.action == #selector(paste(_:)), ComposerPasteboard.content(of: .general, for: .paste) != nil {
+        if item.action == #selector(paste(_:)), isEditable, ComposerPasteboard.content(of: .general, for: .paste) != nil {
             return true
         }
         return super.validateUserInterfaceItem(item)
     }
 
     override func paste(_ sender: Any?) {
-        if onPasteboard(.general, .paste) { return }
+        if isEditable, onPasteboard(.general, .paste) { return }
         super.paste(sender)
     }
 
     // MARK: - Drop
 
     private func takesDrop(_ sender: any NSDraggingInfo) -> Bool {
-        ComposerPasteboard.content(of: sender.draggingPasteboard, for: .drop) != nil
+        isEditable && ComposerPasteboard.content(of: sender.draggingPasteboard, for: .drop) != nil
     }
 
     override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {

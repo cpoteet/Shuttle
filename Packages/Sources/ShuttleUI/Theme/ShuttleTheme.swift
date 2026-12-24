@@ -12,7 +12,7 @@ public enum ShuttleTheme {
     public static let added = ActivityPalette.completed
     public static let removed = ActivityPalette.failed
     public static let warning = ActivityPalette.warning
-    public static let error = ActivityPalette.failed
+    public static let error = ActivityPalette.error
     public static let rowBackground = Color.primary.opacity(0.03)
     public static let bubble = ActivityPalette.bubble
     public static let cardShape = RoundedRectangle(cornerRadius: 10, style: .continuous)
