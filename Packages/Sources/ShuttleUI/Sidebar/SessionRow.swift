@@ -18,7 +18,6 @@ struct SessionRow: View {
         }
         .font(.system(size: 13))
         .frame(height: SidebarMetrics.folderRow)
-        .sidebarRow()
     }
 }
 

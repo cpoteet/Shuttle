@@ -50,6 +50,8 @@ struct SessionSettings: Codable, Equatable {
 
 struct WorkspaceState: Codable, Equatable {
     var projects: [Project] = []
+    /// How many projects the sidebar lists above No folder.
+    var noFolderIndex = 0
     /// By session id.
     var titles: [String: String] = [:]
     var selection: SessionRef?
@@ -79,6 +81,7 @@ struct WorkspaceState: Codable, Equatable {
     init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         projects = try container.decodeIfPresent([Project].self, forKey: .projects) ?? []
+        noFolderIndex = (try? container.decodeIfPresent(Int.self, forKey: .noFolderIndex)) ?? 0
         titles = try container.decodeIfPresent([String: String].self, forKey: .titles) ?? [:]
         selection = try container.decodeIfPresent(SessionRef.self, forKey: .selection)
         undone = try container.decodeIfPresent([String: [UUID]].self, forKey: .undone) ?? [:]

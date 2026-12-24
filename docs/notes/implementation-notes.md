@@ -512,12 +512,13 @@ models keeps the models), so a commands-only report never drops them, and they a
 registered this launch are loaded aside and written back unchanged, as `otherEnginesUsage` does for usage.
 
 **Reading without a session.** `refreshCatalogs(of:)` asks the engines' `catalog(in:)` at once, for the selected
-session's section (else the first project's folder, else No folder's, where a new session would start), and reads the
-installed versions beside them (see [CLI in use](#cli-in-use)). Each non-empty answer goes through the same path as a
-`.catalog` event. An engine that throws keeps its catalog, and no thread shows it. The models are read at launch, when
-an engine's CLI version changes, and when the app comes to the front `catalogMaxAge` (an hour) or more after that engine
-was last asked. The hour counts from the question, not the answer, so an engine that fails isn't started again at every
-activation. An engine never asked is not due either: launch asks each one itself, before or after the first activation.
+session's section (else the folder of the project highest in the sidebar, else No folder's, where a new session would
+start), and reads the installed versions beside them (see [CLI in use](#cli-in-use)). Each non-empty answer goes through
+the same path as a `.catalog` event. An engine that throws keeps its catalog, and no thread shows it. The models are
+read at launch, when an engine's CLI version changes, and when the app comes to the front `catalogMaxAge` (an hour) or
+more after that engine was last asked. The hour counts from the question, not the answer, so an engine that fails isn't
+started again at every activation. An engine never asked is not due either: launch asks each one itself, before or after
+the first activation.
 
 An engine has one reading at a time, a task of its own: a later one cancels it and what it still answers is dropped, and
 a caller that goes away doesn't lose it. Nothing a session does waits for a reading.
@@ -2313,20 +2314,20 @@ that never sent a message before the app quit), the selection is cleared. Until 
 others say, the selection stays.
 
 **No folder.** `noFolder` is a built-in section with a fixed id (`Project.noFolderID`), for sessions without a project
-folder. `sections` is it and then the projects; every lookup by project id and every loop over what is listed, watched
-or shown goes through `sections`, so what these notes say of a project holds for it too. `projects`, removing and saving
-leave it out: a file written with it reads in an older Shuttle, which drops a selection in it like one in a removed
-project. Its folder is `<storage>/No Folder`, kept as its real path, because the agents file a session under the real
-path of the folder it ran in and the storage may be reached through a link. `addProject` returns the section for that
-folder, whatever path leads to it, and `noteFolderUsed` ignores it. A project saved at that folder, which an older
-Shuttle could add, and a recent folder that is it are left out on load, and a selection in such a project moves to the
-section: the project would otherwise take over the section's sessions, in its own mode. Loading compares as text,
-without case, with the folder's real path and the storage's own path to it: resolving every saved folder could wait for
-a hung network volume at each launch. A project saved through a link elsewhere is therefore missed there; `addProject`
-resolves the folder just picked and does catch it. The folder is made just before a process starts in it, by the
-controller's open (first or later, whatever asked for it) and by a catalog reading, so deleting it breaks nothing and it
-doesn't exist until it is used; one that can't be made fails the open. A project's folder is never made. What such a
-session opens with is under [Session defaults](#session-defaults).
+folder. `sections` is it among the projects, in the user's order (see [Folder order](#folder-order)); every lookup by
+project id and every loop over what is listed, watched or shown goes through `sections`, so what these notes say of a
+project holds for it too. `projects`, removing and saving leave it out: a file written with it reads in an older
+Shuttle, which drops a selection in it like one in a removed project. Its folder is `<storage>/No Folder`, kept as its
+real path, because the agents file a session under the real path of the folder it ran in and the storage may be reached
+through a link. `addProject` returns the section for that folder, whatever path leads to it, and `noteFolderUsed`
+ignores it. A project saved at that folder, which an older Shuttle could add, and a recent folder that is it are left
+out on load, and a selection in such a project moves to the section: the project would otherwise take over the section's
+sessions, in its own mode. Loading compares as text, without case, with the folder's real path and the storage's own
+path to it: resolving every saved folder could wait for a hung network volume at each launch. A project saved through a
+link elsewhere is therefore missed there; `addProject` resolves the folder just picked and does catch it. The folder is
+made just before a process starts in it, by the controller's open (first or later, whatever asked for it) and by a
+catalog reading, so deleting it breaks nothing and it doesn't exist until it is used; one that can't be made fails the
+open. A project's folder is never made. What such a session opens with is under [Session defaults](#session-defaults).
 
 **Listing.** `refresh()` asks every engine once for all sections' folders, all engines at the same time, and keeps the
 answers by project and engine (`summaries`). Each engine's rows show as soon as it answers; `refresh()` returns when all
@@ -2494,6 +2495,34 @@ list pick either row, and the arrow keys would walk through the area. A click go
 counts a session that was selected already as seen. "Finished" uses `SidebarSessions` for its length. The current step
 is read in `StatusDetail` alone, so a new step redraws one line; a change in a task's row works out the groups again.
 Every folder row keeps room for the status icon, so titles line up.
+
+## Folder order
+
+`Workspace.moveSection(_:before:)` moves a section before another, or to the end. The projects' order is `projects`
+itself; `noFolderIndex` is how many of them are above No folder. It is saved beside `projects`, which still never holds
+No folder, so an older Shuttle reads the file and shows No folder first. A missing, unreadable or impossible index is
+first or last. `statusGroups` and the reading of the lists without a session take the first section that fits, so they
+follow this order too.
+
+**The drag.** A folder is dragged by its name (`FolderDrag`) with a type of Shuttle's own, visible to this process only,
+so the message box and other apps take nothing from it. The type must be declared in `Shuttle-Info.plist`, which Xcode
+merges into the generated one: undeclared, the drag starts but no drop ever arrives. `FolderOrder.landing` picks the
+edge between folders nearest the pointer and gives nil where the folder already is, which shows no line and takes no
+drop. It works from the number of rows in each open folder and their fixed heights, not from views' frames.
+
+Three ways that didn't work, tried 2026-12-24 on macOS 27.3:
+
+- One drop target on the whole `List`: it gets the drops, but the list doesn't scroll at its edges. With a target on
+  each row it does. While it scrolls under a still pointer, SwiftUI goes on reporting the row the pointer was over, with
+  a place outside it, so `landing` takes any `y`.
+- A target on each row and one on the list: the table under the rows then takes the drags over its empty space and turns
+  them down. `FolderDropFloor` covers that space from where the last row reports it ends. A row that jumps out of view
+  sends no last report, so it takes its value back as it disappears; kept, the floor would cover folders. Nothing says
+  that a drag was cancelled, so the floor stays until the next drop.
+- A `DragGesture` in place of a system drag: it stops without an end once the list scrolls.
+
+`folderRowDrop` goes inside `sidebarRow()`: outside it the row loses its insets, and the list makes it 8 points taller.
+While searching there is no drag and no "Move Up" or "Move Down", since folders are hidden.
 
 ## Sidebar measures
 
@@ -3110,9 +3139,9 @@ its reason in the notice line under the message box, on the draft of the session
 is locked to the session's engine while `hasSavedHistory` is true, the same test `changeEngine` refuses on, so it
 locks with the first message and never offers a switch the workspace would turn down for that reason.
 
-**Sidebar sections.** The sidebar lists `Workspace.sections`: No folder, then the projects. No folder's header has the
-+ button but no tooltip with a path, and its menu holds only "New Session". It starts collapsed and expands with its
-first session, by the rule that shows any selected session. ⌘N and the "New session" row go through
+**Sidebar sections.** The sidebar lists `Workspace.sections`, in the user's order (see [Folder order](#folder-order)).
+No folder's header has the + button but no tooltip with a path, and its menu can't remove it. It starts collapsed and
+expands with its first session, by the rule that shows any selected session. ⌘N and the "New session" row go through
 `SidebarSessions.newSessionSection`: the selected session's section, else the project last added in this launch, else
 the only project, else No folder. So a new session never needs a folder panel; only "Add project…" opens one.
 

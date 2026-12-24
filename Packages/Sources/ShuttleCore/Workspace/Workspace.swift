@@ -73,6 +73,8 @@ public final class Workspace {
     public private(set) var projects: [Project]
     /// The built-in section for sessions without a project folder; `folder` is only where they run.
     public let noFolder: Project
+    /// How many projects are above it in the sidebar.
+    private var noFolderIndex: Int
     /// By project id, newest first.
     public private(set) var sessions: [UUID: [SidebarSession]] = [:]
     public var selection: SessionRef? {
@@ -252,7 +254,9 @@ public final class Workspace {
         let state = store.load()
         // As text: resolving could wait for a network volume at every launch.
         let own = [noFolder.folder, unresolved]
-        projects = state.projects.filter { project in !own.contains { Self.sameText($0, project.folder) } }
+        let kept = state.projects.filter { project in !own.contains { Self.sameText($0, project.folder) } }
+        projects = kept
+        noFolderIndex = min(max(state.noFolderIndex, 0), kept.count)
         titles = state.titles
         generatedTitles = state.generatedTitles
         titlesGivenUp = state.titlesGivenUp
@@ -284,8 +288,24 @@ public final class Workspace {
 
     // MARK: - Projects
 
-    /// What the sidebar lists: No folder, then the projects.
-    public var sections: [Project] { [noFolder] + projects }
+    /// What the sidebar lists, in its order.
+    public var sections: [Project] { projects[..<noFolderIndex] + [noFolder] + projects[noFolderIndex...] }
+
+    /// Without a `next`, to the end.
+    public func moveSection(_ id: UUID, before next: UUID?) {
+        guard id != next, let moved = sections.first(where: { $0.id == id }) else { return }
+        var order = sections.filter { $0.id != id }
+        if let next {
+            guard let index = order.firstIndex(where: { $0.id == next }) else { return }
+            order.insert(moved, at: index)
+        } else {
+            order.append(moved)
+        }
+        guard order != sections else { return }
+        noFolderIndex = order.firstIndex { $0.id == Project.noFolderID } ?? 0
+        projects = order.filter { $0.id != Project.noFolderID }
+        save()
+    }
 
     public func isNoFolder(_ ref: SessionRef) -> Bool { ref.projectID == Project.noFolderID }
 
@@ -320,7 +340,10 @@ public final class Workspace {
         for sessionID in Set((sessions[id] ?? []).map(\.ref.sessionID)).subtracting(elsewhere) {
             marks[sessionID] = nil
         }
-        projects.removeAll { $0.id == id }
+        if let index = projects.firstIndex(where: { $0.id == id }) {
+            if index < noFolderIndex { noFolderIndex -= 1 }
+            projects.remove(at: index)
+        }
         summaries = summaries.filter { $0.key.project != id }
         refreshGenerations = refreshGenerations.filter { $0.key.project != id }
         forgetHistoryDirectories(of: id)
@@ -1209,6 +1232,7 @@ public final class Workspace {
     func save() {
         var state = WorkspaceState()
         state.projects = projects
+        state.noFolderIndex = noFolderIndex
         state.titles = titles
         state.generatedTitles = generatedTitles
         state.titlesGivenUp = titlesGivenUp

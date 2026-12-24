@@ -27,5 +27,6 @@ ENABLE_APP_SANDBOX = NO
 ENABLE_HARDENED_RUNTIME = YES
 CODE_SIGN_ENTITLEMENTS = Shuttle.entitlements
 GENERATE_INFOPLIST_FILE = YES
+INFOPLIST_FILE = Shuttle-Info.plist
 INFOPLIST_KEY_NSAppleEventsUsageDescription = Agents use this to control the apps you approve and to clean up when they finish.
 SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor

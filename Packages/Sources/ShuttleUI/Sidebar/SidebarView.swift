@@ -1,4 +1,4 @@
-// Copied from Clarc (https://github.com/ttnear/Clarc), Clarc/Views/Sidebar/ProjectSidebarView.swift and RenameProjectSheet in ProjectListView.swift, Apache License 2.0. Changed: Workspace data, session refs as selection, rename sheet, delete confirmation, running-session refusals, menu commands, no pin, completed filter or session id copy.
+// Copied from Clarc (https://github.com/ttnear/Clarc), Clarc/Views/Sidebar/ProjectSidebarView.swift and RenameProjectSheet in ProjectListView.swift, Apache License 2.0. Changed: Workspace data, session refs as selection, rename sheet, delete confirmation, running-session refusals, menu commands, reordering, no pin, completed filter or session id copy.
 
 import AppKit
 import ShuttleCore
@@ -32,6 +32,7 @@ public struct SidebarView: View {
     @State private var refusal: String?
     @State private var failure: String?
     @State private var lastAddedProjectID: UUID?
+    @State private var folderDrag = FolderDrag()
 
     public init(workspace: Workspace, notices: InAppNotices = InAppNotices(), advisories: [String] = [],
                 onDeleteFinished: @escaping () -> Void = {}, onSettings: @escaping () -> Void = {}) {
@@ -143,16 +144,18 @@ public struct SidebarView: View {
             }
             ForEach(visibleSections) { project in
                 let isExpanded = searching || expandedProjects.contains(project.id)
+                let dropArea = dropArea(project.id, isLast: project.id == visibleSections.last?.id)
                 SectionHeader(project: project, workspace: workspace, isExpanded: isExpanded,
                               followsStatusArea: !searching && project.id == visibleSections.first?.id,
+                              canMove: !searching, dropArea: dropArea,
                               onToggle: { if !searching { toggleExpanded(project.id) } },
                               onNewSession: { startSession(in: project.id) })
                     .selectionDisabled()
-                    .contextMenu { projectContextMenu(project) }
+                    .contextMenu { projectContextMenu(project, canMove: !searching) }
                 if isExpanded {
                     SectionRows(sessions: grouped[project.id] ?? [], workspace: workspace, searching: searching,
                                 limit: limits[project.id] ?? SidebarSessions.short,
-                                onLimit: { limits[project.id] = $0 },
+                                onLimit: { limits[project.id] = $0 }, dropArea: dropArea,
                                 menu: sessionContextMenu)
                 }
             }
@@ -161,6 +164,41 @@ public struct SidebarView: View {
         .environment(\.defaultMinListRowHeight, 1)
         .environment(\.sidebarRowSize, .small)
         .scrollContentBackground(.hidden)
+        .overlay {
+            FolderDropFloor(drag: folderDrag, landing: {
+                let ids = workspace.sections.map(\.id)
+                return folderDrag.dragged.flatMap { ids.contains($0) && ids.last != $0 ? .end : nil }
+            }, onDrop: dropFolder)
+        }
+    }
+
+    // MARK: - Folder order
+
+    private func dropArea(_ id: UUID, isLast: Bool) -> FolderDropArea {
+        FolderDropArea(id: id, isLast: isLast, drag: folderDrag, landing: { row, y in
+            guard let dragged = folderDrag.dragged else { return nil }
+            return FolderOrder.landing(of: dragged, over: id, row: row, y: y, in: folderBlocks)
+        }, onDrop: dropFolder)
+    }
+
+    private var folderBlocks: [FolderOrder.Block] {
+        let expanded = expandedProjects
+        return workspace.sections.map { section in
+            guard expanded.contains(section.id) else { return FolderOrder.Block(id: section.id, rows: 0) }
+            let list = SidebarSessions(workspace.sessions[section.id] ?? [], in: workspace,
+                                       limit: limits[section.id] ?? SidebarSessions.short)
+            return FolderOrder.Block(id: section.id, rows: list.rowCount)
+        }
+    }
+
+    private func dropFolder() -> Bool {
+        guard let drop = folderDrag.drop() else { return false }
+        moveFolder(drop.id, to: drop.landing)
+        return true
+    }
+
+    private func moveFolder(_ id: UUID, to landing: FolderOrder.Landing) {
+        withAnimation(.easeInOut(duration: 0.15)) { workspace.moveSection(id, before: landing.next) }
     }
 
     // MARK: - Context menus
@@ -193,8 +231,14 @@ public struct SidebarView: View {
     }
 
     @ViewBuilder
-    private func projectContextMenu(_ project: Project) -> some View {
+    private func projectContextMenu(_ project: Project, canMove: Bool) -> some View {
         Button("New Session") { startSession(in: project.id) }
+        if canMove {
+            let ids = workspace.sections.map(\.id)
+            Divider()
+            moveButton("Move Up", project.id, to: FolderOrder.up(project.id, in: ids))
+            moveButton("Move Down", project.id, to: FolderOrder.down(project.id, in: ids))
+        }
         if project.id != Project.noFolderID {
             Divider()
             Button("Remove project from sidebar") {
@@ -211,6 +255,11 @@ public struct SidebarView: View {
                 }
             }
         }
+    }
+
+    private func moveButton(_ title: LocalizedStringKey, _ id: UUID, to landing: FolderOrder.Landing?) -> some View {
+        Button(title) { if let landing { moveFolder(id, to: landing) } }
+            .disabled(landing == nil)
     }
 
     // MARK: - Actions
@@ -325,6 +374,15 @@ public struct SidebarView: View {
 
 // MARK: - Section rows
 
+private extension SidebarSessions {
+    @MainActor
+    init(_ sessions: [SidebarSession], in workspace: Workspace, limit: Int, isSearching: Bool = false) {
+        self.init(sessions, limit: limit, isSearching: isSearching) {
+            $0 == workspace.selection || workspace.isActive($0)
+        }
+    }
+}
+
 /// Its own view, so a session that starts working redraws only its section.
 private struct SectionRows<RowMenu: View>: View {
     let sessions: [SidebarSession]
@@ -332,45 +390,51 @@ private struct SectionRows<RowMenu: View>: View {
     let searching: Bool
     let limit: Int
     let onLimit: (Int) -> Void
+    let dropArea: FolderDropArea
     let menu: (SidebarSession) -> RowMenu
 
     var body: some View {
-        let list = SidebarSessions(sessions, limit: limit, isSearching: searching) {
-            $0 == workspace.selection || workspace.isActive($0)
-        }
+        let list = SidebarSessions(sessions, in: workspace, limit: limit, isSearching: searching)
+        let count = list.rowCount
 
         if sessions.isEmpty {
             Text("No sessions yet")
                 .font(.system(size: 13))
                 .foregroundStyle(.secondary)
                 .padding(.leading, SidebarMetrics.icon + SidebarMetrics.iconGap)
-                .frame(height: SidebarMetrics.folderRow)
+                .frame(maxWidth: .infinity, minHeight: SidebarMetrics.folderRow, maxHeight: SidebarMetrics.folderRow,
+                       alignment: .leading)
+                .folderRowDrop(dropArea, row: 1, of: count)
                 .sidebarRow()
                 .selectionDisabled()
         }
-        ForEach(list.rows) { session in
+        ForEach(Array(list.rows.enumerated()), id: \.element.id) { index, session in
             SessionRow(session: session, workspace: workspace)
+                .folderRowDrop(dropArea, row: index + 1, of: count)
+                .sidebarRow()
                 .tag(session.ref)
                 .contextMenu { menu(session) }
         }
-        LengthRows(list: list, onLimit: onLimit)
+        LengthRows(list: list, onLimit: onLimit, dropArea: dropArea)
     }
 }
 
 struct LengthRows: View {
     let list: SidebarSessions
     let onLimit: (Int) -> Void
+    var dropArea: FolderDropArea?
 
     var body: some View {
+        let count = list.rowCount
         if let more = list.moreLimit {
-            lengthRow("Show more") { onLimit(more) }
+            lengthRow("Show more", row: list.fewerLimit == nil ? count : count - 1) { onLimit(more) }
         }
         if let fewer = list.fewerLimit {
-            lengthRow("Show fewer") { onLimit(fewer) }
+            lengthRow("Show fewer", row: count) { onLimit(fewer) }
         }
     }
 
-    private func lengthRow(_ title: LocalizedStringKey, action: @escaping () -> Void) -> some View {
+    private func lengthRow(_ title: LocalizedStringKey, row: Int, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
                 .font(.system(size: 12))
@@ -380,6 +444,7 @@ struct LengthRows: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .folderRowDrop(dropArea, row: row, of: list.rowCount)
         .sidebarRow()
         .selectionDisabled()
     }
@@ -392,6 +457,8 @@ private struct SectionHeader: View {
     let workspace: Workspace
     let isExpanded: Bool
     let followsStatusArea: Bool
+    let canMove: Bool
+    let dropArea: FolderDropArea
     let onToggle: () -> Void
     let onNewSession: () -> Void
 
@@ -411,6 +478,7 @@ private struct SectionHeader: View {
             if followsStatusArea { StatusAreaDivider(workspace: workspace) }
             row(newSession: newSession)
                 .padding(.top, SidebarMetrics.folderGap)
+                .folderHeadingDrop(dropArea, isClosed: !isExpanded)
         }
         .sidebarRow()
     }
@@ -436,6 +504,7 @@ private struct SectionHeader: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .folderDrag(dropArea.drag, id: project.id, isOn: canMove)
             .accessibilityValue(isExpanded ? "Expanded" : "Collapsed")
             Button(action: onNewSession) {
                 Image(systemName: "plus")

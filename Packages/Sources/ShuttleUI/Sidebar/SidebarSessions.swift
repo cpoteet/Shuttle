@@ -18,6 +18,9 @@ nonisolated struct SidebarSessions: Equatable {
         fewerLimit = !isSearching && limit > Self.short && sessions.count > Self.short ? Self.short : nil
     }
 
+    /// Under the section's heading, with "No sessions yet", "Show more" and "Show fewer".
+    var rowCount: Int { max(rows.count, 1) + (moreLimit == nil ? 0 : 1) + (fewerLimit == nil ? 0 : 1) }
+
     /// Where a new session starts when nobody said where.
     static func newSessionSection(selected: UUID?, lastAdded: UUID?, projects: [UUID]) -> UUID {
         if let selected, selected == Project.noFolderID || projects.contains(selected) { return selected }
