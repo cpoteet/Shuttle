@@ -33,7 +33,9 @@ public struct SidebarFooter: View {
             Button(action: onSettings) { label("Settings", icon: "gearshape") }
                 .help("Settings (⌘,)")
         }
-        .buttonStyle(FooterRowStyle())
+        .font(.system(size: 13))
+        .foregroundStyle(ShuttleTheme.secondaryText)
+        .buttonStyle(SidebarRowStyle(shape: ComposerLook.rowShape))
         .padding(.horizontal, 8)
         .padding(.vertical, 8)
     }
@@ -61,6 +63,8 @@ public struct SidebarFooter: View {
                 .frame(width: 16)
             Text(title)
         }
+        .padding(.horizontal, 8)
+        .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
     }
 }
 
@@ -106,23 +110,23 @@ struct UpdateRow: View {
     }
 }
 
-private struct FooterRowStyle: ButtonStyle {
+/// A plain row, filled only under the pointer.
+struct SidebarRowStyle: ButtonStyle {
+    let shape: RoundedRectangle
+
     func makeBody(configuration: Configuration) -> some View {
-        Row(configuration: configuration)
+        Row(configuration: configuration, shape: shape)
     }
 
     private struct Row: View {
         let configuration: Configuration
+        let shape: RoundedRectangle
         @State private var isHovered = false
 
         var body: some View {
             configuration.label
-                .font(.system(size: 13))
-                .foregroundStyle(ShuttleTheme.secondaryText)
-                .padding(.horizontal, 8)
-                .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
-                .background(fill, in: ComposerLook.rowShape)
-                .contentShape(ComposerLook.rowShape)
+                .background(fill, in: shape)
+                .contentShape(shape)
                 .onHover { isHovered = $0 }
         }
 

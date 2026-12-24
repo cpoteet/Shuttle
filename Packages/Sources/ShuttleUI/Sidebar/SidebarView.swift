@@ -45,12 +45,12 @@ public struct SidebarView: View {
 
     public var body: some View {
         VStack(spacing: 0) {
-            VStack(spacing: 14) {
+            VStack(spacing: 10) {
                 newSessionRow
                 searchRow
             }
             .padding(.horizontal, 10)
-            .padding(.top, 6)
+            .padding(.top, 8)
             .padding(.bottom, 8)
 
             sectionList
@@ -98,12 +98,9 @@ public struct SidebarView: View {
             .font(.system(size: 13, weight: .medium))
             .foregroundStyle(ActivityPalette.text)
             .padding(.horizontal, 10)
-            .frame(height: 34)
-            .background(ActivityPalette.sidebarButton, in: Self.controlShape)
-            .overlay(Self.controlShape.strokeBorder(ActivityPalette.outline))
-            .contentShape(Self.controlShape)
+            .frame(height: 30)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(SidebarRowStyle(shape: Self.controlShape))
         .help("New session (⌘N)")
     }
 
