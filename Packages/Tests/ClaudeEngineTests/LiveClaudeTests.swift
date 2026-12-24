@@ -885,6 +885,18 @@ import UniformTypeIdentifiers
     }
 
     @Test(.enabled(if: enabled), .timeLimit(.minutes(3)))
+    func aPictureIsShownInTheReply() async throws {
+        try await withLiveSession("reply-image", run: "p9-live", mode: "auto") { session, log, folder in
+            try Self.redSquarePNG().write(to: folder.appendingPathComponent("square.png"))
+            let turn = try await Self.runTurn(session, log, """
+                Make a copy of square.png called large.png at twice the size, with sips. What does it look like?
+                """, decide: Self.unexpected)
+            #expect(turn.outcome == .completed)
+            #expect(turn.reply.contains(/(?m)^!\[[^\]]*\]\(\s*<?\/[^)]*large\.png>?\s*\)\s*$/), "reply: \(turn.reply)")
+        }
+    }
+
+    @Test(.enabled(if: enabled), .timeLimit(.minutes(3)))
     func localCommandIsOutput() async throws {
         try await withLiveSession("context", run: "p4-live", mode: "auto") { session, log, _ in
             let turn = try await Self.runTurn(session, log, "/context", decide: Self.unexpected)

@@ -8,7 +8,7 @@ enum ClaudeNoFolder {
     static let instruction = "This conversation has no project folder. Before you create or change any file, ask the "
         + "user where to save it and wait for the answer; then use the absolute path they give. Do not save files the "
         + "user asked for in the current directory or in a temporary or scratch directory."
-    static let launchArguments = ["--settings", settings, "--append-system-prompt", instruction]
+    static let launchArguments = ["--settings", settings]
 
     static let noSuchMode = ClaudeEngineError.controlRejected("this session has no such permission mode")
     static let takesNoFolders = ClaudeEngineError.controlRejected("a session without a project folder takes no folders")

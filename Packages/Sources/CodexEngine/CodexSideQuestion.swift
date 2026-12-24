@@ -5,7 +5,7 @@ import ShuttleCore
 struct CodexSideQuestion {
     let threadID: String
     let folder: URL
-    let hasNoFolder: Bool
+    let instructions: String
     let model: String?
     let effort: String?
     let serviceTier: JSONValue?
@@ -15,10 +15,10 @@ struct CodexSideQuestion {
         var params: [String: JSONValue] = [
             "threadId": .string(threadID), "ephemeral": true, "excludeTurns": true, "cwd": .string(folder.path),
             "sandbox": "read-only", "approvalPolicy": "never", "config": CodexLiveSession.threadConfig,
+            "developerInstructions": .string(instructions),
         ]
         params["model"] = model.map(JSONValue.string)
         params["serviceTier"] = serviceTier
-        if hasNoFolder { params["developerInstructions"] = .string(CodexNoFolder.instruction) }
         return .object(params)
     }
 

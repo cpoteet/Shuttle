@@ -35,6 +35,19 @@ import UniformTypeIdentifiers
     // MARK: - Features with no other live check; see docs/updating.md#when-shuttle-gains-a-feature
 
     @Test(.enabled(if: LiveCodex.enabled), .timeLimit(.minutes(3)))
+    func liveAPictureIsShownInTheReply() async throws {
+        try await LiveCodex.withSession("reply-image", mode: CodexModes.workspace) { live in
+            try Self.redSquarePNG().write(to: live.folder.appendingPathComponent("square.png"))
+            let events = try await LiveCodex.runTurn(live, UserInput(text: """
+                Make a copy of square.png called large.png at twice the size, with sips. What does it look like?
+                """))
+            #expect(events.compactMap(\.turnFinished?.outcome) == [.completed])
+            let reply = events.compactMap(\.assistantText).last?.text ?? ""
+            #expect(reply.contains(/(?m)^!\[[^\]]*\]\(\s*<?\/[^)]*large\.png>?\s*\)\s*$/), "reply: \(reply)")
+        }
+    }
+
+    @Test(.enabled(if: LiveCodex.enabled), .timeLimit(.minutes(3)))
     func liveImageIsSeen() async throws {
         try await LiveCodex.withSession("image", mode: CodexModes.readOnly) { live in
             let png = try Self.redSquarePNG()
@@ -355,7 +368,7 @@ import UniformTypeIdentifiers
             #expect(isReported)
             #expect(await log.events.compactMap(\.permissionMode).first == CodexModes.workspace)
             let resumes = live.wire.lines.filter { $0.message["method"] == "thread/resume" }.map(\.message)
-            #expect(resumes.map { $0["params"]?.withoutPlanTool } == [[
+            #expect(resumes.map { $0["params"]?.withoutWhatEveryOpenCarries } == [[
                 "threadId": .string(live.threadID), "excludeTurns": true, "sandbox": "workspace-write",
             ]])
             let answer = live.wire.lines.last { $0.direction == "server" && $0.message["result"]?["sandbox"] != nil }

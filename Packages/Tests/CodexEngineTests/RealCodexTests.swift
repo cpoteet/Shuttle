@@ -184,24 +184,47 @@ struct RealCodexTests {
         print("REAL CLI codex app requests: Full access takes and reports the policy that asks instead of refusing")
     }
 
+    /// A server started with these values on top of the user's config.
+    private static func connection(in folder: URL, config: [String]) async throws -> CodexConnection {
+        var executable = LiveCodex.executable
+        if executable == nil { executable = await CLILocator.shared.locate("codex") }
+        let wrapper = folder.appendingPathComponent("codex-with-config.sh")
+        let options = config.map { "-c '\($0)'" }.joined(separator: " ")
+        try Data("#!/bin/sh\nexec '\(try #require(executable).path)' \"$@\" \(options)\n".utf8).write(to: wrapper)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: wrapper.path)
+        let environment = CodexEngine.serverEnvironment(await CLILocator.shared.environment(),
+                                                        codexHome: CodexEngine.defaultCodexHome)
+        return CodexConnection(transport: try ProcessTransport(executable: wrapper, environment: environment,
+                                                               folder: folder))
+    }
+
+    /// Unread, they would be replaced by Shuttle's own without a word.
+    @Test(.timeLimit(.minutes(2)))
+    func theUsersInstructionsAreReadable() async throws {
+        let folder = try LiveCodex.freshFolder("real-instructions")
+        let connection = try await Self.connection(in: folder, config: [#"developer_instructions="Shuttle check.""#])
+        let result: Result<CodexLists, any Error>
+        do {
+            _ = try await connection.initialize(clientName: "shuttle", version: CodexLiveSession.clientVersion)
+            result = .success(await CodexLists.read(for: folder, through: connection))
+        } catch {
+            result = .failure(error)
+        }
+        await connection.close()
+        try #require(try result.get().developerInstructions == "Shuttle check.")
+        print("REAL CLI codex instructions: the user's own are read")
+    }
+
     /// A tool server of the test's own asks, called directly, and one that can't start.
     @Test(.timeLimit(.minutes(2)))
     func toolServerQuestionsAreAnswered() async throws {
         let server = Self.repository.appendingPathComponent("scripts/cli/question_server.py").path
-        var executable = LiveCodex.executable
-        if executable == nil { executable = await CLILocator.shared.locate("codex") }
         let folder = try LiveCodex.freshFolder("real-questions")
-        let wrapper = folder.appendingPathComponent("codex-with-servers.sh")
-        try Data("""
-            #!/bin/sh
-            exec '\(try #require(executable).path)' "$@" -c 'mcp_servers.questions.command="/usr/bin/python3"' \\
-                -c 'mcp_servers.questions.args=["-I", "\(server)"]' -c 'mcp_servers.broken.command="/nonexistent/server"'
-            """.utf8).write(to: wrapper)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: wrapper.path)
-        let environment = CodexEngine.serverEnvironment(await CLILocator.shared.environment(),
-                                                        codexHome: CodexEngine.defaultCodexHome)
-        let connection = CodexConnection(transport: try ProcessTransport(executable: wrapper, environment: environment,
-                                                                         folder: folder))
+        let connection = try await Self.connection(in: folder, config: [
+            #"mcp_servers.questions.command="/usr/bin/python3""#,
+            #"mcp_servers.questions.args=["-I", "\#(server)"]"#,
+            #"mcp_servers.broken.command="/nonexistent/server""#,
+        ])
         let session = try await CodexLiveSession.open(SessionRequest(folder: folder, model: LiveCodex.model,
                                                                      permissionMode: CodexModes.readOnly),
                                                       connection: connection)

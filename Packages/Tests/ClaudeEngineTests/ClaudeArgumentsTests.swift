@@ -7,7 +7,8 @@ import Testing
     private let folder = URL(fileURLWithPath: "/tmp/project")
     private let base = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
                          "--include-partial-messages", "--thinking-display", "summarized"]
-    private let prompt = ["--permission-prompt-tool", "stdio", "--allow-dangerously-skip-permissions"]
+    private let prompt = ["--permission-prompt-tool", "stdio", "--append-system-prompt", AgentInstructions.shownFiles,
+                          "--allow-dangerously-skip-permissions"]
 
     @Test func newSessionWithDefaults() {
         let args = ClaudeArguments.build(SessionRequest(folder: folder), newSessionID: "abc", extra: [])
@@ -66,8 +67,8 @@ import Testing
 
     private func noFolder(_ mode: String) -> [String] {
         ["--permission-mode", mode, "--permission-prompt-tool", "stdio",
-         "--settings", #"{"permissions":{"allow":["WebSearch","WebFetch"]}}"#,
-         "--append-system-prompt", ClaudeNoFolder.instruction]
+         "--append-system-prompt", ClaudeNoFolder.instruction + "\n\n" + AgentInstructions.shownFiles,
+         "--settings", #"{"permissions":{"allow":["WebSearch","WebFetch"]}}"#]
     }
 
     @Test(arguments: [nil, "", "default", "acceptEdits", "auto", "dontAsk", "bypassPermissions", "of-tomorrow"],
@@ -91,6 +92,17 @@ import Testing
                                          shownPermissionMode: shown, hasNoFolder: true)
             #expect(ClaudeArguments.build(request, newSessionID: "abc", extra: []) == base + id + noFolder("plan"))
         }
+    }
+
+    @Test func theShownFilesInstructionIsTheTestedOne() {
+        #expect(AgentInstructions.shownFiles == """
+            The user reads your replies in an app that shows pictures, sound and video in the reply itself. When the \
+            user would want to see or hear such a file, for example a screenshot or a comparison you rendered, put \
+            ![title](/absolute/path) on a line of its own, outside lists and code blocks. Do that instead of opening \
+            the file in another app, describing it or imitating it with text. The app reads the file from that path \
+            each time the conversation is shown, so never delete, move or overwrite a file you showed, also when you \
+            clean up temporary files later, unless the user asks for it.
+            """)
     }
 
     @Test func theNoFolderInstructionIsTheTestedOne() {

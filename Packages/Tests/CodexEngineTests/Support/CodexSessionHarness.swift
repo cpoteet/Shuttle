@@ -43,12 +43,15 @@ actor EventLog {
 }
 
 extension JSONValue {
-    /// Without the plan tool setting every open carries, which `everyThreadOpensWithThePlanToolOn` pins.
-    var withoutPlanTool: JSONValue {
+    /// `everyThreadOpensWithThePlanToolOn` and `theUsersOwnInstructionsAreKept` pin what this leaves out.
+    var withoutWhatEveryOpenCarries: JSONValue {
         guard case .object(var fields) = self, fields["config"] == ["tools": ["update_plan": ["enabled": true]]] else {
             return self
         }
         fields["config"] = nil
+        if fields["developerInstructions"] == .string(AgentInstructions.shownFiles) {
+            fields["developerInstructions"] = nil
+        }
         return .object(fields)
     }
 }
@@ -120,7 +123,7 @@ struct CodexSessionHarness {
     /// The params of every request of `method`, in order.
     func requests(_ method: String) async -> [JSONValue] {
         await transport.written.filter { $0["method"]?.stringValue == method }
-            .map { ($0["params"] ?? .null).withoutPlanTool }
+            .map { ($0["params"] ?? .null).withoutWhatEveryOpenCarries }
     }
 
     /// The `count`th request of `method`, once it was written; nil after 5 s.

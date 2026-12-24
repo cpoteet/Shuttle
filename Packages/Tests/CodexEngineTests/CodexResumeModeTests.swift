@@ -116,7 +116,7 @@ import Testing
 
         func requests(_ method: String) async -> [JSONValue] {
             await written().joined().filter { $0["method"]?.stringValue == method }
-                .map { ($0["params"] ?? .null).withoutPlanTool }
+                .map { ($0["params"] ?? .null).withoutWhatEveryOpenCarries }
         }
     }
 
@@ -153,6 +153,18 @@ import Testing
     }
 
     private static let bare: JSONValue = ["threadId": .string(threadID), "excludeTurns": true]
+
+    @Test(arguments: [nil, threadID], [nil, "Be brief."])
+    func theUsersOwnInstructionsAreKept(resume: String?, own: String?) async throws {
+        var config: [String: JSONValue] = ["sandbox_mode": "read-only"]
+        config["developer_instructions"] = own.map(JSONValue.string)
+        let servers = Servers(path: nil, config: .object(config))
+        try await Self.open(servers, resume: resume).close()
+        let method = resume == nil ? "thread/start" : "thread/resume"
+        let opening = try #require(await servers.written().joined().first { $0["method"]?.stringValue == method })
+        #expect(opening["params"]?["developerInstructions"]
+            == .string((own.map { $0 + "\n\n" } ?? "") + AgentInstructions.shownFiles))
+    }
 
     // MARK: - Reading the file
 
@@ -497,7 +509,7 @@ import Testing
 
     private static let asking: [String: JSONValue] = [
         "sandbox": "read-only", "approvalPolicy": "on-request", "approvalsReviewer": "user",
-        "developerInstructions": .string(CodexNoFolder.instruction),
+        "developerInstructions": .string(CodexNoFolder.instruction + "\n\n" + AgentInstructions.shownFiles),
     ]
 
     private static func noFolderOpening(_ resume: String?) -> JSONValue {

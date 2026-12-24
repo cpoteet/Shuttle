@@ -16,6 +16,7 @@ actor CodexLiveSession: LiveSession {
     private let folder: URL
     private let isResumed: Bool
     private let hasNoFolder: Bool
+    private let instructions: String
     /// Set by `terminateNow()`: the exit it causes is not a failure.
     private nonisolated let wasTerminated = Mutex(false)
 
@@ -64,7 +65,7 @@ actor CodexLiveSession: LiveSession {
             let method = request.resumeSessionID != nil ? "thread/resume"
                 : request.copiedSessionID != nil ? "thread/fork" : "thread/start"
             let mode = try CodexOpeningMode(request, resume, lists)
-            var answer = try await connection.request(method, openParams(request, mode))
+            var answer = try await connection.request(method, openParams(request, mode, instructions(request, lists)))
             guard let threadID = answer["thread"]?["id"]?.stringValue else {
                 throw CodexError.rejected(code: 0, message: "the answer names no thread")
             }
@@ -94,6 +95,7 @@ actor CodexLiveSession: LiveSession {
         self.folder = request.folder
         self.isResumed = request.resumeSessionID != nil || request.copiedSessionID != nil
         self.hasNoFolder = request.hasNoFolder
+        instructions = Self.instructions(request, lists)
         self.lists = lists
         mapper = CodexEventMapper(threadID: threadID, hasNoFolder: request.hasNoFolder)
         undo = CodexUndo(undoneMessageIDs: request.undoneMessageIDs)
@@ -110,7 +112,14 @@ actor CodexLiveSession: LiveSession {
     // See docs/notes/implementation-notes.md#codex-checklist
     static let threadConfig: JSONValue = ["tools": ["update_plan": ["enabled": true]]]
 
-    private static func openParams(_ request: SessionRequest, _ mode: CodexOpeningMode) -> JSONValue {
+    /// The user's own come first: what is sent replaces the config's.
+    private static func instructions(_ request: SessionRequest, _ lists: CodexLists) -> String {
+        AgentInstructions.joined([lists.developerInstructions, request.hasNoFolder ? CodexNoFolder.instruction : nil,
+                                  AgentInstructions.shownFiles])
+    }
+
+    private static func openParams(_ request: SessionRequest, _ mode: CodexOpeningMode,
+                                   _ instructions: String) -> JSONValue {
         var params: [String: JSONValue] = request.resumeSessionID.map {
             ["threadId": .string($0), "excludeTurns": true]
         } ?? ["cwd": .string(request.folder.path)]
@@ -126,7 +135,7 @@ actor CodexLiveSession: LiveSession {
         if !isCopy, !request.extraFolders.isEmpty || !request.droppedFolders.isEmpty {
             params["runtimeWorkspaceRoots"] = .array(([request.folder] + request.extraFolders).map { .string($0.path) })
         }
-        if request.hasNoFolder { params["developerInstructions"] = .string(CodexNoFolder.instruction) }
+        params["developerInstructions"] = .string(instructions)
         return .object(params.merging(mode.fields) { $1 })
     }
 
@@ -692,7 +701,7 @@ actor CodexLiveSession: LiveSession {
         let settings = mapper.settings.map { CodexSettings($0) }
         let picks = unreported.merged(with: pending)
         let tier = picks.isFast.map { JSONValue.string($0 ? "priority" : "default") } ?? settings?.serviceTier
-        let side = CodexSideQuestion(threadID: threadID, folder: folder, hasNoFolder: hasNoFolder,
+        let side = CodexSideQuestion(threadID: threadID, folder: folder, instructions: instructions,
                                      model: picks.model ?? settings?.model, effort: picks.effort ?? settings?.effort,
                                      serviceTier: tier)
         return try await scratch.answer(question, after: earlier, about: side)
@@ -928,6 +937,8 @@ struct CodexLists: Sendable {
     var workspaceDefaults: JSONValue?
     /// The mode the config decides.
     var config: CodexSettings?
+    /// The config's `developer_instructions`.
+    var developerInstructions: String?
 
     static func read(for folder: URL, through connection: CodexConnection) async -> CodexLists {
         async let models = try? connection.pages("model/list", [:])
@@ -937,7 +948,8 @@ struct CodexLists: Sendable {
         async let config = try? connection.request("config/read", ["cwd": .string(folder.path)])
         return await CodexLists(models: models, skills: skills, profiles: profiles, collaborationModes: modes,
                                 workspaceDefaults: workspaceDefaults(in: config),
-                                config: config?["config"].map(CodexSettings.init(config:)))
+                                config: config?["config"].map(CodexSettings.init(config:)),
+                                developerInstructions: config?["config"]?["developer_instructions"]?.stringValue)
     }
 
     static func skills(for folder: URL, through connection: CodexConnection) async -> JSONValue? {

@@ -111,6 +111,7 @@ feature is tested on sessions recorded from older versions and nothing looks at 
 | No folder: an approved plan asks before it writes | | `noFolderPlanAsksBeforeWriting` |
 | Attachments: image, file | | `imageIsSeen`, `aFileAttachmentIsRead` |
 | Pictures in tool results | | `aToolsPictureIsShown` |
+| Pictures in a reply (`--append-system-prompt`) | | `aPictureIsShownInTheReply` |
 | Artifacts, sent files in Outputs and drawings: tested on the shapes of saved Claude app sessions, since `-p` offers no such tool | | |
 | Saved history: list, read, resume, the time a message was sent | Recent history | `historyMatchesTheLiveThread`, `resumeContinuesHistory` |
 | A refused call still marked after reopening (`permissionDecision` on the saved line): not checked, free or live | | |
@@ -149,6 +150,7 @@ notice for servers that failed or need a sign-in, and a switch to another model 
 | Auto-review: a block is shown, and "Allow anyway" | `theRecordOfABlockIsReadable` (the record's fields) | `liveBlockedActionCanBeAllowed` |
 | Extra folders | | `liveRemoveFolder`, `liveRemovedFolderStaysAway` |
 | Image attachment | | `liveImageIsSeen` |
+| Pictures in a reply (`developerInstructions`), beside the user's own instructions | `theUsersInstructionsAreReadable` | `liveAPictureIsShownInTheReply` |
 | Every item type is known | Codex schema (`everyItemTypeIsKnown`) | |
 | Generated images | Codex schema (that the item exists) | |
 | Running skills, several in one message, and the typed `/name` in saved history | | `liveTwoSkillsInOneMessage` |

@@ -1323,7 +1323,7 @@ config says: any other mode opens as the first, extra and removed folders are le
 another mode or for a list with a folder in it before anything is written. An empty folder list does nothing.
 
 **Claude** (`ClaudeNoFolder`) is launched with `--permission-mode manual` (or `plan`), `--settings` that always allow
-`WebSearch` and `WebFetch`, and the instruction to ask where to save as `--append-system-prompt`, at every launch,
+`WebSearch` and `WebFetch`, and the instruction to ask where to save in `--append-system-prompt`, at every launch,
 resumes included. Without the setting it asked before every search. The setting also holds for a subagent: the main
 session may have no `WebFetch` of its own and hand a page to a `web-fetch` subagent. Both tools are checked live,
 without a card. `apply_flag_settings` for the effort or fast mode adds to those settings and doesn't replace them.
@@ -1786,6 +1786,19 @@ or hear and `[Watch it](/path/a.mp4)` for a video; Claude mostly cites source, o
   the player's release doesn't do, since the app still held the file seconds later. A wheel over a video scrolls the
   thread: the player's own subviews take the event, so the view isn't there for a wheel's hit test.
 - **A file written again** under the same name is a new picture: `ResultImage.onDisk` takes the date into its id.
+
+### Telling the agent what a reply can show
+
+Neither agent embeds a picture reliably by itself. Claude opened one in Preview, imitated it in a code block, and a turn
+later removed the scratch folder with the picture in it (Pilcrow, December 23, 2026); Codex wrote a plain link in a
+sentence, which stays a link. `AgentInstructions.shownFiles` says at every launch how to embed a file, and that it has to
+stay where it is, since the thread keeps only the path.
+
+- **Claude** gets it in `--append-system-prompt`, after the no-folder instruction if there is one. The CLI records a
+  conversation's system prompt at its first request and sends that record on every resume until the conversation is
+  compacted (`--system-prompt-snapshot`), so sessions from before this change don't have it.
+- **Codex** gets it as `developerInstructions`, which replaces the config's `developer_instructions`. So those are read
+  with `config/read` and sent along, first. A side question sends the same text as its session, for the prompt cache.
 
 ## Drawings
 
@@ -3344,7 +3357,7 @@ What Shuttle takes for granted about the two CLIs, where it lives, and what noti
 | `claude -p` with stream-json in and out signs in with the subscription and finds the project's skills and commands | `ClaudeArguments.build` | Claude startup check; every live test |
 | The launch flags exist: `--include-partial-messages`, `--thinking-display summarized`, `--permission-prompt-tool stdio`, `--allow-dangerously-skip-permissions`, `--session-id`, `--resume`, `--permission-mode`, `--add-dir` | `ClaudeArguments.build` | Startup check (an unknown flag ends the CLI before it answers); `ClaudeArgumentsTests` pins what is sent |
 | `--settings` allows the web tools without a card, on top of the user's own settings, and stays through `apply_flag_settings`; without the bypass flag the CLI refuses Bypass permissions | `ClaudeNoFolder` | Free `aNoFolderSessionAsksAndAllowsTheWeb`; live `noFolderResearchNeverAsks`, also for a subagent |
-| `--append-system-prompt` adds the no-folder instruction to the CLI's own prompt | `ClaudeNoFolder` | Free `aNoFolderSessionAsksAndAllowsTheWeb` for the flag alone (an unknown flag ends the CLI). Live `noFolderAsksThenSaves` prints what was requested before a folder was named: nothing while Claude follows it, a write to the session's own folder once the flag is gone. It fails on neither, since such a write is refused |
+| `--append-system-prompt` adds the no-folder instruction and what a reply can show to the CLI's own prompt | `ClaudeArguments.build` | Live `aPictureIsShownInTheReply` for what a reply can show. Free `aNoFolderSessionAsksAndAllowsTheWeb` for the flag alone (an unknown flag ends the CLI). Live `noFolderAsksThenSaves` prints what was requested before a folder was named: nothing while Claude follows it, a write to the session's own folder once the flag is gone. It fails on neither, since such a write is refused |
 | `developerInstructions` in `thread/start` and `thread/resume` reach the model, and `sandbox`, `approvalPolicy` and `approvalsReviewer` there win over the config and the thread's own | `CodexNoFolder`, `CodexLiveSession.openParams` | Free `aNoFolderThreadOpensReadOnly` for a new thread and for the field being read; live `noFolderAsksThenSaves` fails when Codex is told only to ask where (seen with Luna), but passes without any instruction. A resume that comes back looser is refused (`notReadOnly`). Nothing live sees the instruction or the sandbox missing on the resume alone: Codex then went on with the thread's own, and the save still asked. `CodexResumeModeTests` pins that they are sent |
 | Codex takes `decline` for a command although `availableDecisions` lists only `accept`, `acceptWithExecpolicyAmendment` and `cancel`: the item ends as `declined`, the turn goes on, and a note steered into it is followed | `CodexLiveSession.respond` | Live `noFolderSaveElsewhere` |
 | A saved tool-result line carries the user's refusal as `permissionDecision` (`decision` `reject`, `source` `user_reject`) | `ClaudeTools.deniedByUser` | Nothing free or live; seen on 2.1.355. Without it a refused call shows as a failed one after a reopen |

@@ -18,6 +18,8 @@ enum ClaudeArguments {
         if let mode = mode(of: request) { arguments += ["--permission-mode", flagName(mode: mode)] }
         // See docs/notes/implementation-notes.md#approvals
         arguments += ["--permission-prompt-tool", "stdio"]
+        arguments += ["--append-system-prompt", AgentInstructions.joined(
+            [request.hasNoFolder ? ClaudeNoFolder.instruction : nil, AgentInstructions.shownFiles])]
         guard !request.hasNoFolder else { return arguments + ClaudeNoFolder.launchArguments + extra }
         arguments += ["--allow-dangerously-skip-permissions"]
         // See docs/notes/implementation-notes.md#extra-folders

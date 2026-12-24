@@ -5,14 +5,14 @@ import Testing
 
 @Suite struct CodexSideQuestionTests {
     private static let side = CodexSideQuestion(threadID: "main", folder: URL(fileURLWithPath: "/p"),
-                                                hasNoFolder: false, model: "gpt-6-luna", effort: "low",
+                                                instructions: "Show it.", model: "gpt-6-luna", effort: "low",
                                                 serviceTier: "priority")
 
     @Test func theCopyIsThrowawayReadOnlyAndOtherwiseLikeTheThread() {
         #expect(Self.side.forkParams == [
             "threadId": "main", "ephemeral": true, "excludeTurns": true, "cwd": "/p", "sandbox": "read-only",
             "approvalPolicy": "never", "config": CodexLiveSession.threadConfig, "model": "gpt-6-luna",
-            "serviceTier": "priority",
+            "serviceTier": "priority", "developerInstructions": "Show it.",
         ])
     }
 

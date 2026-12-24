@@ -106,6 +106,7 @@ import Testing
         #expect(Self.blocks("![Play it](/a/b.wav)") == [.media(title: "Play it", destination: "/a/b.wav")])
         #expect(Self.blocks("Before\n![x](</a b/c.png>)\nAfter")
             == [.text("Before"), .media(title: "x", destination: "/a b/c.png"), .text("After")])
+        #expect(Self.blocks("![x]( /a/b.png )") == [.media(title: "x", destination: "/a/b.png")])
         #expect(Self.blocks("![x](/a b/c (1).png)") == [.media(title: "x", destination: "/a b/c (1).png")])
     }
 
