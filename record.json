@@ -1,0 +1,16 @@
+{
+  "claude": "2.1.358",
+  "codex": "0.180.0",
+  "runs": [
+    {
+      "date": "2026-12-24",
+      "covered": {"claude": "2.1.356-2.1.358", "codex": "0.180.0"},
+      "emailSent": true,
+      "items": [
+        "Needs a change: Codex 0.180.0 defaults to auto review, and Shuttle's permission profile modes send no reviewer and don't show it (CodexModes.swift).",
+        "Worth checking: new Codex sessions with no chosen mode may open as Auto-review in workspace-write folders.",
+        "Feature: show item/mcpToolCall/progress for long MCP tool calls; Shuttle neither handles nor ignores it."
+      ]
+    }
+  ]
+}
