@@ -290,14 +290,6 @@ final class WorkspaceTests {
         #expect(makeWorkspace().projects == [a, b])
     }
 
-    @Test func selectionPersists() {
-        let workspace = makeWorkspace()
-        let project = workspace.addProject(folderA)
-        let ref = SessionRef(engine: .fake, sessionID: newID(), projectID: project.id)
-        workspace.selection = ref
-        #expect(makeWorkspace().selection == ref)
-    }
-
     @Test func selectionOfAGoneProjectIsCleared() async throws {
         let workspace = makeWorkspace()
         let project = workspace.addProject(folderA)
@@ -308,7 +300,6 @@ final class WorkspaceTests {
         #expect(workspace.sessions[project.id] == nil)
         let reloaded = makeWorkspace()
         #expect(reloaded.projects.isEmpty)
-        #expect(reloaded.selection == nil)
     }
 
     @Test func overrideWinsAndClears() async {
@@ -685,7 +676,6 @@ final class WorkspaceTests {
         let reloaded = makeWorkspace()
         await reloaded.refresh()
         #expect(Set(titles(reloaded, project)) == ["Doomed", "Kept"])
-        #expect(reloaded.selection == nil)
     }
 
     // MARK: - Notification clicks
@@ -721,25 +711,6 @@ final class WorkspaceTests {
         let id = newID()
         engine.list(id, title: "Kept", in: folderA)
         let project = makeWorkspace().addProject(folderA)
-        let ref = SessionRef(engine: .fake, sessionID: id, projectID: project.id)
-        let workspace = makeWorkspace()
-        engine.holdNextListing()
-        let refreshing = Task { await workspace.refresh() }
-        await waitUntil { engine.isHoldingListing }
-
-        workspace.selectNotified(ref)
-        engine.releaseListing()
-        await refreshing.value
-
-        #expect(workspace.selection == ref)
-    }
-
-    @Test func notifiedSessionWinsOverARestoredSelectionThatIsGone() async throws {
-        let id = newID()
-        engine.list(id, title: "Kept", in: folderA)
-        let earlier = makeWorkspace()
-        let project = earlier.addProject(folderA)
-        earlier.selection = SessionRef(engine: .fake, sessionID: newID(), projectID: project.id)
         let ref = SessionRef(engine: .fake, sessionID: id, projectID: project.id)
         let workspace = makeWorkspace()
         engine.holdNextListing()
@@ -1029,33 +1000,6 @@ final class WorkspaceTests {
         await waitUntil { session.sent.count == 2 }
         #expect(session.sent == ["hi", "retry"])
         workspace.terminateAllNow()
-    }
-
-    @Test func aRestoredSelectionWithoutASessionIsCleared() async throws {
-        let kept = newID()
-        engine.list(kept, title: "Kept", in: folderA)
-        let workspace = makeWorkspace()
-        let project = workspace.addProject(folderA)
-        let unsaved = workspace.newSession(in: project.id, engine: .fake)
-        workspace.selection = unsaved
-        workspace.terminateAllNow()
-
-        let relaunched = makeWorkspace()
-        #expect(relaunched.selection == unsaved)
-        _ = await relaunched.controller(for: unsaved)
-        await relaunched.refresh()
-        #expect(relaunched.selection == nil)
-
-        let listed = SessionRef(engine: .fake, sessionID: kept, projectID: project.id)
-        relaunched.selection = listed
-        let again = makeWorkspace()
-        await again.refresh()
-        #expect(again.selection == listed)
-        let fresh = again.newSession(in: project.id, engine: .fake)
-        again.selection = fresh
-        await again.refresh()
-        #expect(again.selection == fresh)
-        again.terminateAllNow()
     }
 
     @Test func aSessionFinishingInTheBackgroundRefreshesTheList() async throws {

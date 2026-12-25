@@ -54,7 +54,6 @@ struct WorkspaceState: Codable, Equatable {
     var noFolderIndex = 0
     /// By session id.
     var titles: [String: String] = [:]
-    var selection: SessionRef?
     /// By session id: the user message ids whose replies were undone.
     var undone: [String: [UUID]] = [:]
     /// By session id.
@@ -64,6 +63,7 @@ struct WorkspaceState: Codable, Equatable {
     /// Shuttle's session id to the id the agent assigned, where they differ.
     var aliases: [String: String] = [:]
     var lastUsedEngine: EngineID?
+    var lastUsedProject: UUID?
     /// By raw engine id.
     var defaults: [String: SessionDefaults] = [:]
     /// By Homebrew package name.
@@ -93,12 +93,12 @@ struct WorkspaceState: Codable, Equatable {
         projects = try container.decodeIfPresent([Project].self, forKey: .projects) ?? []
         noFolderIndex = (try? container.decodeIfPresent(Int.self, forKey: .noFolderIndex)) ?? 0
         titles = try container.decodeIfPresent([String: String].self, forKey: .titles) ?? [:]
-        selection = try container.decodeIfPresent(SessionRef.self, forKey: .selection)
         undone = try container.decodeIfPresent([String: [UUID]].self, forKey: .undone) ?? [:]
         sessionSettings = try container.decodeIfPresent([String: SessionSettings].self, forKey: .sessionSettings) ?? [:]
         recentFolders = try container.decodeIfPresent([URL].self, forKey: .recentFolders) ?? []
         aliases = (try? container.decodeIfPresent([String: String].self, forKey: .aliases)) ?? [:]
         lastUsedEngine = try? container.decodeIfPresent(EngineID.self, forKey: .lastUsedEngine)
+        lastUsedProject = try? container.decodeIfPresent(UUID.self, forKey: .lastUsedProject)
         defaults = (try? container.decodeIfPresent([String: SessionDefaults].self, forKey: .defaults)) ?? [:]
         latestVersions = (try? container.decodeIfPresent([String: String].self, forKey: .latestVersions)) ?? [:]
         updatesCheckedAt = try? container.decodeIfPresent(Date.self, forKey: .updatesCheckedAt)

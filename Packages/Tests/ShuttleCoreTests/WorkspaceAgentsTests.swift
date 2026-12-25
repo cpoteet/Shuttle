@@ -531,9 +531,7 @@ final class WorkspaceAgentsTests {
         workspace.terminateAllNow()
 
         let reloaded = makeWorkspace([engine])
-        #expect(reloaded.selection == ref)
         await reloaded.refresh()
-        #expect(reloaded.selection == ref)
         #expect(reloaded.sessions[project.id]?.map(\.ref) == [ref])
         let again = await reloaded.controller(for: ref)
         #expect(engine.historyRequests == ["agent-1"])

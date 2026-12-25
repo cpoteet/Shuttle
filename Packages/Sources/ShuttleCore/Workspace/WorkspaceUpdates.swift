@@ -36,7 +36,7 @@ extension Workspace {
         catalogReadings[id]?.cancel()
         catalogsAskedAt[id] = now()
         let selected = selection.flatMap { ref in sections.first { $0.id == ref.projectID } }
-        let section = selected ?? projects.first ?? noFolder
+        let section = selected ?? projects.first { $0.id == startProject } ?? projects.first ?? noFolder
         let folder = section.folder
         let reading = Task { [weak self] in
             if section.id == Project.noFolderID {

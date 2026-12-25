@@ -269,6 +269,30 @@ struct MessageBoxSmokeTests {
         await controller.close()
     }
 
+    @Test func aMessageWaitsForAFolderButCommandsDoNot() async {
+        let drafts = ComposerDrafts()
+        let draft = drafts.draft(for: "a")
+        let log = Log()
+        var asked = 0
+        let controller = Self.controller()
+        let box = MessageBox(controller: controller, catalog: ReportedClaudeCatalog.catalog,
+                             intake: AttachmentIntake(store: FileManager.default.temporaryDirectory),
+                             drafts: drafts, draftKey: "a", onNeedsFolder: { asked += 1 },
+                             onRoute: { log.routes.append($0) }, onExtraFolder: { _ in }, plus: { EmptyView() }) {
+            ComposerBar(folderName: "Shuttle", modeName: "Manual", modelName: "Opus 5.5")
+        }
+        draft.text = "a whole thought"
+        #expect(box.handle(.send, isRepeat: false))
+        #expect(asked == 1 && log.routes.isEmpty)
+        #expect(draft.text == "a whole thought")
+        #expect(!controller.model.hasItems)
+
+        draft.text = "/model sonnet "
+        #expect(box.handle(.send, isRepeat: false))
+        #expect(asked == 1 && log.routes == [.setModel("sonnet")])
+        await controller.close()
+    }
+
     @Test func returnCompletesAHintedCommandWithASpace() async {
         let drafts = ComposerDrafts()
         let log = Log()

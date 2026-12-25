@@ -125,7 +125,7 @@ final class WorkspaceNoFolderTests {
         let workspace = makeWorkspace()
         let project = Project(id: id, folder: folderA, name: "a", thread: .teal)
         #expect(workspace.sections == [workspace.noFolder, project])
-        #expect(workspace.selection == SessionRef(engine: .fake, sessionID: "s1", projectID: id))
+        #expect(workspace.selection == nil)
         #expect(workspace.titles == ["s1": "Kept"])
     }
 
@@ -149,7 +149,6 @@ final class WorkspaceNoFolderTests {
         var state = WorkspaceState()
         state.projects = [old, project]
         state.recentFolders = [folder, folderA]
-        state.selection = SessionRef(engine: .fake, sessionID: "s1", projectID: old.id)
         state.sessionSettings["s1"] = SessionSettings(permissionMode: "bypass")
         state.defaults["fake"] = SessionDefaults(permissionMode: "bypass")
         save(state)
@@ -158,10 +157,8 @@ final class WorkspaceNoFolderTests {
         let workspace = makeWorkspace(storage: link)
         #expect(workspace.sections == [workspace.noFolder, project])
         #expect(workspace.recentFolders == [folderA])
-        #expect(workspace.selection == ref("s1"))
         await workspace.refresh()
         #expect(workspace.sessions.mapValues { $0.map(\.ref) } == [Project.noFolderID: [ref("s1")], project.id: []])
-        #expect(workspace.selection == ref("s1"))
         await workspace.controller(for: ref("s1")).send("hi")
         expectAsking(engine.requests.last, in: workspace)
 
@@ -189,25 +186,6 @@ final class WorkspaceNoFolderTests {
         #expect(workspace.projects == [linked])
         #expect(workspace.recentFolders == [link])
         #expect(workspace.addProject(link) == workspace.noFolder)
-    }
-
-    @Test func aSelectionInItIsRestored() async throws {
-        let workspace = makeWorkspace()
-        let project = workspace.addProject(folderA)
-        engine.list("s1", in: workspace.noFolder.folder)
-        workspace.selection = ref("s1")
-        #expect(saved.projects == [project])
-        #expect(saved.selection == ref("s1"))
-
-        let reloaded = makeWorkspace()
-        #expect(reloaded.selection == ref("s1"))
-        await reloaded.refresh()
-        #expect(reloaded.selection == ref("s1"))
-
-        engine.unlistAll()
-        let emptied = makeWorkspace()
-        await emptied.refresh()
-        #expect(emptied.selection == nil)
     }
 
     // MARK: - Its folder and listing

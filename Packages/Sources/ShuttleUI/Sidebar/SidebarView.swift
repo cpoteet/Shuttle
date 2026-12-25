@@ -66,7 +66,7 @@ public struct SidebarView: View {
         .background { SidebarSurface() }
         .focusedSceneValue(\.sidebarActions, SidebarActions(newSession: newSession,
                                                             focusSearch: { searchFocusRequest &+= 1 }))
-        .onChange(of: workspace.selection?.projectID, initial: true) { _, id in
+        .onChange(of: chosenProjectID, initial: true) { _, id in
             if let id { setExpanded(id, true) }
         }
         .onChange(of: shownSelection, initial: true) { _, shown in
@@ -289,9 +289,18 @@ public struct SidebarView: View {
     }
 
     private func newSession() {
-        startSession(in: SidebarSessions.newSessionSection(selected: workspace.selection?.projectID,
-                                                           lastAdded: lastAddedProjectID,
-                                                           projects: workspace.projects.map(\.id)))
+        if let section = SidebarSessions.newSessionSection(selected: chosenProjectID, lastAdded: lastAddedProjectID,
+                                                           projects: workspace.projects.map(\.id)) {
+            startSession(in: section)
+        } else {
+            searchText = ""
+            workspace.openStart()
+        }
+    }
+
+    /// The selected session's, once it has one.
+    private var chosenProjectID: UUID? {
+        workspace.selection.flatMap { workspace.needsFolder($0) ? nil : $0.projectID }
     }
 
     private func addProject() {

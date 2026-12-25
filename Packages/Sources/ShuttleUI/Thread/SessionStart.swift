@@ -96,7 +96,7 @@ public struct SessionStart: View {
                     .foregroundStyle(ShuttleTheme.secondaryText)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                Button(place == .noFolder ? "Choose folder" : "Change folder", action: onChangeFolder)
+                Button(place == .folder ? "Change folder" : "Choose folder", action: onChangeFolder)
                     .buttonStyle(ActivityLinkButtonStyle())
                     .fixedSize()
             }
@@ -107,13 +107,20 @@ public struct SessionStart: View {
     }
 
     nonisolated static func title(_ place: FolderMenuItems.Place, folder: URL) -> String {
-        place == .noFolder ? "What do you want to work on?" : "What should we do in \(folder.lastPathComponent)?"
+        switch place {
+        case .folder: "What should we do in \(folder.lastPathComponent)?"
+        case .noFolder: "What do you want to work on?"
+        case .unchosen: "Where do you want to work?"
+        }
     }
 
     nonisolated static func detail(_ place: FolderMenuItems.Place, folder: URL, agentName: String,
                                    home: URL = FileManager.default.homeDirectoryForCurrentUser) -> String {
-        place == .noFolder ? "No folder. \(agentName) asks where before it saves a file."
-            : FolderMenuItems.displayPath(folder, home: home)
+        switch place {
+        case .folder: FolderMenuItems.displayPath(folder, home: home)
+        case .noFolder: "No folder. \(agentName) asks where before it saves a file."
+        case .unchosen: "Choose a folder, or start without one."
+        }
     }
 }
 

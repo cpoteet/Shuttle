@@ -22,6 +22,8 @@ public nonisolated struct FolderMenuItems: Sendable, Equatable {
 
     public enum Place: Sendable, Equatable {
         case folder, noFolder
+        /// Nobody has said yet where the session works.
+        case unchosen
     }
 
     public enum Row: Sendable, Equatable {
@@ -52,9 +54,21 @@ public nonisolated struct FolderMenuItems: Sendable, Equatable {
         recent = Array(others.prefix(Self.recentLimit))
     }
 
-    public var name: String { place == .noFolder ? "No folder" : folder.lastPathComponent }
+    public var name: String {
+        switch place {
+        case .folder: folder.lastPathComponent
+        case .noFolder: "No folder"
+        case .unchosen: "Choose folder"
+        }
+    }
 
-    var help: String { place == .noFolder ? "This session has no project folder" : path }
+    var help: String {
+        switch place {
+        case .folder: path
+        case .noFolder: "This session has no project folder"
+        case .unchosen: "Choose where this session works"
+        }
+    }
 
     public var rows: [Row] {
         switch place {
@@ -63,6 +77,8 @@ public nonisolated struct FolderMenuItems: Sendable, Equatable {
              .choice("Open in Terminal", .openInTerminal), .divider,
              .choice("Change folder…", .changeFolder), .choice("Add another folder…", .addFolder)]
                 + (isUnsent ? [.choice("No folder", .noFolder)] : []) + recentRows
+        case .unchosen:
+            [.choice("Choose folder…", .chooseFolder), .choice("No folder", .noFolder)] + recentRows
         case .noFolder where isUnsent:
             [.choice("Choose folder…", .chooseFolder)] + recentRows
         case .noFolder:

@@ -61,6 +61,9 @@ public final class ComposerDraft {
         attachments.isEmpty && text.allSatisfy(\.isWhitespace)
     }
 
+    /// Nothing would be lost with it.
+    public var isUntouched: Bool { isEmpty && pendingIntakes == 0 && !isSending }
+
     // MARK: - Text
 
     func typed(_ text: String, selection: NSRange) {

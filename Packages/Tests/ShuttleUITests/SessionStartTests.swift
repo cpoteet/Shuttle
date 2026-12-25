@@ -16,4 +16,10 @@ import Testing
         #expect(SessionStart.detail(.noFolder, folder: folder, agentName: "Codex", home: home)
             == "No folder. Codex asks where before it saves a file.")
     }
+
+    @Test func untilAFolderIsChosenItAsksForOne() {
+        #expect(SessionStart.title(.unchosen, folder: folder) == "Where do you want to work?")
+        #expect(SessionStart.detail(.unchosen, folder: folder, agentName: "Claude", home: home)
+            == "Choose a folder, or start without one.")
+    }
 }

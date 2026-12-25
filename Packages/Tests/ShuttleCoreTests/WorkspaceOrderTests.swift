@@ -152,7 +152,6 @@ final class WorkspaceOrderTests {
         #expect(workspace.projects.map(\.id) == [a, b])
         #expect(threads(workspace) == [.orange, .teal])
         #expect(workspace.titles["s1"] == "Kept")
-        #expect(workspace.selection == SessionRef(engine: .fake, sessionID: "s1", projectID: a))
     }
 
     @Test func todaysShuttleReadsTheFile() throws {

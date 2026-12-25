@@ -14,6 +14,7 @@ public struct MessageBox<Plus: View, Bar: View>: View {
     private let draftKey: String
     private let approvalKeys: ApprovalKeyRouter?
     private let flight: SendFlight?
+    private let onNeedsFolder: (() -> Void)?
     private let onRoute: (CommandRoute) -> Void
     private let onExtraFolder: (URL) -> Void
     private let plus: Plus
@@ -34,9 +35,10 @@ public struct MessageBox<Plus: View, Bar: View>: View {
     @Environment(\.panelBack) private var panelBack
 
     /// `onRoute` hears every Send; on `.send` the message is already going, other routes are the caller's to act on.
+    /// With `onNeedsFolder` a message stays in the box, and a Send asks for the folder instead.
     public init(controller: SessionController, catalog: EngineCatalog, intake: AttachmentIntake,
                 drafts: ComposerDrafts, draftKey: String, approvalKeys: ApprovalKeyRouter? = nil,
-                flight: SendFlight? = nil,
+                flight: SendFlight? = nil, onNeedsFolder: (() -> Void)? = nil,
                 onRoute: @escaping (CommandRoute) -> Void, onExtraFolder: @escaping (URL) -> Void,
                 @ViewBuilder plus: () -> Plus, @ViewBuilder bar: () -> Bar) {
         self.controller = controller
@@ -45,6 +47,7 @@ public struct MessageBox<Plus: View, Bar: View>: View {
         self.draftKey = draftKey
         self.approvalKeys = approvalKeys
         self.flight = flight
+        self.onNeedsFolder = onNeedsFolder
         self.onRoute = onRoute
         self.onExtraFolder = onExtraFolder
         self.plus = plus()
@@ -169,6 +172,7 @@ public struct MessageBox<Plus: View, Bar: View>: View {
         }
         let attachments = draft.attachments
         guard !text.isEmpty || !attachments.isEmpty else { return }
+        if let onNeedsFolder { return onNeedsFolder() }
         let controller = controller
         let onRoute = onRoute
         if SendFlight.flies(text: text, attachments: attachments.count, height: textPlace.frame.height,

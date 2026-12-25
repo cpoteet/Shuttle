@@ -73,7 +73,7 @@ extension Workspace {
     func endLook() -> Bool {
         guard let look = news.look else { return false }
         news.look = nil
-        guard look.wasShown else { return false }
+        guard look.wasShown, !isUnusedStart(look.ref) else { return false }
         news.seenAt[look.ref.sessionID] = now()
         return true
     }

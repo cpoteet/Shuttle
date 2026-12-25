@@ -72,7 +72,7 @@ struct SidebarSessionsTests {
     @Test func aNewSessionGoesWhereTheSelectedOneIs() {
         let (one, two, removed) = (UUID(), UUID(), UUID())
         let none = Project.noFolderID
-        func section(_ selected: UUID?, added: UUID? = nil, _ projects: [UUID]) -> UUID {
+        func section(_ selected: UUID?, added: UUID? = nil, _ projects: [UUID]) -> UUID? {
             SidebarSessions.newSessionSection(selected: selected, lastAdded: added, projects: projects)
         }
         #expect(section(one, added: two, [one, two]) == one)
@@ -80,11 +80,9 @@ struct SidebarSessionsTests {
         #expect(section(none, [one]) == none)
         #expect(section(nil, added: two, [one, two]) == two)
         #expect(section(removed, added: two, [one, two]) == two)
-        #expect(section(nil, added: removed, [one]) == one)
-        #expect(section(nil, [one]) == one)
-        #expect(section(nil, [one, two]) == none)
-        #expect(section(removed, added: removed, [one, two]) == none)
-        #expect(section(nil, []) == none)
+        #expect(section(nil, added: removed, [one]) == nil)
+        #expect(section(removed, added: removed, [one, two]) == nil)
+        #expect(section(nil, []) == nil)
     }
 }
 

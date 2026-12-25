@@ -103,10 +103,10 @@ nonisolated struct SidebarSessions: Equatable {
         return lines
     }
 
-    /// Where a new session starts when nobody said where.
-    static func newSessionSection(selected: UUID?, lastAdded: UUID?, projects: [UUID]) -> UUID {
+    /// Where a new session starts when nobody said where; nil leaves it to the workspace.
+    static func newSessionSection(selected: UUID?, lastAdded: UUID?, projects: [UUID]) -> UUID? {
         if let selected, selected == Project.noFolderID || projects.contains(selected) { return selected }
         if let lastAdded, projects.contains(lastAdded) { return lastAdded }
-        return projects.count == 1 ? projects[0] : Project.noFolderID
+        return nil
     }
 }

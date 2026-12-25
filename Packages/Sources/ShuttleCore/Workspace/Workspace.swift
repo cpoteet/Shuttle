@@ -227,10 +227,13 @@ public final class Workspace {
     @ObservationIgnored private var sideChats: [SessionKey: SideChat] = [:]
     @ObservationIgnored private var closing: [ObjectIdentifier: SessionController] = [:]
     @ObservationIgnored var refreshGenerations: [ListingKey: Int] = [:]
-    /// Checked against its engine's first listing of its project; see docs/notes/implementation-notes.md#workspace
-    @ObservationIgnored private var restoredSelection: SessionRef?
     /// Waits for its engine's first listing of its project; see docs/notes/implementation-notes.md#notifications
-    @ObservationIgnored private var notifiedSelection: SessionRef?
+    @ObservationIgnored var notifiedSelection: SessionRef?
+    /// Session ids; see docs/notes/implementation-notes.md#the-start-page
+    var folderless: Set<String> = []
+    @ObservationIgnored var starts: Set<String> = []
+    /// The project a message was last sent in, also once it is removed.
+    @ObservationIgnored private(set) var lastUsedProject: UUID?
     @ObservationIgnored let sleep: @Sendable (Duration) async throws -> Void
     @ObservationIgnored var isWatchingHistory = false
     @ObservationIgnored var historyWatcher: HistoryWatcher?
@@ -309,23 +312,14 @@ public final class Workspace {
         aliases = state.aliases
         shuttleIDs = Self.reversed(state.aliases)
         lastUsedEngine = state.lastUsedEngine
+        lastUsedProject = state.lastUsedProject
         latestVersions = state.latestVersions
         updatesCheckedAt = state.updatesCheckedAt
         loadCatalogs()
         var usage = activityStore.loadUsage()
         for id in byID.keys { planUsage[id] = usage.removeValue(forKey: id.rawValue) }
         otherEnginesUsage = usage
-        // Before the selection, whose change saves.
         restoreReports(from: state)
-        if var selection = state.selection, byID[selection.engine] != nil,
-           let saved = ([noFolder] + state.projects).first(where: { $0.id == selection.projectID }) {
-            if !kept.contains(saved) {
-                selection = SessionRef(engine: selection.engine, sessionID: selection.sessionID,
-                                       projectID: Project.noFolderID)
-            }
-            self.selection = selection
-            restoredSelection = selection
-        }
         rebuildSessions()
         if projects != kept || state.newSince == nil { save() }
     }
@@ -416,7 +410,10 @@ public final class Workspace {
 
     /// Same folder and settings, for a fresh conversation.
     public func newSession(like ref: SessionRef) -> SessionRef {
-        startSession(in: ref.projectID, engine: ref.engine, settings: settingsToCopy(of: ref, to: ref.projectID))
+        let new = startSession(in: ref.projectID, engine: ref.engine,
+                               settings: settingsToCopy(of: ref, to: ref.projectID))
+        if needsFolder(ref) { folderless.insert(new.sessionID) }
+        return new
     }
 
     /// A session of its own that starts with everything said in `ref`, in the same folder and settings.
@@ -438,6 +435,7 @@ public final class Workspace {
         controllers[SessionKey(new)] = Hosted(controller: controller, ref: new, createdAt: now(), fromHistory: false,
                                               historyLoaded: historyLoaded)
         rename(new, to: title)
+        if needsFolder(ref) { folderless.insert(new.sessionID) }
         selection = new
         return new
     }
@@ -477,12 +475,14 @@ public final class Workspace {
         if projects.count > projectCount { Task { await refresh(projects: [project.id]) } }
         noteFolderUsed(project.folder)
         guard project.id != ref.projectID else {
+            if folderless.remove(ref.sessionID) != nil { return .switched(ref) }
             return .refused(isNoFolder(ref) ? "This session already has no folder."
                 : "This session is already in \(project.folder.lastPathComponent).")
         }
         var settings = settingsToCopy(of: ref, to: project.id)
         settings.extraFolders.removeAll { FolderPath.key($0) == FolderPath.key(project.folder) }
         let new = startSession(in: project.id, engine: ref.engine, settings: settings)
+        if isUnusedStart(ref) { starts.insert(new.sessionID) }
         if let hosted = controllers[SessionKey(ref)], !hosted.fromHistory, !hasSavedHistory(ref),
            !hosted.controller.isBusy {
             forgetUnsaved(ref)
@@ -504,6 +504,8 @@ public final class Workspace {
         var settings = startingSettings(for: engine, in: ref.projectID, model: model)
         settings.extraFolders = self.settings(of: ref).extraFolders
         let new = startSession(in: ref.projectID, engine: engine, settings: settings)
+        if isUnusedStart(ref) { starts.insert(new.sessionID) }
+        if needsFolder(ref) { folderless.insert(new.sessionID) }
         forgetUnsaved(ref)
         selection = new
         noteEngineUsed(engine)
@@ -818,6 +820,12 @@ public final class Workspace {
         save()
     }
 
+    private func noteProjectUsed(_ id: UUID) {
+        guard id != Project.noFolderID, lastUsedProject != id else { return }
+        lastUsedProject = id
+        save()
+    }
+
     private func noteSessionStarted(_ agentID: String, of ref: SessionRef) {
         let alias = agentID == ref.sessionID ? nil : agentID
         guard aliases[ref.sessionID] != alias else { return }
@@ -998,6 +1006,8 @@ public final class Workspace {
     /// A session that never saved a message leaves the sidebar with its metadata; its process is closed.
     func forgetUnsaved(_ ref: SessionRef) {
         forgetFamilyWork(of: ref)
+        folderless.remove(ref.sessionID)
+        starts.remove(ref.sessionID)
         taskSaves.removeValue(forKey: SessionKey(ref))?.cooldown?.cancel()
         if let hosted = controllers.removeValue(forKey: SessionKey(ref)) {
             _ = beginClosing([hosted.controller])
@@ -1049,12 +1059,14 @@ public final class Workspace {
         }
         controller.onFirstSend = { [weak self, weak controller] in
             guard let self, let controller, hosts(controller, as: ref) else { return }
+            if starts.remove(sessionID) != nil { save() }
             storeSettings(of: sessionID, from: controller.request)
             noteFolderUsed(controller.request.folder)
         }
         controller.onSend = { [weak self, weak controller] in
             guard let self, let controller, hosts(controller, as: ref) else { return }
             noteEngineUsed(ref.engine)
+            noteProjectUsed(ref.projectID)
             noteAnswered(ref, in: controller)
         }
         controller.onSessionStarted = { [weak self, weak controller] agentID in
@@ -1281,20 +1293,14 @@ public final class Workspace {
         return controller
     }
 
-    func dropRestoredSelectionIfGone() {
-        guard let restored = restoredSelection, summaries[ListingKey(restored)] != nil else { return }
-        restoredSelection = nil
-        guard selection == restored, !isListed(restored), controllers[SessionKey(restored)]?.isLive != true else {
-            return
-        }
-        selection = nil
-    }
-
     func selectNotifiedOnceListed() {
         guard let notified = notifiedSelection, summaries[ListingKey(notified)] != nil else { return }
         notifiedSelection = nil
         if isHostedOrListed(notified) { open(notified) }
     }
+
+    /// Holds nothing the agent could have saved.
+    func isBlank(_ ref: SessionRef) -> Bool { controllers[SessionKey(ref)]?.isBlank ?? false }
 
     func isHostedOrListed(_ ref: SessionRef) -> Bool {
         controllers[SessionKey(ref)] != nil || isListed(ref)
@@ -1355,13 +1361,13 @@ public final class Workspace {
         state.links = links
         state.waitingReports = waitingReports
         state.owedReports = owedReports
-        state.selection = selection
         state.undone = undone.mapValues { $0.sorted { $0.uuidString < $1.uuidString } }
         state.sessionSettings = sessionSettings
         state.defaults = sessionDefaults
         state.recentFolders = recentFolders
-        state.aliases = aliases
+        state.aliases = aliases.filter { !starts.contains($0.key) }
         state.lastUsedEngine = lastUsedEngine
+        state.lastUsedProject = lastUsedProject
         state.latestVersions = latestVersions
         state.updatesCheckedAt = updatesCheckedAt
         store.save(state)

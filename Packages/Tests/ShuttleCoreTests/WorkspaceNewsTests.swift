@@ -83,19 +83,6 @@ final class WorkspaceNewsTests {
         #expect(saved.newSince == date(100))
     }
 
-    @Test func aLaunchWithASessionOpenSavesWhenThisBegan() {
-        var state = WorkspaceState()
-        let project = Project(folder: folder, name: "a", thread: .teal)
-        state.projects = [project]
-        state.selection = SessionRef(engine: .fake, sessionID: "a", projectID: project.id)
-        WorkspaceStore(storage: storage).save(state)
-        _ = makeWorkspace()
-        #expect(saved.newSince == date(100))
-        time.set(500)
-        _ = makeWorkspace()
-        #expect(saved.newSince == date(100))
-    }
-
     @Test func aRelaunchKeepsWhatWasSeen() async {
         let first = makeWorkspace()
         first.isInFront = true
@@ -109,7 +96,7 @@ final class WorkspaceNewsTests {
         setHistory([line("1", at: 115), line("2", .finished, at: 125)], of: "a")
         time.set(130)
         let second = makeWorkspace()
-        #expect(second.selection == refs[0])
+        second.selection = refs[0]
         let a = await second.controller(for: refs[0])
         second.threadShown(a, of: refs[0])
         #expect(a.model.newItemID == nil)

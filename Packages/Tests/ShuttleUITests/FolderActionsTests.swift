@@ -113,6 +113,14 @@ struct FolderActionsTests {
         #expect(Self.items(.noFolder).rows == [.choice("Choose folder…", .chooseFolder)])
     }
 
+    @Test func aSessionThatNeedsAFolderCanAlsoGoWithout() {
+        let items = Self.items(.unchosen, recent: [Self.other])
+        #expect(items.rows
+                == [.choice("Choose folder…", .chooseFolder), .choice("No folder", .noFolder)] + Self.recentRows)
+        #expect(items.name == "Choose folder")
+        #expect(!items.help.contains("/"))
+    }
+
     @Test func aStartedSessionWithoutAFolderInsertsAPathOrChanges() {
         #expect(Self.items(.noFolder, isUnsent: false, recent: [Self.other]).rows
                 == [.choice("Insert folder path…", .insertPath), .choice("Change folder…", .changeFolder)])

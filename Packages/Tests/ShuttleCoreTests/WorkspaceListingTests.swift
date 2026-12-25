@@ -136,44 +136,6 @@ final class WorkspaceListingTests {
 
     // MARK: - Selection
 
-    @Test func restoredSelectionWaitsForItsOwnEngine() async {
-        second.list("b1", in: folderA)
-        let earlier = makeWorkspace()
-        let project = earlier.addProject(folderA)
-        let restored = ref("b1", second, project)
-        earlier.selection = restored
-
-        let workspace = makeWorkspace()
-        second.failListings(true)
-        await workspace.refresh()
-        #expect(workspace.selection == restored)
-
-        second.failListings(false)
-        second.holdListings()
-        let refreshing = Task { await workspace.refresh() }
-        await waitUntil { second.heldListings == 1 && first.listingCalls.count == 2 }
-        #expect(workspace.selection == restored)
-        second.releaseListings()
-        await refreshing.value
-        #expect(workspace.selection == restored)
-    }
-
-    @Test func selectionGoneInItsOwnEngineIsCleared() async {
-        let earlier = makeWorkspace()
-        let project = earlier.addProject(folderA)
-        earlier.selection = ref("b1", second, project)
-
-        let workspace = makeWorkspace()
-        first.holdListings()
-        first.list("b1", in: folderA)
-        let refreshing = Task { await workspace.refresh() }
-        await waitUntil { workspace.selection == nil }
-        #expect(workspace.selection == nil)
-        first.releaseListings()
-        await refreshing.value
-        #expect(workspace.selection == nil)
-    }
-
     @Test func notifiedSessionWaitsForItsOwnEngine() async {
         second.list("b1", in: folderA)
         let workspace = makeWorkspace()
@@ -253,11 +215,10 @@ final class WorkspaceListingTests {
         workspace.terminateAllNow()
     }
 
-    @Test func aRestoredSessionWithoutHistoryStillAsksItsAgent() async throws {
-        let earlier = makeWorkspace()
-        let project = earlier.addProject(folderA)
-        earlier.selection = ref("b1", second, project)
+    @Test func aSessionWithoutHistoryStillAsksItsAgent() async throws {
         let workspace = makeWorkspace()
+        let project = workspace.addProject(folderA)
+        workspace.selection = ref("b1", second, project)
         second.failListings(true)
         _ = await workspace.controller(for: ref("b1", second, project))
         await #expect(throws: ListingRefused.self) { try await workspace.delete(ref("b1", second, project)) }

@@ -512,8 +512,7 @@ models keeps the models), so a commands-only report never drops them, and they a
 registered this launch are loaded aside and written back unchanged, as `otherEnginesUsage` does for usage.
 
 **Reading without a session.** `refreshCatalogs(of:)` asks the engines' `catalog(in:)` at once, for the selected
-session's section (else the folder of the project highest in the sidebar, else No folder's, where a new session would
-start), and reads the installed versions beside them (see [CLI in use](#cli-in-use)). Each non-empty answer goes through
+session's section (else `startProject`, else the project highest in the sidebar, else No folder), and reads the installed versions beside them (see [CLI in use](#cli-in-use)). Each non-empty answer goes through
 the same path as a `.catalog` event. An engine that throws keeps its catalog, and no thread shows it. The models are
 read at launch, when an engine's CLI version changes, and when the app comes to the front `catalogMaxAge` (an hour) or
 more after that engine was last asked. The hour counts from the question, not the answer, so an engine that fails isn't
@@ -2496,32 +2495,26 @@ link.
 ## Workspace
 
 `Workspace` owns the projects, the sidebar's session list, title overrides, the selection, and every controller the
-app has made. `<storage>/workspace.json` holds the projects, title overrides by session id, the selection, by session
+app has made. `<storage>/workspace.json` holds the projects, title overrides by session id, by session
 id the user message ids whose replies were undone and the session's settings (see [Session
 settings](#session-settings)), the recent folders, the agent-assigned ids (`aliases`, see [Agent-assigned session
 ids](#agent-assigned-session-ids)), the last-used engine (`lastUsedEngine`, see [One agent per
-session](#one-agent-per-session)), the defaults (see [Session defaults](#session-defaults)) and the generated titles
+session](#one-agent-per-session)), the project a message was last sent in (`lastUsedProject`), the defaults (see [Session defaults](#session-defaults)) and the generated titles
 with the sessions that got none (see [Session titles](#session-titles)) and the marks (see [Session
 status](#session-status)), written atomically after each change. A file
 that cannot be read or decoded is renamed `workspace.json.unreadable` (replacing an older
 one) and the workspace starts empty; a missing file just starts empty. An `aliases` or `lastUsedEngine` or `defaults`
-or title entry of another type reads as empty and costs nothing else. A saved selection whose project or engine is
-gone is dropped on load, and removing a project clears a selection in it. A restored selection is checked once more
-against its own
-engine's first listing of its project: if the engine does not list it and no live controller holds it (a new session
-that never sent a message before the app quit), the selection is cleared. Until that engine has answered, whatever the
-others say, the selection stays.
+or title entry of another type reads as empty and costs nothing else. The selection is not saved (see [The start
+page](#the-start-page)); an older file's `selection` is ignored. Removing a project clears a selection in it.
 
 **No folder.** `noFolder` is a built-in section with a fixed id (`Project.noFolderID`), for sessions without a project
 folder. `sections` is it among the projects, in the user's order (see [Folder order](#folder-order)); every lookup by
 project id and every loop over what is listed, watched or shown goes through `sections`, so what these notes say of a
-project holds for it too. `projects`, removing and saving leave it out: a file written with it reads in an older
-Shuttle, which drops a selection in it like one in a removed project. Its folder is `<storage>/No Folder`, kept as its
+project holds for it too. `projects`, removing and saving leave it out. Its folder is `<storage>/No Folder`, kept as its
 real path, because the agents file a session under the real path of the folder it ran in and the storage may be reached
 through a link. `addProject` returns the section for that folder, whatever path leads to it, and `noteFolderUsed`
 ignores it. A project saved at that folder, which an older Shuttle could add, and a recent folder that is it are left
-out on load, and a selection in such a project moves to the section: the project would otherwise take over the section's
-sessions, in its own mode. Loading compares as text, without case, with the folder's real path and the storage's own
+out on load: the project would otherwise take over the section's sessions, in its own mode. Loading compares as text, without case, with the folder's real path and the storage's own
 path to it: resolving every saved folder could wait for a hung network volume at each launch. A project saved through a
 link elsewhere is therefore missed there; `addProject` resolves the folder just picked and does catch it. The folder is
 made just before a process starts in it, by the controller's open (first or later, whatever asked for it) and by a
@@ -3414,8 +3407,7 @@ that only when an app was downloaded. The icons come from `scripts/make-icon.swi
 
 macOS restores no windows: a saved window from an older build otherwise failed to restore and left the app with no
 window at launch, and a scene id plus `.defaultLaunchBehavior(.presented)` did not prevent that, so the app sets
-`ApplePersistenceIgnoreState` app-wide. Shuttle restores its own state instead: the selected session (the workspace
-saves it; it is shown from history and starts no process until a send), which projects are expanded in the sidebar
+`ApplePersistenceIgnoreState` app-wide. Shuttle restores its own state instead: which projects are expanded in the sidebar
 (`sidebarExpandedProjects` in user defaults), and the window frame. The frame has one key, SwiftUI's own autosave
 for the `Window` scene, `NSWindow Frame main` (the scene id), which SwiftUI writes on every move and resize and
 applies itself when it creates the window, with `ApplePersistenceIgnoreState` on: a probe app with the same scene
@@ -3442,6 +3434,29 @@ selection changes (see [Switching sessions](#switching-sessions)). A fetch that 
 selection moved is discarded: that controller was closed when the selection moved. After a delete attempt the
 controller is fetched again, since a delete closes the session's controllers and a failed one leaves the selection on
 a closed controller. The session list refreshes itself when any session's turn ends (see [Workspace](#workspace)).
+
+### The start page
+
+Something is always selected while the window shows: whenever nothing is, the main window calls `Workspace.openStart`.
+That covers a launch, since the selection isn't saved, as well as deleting the open session, opening it in the companion
+app and removing its project. It takes the project of the session that was selected, if there still is one, else
+`startProject`: the project a message was last sent in, else the only one. A file from before `lastUsedProject` goes by
+its newest recent folder. If the last project was removed and several are left, none is guessed.
+
+**Without a project** the session opens in No folder and its id goes into `folderless`, which `needsFolder` reads. It
+runs like any No folder session, so nothing in it can write, but the message box holds its first message: a Send opens
+the folder menu and the draft stays. Commands Shuttle handles itself still run. Choosing a folder replaces the session as
+it does anywhere (`changeFolder`), choosing No folder only takes the mark off, and another agent, `/clear` or a copy
+keeps it. Until then the sidebar lists it under No folder.
+
+**A start nobody used** would leave a "New session" row behind at every launch, because an unsent new session stays
+listed until the app quits. So a session `openStart` made is dropped when the selection leaves it, if nothing was sent
+and its draft is empty; the window asks, since only it has the drafts. One the user made with ⌘N or a + stays. The look
+at an unused start isn't saved in `seenAt`, nor the id its agent assigned in `aliases` until the first message, so
+quitting on it leaves nothing in `workspace.json`.
+
+**A clicked notification at launch** waits for its engine's first listing (see [Notifications](#notifications)).
+`openStart` leaves that wait alone, unlike any other change of the selection, so the clicked session wins in both orders.
 
 **Notices in the window.** The app delegate hands every notice to `NotificationService` and to `InAppNotices`, which
 covers what the first leaves out: Shuttle in front with another session open. It lights the session's row in the status
@@ -3507,9 +3522,9 @@ locks with the first message and never offers a switch the workspace would turn 
 
 **Sidebar sections.** The sidebar lists `Workspace.sections`, in the user's order (see [Folder order](#folder-order)).
 No folder's header has the + button but no tooltip with a path, and its menu can't remove it. It starts collapsed and
-expands with its first session, by the rule that shows any selected session. ⌘N and the "New session" row go through
-`SidebarSessions.newSessionSection`: the selected session's section, else the project last added in this launch, else
-the only project, else No folder. So a new session never needs a folder panel; only "Add project…" opens one.
+expands with its first session, by the rule that shows any selected session, but not for one that still needs a folder.
+⌘N and the "New session" row go through `SidebarSessions.newSessionSection`: the selected session's section, unless that
+session still needs a folder, else the project last added in this launch, else [the start page](#the-start-page)'s rule.
 
 **Sidebar foot.** `SidebarFooter` sits under the project list, below a divider: one row per CLI with an update (see
 [Update notice](#update-notice)), one per engine advisory (a warning triangle and at most two lines, with the whole
@@ -3731,7 +3746,7 @@ before each delivery and whenever the Settings window becomes active, which cove
 `Workspace.selectNotified`, which selects the session only while its project exists and the session is still hosted or
 listed, so one deleted since is not reopened as an empty thread. On a cold launch its agent may not have listed the
 project yet: the ref then waits, and that agent's first listing of the project selects it if it is there. Another
-session selected meanwhile drops the waiting ref; a selection cleared (a restored selection that is gone) does not.
+session selected meanwhile drops the waiting ref; [the start page](#the-start-page) and a cleared selection do not.
 
 ## Live CLI tests
 

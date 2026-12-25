@@ -52,7 +52,6 @@ extension Workspace {
             summaries[key] = byFolder[FolderPath.key(project.folder)] ?? []
         }
         rebuildSessions()
-        dropRestoredSelectionIfGone()
         selectNotifiedOnceListed()
     }
 

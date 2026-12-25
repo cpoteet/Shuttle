@@ -456,7 +456,6 @@ struct FamilyReportsTests {
         for _ in 1...2 {
             bench.relaunch()
             #expect(bench.saved.waitingReports[parent.sessionID]?.map(\.text) == ["Done"])
-            #expect(bench.saved.selection == parent)
         }
     }
 

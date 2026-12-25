@@ -62,9 +62,10 @@ struct MainWindow: View {
             fullScreenTitle.install(in: window)
         })
         .task { await workspace.refresh() }
-        .onChange(of: workspace.selection) { _, selection in
+        .onChange(of: workspace.selection, initial: true) { old, selection in
             details.closeAll()
-            if let selection { notices.dismiss(selection) }
+            if let selection { notices.dismiss(selection) } else { workspace.openStart(in: old?.projectID) }
+            if let old, old != selection { leave(old) }
         }
         .task(id: LoadKey(ref: workspace.selection, reload: reload + workspace.controllerChanges)) {
             await load(workspace.selection)
@@ -79,11 +80,6 @@ struct MainWindow: View {
                           engines: workspace.engineDescriptors, isLeaving: shown.ref != workspace.selection,
                           hidesThread: isSwitchSlow, fadesIn: shown.fadesIn, ribbon: ribbon)
                 .id(shown.ref)
-        } else if workspace.selection == nil {
-            Text("Choose a session or press ⌘N.")
-                .foregroundStyle(ShuttleTheme.secondaryText)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .overlay(alignment: .top) { NoticePill(notices: notices, workspace: workspace) }
         } else {
             Color.clear
         }
@@ -104,7 +100,7 @@ struct MainWindow: View {
     }
 
     private var projectName: String {
-        guard let selection = workspace.selection else { return "" }
+        guard let selection = workspace.selection, !workspace.needsFolder(selection) else { return "" }
         return workspace.sections.first { $0.id == selection.projectID }?.name ?? ""
     }
 
@@ -114,6 +110,11 @@ struct MainWindow: View {
         return ComposerPasteTarget(draft: draft, intake: intake,
                                    onExtraFolder: folderIntake(for: shown.controller, draft: draft,
                                                                hasNoFolder: workspace.isNoFolder(shown.ref)).take)
+    }
+
+    private func leave(_ ref: SessionRef) {
+        guard workspace.isUnusedStart(ref), drafts.draft(for: ref.sessionID).isUntouched else { return }
+        workspace.dropStart(ref)
     }
 
     private func load(_ ref: SessionRef?) async {
@@ -133,6 +134,12 @@ struct MainWindow: View {
         workspace.threadShown(controller, of: ref)
         isSwitchSlow = false
         shown = ShownSession(ref: ref, controller: controller, fadesIn: fadesIn)
+    }
+}
+
+private extension Workspace {
+    func folderPlace(of ref: SessionRef) -> FolderMenuItems.Place {
+        needsFolder(ref) ? .unchosen : isNoFolder(ref) ? .noFolder : .folder
     }
 }
 
@@ -208,7 +215,7 @@ private struct SessionDetail: View {
                        otherSessions: otherSessions)
                 .fadesUnderTitle()
                 .overlay {
-                    StartSlot(isStart: isStart, isSessionLeaving: isLeaving, hasNoFolder: hasNoFolder,
+                    StartSlot(isStart: isStart, isSessionLeaving: isLeaving, place: workspace.folderPlace(of: ref),
                               controller: controller, ribbon: ribbon) {
                         openMenu = .folder
                     }
@@ -305,7 +312,8 @@ private struct SessionDetail: View {
         VStack(spacing: 0) {
             ApprovalSlot(controller: controller, keys: approvalKeys)
             MessageBox(controller: controller, catalog: catalog, intake: intake, drafts: drafts, draftKey: draftKey,
-                       approvalKeys: approvalKeys, flight: flight, onRoute: route, onExtraFolder: folders.take) {
+                       approvalKeys: approvalKeys, flight: flight,
+                       onNeedsFolder: workspace.needsFolder(ref) ? { openMenu = .folder } : nil, onRoute: route, onExtraFolder: folders.take) {
                 PlusMenu(menu: $openMenu, modes: permissionModes, permissionMode: controller.permissionMode,
                          commands: catalog.commands, onAddFiles: addFiles, onAddFolder: chooseExtraFolder,
                          onPickCommand: { drafts.draft(for: draftKey).insert($0) }, onPickMode: setPermissionMode)
@@ -451,18 +459,18 @@ private struct ApprovalSlot: View {
 private struct StartSlot: View {
     let isStart: Bool
     let isSessionLeaving: Bool
-    let hasNoFolder: Bool
+    let place: FolderMenuItems.Place
     let controller: SessionController
     let ribbon: RibbonOnce
     let onChangeFolder: () -> Void
 
     @State private var isHere: Bool
 
-    init(isStart: Bool, isSessionLeaving: Bool, hasNoFolder: Bool, controller: SessionController, ribbon: RibbonOnce,
-         onChangeFolder: @escaping () -> Void) {
+    init(isStart: Bool, isSessionLeaving: Bool, place: FolderMenuItems.Place, controller: SessionController,
+         ribbon: RibbonOnce, onChangeFolder: @escaping () -> Void) {
         self.isStart = isStart
         self.isSessionLeaving = isSessionLeaving
-        self.hasNoFolder = hasNoFolder
+        self.place = place
         self.controller = controller
         self.ribbon = ribbon
         self.onChangeFolder = onChangeFolder
@@ -472,7 +480,7 @@ private struct StartSlot: View {
     var body: some View {
         Group {
             if isStart || isHere {
-                SessionStart(place: hasNoFolder ? .noFolder : .folder, folder: controller.request.folder,
+                SessionStart(place: place, folder: controller.request.folder,
                              agentName: controller.agentName, ribbon: ribbon, isLeaving: !isStart,
                              counts: !isSessionLeaving, onChangeFolder: onChangeFolder)
             }
@@ -502,7 +510,7 @@ private struct FolderChip: View {
     }
 
     private var items: FolderMenuItems {
-        FolderMenuItems(folder: controller.request.folder, place: workspace.isNoFolder(ref) ? .noFolder : .folder,
+        FolderMenuItems(folder: controller.request.folder, place: workspace.folderPlace(of: ref),
                         extraFolders: controller.model.extraFolders, recentFolders: workspace.recentFolders,
                         isUnsent: !workspace.hasSavedHistory(ref))
     }
