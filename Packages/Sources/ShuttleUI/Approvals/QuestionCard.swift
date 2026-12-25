@@ -2,7 +2,6 @@ import ShuttleCore
 import SwiftUI
 
 struct QuestionCard: View {
-    let id: String
     /// Set when another agent than the session's own asks.
     let requester: String?
     let keys: ApprovalKeyRouter?
@@ -15,12 +14,17 @@ struct QuestionCard: View {
     @State private var focusesOtherWhenShown = false
     @State private var isAnswered = false
     @State private var gate = KeyEventGate()
+    @State private var sideways = Lag()
+    /// The step of the last move, so a body that runs before the next one knows it is due.
+    @State private var settledStep = 0
     @Environment(\.panelBack) private var panelBack
+    @Environment(\.isCardLeaving) private var isLeaving
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.displayScale) private var displayScale
     @FocusState private var focus: Field?
 
-    init(id: String, questions: [AgentQuestion], requester: String? = nil, keys: ApprovalKeyRouter?,
+    init(questions: [AgentQuestion], requester: String? = nil, keys: ApprovalKeyRouter?,
          respond: @escaping (ApprovalDecision) -> Void) {
-        self.id = id
         self.requester = requester
         self.keys = keys
         self.respond = respond
@@ -31,23 +35,16 @@ struct QuestionCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            if let requester {
-                Text(verbatim: ApprovalLook.askedBy(requester))
-                    .font(ApprovalLook.detailFont)
-                    .foregroundStyle(ShuttleTheme.secondaryText)
+            VStack(alignment: .leading, spacing: 3) {
+                CardHeader(symbol: "questionmark.circle", thread: 3, title: title, place: place)
+                if let requester {
+                    Text(verbatim: ApprovalLook.askedBy(requester))
+                        .font(ApprovalLook.detailFont)
+                        .foregroundStyle(ShuttleTheme.secondaryText)
+                }
             }
-            if flow.hasSubmitStep {
-                tabs
-            } else if let header = questions.first?.header, !header.isEmpty {
-                Text(verbatim: header)
-                    .font(ApprovalLook.detailFont.weight(.medium))
-                    .foregroundStyle(ShuttleTheme.secondaryText)
-            }
-            if flow.isOnSubmitStep {
-                submitStep
-            } else if questions.indices.contains(flow.step) {
-                questionStep(flow.step)
-            }
+            if flow.hasSubmitStep { tabs }
+            step
             HStack {
                 Spacer()
                 Button("Decline") { send(ApprovalChoices.decline) }
@@ -57,8 +54,42 @@ struct QuestionCard: View {
             }
         }
         .approvalCard()
-        .approvalKeys(id: id, router: keys, focus: $focus, card: .card, handle: handle)
+        .approvalKeys(router: keys, focus: $focus, card: .card, handle: handle)
     }
+
+    private var title: String {
+        if flow.hasSubmitStep { return flow.isOnSubmitStep ? "Your answers" : "Question" }
+        guard let header = questions.first?.header, !header.isEmpty else { return "Question" }
+        return header
+    }
+
+    private var place: String? {
+        flow.hasSubmitStep && !flow.isOnSubmitStep ? "\(flow.step + 1) of \(questions.count)" : nil
+    }
+
+    // MARK: - Moving between steps
+
+    private var step: some View {
+        Group {
+            if flow.isOnSubmitStep {
+                submitStep
+            } else if questions.indices.contains(flow.step) {
+                questionStep(flow.step)
+            }
+        }
+        .geometryGroup()
+        .animation(Motion.move.curve) {
+            $0.modifier(StepSlide(scale: displayScale, moves: !reduceMotion, start: sideways.start + dueMove,
+                                  done: sideways.end))
+        }
+        .clipShape(Rectangle().inset(by: -ApprovalLook.padding))
+        .onChange(of: flow.step) {
+            sideways.go(dueMove)
+            settledStep = flow.step
+        }
+    }
+
+    private var dueMove: CGFloat { CGFloat((flow.step - settledStep).signum()) }
 
     // MARK: - Tabs
 
@@ -152,7 +183,8 @@ struct QuestionCard: View {
     private func optionRow(_ option: AgentQuestion.Option, key: Character?, in index: Int,
                            allowsMultiple: Bool) -> some View {
         let isPicked = flow.draft.isPicked(option.label, in: index)
-        return ApprovalChoiceRow(key: key, title: AttributedString(option.label), subtitle: option.detail, action: {
+        return ApprovalChoiceRow(key: key, title: AttributedString(option.label), subtitle: option.detail,
+                                 isPicked: isPicked, action: {
             if let decision = flow.choose(option.label) { send(decision) }
         }) {
             Group {
@@ -244,8 +276,32 @@ struct QuestionCard: View {
     }
 
     private func send(_ decision: ApprovalDecision) {
-        guard !isAnswered else { return }
+        guard !isAnswered, !isLeaving else { return }
         isAnswered = true
         respond(decision)
+    }
+}
+
+/// Brings a step in from the side it is on; what is laid out, and takes clicks, is in place at once.
+private struct StepSlide: ViewModifier, Animatable {
+    private static let distance: CGFloat = 26
+
+    let scale: CGFloat
+    let moves: Bool
+    let start: CGFloat
+    var done: CGFloat
+
+    nonisolated var animatableData: CGFloat {
+        get { done }
+        set { done = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        let left = min(max(start - done, -1), 1)
+        content
+            .opacity(1 - abs(left))
+            // `done` is animated already; animated again, the fade would trail behind the move.
+            .animation(nil, value: left)
+            .modifier(Shift(scale: scale, start: moves ? left * Self.distance : 0, done: 0).ignoredByLayout())
     }
 }

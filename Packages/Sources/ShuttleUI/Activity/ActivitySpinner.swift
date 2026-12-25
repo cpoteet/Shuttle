@@ -2,12 +2,10 @@ import AppKit
 import SwiftUI
 
 struct ActivitySpinner: View {
-    /// For the whole ring; nil for the panel's own colors.
-    var tint: Color?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        LoopingLayers(make: SpinnerLayerView.init, isStill: reduceMotion, tint: tint)
+        LoopingLayers(make: SpinnerLayerView.init, isStill: reduceMotion)
             .frame(width: 12, height: 12)
             .accessibilityHidden(true)
     }
@@ -23,8 +21,8 @@ final class SpinnerLayerView: LoopingLayerView {
     override var frameRate: Float { 20 }
 
     override func color(using resolve: (Color) -> CGColor) {
-        track.strokeColor = resolve(tint?.opacity(0.35) ?? ActivityPalette.spinnerTrack)
-        arc.strokeColor = resolve(tint ?? ShuttleTheme.accent)
+        track.strokeColor = resolve(ActivityPalette.spinnerTrack)
+        arc.strokeColor = resolve(ShuttleTheme.accent)
         track.fillColor = nil
         arc.fillColor = nil
     }

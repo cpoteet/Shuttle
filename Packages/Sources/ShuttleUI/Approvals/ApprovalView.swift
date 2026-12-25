@@ -101,17 +101,18 @@ public struct ApprovalView: View {
         Group {
             switch request.kind {
             case .tool(let name, let summary, let detail, let sessionRule, let switchMode):
-                PermissionCard(id: request.id, name: name, summary: summary, detail: detail, sessionRule: sessionRule,
+                PermissionCard(name: name, summary: summary, detail: detail, sessionRule: sessionRule,
                                switchMode: switchMode, requester: request.requester, call: call, agentName: agentName,
                                keys: keys, place: request.place, link: request.link,
                                changes: ProposedChangeRows.files(request.changes, in: folder),
-                               takesNote: request.takesNote && request.requester == nil, chooseFolder: chooseFolder,
+                               takesNote: request.takesNote && request.requester == nil,
+                               toolKind: request.toolKind, chooseFolder: chooseFolder,
                                respond: respond)
             case .questions(let questions):
-                QuestionCard(id: request.id, questions: questions, requester: request.requester, keys: keys,
+                QuestionCard(questions: questions, requester: request.requester, keys: keys,
                              respond: respond)
             case .plan(let text, let approvals):
-                PlanCard(id: request.id, text: text, approvals: approvals, agentName: agentName, keys: keys,
+                PlanCard(text: text, approvals: approvals, agentName: agentName, keys: keys,
                          respond: respond)
             }
         }
@@ -123,6 +124,7 @@ public struct ApprovalView: View {
 // MARK: - Shared look
 
 enum ApprovalLook {
+    static let padding: CGFloat = 16
     static let titleFont = Font.heading(TypeSize.reading)
     static let bodyFont = Font.system(size: TypeSize.body)
     static let detailFont = Font.system(size: TypeSize.small)
@@ -178,15 +180,14 @@ struct ApprovalScrollBlock<Content: View>: View {
     @State private var visibleHeight: CGFloat = 0
 
     var body: some View {
-        let natural = max(height, 1)
         VStack(alignment: .leading, spacing: 0) {
-            ScrollView {
-                content()
-                    .onGeometryChange(for: CGFloat.self, of: \.size.height) { height = $0 }
+            BlockLayout(limits: limits) {
+                ScrollView {
+                    content()
+                        .onGeometryChange(for: CGFloat.self, of: \.size.height) { height = $0 }
+                }
+                .scrollBounceBehavior(.basedOnSize)
             }
-            .scrollBounceBehavior(.basedOnSize)
-            .frame(minHeight: min(natural, limits.floor), idealHeight: min(natural, limits.cap),
-                   maxHeight: min(natural, limits.cap))
             .onGeometryChange(for: CGFloat.self, of: \.size.height) { visibleHeight = $0 }
             if let scrollHint, visibleHeight > 0, height > visibleHeight + 1 {
                 Hairline()
@@ -200,10 +201,30 @@ struct ApprovalScrollBlock<Content: View>: View {
     }
 }
 
+/// Asks the scroll view for its content's height in the same pass, so a card never has another height first.
+private struct BlockLayout: Layout {
+    let limits: BlockLimits
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let scroll = subviews.first else { return .zero }
+        let natural = scroll.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
+        let most = min(natural.height, limits.cap)
+        return CGSize(width: proposal.width ?? natural.width,
+                      height: min(max(proposal.height ?? most, min(natural.height, limits.floor)), most))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
+    }
+}
+
 struct ApprovalCardChrome: ViewModifier {
+    @Environment(\.replacesACard) private var replacesACard
+
     func body(content: Content) -> some View {
         content
-            .padding(14)
+            .fadesIn(replacesACard)
+            .padding(ApprovalLook.padding)
             .frame(maxWidth: .infinity, alignment: .leading)
             .foregroundStyle(ActivityPalette.text)
             .background(ActivityPalette.card, in: ShuttleTheme.cardShape)
@@ -212,11 +233,45 @@ struct ApprovalCardChrome: ViewModifier {
     }
 }
 
+/// A card's first line: what asks, by a symbol in one of the thread colors, and which part of it shows.
+struct CardHeader<Trailing: View>: View {
+    let symbol: String
+    let thread: Int
+    let title: String
+    var place: String?
+    @ViewBuilder var trailing: () -> Trailing
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: symbol)
+                .font(.symbol(TypeSize.reading, .medium))
+                .foregroundStyle(ActivityPalette.thread(thread))
+                .accessibilityHidden(true)
+            Text(verbatim: title).font(ApprovalLook.titleFont)
+            if let place {
+                Text(verbatim: place)
+                    .font(ApprovalLook.detailFont.monospacedDigit())
+                    .foregroundStyle(ShuttleTheme.secondaryText)
+            }
+            Spacer(minLength: 0)
+            trailing()
+        }
+    }
+}
+
+extension CardHeader where Trailing == EmptyView {
+    init(symbol: String, thread: Int, title: String, place: String? = nil) {
+        self.init(symbol: symbol, thread: thread, title: title, place: place) { EmptyView() }
+    }
+}
+
 struct ApprovalChoiceRow<Trailing: View>: View {
     let key: Character?
     let title: AttributedString
     var subtitle: String?
+    /// Return's choice.
     var isDefault = false
+    var isPicked = false
     var isEnabled = true
     let action: () -> Void
     @ViewBuilder var trailing: () -> Trailing
@@ -227,7 +282,7 @@ struct ApprovalChoiceRow<Trailing: View>: View {
         HStack(spacing: 0) {
             Button(action: action) {
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    KeyBadge(key: key)
+                    KeyBadge(key: key, isOnAccent: isDefault, isOnGold: isPicked)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(title)
                             .font(ApprovalLook.bodyFont)
@@ -236,7 +291,7 @@ struct ApprovalChoiceRow<Trailing: View>: View {
                         if let subtitle, !subtitle.isEmpty {
                             Text(verbatim: subtitle)
                                 .font(ApprovalLook.detailFont)
-                                .foregroundStyle(ShuttleTheme.secondaryText)
+                                .foregroundStyle(isDefault || isPicked ? foreground : ShuttleTheme.secondaryText)
                                 .multilineTextAlignment(.leading)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
@@ -251,10 +306,18 @@ struct ApprovalChoiceRow<Trailing: View>: View {
             .disabled(!isEnabled)
             trailing()
         }
+        .foregroundStyle(foreground)
         .opacity(isEnabled ? 1 : 0.45)
-        .hoverFill(isHovered ? ActivityPalette.menuHover : isDefault ? ActivityPalette.faintFill : .clear,
-                   in: ApprovalLook.rowShape, isHovered: isHovered)
+        .hoverFill(fill, in: ApprovalLook.rowShape, isHovered: isHovered)
         .onHover { isHovered = $0 }
+    }
+
+    private var foreground: Color { isDefault ? ActivityPalette.onAccent : ActivityPalette.text }
+
+    private var fill: Color {
+        if isDefault { return ShuttleTheme.accent.opacity(isHovered ? 0.88 : 1) }
+        if isPicked { return ActivityPalette.selected }
+        return isHovered ? ActivityPalette.menuHover : .clear
     }
 }
 
@@ -267,14 +330,20 @@ extension ApprovalChoiceRow where Trailing == EmptyView {
 }
 
 struct KeyBadge: View {
+    /// On the accent, whose own text color it takes.
+    static let accentFill = ActivityPalette.onAccent.opacity(0.18)
+
     let key: Character?
+    var isOnAccent = false
+    var isOnGold = false
 
     var body: some View {
         Text(verbatim: key.map(String.init) ?? "")
             .font(.system(size: TypeSize.small, weight: .medium, design: .rounded).monospacedDigit())
-            .foregroundStyle(ShuttleTheme.secondaryText)
+            .foregroundStyle(isOnAccent ? ActivityPalette.onAccent : isOnGold ? ActivityPalette.text
+                : ShuttleTheme.secondaryText)
             .frame(width: 18, height: 18)
-            .background(key == nil ? .clear : ActivityPalette.menuHover,
+            .background(key == nil ? .clear : isOnAccent ? Self.accentFill : ActivityPalette.menuHover,
                         in: Corner.shape(Corner.small))
     }
 }
@@ -304,20 +373,22 @@ extension View {
     func approvalCard() -> some View { modifier(ApprovalCardChrome()) }
 
     /// Card keys while focus is inside the card; the router covers the empty message box.
-    func approvalKeys<Field: Hashable>(id: String, router: ApprovalKeyRouter?, focus: FocusState<Field?>.Binding,
-                                       card: Field, handle: @escaping (ApprovalKey) -> Bool) -> some View {
-        modifier(ApprovalKeys(id: id, router: router, focus: focus, card: card, handle: handle))
+    func approvalKeys<Field: Hashable>(router: ApprovalKeyRouter?, focus: FocusState<Field?>.Binding, card: Field,
+                                       handle: @escaping (ApprovalKey) -> Bool) -> some View {
+        modifier(ApprovalKeys(router: router, focus: focus, card: card, handle: handle))
     }
 }
 
 private struct ApprovalKeys<Field: Hashable>: ViewModifier {
-    let id: String
     let router: ApprovalKeyRouter?
     let focus: FocusState<Field?>.Binding
     let card: Field
     let handle: (ApprovalKey) -> Bool
 
     @State private var anchor = CardAnchor()
+    /// Not the request's id: the card that goes would detach the one that comes back with it.
+    @State private var owner = UUID().uuidString
+    @Environment(\.isCardLeaving) private var isLeaving
 
     func body(content: Content) -> some View {
         content
@@ -326,14 +397,15 @@ private struct ApprovalKeys<Field: Hashable>: ViewModifier {
             .focused(focus, equals: card)
             .focusEffectDisabled()
             .onKeyPress(phases: .down) { press in
-                guard !anchor.isEditingText, let key = ApprovalKey(press) else { return .ignored }
+                guard !isLeaving, !anchor.isEditingText, let key = ApprovalKey(press) else { return .ignored }
                 return handle(key) ? .handled : .ignored
             }
             .simultaneousGesture(TapGesture().onEnded {
                 if focus.wrappedValue == nil, !anchor.isEditingText { focus.wrappedValue = card }
             })
-            .onAppear { router?.attach(id, handle) }
-            .onDisappear { router?.detach(id) }
+            .onAppear { router?.attach(owner, handle) }
+            .onDisappear { router?.detach(owner) }
+            .onChange(of: isLeaving) { if isLeaving { router?.detach(owner) } }
     }
 }
 

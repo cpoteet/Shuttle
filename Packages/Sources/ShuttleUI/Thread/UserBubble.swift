@@ -40,15 +40,12 @@ struct UserBubble: View {
     var skillNames: Set<String> = []
     let onCopy: () -> Void
 
+    static let padding = CGSize(width: 16, height: 9)
     private static let shape = Corner.shape(Corner.card)
 
     var body: some View {
-        Text(Self.colored(text, skillNames: skillNames))
-            .font(isCommand ? .system(size: TypeSize.code, design: .monospaced) : .system(size: TypeSize.reading))
-            .multilineTextAlignment(.leading)
+        Self.text(text, isCommand: isCommand, skillNames: skillNames)
             .textSelection(.enabled)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 9)
             .background(ShuttleTheme.bubble, in: Self.shape)
             .accessibilityElement(children: .ignore)
             .accessibilityAddTraits(.isStaticText)
@@ -56,6 +53,17 @@ struct UserBubble: View {
             .accessibilityValue(Text(verbatim: sentAt.map { MessageTime.text(for: $0, now: Date()) } ?? ""),
                                 isEnabled: sentAt != nil)
             .accessibilityAction(named: "Copy Message", onCopy)
+    }
+
+    /// The bubble's frame when its text is at `text`.
+    static func around(_ text: CGRect) -> CGRect { text.insetBy(dx: -padding.width, dy: -padding.height) }
+
+    static func text(_ text: String, isCommand: Bool, skillNames: Set<String>) -> some View {
+        Text(colored(text, skillNames: skillNames))
+            .font(isCommand ? .system(size: TypeSize.code, design: .monospaced) : .system(size: TypeSize.reading))
+            .multilineTextAlignment(.leading)
+            .padding(.horizontal, padding.width)
+            .padding(.vertical, padding.height)
     }
 
     static func colored(_ text: String, skillNames: Set<String>) -> AttributedString {

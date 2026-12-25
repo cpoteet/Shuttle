@@ -73,8 +73,7 @@ private struct StatusHeading: View {
             Spacer(minLength: 4)
             if let onClear {
                 Button("Clear", action: onClear)
-                    .buttonStyle(.plain)
-                    .foregroundStyle(ActivityPalette.link)
+                    .buttonStyle(QuietButtonStyle())
                     .help("Mark every finished session as read")
             }
             Text(verbatim: "\(count)")
@@ -86,6 +85,24 @@ private struct StatusHeading: View {
         .padding(.bottom, 4)
         .sidebarRow()
         .selectionDisabled()
+    }
+}
+
+/// In the text around it until the pointer is there.
+private struct QuietButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { Quiet(configuration: configuration) }
+
+    private struct Quiet: View {
+        let configuration: Configuration
+        @State private var isHovered = false
+
+        var body: some View {
+            configuration.label
+                .foregroundStyle(isHovered || configuration.isPressed ? ActivityPalette.text
+                                                                      : ActivityPalette.secondary)
+                .contentShape(Rectangle())
+                .onHover { isHovered = $0 }
+        }
     }
 }
 
@@ -127,7 +144,7 @@ private struct StatusAreaRow: View {
             .contentShape(Rectangle())
             .background {
                 Corner.shape(Corner.row)
-                    .fill(isLit ? ActivityPalette.link.opacity(0.2) : isOpen ? ActivityPalette.selected
+                    .fill(isLit ? ActivityPalette.lit : isOpen ? ActivityPalette.selected
                         : isHovering ? ActivityPalette.sidebarHover : .clear)
                     .animation(Motion.quick.fade(), value: isHovering)
                     .padding(.horizontal, -SidebarRowModifier.highlightInset)

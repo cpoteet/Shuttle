@@ -48,8 +48,21 @@ The spec left these open. Say so if one is wrong.
 ## Status
 
 Tasks 1 to 5 are done and in one commit (`5edbd89`, 2026-12-24). Chris tried the still look and chose it. Tasks 6 and 7
-are done too: one set of timings, Send and Stop as one button, panels that slide, sessions that fade in. Tasks 8 to 13
-get sessions of their own, each starting from the commit before it. The stops for Chris stay where they are.
+are done too (`830840b`): one set of timings, Send and Stop as one button, panels that slide, sessions that fade in.
+Tasks 8 to 12 were built together in one session, overnight at Chris's wish and without the stops: the weaving threads,
+the working pill, the cards, the new session with its ribbon, and the message that flies, with teal links and quieter
+words in the sidebar in between. All of it was seen in the VM with a fake agent. No real reply, approval, question or
+plan with either agent has been tried (Task 10, Step 6 and Task 13, Step 2), nor VoiceOver by ear (Task 13, Step 3).
+The speed runs are done, the last one on the final code. `send_200`, `switch` and `start_send` miss their limit for the
+longest hold (Task 12, Step 6): see `docs/notes/performance-warm-look.md`, "The final code". A Codex review and a fresh reviewer went over
+the whole change, and Codex once more at the end; what held up is fixed. One finding stays: when the panel opens over a
+new session in a small window, it covers the right end of the message box for a moment while both move.
+
+**Open for Chris:** whether Return's choice in a card stays a filled navy row (cream in dark) or becomes a pale row with a
+navy badge; and whether the five bare threads in Activity stay when nothing runs, which he found "kinda weird".
+
+**Next in line:** the extra short waits at a send in a long thread; the gray strip over the sidebar in full
+screen.
 
 ## Built differently
 
@@ -83,8 +96,32 @@ Where the code differs from the text below, and why.
 - **Task 7, the title.** Part 1 hid the toolbar's background, which cost 44% more work to scroll. From
   macOS 26 on it is hidden only while no thread shows; with one it looks the same without.
 
+- **Task 8.** `WeaveView(.pill)`, without a `size:` label, which `ThemeTests` would read as a text size. The icon's period
+  is its own 14 pt: with 24 the two threads looked like one arch where they meet. `StatusIcon(color:)` and the spinner's
+  `tint` are gone, with the test that was their only user.
+- **Task 8, Activity.** Chris found the five threads alone "kinda weird" and asked for a move in and out of the task
+  list: they run out to the right as the first task fades in, and tasks move to their places.
+- **Task 9.** `WorkingPill` is only the line at the end. A work row is drawn by `PillRow` and `StepsLayout` around the same
+  view it is afterwards, so steps opened in the pill stay open when the turn ends.
+- **Task 9, opening the pill** keeps a reader at the end there, with the label under the pointer. As an expand like any
+  other it pushed the label out of view and stopped following.
+- **Task 10, no picture.** The card itself sinks (`ApprovalStage`), and the next one fades in within the card that stands.
+  There is no `StillPicture`.
+- **Task 10, the scroll.** Not `scrollToBottomSoon(_ motion:)`: SwiftUI didn't animate that scroll. `EndRide` steps the
+  scroll view by a display link.
+- **Task 10, small things.** A tool card shows its tool's own symbol, `terminal` for a command. The last tab of several
+  questions is titled "Your answers". `ApprovalScrollBlock` takes its height in one pass, since a new card had three.
+
+- **Colors after Task 10.** Links went from blue to teal, and only words that need Chris have a color in the sidebar. See
+  the spec's "Color".
+- **Task 11.** The greeting and the ribbon never move while a draft grows: the box takes one line upward, then grows down.
+  The ribbon is lower than 216 pt where there is less room. `StartPlacement` also gives `greetingHeight`.
+- **Task 12.** The text's copy stands in the box's place from the moment of the send, and the box shows its placeholder
+  again after the flight. A reader more than a window's height from the end jumps there.
+
 ## What later tasks should know
 
+- **`scripts/check-clis.sh` runs the whole suite on this Mac**, windows and all. Ask first when Chris wants his screen.
 - **Measuring.** The baseline build is in `build/perf/baseline/`, which git ignores. If it is gone, check out `9e5708e`
   elsewhere, add `Shuttle/Perf`, `scripts/perf.sh` and the changes to `Shuttle.xcconfig` and `Shuttle/ShuttleApp.swift`,
   and build it there. `build/perf/still` is `5edbd89` and `build/perf/motion` is Tasks 1 to 7, to tell where a miss
@@ -96,20 +133,20 @@ Where the code differs from the text below, and why.
   piece needs `geometryGroup()`, or its loose texts are drawn again in every frame. Look for that with `sample` before
   anything else when `main_max_ms` jumps. `onChange` needs `initial: true` where a change can come before the first
   layout. See the notes' "Panel moves".
-- **Pictures are too slow** for Task 10's cards as well: move the card itself.
+- **A scroll that moves** is `EndRide`'s, never `withAnimation` around a `ScrollPosition`. A fade inside an animated
+  modifier needs `.animation(nil, value:)`, or it trails behind; see the notes' "Panel moves".
+- **Pictures are too slow**, so what leaves is the view itself, kept for the move and out of reach at once: keys too.
 - **Trying a move.** Screenshots right after a click land in the middle of it and show what no test does.
-- **Task 8.** `StatusIcon(color:)` and the spinner's `tint` have no user in the app any more, only a test: a selected row
-  keeps its icon's own color.
-- **Task 9.** A running work row still has its box (`Corner.row`) and `PulseRingView`.
-- **Task 10.** `ApprovalLook` has `rowShape` (10) and `blockShape` (14), `ShuttleTheme.cardShape` is 20, and `titleFont`
-  is `heading(15)`. Nobody has looked at the cards in the app yet.
-- **Task 11.** The message box already has corner 26 (`Corner.box`) and the greeting is already `heading(28)`.
+- **Seeing it in the VM.** No CLI runs there. A scratch copy of the repository with a scripted `PerfEngine` shows any
+  state, and longer times in `Motion.swift` make a move slow enough for screenshots. Dark and Reduce Motion are set in the
+  VM's System Settings; put them back, or the tests run with them.
 - **Colors.** `text` and `onAccent` are set by the views themselves; the window's two columns, menus and cards set
   `text` as the default. Lines are `Hairline`, not `Divider`.
 - **Trying it.** Light mode without changing the Mac's:
   `open -g "build/Shuttle Dev.app" --args -NSRequiresAquaSystemAppearance YES`. Background control can't finish a drag or
   open a context menu.
-- **Not tried yet:** full screen, VoiceOver by ear, and macOS 15.
+- **Not tried yet:** VoiceOver by ear, and macOS 15. In full screen the strip over the sidebar is the system's gray, since
+  part 1.
 
 ## File Structure
 
@@ -300,11 +337,11 @@ Paths without a package below are under `Packages/Sources/ShuttleUI/`, tests und
 - Consumes: `LoopingLayerView`, `ActivityPalette.thread(_:)`
 - Produces: `struct WeaveView: View { enum Size { case pill, icon }; init(size: Size, isResting: Bool = false) }`; `final class WeaveLayerView: LoopingLayerView` with `var isResting: Bool`
 
-- [ ] **Step 1: Write the failing tests:** `fiveThreadsWeaveInThePillAndTwoInTheSidebar` (that many layers with a loop, neighbors moving opposite ways); `restingThreadsLieFlat` (no loops, every path flat, five different heights); `reduceMotionShowsThemWovenButStill` (no loops, paths not flat); `loopsStartAgainInAWindow`, as the pulse's test does.
-- [ ] **Step 2: Run** `swift test --filter LoopingLayersTests`. Expected: FAIL.
-- [ ] **Step 3: Implement.** Each thread is a sine line drawn one period longer than the view and moved by exactly one period (`transform.translation.x`), so the loop has no seam. Pill: 38 by 18 pt, period 24, 2.6 s and 3.2 s in turn, line 1.9. Icon: 14 by 14, orange and teal, line 2.2. 15 frames a second. The pill's ends fade out through a gradient mask on the view's own layer. Going to rest is one 0.5 s move of the paths.
-- [ ] **Step 4: Use it.** `StatusIcon` shows the icon size for a working session. With no tasks, Activity shows five resting threads across the panel, and `TaskSections.emptyMessage` says "Nothing running right now." in place of "No background tasks" (an agent that doesn't report tasks keeps today's sentence).
-- [ ] **Step 5: Run all tests.** Expected: PASS.
+- [x] **Step 1: Write the failing tests:** `fiveThreadsWeaveInThePillAndTwoInTheSidebar` (that many layers with a loop, neighbors moving opposite ways); `restingThreadsLieFlat` (no loops, every path flat, five different heights); `reduceMotionShowsThemWovenButStill` (no loops, paths not flat); `loopsStartAgainInAWindow`, as the pulse's test does.
+- [x] **Step 2: Run** `swift test --filter LoopingLayersTests`. Expected: FAIL.
+- [x] **Step 3: Implement.** Each thread is a sine line drawn one period longer than the view and moved by exactly one period (`transform.translation.x`), so the loop has no seam. Pill: 38 by 18 pt, period 24, 2.6 s and 3.2 s in turn, line 1.9. Icon: 14 by 14, orange and teal, line 2.2. 15 frames a second. The pill's ends fade out through a gradient mask on the view's own layer. Going to rest is one 0.5 s move of the paths.
+- [x] **Step 4: Use it.** `StatusIcon` shows the icon size for a working session. With no tasks, Activity shows five resting threads across the panel, and `TaskSections.emptyMessage` says "Nothing running right now." in place of "No background tasks" (an agent that doesn't report tasks keeps today's sentence).
+- [x] **Step 5: Run all tests.** Expected: PASS.
 
 ---
 
@@ -320,17 +357,17 @@ Paths without a package below are under `Packages/Sources/ShuttleUI/`, tests und
 - Consumes: `WeaveView`, `Motion`, `Corner.card`
 - Produces: `struct StepLabel: Equatable { static let hold = 0.6; mutating func offer(_ text: String, at now: Date) -> Date?; private(set) var shown: String }` (the returned date is when to look again); `struct WorkingPill: View { let label: String; let isWaiting: Bool; let startedAt: Date?; var steps: Steps? }`
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - `aStepStaysLongEnoughToRead`: "A" at 0 shows; "B" at 0.2 returns 0.6 and "A" still shows; "C" at 0.4; at 0.6 "C" shows and "B" never did.
   - `waitingShowsAtOnce`: "Waiting for you" doesn't wait for the hold.
   - `aRunningRowLearnsThatItWaits`: a hosted `ThreadView` with a running tool; an approval request arrives and the row's text becomes "Waiting for you"; answered, it names the tool again.
   - `thePillEndsAsQuietText`: after the turn, the same row reads its summary, opened if it was open.
   - `otherDensitiesHaveOnePill`: in Full and Answers only, only the line at the end is a pill, and it isn't a button.
-- [ ] **Step 2: Run** `swift test --filter "StepLabelTests|WorkSummaryTests|ThreadViewSmokeTests"`. Expected: FAIL.
-- [ ] **Step 3: Implement.** `ThreadRowView` gets `isWaiting`, part of its `==`, true only for running rows while `model.pendingApprovals` isn't empty. Words of a new step fade and rise in one after another, 55 ms apart; with Reduce Motion they fade together. The pill's width goes to the new label's with `move`: the row is laid out at the final width, and only the drawn shape grows. The time stays outside the pill, in an overlay as in the footer today.
-- [ ] **Step 4: Opening it** shows the steps above the label, inside the same shape, through the row's `rowToggleRelay` call as now.
-- [ ] **Step 5: Run all tests**, `ThreadFollowingTests` included, then the perf run as `weave` against `baseline`. Expected: `working` under 1% `cpu_pct` with `ws_pct` no higher than the baseline's; `stream_200` within 5%. Record it.
-- [ ] **Step 6:** Rewrite the notes' "Animations that run while an agent works".
+- [x] **Step 2: Run** `swift test --filter "StepLabelTests|WorkSummaryTests|ThreadViewSmokeTests"`. Expected: FAIL.
+- [x] **Step 3: Implement.** `ThreadRowView` gets `isWaiting`, part of its `==`, true only for running rows while `model.pendingApprovals` isn't empty. Words of a new step fade and rise in one after another, 55 ms apart; with Reduce Motion they fade together. The pill's width goes to the new label's with `move`: the row is laid out at the final width, and only the drawn shape grows. The time stays outside the pill, in an overlay as in the footer today.
+- [x] **Step 4: Opening it** shows the steps above the label, inside the same shape, through the row's `rowToggleRelay` call as now.
+- [x] **Step 5: Run all tests**, `ThreadFollowingTests` included, then the perf run as `weave` against `baseline`. Expected: `working` under 1% `cpu_pct` with `ws_pct` no higher than the baseline's; `stream_200` within 5%. Record it.
+- [x] **Step 6:** Rewrite the notes' "Animations that run while an agent works".
 
 **Stop here: Chris watches an agent work, with Claude and with Codex.**
 
@@ -346,11 +383,11 @@ Paths without a package below are under `Packages/Sources/ShuttleUI/`, tests und
 - Consumes: `StillPicture`, `Motion`, `Corner`, `ActivityPalette.selected`
 - Produces: `struct CardHeader: View { let symbol: String; let thread: Int; let title: String; var place: String? }`; `func scrollToBottomSoon(_ motion: Motion? = nil)`
 
-- [ ] **Step 1: Write the failing tests:** `aCardTakesClicksAtOnce` (a click on its first choice 20 ms after it appears is answered); `theNextCardDoesNotFallFirst` (with two requests waiting, answering the first never leaves the slot empty); `twoQuestionsSayWhichOne` ("1 of 2", then "2 of 2", nothing for a single question); `aPlanStartsOpenAndFolds` (its text shows, folding leaves the title and every choice); `aRisingCardKeepsTheEndInView` and `aRisingCardLeavesAReaderAlone`, for a reader at the end and one who scrolled up.
-- [ ] **Step 2: Run** `swift test --filter "Approval|ThreadFollowingTests"`. Expected: the new tests fail; every existing one passes, `ApprovalKeyRouter`'s 300 ms included.
-- [ ] **Step 3: The look.** Corner 20, padding 16, blocks inside at 14. `CardHeader` shows `terminal` in orange for a tool, `questionmark.circle` in teal for a question and `list.bullet.rectangle` in red for a plan, with the title in `heading(15)`. Return's choice is a filled row, `accent` with `onAccent`; a picked option is `selected`. Key badges, tabs, "Other", notes, Decline and their order don't change.
-- [ ] **Step 4: The plan** keeps `ApprovalLook.plan`'s height limit and gets a button in its header that folds the text.
-- [ ] **Step 5: The entrance.** The card is laid out at its full height at once. Its drawing starts 26 pt lower and clear, and rises with `move`, clipped at the message box. A reader at the end follows by an animated scroll with the same motion. Answered with nothing else waiting, its picture sinks back; a next card cross-fades with `swap`, and between questions the content moves 26 pt sideways.
+- [x] **Step 1: Write the failing tests:** `aCardTakesClicksAtOnce` (a click on its first choice 20 ms after it appears is answered); `theNextCardDoesNotFallFirst` (with two requests waiting, answering the first never leaves the slot empty); `twoQuestionsSayWhichOne` ("1 of 2", then "2 of 2", nothing for a single question); `aPlanStartsOpenAndFolds` (its text shows, folding leaves the title and every choice); `aRisingCardKeepsTheEndInView` and `aRisingCardLeavesAReaderAlone`, for a reader at the end and one who scrolled up.
+- [x] **Step 2: Run** `swift test --filter "Approval|ThreadFollowingTests"`. Expected: the new tests fail; every existing one passes, `ApprovalKeyRouter`'s 300 ms included.
+- [x] **Step 3: The look.** Corner 20, padding 16, blocks inside at 14. `CardHeader` shows `terminal` in orange for a tool, `questionmark.circle` in teal for a question and `list.bullet.rectangle` in red for a plan, with the title in `heading(15)`. Return's choice is a filled row, `accent` with `onAccent`; a picked option is `selected`. Key badges, tabs, "Other", notes, Decline and their order don't change.
+- [x] **Step 4: The plan** keeps `ApprovalLook.plan`'s height limit and gets a button in its header that folds the text.
+- [x] **Step 5: The entrance.** The card is laid out at its full height at once. Its drawing starts 26 pt lower and clear, and rises with `move`, clipped at the message box. A reader at the end follows by an animated scroll with the same motion. Answered with nothing else waiting, its picture sinks back; a next card cross-fades with `swap`, and between questions the content moves 26 pt sideways.
 - [ ] **Step 6: Run all tests** and the perf run as `cards`. Expected: PASS and within the limits. Then answer one real approval, one two-part question and one plan in Shuttle Dev, with each agent where it has them, by mouse and by keys.
 
 **Stop here: Chris tries the cards.**
@@ -368,19 +405,19 @@ Paths without a package below are under `Packages/Sources/ShuttleUI/`, tests und
 - Consumes: `PanelPlacement`, `Motion`, `ActivityPalette.thread(_:)`
 - Produces: `struct StartPlacement: Equatable { enum Art { case none, mark, ribbon }; init(size: CGSize, composerHeight: CGFloat, panel: PanelPlacement, isStart: Bool); let composerLift: CGFloat; let art: Art }`; `@MainActor @Observable final class RibbonOnce { func art(for: StartPlacement.Art) -> StartPlacement.Art; func shown() }`; `struct RibbonView: View { let isLeaving: Bool }`; on `SessionLayout`, `isStart: Bool = false`
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - `theBoxSitsInTheMiddle`: 980 by 728 with a 130 pt composer and no panel: the box's middle is within 40 pt of the window's middle, and `art == .ribbon`.
   - `aPanelOverTheThreadSendsTheBoxDown`: 644 by 468 with `.overThread`: `composerLift == 0`, `art == .none`. With `.docked` at 980 wide it stays lifted.
   - `artGivesWayBeforeTheGreeting`: at 639 by 560 the S, at 359 wide nothing; at 440 high the greeting and the box still don't touch.
   - `aSessionWithMessagesHasNoLift`.
   - `theRibbonComesOncePerLaunch`: ribbon, and after `shown()` the mark. A start too small for the ribbon doesn't use it up.
   - `aNarrowPanelCoversTheThreadOnly` holds with `isStart: true`.
-- [ ] **Step 2: Run** `swift test --filter "StartPlacementTests|SessionStartTests|SessionLayoutTests"`. Expected: FAIL.
-- [ ] **Step 3: The placement.** The composer stays where it is in the layout and is lifted by an `offset`; going up or down uses `send`. A taller draft grows upward from the same bottom edge until it would touch the greeting, then the lift gives way. The slash list, the menus and the space they measure (`ComposerLook.sessionSpace`) follow the lifted place.
-- [ ] **Step 4: The greeting.** `heading(28)`, one or two lines, then the folder's path and "Change folder" as now, centered above the box. The copy in `SessionStart.title` and `detail` doesn't change. `RibbonOnce` lives in `MainWindow`.
-- [ ] **Step 5: The ribbon.** Five `CAShapeLayer`s with the S from `sPath` in `scripts/make-icon.swift`, its two ends reaching the window's edges, 216 pt high. It draws in with `strokeEnd` over 1.15 s, 45 ms apart, and leaves with `strokeStart` over 0.55 s. With Reduce Motion it fades. The small S is the same shape, 44 pt high, still. Neither takes clicks, and VoiceOver skips both.
-- [ ] **Step 6: The box** has corner 26 at any height.
-- [ ] **Step 7: Run all tests**, then look at 900 by 520 and full screen, with the panel toggled, with a ten-line draft, with an attachment, and with `/` typed.
+- [x] **Step 2: Run** `swift test --filter "StartPlacementTests|SessionStartTests|SessionLayoutTests"`. Expected: FAIL.
+- [x] **Step 3: The placement.** The composer stays where it is in the layout and is lifted by an `offset`; going up or down uses `send`. A taller draft grows upward from the same bottom edge until it would touch the greeting, then the lift gives way. The slash list, the menus and the space they measure (`ComposerLook.sessionSpace`) follow the lifted place.
+- [x] **Step 4: The greeting.** `heading(28)`, one or two lines, then the folder's path and "Change folder" as now, centered above the box. The copy in `SessionStart.title` and `detail` doesn't change. `RibbonOnce` lives in `MainWindow`.
+- [x] **Step 5: The ribbon.** Five `CAShapeLayer`s with the S from `sPath` in `scripts/make-icon.swift`, its two ends reaching the window's edges, 216 pt high. It draws in with `strokeEnd` over 1.15 s, 45 ms apart, and leaves with `strokeStart` over 0.55 s. With Reduce Motion it fades. The small S is the same shape, 44 pt high, still. Neither takes clicks, and VoiceOver skips both.
+- [x] **Step 6: The box** has corner 26 at any height.
+- [x] **Step 7: Run all tests**, then look at 900 by 520 and full screen, with the panel toggled, with a ten-line draft, with an attachment, and with `/` typed.
 
 ---
 
@@ -395,25 +432,25 @@ Paths without a package below are under `Packages/Sources/ShuttleUI/`, tests und
 - Consumes: `Motion.send`, `ComposerLook.sessionSpace`, `ThreadView.lastSentMessageID`
 - Produces: `@MainActor @Observable final class SendFlight { static let patience: Duration = .milliseconds(150); static func flies(text: String, attachments: Int, height: CGFloat, reduceMotion: Bool) -> Bool; func leave(_ text: String, from: CGRect); func arrive(_ id: UUID); func land(at: CGRect); private(set) var hidden: UUID? }`
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - `shortTextFlies`: true for one line; false with an attachment, with a height over 140 pt (about six lines), with empty text, or with Reduce Motion.
   - `aFlightWithoutATargetGivesUp`: `leave`, `arrive(id)`, no `land`: `hidden == id`, and `nil` 150 ms later.
   - `aSecondSendEndsTheFirst`: two sends 100 ms apart: only the newer message may be hidden.
   - `anotherSessionEndsTheFlight`.
   - `aCommandDoesNotFly`: `/model` opens the picker and starts no flight.
   - `theBoxIsEmptyAtOnce`: right after `submit` the draft is empty and takes typing.
-- [ ] **Step 2: Run** `swift test --filter "SendFlightTests|MessageBoxSmokeTests"`. Expected: FAIL.
-- [ ] **Step 3: Implement.** `submit` calls `leave` with the text view's frame before it empties the draft, only when `CommandRouting` says `.send`. The new row hides its bubble while `hidden` is its id and reports the bubble's frame; only the bubble reads that, so no other row redraws. A copy of the bubble over the session goes from the box to the row: position, width and fill over `send`, the fill within its first third. The thread's scroll to the end uses the same motion, and the flight aims at where the bubble ends up.
-- [ ] **Step 4: Everything that doesn't fly** fades and rises 7 pt in place. A message sent while the agent works flies too and lands with its "Queued" line.
-- [ ] **Step 5: Run all tests.** Expected: PASS, `ThreadFollowingTests` unchanged.
+- [x] **Step 2: Run** `swift test --filter "SendFlightTests|MessageBoxSmokeTests"`. Expected: FAIL.
+- [x] **Step 3: Implement.** `submit` calls `leave` with the text view's frame before it empties the draft, only when `CommandRouting` says `.send`. The new row hides its bubble while `hidden` is its id and reports the bubble's frame; only the bubble reads that, so no other row redraws. A copy of the bubble over the session goes from the box to the row: position, width and fill over `send`, the fill within its first third. The thread's scroll to the end uses the same motion, and the flight aims at where the bubble ends up.
+- [x] **Step 4: Everything that doesn't fly** fades and rises 7 pt in place. A message sent while the agent works flies too and lands with its "Queued" line.
+- [x] **Step 5: Run all tests.** Expected: PASS, `ThreadFollowingTests` unchanged.
 - [ ] **Step 6: The perf run** as `final` against `baseline`: all of the spec's limits, with `send_200` and `start_send` no higher in `main_max_ms`. Record it.
 
 ---
 
 ### Task 13: All of it together
 
-- [ ] **Step 1:** `cd Packages && swift test`, then `scripts/check-clis.sh`. Expected: PASS, no new check needed.
+- [x] **Step 1:** `cd Packages && swift test`, then `scripts/check-clis.sh`. Expected: PASS, no new check needed.
 - [ ] **Step 2: In Shuttle Dev**, once with Claude and once with Codex, in light, dark, and with Reduce Motion: a new session, a send, a send while the agent works, an approval, a question with two parts, a plan, a switch during a reply, and the panel at 1240 and at 900 wide. Where an agent has no such card, say so instead of ticking it. Fix what differs from the spec.
 - [ ] **Step 3: With VoiceOver**, go through a new session, a working pill and a card. Expected: nothing decorative is read, and "Waiting for you" is.
-- [ ] **Step 4:** Read the notes' changed sections against the code. Finish `performance-warm-look.md` with one table, baseline against final.
-- [ ] **Step 5:** Tell Chris what was tried, what the numbers say and what was left out. Installing Shuttle and committing wait for him.
+- [x] **Step 4:** Read the notes' changed sections against the code. Finish `performance-warm-look.md` with one table, baseline against final.
+- [x] **Step 5:** Tell Chris what was tried, what the numbers say and what was left out. Installing Shuttle and committing wait for him.

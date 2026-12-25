@@ -27,24 +27,25 @@ import Testing
 
     /// 50 ms after the layout first showed or, with `next`, after its content changed.
     private static func frames(width: CGFloat, height: CGFloat = 520, content: PanelContent = .activity,
-                               then next: PanelContent? = nil) async -> [String: CGRect] {
+                               then next: PanelContent? = nil, isStart: Bool = false,
+                               thenStarts: Bool = false) async -> [String: CGRect] {
         let seen = Seen()
-        let host = NSHostingView(rootView: layout(content, seen))
+        let host = NSHostingView(rootView: layout(content, seen, isStart: isStart))
         let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: width, height: height), styleMask: [.borderless],
                               backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = host
         host.layoutSubtreeIfNeeded()
         try? await Task.sleep(for: .milliseconds(50))
-        guard let next else { return seen.frames }
-        host.rootView = layout(next, seen)
+        guard next != nil || thenStarts else { return seen.frames }
+        host.rootView = layout(next ?? content, seen, isStart: isStart && !thenStarts)
         host.layoutSubtreeIfNeeded()
         try? await Task.sleep(for: .milliseconds(50))
         return seen.frames
     }
 
-    private static func layout(_ content: PanelContent, _ seen: Seen) -> some View {
-        SessionLayout(content: content) {
+    private static func layout(_ content: PanelContent, _ seen: Seen, isStart: Bool = false) -> some View {
+        SessionLayout(content: content, isStart: isStart) {
             Part(name: "thread")
         } composer: {
             Part(name: "composer").frame(height: 130)
@@ -86,7 +87,14 @@ import Testing
     @Test(arguments: [(500.0, PanelContent.activity, 312.0), (731, .activity, 312), (500, .detail, 420),
                       (700, .detail, 420), (839, .detail, 420)])
     func aNarrowPanelCoversTheThreadOnly(width: CGFloat, content: PanelContent, panelWidth: CGFloat) async throws {
-        let frames = await Self.frames(width: width, content: content)
+        for isStart in [false, true] {
+            try await expectThePanelOverTheThread(width, content, panelWidth, isStart: isStart)
+        }
+    }
+
+    private func expectThePanelOverTheThread(_ width: CGFloat, _ content: PanelContent, _ panelWidth: CGFloat,
+                                             isStart: Bool) async throws {
+        let frames = await Self.frames(width: width, content: content, isStart: isStart)
         let thread = try #require(frames["thread"])
         let composer = try #require(frames["composer"])
         let panel = try #require(frames["panel"])
@@ -94,6 +102,15 @@ import Testing
         #expect(!panel.intersects(composer))
         #expect(thread.width == width && composer.width == width)
         #expect(composer.maxY == 520)
+    }
+
+    @Test func aNewSessionsComposerIsLiftedUntilItStarts() async throws {
+        let lifted = await Self.frames(width: 1000, height: 728, content: .none, isStart: true)
+        let composer = try #require(lifted["composer"])
+        #expect(composer.minY > 250 && composer.maxY < 500, "\(composer)")
+        #expect(lifted["thread"]?.maxY == 598, "the thread keeps its place")
+        let started = await Self.frames(width: 1000, height: 728, content: .none, isStart: true, thenStarts: true)
+        #expect(started["composer"]?.maxY == 728)
     }
 
     private nonisolated static let changes: [(CGFloat, PanelContent, PanelContent)] = [

@@ -29,6 +29,8 @@ nonisolated enum ActivityPalette {
     static let selected = dynamic(0xF9DFA3, 0x54461F)
     static let bubble = dynamic(0xFCEDC9, 0x43391F)
     static let taskChip = dynamic(0xFCEFCF, 0x373326)
+    /// A row in the sidebar that just changed.
+    static let lit = taskChip
     static let logBox = dynamic(0xF8F3E8, 0x141924)
     static let searchField = tint(0.065, 0.065)
     static let hover = tint(0.07, 0.08)
@@ -60,8 +62,8 @@ nonisolated enum ActivityPalette {
     static let value = dynamic(0x5D564A, 0xC2BCAF)
     static let logText = dynamic(0x524B40, 0xD0C9BA)
     static let chipText = dynamic(0x524B40, 0xD0C9BA)
-    static let link = dynamic(0x3451C7, 0x92A6F5)
-    static let linkHover = dynamic(0x23389A, 0xB9C6F9)
+    static let link = dynamic(0x1B6B61, 0x6FD3C4)
+    static let linkHover = dynamic(0x124B44, 0xA0E6DB)
     static let completed = dynamic(0x2A7247, 0x47A66F)
     static let failed = dynamic(0xB42318, 0xEE6C61)
     static let error = dynamic(0xB42318, 0xF37B70)

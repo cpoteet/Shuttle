@@ -70,10 +70,10 @@ enum SyntaxHighlighter {
     static let keywordColor = Color(light: .hex(0xA83389), dark: .hex(0xFF7AB2))
     static let stringColor = Color(light: .hex(0xB03A25), dark: .hex(0xFF8170))
     static let commentColor = Color(light: .hex(0x506B1C), dark: .hex(0x7EC856))
-    static let numberColor = Color(light: .hex(0x1C00CF), dark: .hex(0xD0BF69))
+    static let numberColor = Color(light: .hex(0x1F4E7A), dark: .hex(0xD0BF69))
     static let typeColor = Color(light: .hex(0x5B2699), dark: .hex(0xDABAFF))
     static let attributeColor = Color(light: .hex(0x7D5F00), dark: .hex(0xFFA14F))
-    static let propertyColor = Color(light: .hex(0x3E6D74), dark: .hex(0x78C2B3))
+    static let propertyColor = Color(light: .hex(0x24705F), dark: .hex(0x78C2B3))
     static let plainColor = Color(light: .hex(0x3C3929), dark: .hex(0xCCC9C0))
 
     static func color(for kind: TokenKind) -> Color {

@@ -7,6 +7,7 @@ public struct ThreadView: View {
     private let controller: SessionController
     private let density: ThreadDensity
     private let skillNames: Set<String>
+    private let flight: SendFlight?
     private let onShowTask: (String) -> Void
     private let onOpenFile: (FileChange) -> Void
 
@@ -20,13 +21,16 @@ public struct ThreadView: View {
     @State private var undo = UndoFlow()
     @State private var shownImage: ShownImage?
     @State private var viewport = CGSize(width: 680, height: 520)
+    @State private var ride = EndRide()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public init(controller: SessionController, density: ThreadDensity, skillNames: Set<String> = [],
-                onShowTask: @escaping (String) -> Void = { _ in },
+                flight: SendFlight? = nil, onShowTask: @escaping (String) -> Void = { _ in },
                 onOpenFile: @escaping (FileChange) -> Void = { _ in }) {
         self.controller = controller
         self.density = density
         self.skillNames = skillNames
+        self.flight = flight
         self.onShowTask = onShowTask
         self.onOpenFile = onOpenFile
     }
@@ -43,19 +47,24 @@ public struct ThreadView: View {
     public var body: some View {
         let rows = ThreadRows.build(model: model, density: density)
         let running = RunningTurn(model: model)
+        let isWaiting = !model.pendingApprovals.isEmpty
+        let lastSent = lastSentMessageID
         ScrollView {
             stack(isLazy: stackChoice.isLazy(controller, density, rowCount: rows.count)) {
                 ForEach(rows) { row in
-                    PlainBox { rowView(row, running: running) }
+                    PlainBox {
+                        rowView(row, running: running, isWaiting: isWaiting && row.isRunningWork,
+                                flight: row.isMessage(lastSent) ? flight : nil)
+                    }
                 }
                 footer(showsWorking: model.isTurnRunning && !rows.contains(where: \.isRunningWork),
-                       startedAt: running.startedAt)
+                       startedAt: running.startedAt, isWaiting: isWaiting)
             }
             .frame(maxWidth: 680, alignment: .leading)
             .padding(.horizontal, 24)
             .frame(maxWidth: .infinity)
             .padding(.vertical, 28)
-            .background { ReaderScrollObserver(onScroll: readerScrolled) }
+            .background { ReaderScrollObserver(ride: ride, onScroll: readerScrolled) }
         }
         .onGeometryChange(for: CGSize.self) { $0.size } action: { viewport = $0 }
         .scrollPosition($scrollPosition)
@@ -70,13 +79,16 @@ public struct ThreadView: View {
             if follow.scrolled(to: new) { scrollToBottomSoon() }
             end.update(isAway: follow.isAway)
         }
-        .onChange(of: ScrollTrigger(rows: rows, model: model, running: running)) { old, new in
-            if follow.isFollowing { scrollToBottomSoon() }
+        .onChange(of: ScrollTrigger(rows: rows, model: model, running: running, lastSentID: lastSent)) { old, new in
+            if let id = new.lastSentID, id != old.lastSentID {
+                messageSent(id, isLong: rows.count > ThreadStackChoice.longestToRide)
+            } else if follow.isFollowing {
+                scrollToBottomSoon()
+            }
             if new.hasNews(since: old) { end.newsArrived() }
         }
-        .onChange(of: lastSentMessageID) { _, id in
-            guard id != nil else { return }
-            goToTheEnd()
+        .onChange(of: model.pendingApprovals.isEmpty) { _, isEmpty in
+            if !isEmpty, follow.isFollowing { rideToTheEnd() }
         }
         .overlay(alignment: .bottom) { JumpToLatest(end: end, onJump: goToTheEnd) }
         .environment(\.rowToggleRelay, rowToggles)
@@ -84,6 +96,7 @@ public struct ThreadView: View {
         .environment(\.programName, controller.programName)
         .onAppear {
             rowToggles.onToggle = readerToggledRow
+            rowToggles.onTogglePill = readerToggledPill
             imageRelay.onOpen = { shownImage = ShownImage(attachment: $0, source: $1) }
         }
         .onChange(of: ObjectIdentifier(controller)) {
@@ -115,12 +128,12 @@ public struct ThreadView: View {
         }
     }
 
-    private func rowView(_ row: ThreadRow, running: RunningTurn) -> some View {
+    private func rowView(_ row: ThreadRow, running: RunningTurn, isWaiting: Bool, flight: SendFlight?) -> some View {
         ThreadRowView(row: row, thread: ObjectIdentifier(controller), folder: controller.request.folder,
                       agentName: controller.agentName, skillNames: skillNames,
-                      isRunning: row.itemID.map(running.itemIDs.contains) ?? false,
+                      isRunning: row.itemID.map(running.itemIDs.contains) ?? false, isWaiting: isWaiting,
                       streamingItemID: row.isRunningNow(running) ? running.streamingItemID : nil,
-                      undo: undoState(of: row), sendNow: sendNowState(of: row),
+                      undo: undoState(of: row), sendNow: sendNowState(of: row), flight: flight,
                       actions: ThreadRowActions(bytes: bytes(of:), openImage: open, openFile: onOpenFile,
                                                 showTask: onShowTask,
                                                 undo: { undo.start(turnID: $0, controller: controller) },
@@ -155,19 +168,10 @@ public struct ThreadView: View {
     }
 
     @ViewBuilder
-    private func footer(showsWorking: Bool, startedAt: Date?) -> some View {
+    private func footer(showsWorking: Bool, startedAt: Date?, isWaiting: Bool) -> some View {
         if showsWorking {
-            HStack(spacing: 8) {
-                PulseRingView()
-                // An overlay, so a tick lays out no row; see docs/notes/implementation-notes.md#following-the-thread
-                Text(verbatim: WorkSummaryView.workingLine(tool: nil, elapsedMs: nil))
-                    .hidden()
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .overlay(alignment: .leading) { WorkingLabel(startedAt: startedAt) }
-                    .font(.system(size: TypeSize.body))
-                    .foregroundStyle(ShuttleTheme.secondaryText)
-            }
-            .id("footer-working")
+            WorkingPill(isWaiting: isWaiting, startedAt: startedAt)
+                .id("footer-working")
         }
         if let error = model.lastError {
             Text(verbatim: error)
@@ -191,8 +195,22 @@ public struct ThreadView: View {
         scrollToBottomSoon()
     }
 
+    private func messageSent(_ id: UUID, isLong: Bool) {
+        let rides = !isLong && (follow.isFollowing || follow.isWithin(viewport.height))
+        follow.readerSent()
+        end.update(isAway: false)
+        flight?.arrive(id)
+        if rides { rideToTheEnd(.send) } else { scrollToBottomSoon() }
+    }
+
+    // See docs/notes/implementation-notes.md#following-the-thread
+    private func rideToTheEnd(_ motion: Motion = .move) {
+        guard !reduceMotion else { return scrollToBottomSoon() }
+        ride.start(motion, while: { follow.isFollowing }, onEnd: scrollToBottomSoon)
+    }
+
     private func scrollToBottomSoon() {
-        guard throttle.request() else { return }
+        guard !ride.isUnderWay, throttle.request() else { return }
         if follow.isFollowing { scrollPosition.scrollTo(edge: .bottom) }
         endThrottleSoon()
     }
@@ -207,16 +225,36 @@ public struct ThreadView: View {
     private func readerScrolled(_ scroll: ReaderScroll) {
         follow.readerScrolled(scroll)
         end.update(isAway: follow.isAway)
+        let wasRiding = ride.isUnderWay
+        if scroll != .ended { ride.stop() }
         // The key's first movement comes a moment later, and a scroll to the end before it would cancel it.
-        guard scroll == .key else { return }
+        guard scroll == .key else {
+            if wasRiding, follow.isFollowing { scrollToBottomSoon() }
+            return
+        }
         throttle.wait()
+        // For a key that moves nothing here, such as an arrow in the message box.
+        if wasRiding { _ = throttle.request() }
         endThrottleSoon()
+    }
+
+    private func readerToggledPill() {
+        settle(follow.readerToggledRow(expanding: false))
+        if follow.isFollowing {
+            rideToTheEnd()
+        } else {
+            ride.start(reduceMotion ? .quick : .move, holdsPlace: true, while: { true }, onEnd: {})
+        }
     }
 
     private func readerToggledRow(expanding: Bool) {
         let toggle = follow.readerToggledRow(expanding: expanding)
         // A point position stops the initial bottom anchor from pinning the end as the row grows.
         if expanding, let offset = follow.offset { scrollPosition.scrollTo(y: offset) }
+        settle(toggle)
+    }
+
+    private func settle(_ toggle: Int) {
         Task {
             try? await Task.sleep(for: ScrollFollow.toggleSettleTime)
             follow.toggleSettled(toggle)
@@ -252,28 +290,31 @@ private struct ThreadRowView: View, Equatable {
     let agentName: String
     let skillNames: Set<String>
     let isRunning: Bool
+    let isWaiting: Bool
     let streamingItemID: String?
     let undo: RowUndoState?
     let sendNow: SendNowState?
+    let flight: SendFlight?
     let actions: ThreadRowActions
 
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.row == rhs.row && lhs.thread == rhs.thread && lhs.isRunning == rhs.isRunning
-            && lhs.streamingItemID == rhs.streamingItemID && lhs.undo == rhs.undo && lhs.sendNow == rhs.sendNow
+            && lhs.isWaiting == rhs.isWaiting && lhs.streamingItemID == rhs.streamingItemID
+            && lhs.undo == rhs.undo && lhs.sendNow == rhs.sendNow && lhs.flight === rhs.flight
             && lhs.folder == rhs.folder && lhs.agentName == rhs.agentName && lhs.skillNames == rhs.skillNames
     }
 
     var body: some View {
         switch row {
-        case .user(_, let text, let attachments, let isCommand, let isQueued, let sentAt):
+        case .user(let id, let text, let attachments, let isCommand, let isQueued, let sentAt):
             UserMessageView(text: text, attachments: attachments, isCommand: isCommand, isQueued: isQueued,
                             sentAt: sentAt, skillNames: skillNames, bytes: actions.bytes, onOpenImage: actions.openImage,
-                            sendNow: sendNow, onSendNow: actions.sendNow)
+                            sendNow: sendNow, onSendNow: actions.sendNow, flight: flight, id: id)
         case .item(let item):
             itemView(item)
         case .work(_, let summary, let items, let isRunning, let startedAt):
-            WorkSummaryView(summary: summary, items: items, isRunning: isRunning, streamingItemID: streamingItemID,
-                            startedAt: startedAt, folder: folder)
+            WorkSummaryView(summary: summary, items: items, isRunning: isRunning, isWaiting: isWaiting,
+                            streamingItemID: streamingItemID, startedAt: startedAt, folder: folder)
         case .changedFiles(let turnID, let files, let ranCommands):
             ChangedFilesCard(files: files, folder: folder, agentName: agentName, availability: undo?.availability,
                              ranCommands: ranCommands, isUndoing: undo?.isUndoing ?? false,
@@ -369,6 +410,7 @@ struct RunningTurn {
 struct ScrollTrigger: Equatable {
     let count: Int
     let lastID: String?
+    let lastSentID: UUID?
     let runningTextLength: Int
     let itemCount: Int
     let runningToolResults: Int
@@ -376,8 +418,9 @@ struct ScrollTrigger: Equatable {
     let lastError: String?
     let hasEnded: Bool
 
-    init(rows: [ThreadRow], model: SessionModel, running: RunningTurn) {
+    init(rows: [ThreadRow], model: SessionModel, running: RunningTurn, lastSentID: UUID? = nil) {
         count = rows.count
+        self.lastSentID = lastSentID
         lastID = rows.last?.id
         runningTextLength = running.textLength
         itemCount = model.items.count
@@ -421,6 +464,8 @@ nonisolated struct ScrollFollow: Equatable {
     private var isAtTheEnd: Bool { distanceFromBottom <= Self.bottomSlack }
 
     var isAway: Bool { !isFollowing && distanceFromBottom > Self.threshold }
+
+    func isWithin(_ distance: CGFloat) -> Bool { distanceFromBottom <= distance }
 
     mutating func readerScrolled(_ scroll: ReaderScroll) {
         switch scroll {
@@ -495,6 +540,8 @@ nonisolated struct ScrollFollow: Equatable {
 /// Lets an expandable row tell the thread that the reader, not the agent, changed its height.
 final class RowToggleRelay {
     var onToggle: (_ expanding: Bool) -> Void = { _ in }
+    /// A pill's steps open above the label under the pointer, so a reader at the end stays there.
+    var onTogglePill: () -> Void = {}
 }
 
 extension EnvironmentValues {
@@ -504,6 +551,8 @@ extension EnvironmentValues {
 /// Whether a thread is too long to lay out whole. Settled when it is first shown: a switch would rebuild every row.
 @MainActor final class ThreadStackChoice {
     static let longestWhole = 400
+    /// Every step of a scroll costs with each row laid out, so a longer thread jumps to a sent message.
+    static let longestToRide = 60
 
     private var settled: (thread: ObjectIdentifier, density: ThreadDensity, isLazy: Bool)?
 
@@ -545,6 +594,10 @@ struct ScrollThrottle {
 extension ThreadRow {
     var isRunningWork: Bool {
         if case .work(_, _, _, true, _) = self { true } else { false }
+    }
+
+    fileprivate func isMessage(_ messageID: UUID?) -> Bool {
+        if case .user(let id, _, _, _, _, _) = self { id == messageID } else { false }
     }
 
     fileprivate var itemID: String? {

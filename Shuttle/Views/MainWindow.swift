@@ -20,6 +20,7 @@ struct MainWindow: View {
     @State private var reload = 0
     @State private var drafts = ComposerDrafts()
     @State private var details = PanelDetails()
+    @State private var ribbon = RibbonOnce()
 
     private struct ShownSession {
         let ref: SessionRef
@@ -73,7 +74,7 @@ struct MainWindow: View {
             SessionDetail(workspace: workspace, notices: notices, ref: shown.ref, controller: shown.controller,
                           density: density, drafts: drafts, details: details, intake: intake,
                           engines: workspace.engineDescriptors, isLeaving: shown.ref != workspace.selection,
-                          hidesThread: isSwitchSlow, fadesIn: shown.fadesIn)
+                          hidesThread: isSwitchSlow, fadesIn: shown.fadesIn, ribbon: ribbon)
                 .id(shown.ref)
         } else if workspace.selection == nil {
             Text("Choose a session or press ⌘N.")
@@ -170,11 +171,13 @@ private struct SessionDetail: View {
     let isLeaving: Bool
     let hidesThread: Bool
     let fadesIn: Bool
+    let ribbon: RibbonOnce
 
     @AppStorage(activityPanelKey) private var activityPanelShown = true
     @State private var focusedTaskID: String?
     @State private var openMenu: ComposerMenu?
     @State private var approvalKeys = ApprovalKeyRouter()
+    @State private var flight = SendFlight()
     private let folderActions = SystemFolderActions()
 
     private var model: SessionModel { controller.model }
@@ -185,20 +188,26 @@ private struct SessionDetail: View {
 
     private var hasNoFolder: Bool { workspace.isNoFolder(ref) }
 
+    private var isStart: Bool { !workspace.hasSavedHistory(ref) }
+
     private var catalog: EngineCatalog {
         let catalog = model.catalog ?? workspace.catalog(for: ref.engine, folder: controller.request.folder)
         return hasNoFolder ? catalog.withoutFolderCommands : catalog
     }
 
     var body: some View {
-        SessionLayout(content: panelContent, moves: !isLeaving) {
+        SessionLayout(content: panelContent, moves: !isLeaving, isStart: isStart, flight: flight) {
             ThreadView(controller: controller, density: density, skillNames: catalog.mentionableNames,
-                       onShowTask: showTask,
+                       flight: flight, onShowTask: showTask,
                        onOpenFile: { details.show(.file($0, folder: controller.request.folder)) })
-                .overlay { StartSlot(workspace: workspace, ref: ref, controller: controller) { openMenu = .folder } }
+                .fadesUnderTitle()
+                .overlay {
+                    StartSlot(isStart: isStart, hasNoFolder: hasNoFolder, controller: controller, ribbon: ribbon) {
+                        openMenu = .folder
+                    }
+                }
                 .opacity(isLeaving && hidesThread ? 0 : 1)
                 .fadesIn(fadesIn)
-                .fadesUnderTitle()
                 .overlay(alignment: .top) { NoticePill(notices: notices, workspace: workspace) }
         } composer: {
             composer
@@ -214,6 +223,7 @@ private struct SessionDetail: View {
                     .disabled(isLeaving)
             }
         }
+        .onChange(of: isLeaving) { flight.end() }
         .panelBack(in: details)
         .opensLocalFiles(in: controller.request.folder)
         .allowsHitTesting(!isLeaving)
@@ -282,7 +292,7 @@ private struct SessionDetail: View {
         VStack(spacing: 0) {
             ApprovalSlot(controller: controller, keys: approvalKeys)
             MessageBox(controller: controller, catalog: catalog, intake: intake, drafts: drafts, draftKey: draftKey,
-                       approvalKeys: approvalKeys, onRoute: route, onExtraFolder: folders.take) {
+                       approvalKeys: approvalKeys, flight: flight, onRoute: route, onExtraFolder: folders.take) {
                 PlusMenu(menu: $openMenu, modes: permissionModes, permissionMode: controller.permissionMode,
                          commands: catalog.commands, onAddFiles: addFiles, onAddFolder: chooseExtraFolder,
                          onPickCommand: { drafts.draft(for: draftKey).insert($0) }, onPickMode: setPermissionMode)
@@ -399,7 +409,7 @@ private struct ApprovalSlot: View {
     @State private var host = Host()
 
     var body: some View {
-        if let request = controller.model.pendingApprovals.first {
+        ApprovalStage(request: controller.model.pendingApprovals.first) { request in
             ApprovalView(request: request, agentName: controller.agentName, call: toolCall(for: request),
                          folder: controller.request.hasNoFolder ? nil : controller.request.folder,
                          keys: keys, chooseFolder: chooseFolder) { decision in
@@ -424,17 +434,37 @@ private struct ApprovalSlot: View {
     }
 }
 
-/// Asks whether there are messages in its own body, so the first one doesn't rebuild the session.
+/// The start, which stays a moment after the first message to leave.
 private struct StartSlot: View {
-    let workspace: Workspace
-    let ref: SessionRef
+    let isStart: Bool
+    let hasNoFolder: Bool
     let controller: SessionController
+    let ribbon: RibbonOnce
     let onChangeFolder: () -> Void
 
+    @State private var isHere: Bool
+
+    init(isStart: Bool, hasNoFolder: Bool, controller: SessionController, ribbon: RibbonOnce,
+         onChangeFolder: @escaping () -> Void) {
+        self.isStart = isStart
+        self.hasNoFolder = hasNoFolder
+        self.controller = controller
+        self.ribbon = ribbon
+        self.onChangeFolder = onChangeFolder
+        _isHere = State(initialValue: isStart)
+    }
+
     var body: some View {
-        if !workspace.hasSavedHistory(ref) {
-            SessionStart(place: workspace.isNoFolder(ref) ? .noFolder : .folder, folder: controller.request.folder,
-                         agentName: controller.agentName, onChangeFolder: onChangeFolder)
+        Group {
+            if isStart || isHere {
+                SessionStart(place: hasNoFolder ? .noFolder : .folder, folder: controller.request.folder,
+                             agentName: controller.agentName, ribbon: ribbon, isLeaving: !isStart,
+                             onChangeFolder: onChangeFolder)
+            }
+        }
+        .task(id: isStart) {
+            if !isStart { try? await Task.sleep(for: SessionStart.leavingTime) }
+            if !Task.isCancelled { isHere = isStart }
         }
     }
 }

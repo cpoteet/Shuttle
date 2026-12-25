@@ -57,6 +57,8 @@ struct PanelMove: Equatable {
 public struct SessionLayout<Thread: View, Composer: View, Panel: View>: View {
     private let content: PanelContent
     private let moves: Bool
+    private let isStart: Bool
+    private let flight: SendFlight?
     private let thread: Thread
     private let composer: Composer
     private let panel: Panel
@@ -71,14 +73,17 @@ public struct SessionLayout<Thread: View, Composer: View, Panel: View>: View {
     @State private var shift = Lag()
     @State private var panelShift = Lag()
     @State private var swap = Lag()
+    @State private var composerHeight = StartPlacement.composerHeight
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.displayScale) private var displayScale
 
-    /// Without `moves`, a change of content shows in place.
-    public init(content: PanelContent, moves: Bool = true, @ViewBuilder thread: () -> Thread,
-                @ViewBuilder composer: () -> Composer, @ViewBuilder panel: () -> Panel) {
+    /// Without `moves`, a change of content shows in place. `isStart`: no message yet, so the composer is in the middle.
+    public init(content: PanelContent, moves: Bool = true, isStart: Bool = false, flight: SendFlight? = nil,
+                @ViewBuilder thread: () -> Thread, @ViewBuilder composer: () -> Composer, @ViewBuilder panel: () -> Panel) {
         self.content = content
         self.moves = moves
+        self.isStart = isStart
+        self.flight = flight
         self.thread = thread()
         self.composer = composer()
         self.panel = panel()
@@ -101,15 +106,23 @@ public struct SessionLayout<Thread: View, Composer: View, Panel: View>: View {
             let placement = PanelPlacement(content: content, available: available)
             let width = PanelWidth.of(content, available: available)
             let move = move(available: available)
+            let middle = StartPlacement(size: CGSize(width: available - (placement == .docked ? width : 0),
+                                                     height: proxy.size.height),
+                                        composerHeight: composerHeight, panel: placement, isStart: isStart)
             VStack(spacing: 0) {
                 PlainBox(fills: true) { thread }
                     .environment(\.widthUnderPanel, placement == .overThread ? width : 0)
+                    .environment(\.startPlacement, middle)
                     .frame(minHeight: 120)
                     .anchorPreference(key: ThreadBounds.self, value: .bounds) { $0 }
                 composer
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { composerHeight = $0 }
+                    .offset(y: -middle.composerLift)
+                    .animation(Motion.send.move(reduceMotion: reduceMotion), value: middle.composerLift > 0)
                     .layoutPriority(1)
             }
             .frame(minWidth: PanelPlacement.threadMinWidth, maxWidth: .infinity, maxHeight: .infinity)
+            .overlay { if let flight { SendFlightView(flight: flight) } }
             .coordinateSpace(.named(ComposerLook.sessionSpace))
             .animation(slide) {
                 $0.modifier(Shift(scale: displayScale, start: shift.start + move.threadShift, done: shift.end)
@@ -204,7 +217,7 @@ private final class LastPanel<Panel> {
 }
 
 // See docs/notes/implementation-notes.md#panel-moves
-private struct Lag {
+struct Lag {
     /// Jumps by each new distance, and `end` follows it with the animation.
     private(set) var start: CGFloat = 0
     private(set) var end: CGFloat = 0
@@ -215,12 +228,12 @@ private struct Lag {
     }
 }
 
-private extension CGFloat {
+extension CGFloat {
     /// Between two pixels, every frame would draw the text again.
     func wholePixels(_ length: CGFloat) -> CGFloat { (length * self).rounded() / self }
 }
 
-private struct Shift: GeometryEffect {
+struct Shift: GeometryEffect {
     let scale: CGFloat
     let start: CGFloat
     var done: CGFloat
@@ -245,7 +258,9 @@ private struct FadeIn: ViewModifier, Animatable {
     }
 
     func body(content: Content) -> some View {
-        content.opacity(1 - min(max(start - done, 0), 1))
+        let left = min(max(start - done, 0), 1)
+        // `done` is animated already; animated again, the fade would trail behind.
+        content.opacity(1 - left).animation(nil, value: left)
     }
 }
 

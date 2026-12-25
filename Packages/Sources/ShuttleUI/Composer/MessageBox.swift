@@ -13,6 +13,7 @@ public struct MessageBox<Plus: View, Bar: View>: View {
     private let intake: AttachmentIntake
     private let draftKey: String
     private let approvalKeys: ApprovalKeyRouter?
+    private let flight: SendFlight?
     private let onRoute: (CommandRoute) -> Void
     private let onExtraFolder: (URL) -> Void
     private let plus: Plus
@@ -28,11 +29,14 @@ public struct MessageBox<Plus: View, Bar: View>: View {
     @State private var spaceAbove: CGFloat = .infinity
     @State private var focusRequest = 0
     @State private var isDropTargeted = false
+    @State private var textPlace = TextPlace()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.panelBack) private var panelBack
 
     /// `onRoute` hears every Send; on `.send` the message is already going, other routes are the caller's to act on.
     public init(controller: SessionController, catalog: EngineCatalog, intake: AttachmentIntake,
                 drafts: ComposerDrafts, draftKey: String, approvalKeys: ApprovalKeyRouter? = nil,
+                flight: SendFlight? = nil,
                 onRoute: @escaping (CommandRoute) -> Void, onExtraFolder: @escaping (URL) -> Void,
                 @ViewBuilder plus: () -> Plus, @ViewBuilder bar: () -> Bar) {
         self.controller = controller
@@ -40,6 +44,7 @@ public struct MessageBox<Plus: View, Bar: View>: View {
         self.intake = intake
         self.draftKey = draftKey
         self.approvalKeys = approvalKeys
+        self.flight = flight
         self.onRoute = onRoute
         self.onExtraFolder = onExtraFolder
         self.plus = plus()
@@ -85,12 +90,15 @@ public struct MessageBox<Plus: View, Bar: View>: View {
                     }
                 }
                 ComposerTextView(draft: draft, text: draft.text, skillNames: catalog.mentionableNames,
-                                 placeholder: Self.placeholder, focusRequest: focusRequest, onKey: handle,
+                                 placeholder: flight?.isUnderWay == true ? "" : Self.placeholder, focusRequest: focusRequest, onKey: handle,
                                  onPasteboard: paste, onSlash: { slashLeading = $0 })
                     .id(draftKey)
                     .onGeometryChange(for: CGFloat.self) {
                         $0.frame(in: .named(ComposerLook.boxSpace)).minX
                     } action: { textLeading = $0 }
+                    .onGeometryChange(for: CGRect.self) {
+                        $0.frame(in: .named(ComposerLook.sessionSpace))
+                    } action: { textPlace.frame = $0.insetBy(dx: 0, dy: ComposerTextView.verticalInset) }
             }
             sendButton
         }
@@ -163,6 +171,12 @@ public struct MessageBox<Plus: View, Bar: View>: View {
         guard !text.isEmpty || !attachments.isEmpty else { return }
         let controller = controller
         let onRoute = onRoute
+        if SendFlight.flies(text: text, attachments: attachments.count, height: textPlace.frame.height,
+                            reduceMotion: reduceMotion) {
+            flight?.leave(text, from: textPlace.frame)
+        } else {
+            flight?.end()
+        }
         guard !attachments.isEmpty else {
             draft.consume(text: text, attachmentIDs: [])
             onRoute(.send)
@@ -342,14 +356,20 @@ public struct MessageBox<Plus: View, Bar: View>: View {
     }
 }
 
+/// Read only at a send, so a box that moves redraws nothing.
+private final class TextPlace {
+    var frame = CGRect.zero
+}
+
 extension MessageBox where Plus == ComposerAttachButton {
     public init(controller: SessionController, catalog: EngineCatalog, intake: AttachmentIntake,
                 drafts: ComposerDrafts, draftKey: String, approvalKeys: ApprovalKeyRouter? = nil,
+                flight: SendFlight? = nil,
                 onRoute: @escaping (CommandRoute) -> Void, onExtraFolder: @escaping (URL) -> Void,
                 @ViewBuilder bar: () -> Bar) {
         let draft = drafts.draft(for: draftKey)
         self.init(controller: controller, catalog: catalog, intake: intake, drafts: drafts, draftKey: draftKey,
-                  approvalKeys: approvalKeys, onRoute: onRoute, onExtraFolder: onExtraFolder, plus: {
+                  approvalKeys: approvalKeys, flight: flight, onRoute: onRoute, onExtraFolder: onExtraFolder, plus: {
                       ComposerAttachButton(draft: draft, intake: intake, onExtraFolder: onExtraFolder)
                   }, bar: bar)
     }

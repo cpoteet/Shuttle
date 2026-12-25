@@ -89,7 +89,11 @@ import Testing
     static let chip = Surface(name: "task chip", layers: [ActivityPalette.taskChip])
     static let selectedRow = panel.with("selected row", ActivityPalette.selected)
     static let pickedAnswer = box.with("picked answer", ActivityPalette.selected)
+    static let goldBadge = pickedAnswer.with("key badge on a picked answer", ActivityPalette.menuHover)
     static let accent = Surface(name: "accent", layers: [ShuttleTheme.accent])
+    static let hoveredAccent = box.with("Return's choice under the pointer", ShuttleTheme.accent.opacity(0.88))
+    static let accentBadge = accent.with("key badge on the accent", KeyBadge.accentFill)
+    static let litRow = panel.with("a row that just changed", ActivityPalette.lit)
     static let sidebarRow = panel.with("sidebar row under the pointer", ComposerLook.hoverFill)
     static let searchField = window.with("sidebar search field", ActivityPalette.searchField)
     static let bubble = window.with("sent message bubble", ShuttleTheme.bubble)
@@ -137,6 +141,8 @@ import Testing
         Pair("new session text", ActivityPalette.text, on: [panel, sidebarRow], text),
         Pair("search text", .primary, on: [searchField], text),
         Pair("search icon", ActivityPalette.value, on: [searchField], muted),
+        Pair("text on a lit row", ActivityPalette.text, on: [litRow], text),
+        Pair("secondary on a lit row", ActivityPalette.secondary, on: [litRow], text),
         Pair("log text", ActivityPalette.logText, on: [logBox], text),
         Pair("chip text", ActivityPalette.chipText, on: [window, panel, card, hover, toolbarHover], text),
         Pair("link", ActivityPalette.link, on: activity, text),
@@ -149,8 +155,8 @@ import Testing
         Pair("task chip time", ActivityPalette.taskChipElapsed, on: [chip, hoveredChip], text),
 
         Pair("text", ActivityPalette.text, on: thread + codeLines + [openChip, inlineCode, bubble, panelBubble], text),
-        Pair("text on gold", ActivityPalette.text, on: [selectedRow, pickedAnswer], text),
-        Pair("on the accent", ActivityPalette.onAccent, on: [accent], text),
+        Pair("text on gold", ActivityPalette.text, on: [selectedRow, pickedAnswer, goldBadge], text),
+        Pair("on the accent", ActivityPalette.onAccent, on: [accent, hoveredAccent, accentBadge], text),
         Pair("white glyph", .white, on: [ActivityPalette.completed, ActivityPalette.failed, ActivityPalette.muted]
             .map { Surface(name: "status dot", layers: [$0]) }, muted),
 
@@ -180,6 +186,22 @@ import Testing
                 #expect(pair.allowed.contains(ratio),
                         "\(pair.name) on \(surface.name), \(appearance.rawValue): \(ratio)")
             }
+        }
+    }
+
+    /// Navy is the icon's; anything brighter is the old look's blue. System controls keep theirs.
+    @Test(arguments: [NSAppearance.Name.aqua, .darkAqua])
+    func noBrightBlueIsLeft(_ appearance: NSAppearance.Name) {
+        var colors = Self.pairs.map { ($0.name, $0.color) }
+        colors += ContextSwatch.values.indices.map { ("context swatch \($0)", ContextSwatch.color($0)) }
+        for (name, color) in colors {
+            var hue: CGFloat = 0, saturation: CGFloat = 0, brightness: CGFloat = 0
+            NSAppearance(named: appearance)!.performAsCurrentDrawingAppearance {
+                NSColor(color).usingColorSpace(.sRGB)!.getHue(&hue, saturation: &saturation, brightness: &brightness,
+                                                              alpha: nil)
+            }
+            let isBlue = (195...255).contains(hue * 360) && saturation > 0.35 && brightness > 0.5
+            #expect(!isBlue, "\(name), \(appearance.rawValue): \(hue * 360)°")
         }
     }
 

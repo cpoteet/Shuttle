@@ -103,10 +103,14 @@ extension NSScrollView {
                         ApprovalView(request: card, agentName: "Claude", keys: ApprovalKeyRouter(settleTime: .zero)) { _ in }
                             .padding(.bottom, 10)
                     }
+                    ApprovalStage(request: controller.model.pendingApprovals.first) { request in
+                        ApprovalView(request: request, agentName: "Agent") { _ in }.padding(.bottom, 10)
+                    }
                     Color.gray.frame(height: bottom.height)
                 }
                 .layoutPriority(1)
             }
+            .environment(\._accessibilityReduceMotion, false)
         }
     }
 
@@ -544,6 +548,57 @@ extension NSScrollView {
         #expect(await thread.reachesTheEnd(), "\(thread.distanceFromBottom) pt away")
     }
 
+    /// Its steps open above its label, which stays where it was clicked.
+    @Test func openingTheWorkingPillKeepsFollowing() async throws {
+        let thread = Thread(turns: 12)
+        defer { thread.close() }
+        thread.startAgentTurn()
+        for index in 0..<6 {
+            let call = ToolCall(id: "w\(index)", name: "Bash", kind: .command, summary: "ls \(index)")
+            thread.controller.model.apply(.toolCall(call))
+        }
+        #expect(await thread.reachesTheEnd(), "\(thread.distanceFromBottom) pt away")
+        let point = try #require(await thread.clickTheFirstRowThatExpands(above: 60))
+        #expect(await thread.reachesTheEnd(), "\(thread.distanceFromBottom) pt away")
+        let height = thread.scrollView.documentView!.frame.height
+        thread.click(at: point)
+        await Self.settle(0.8)
+        #expect(thread.scrollView.documentView!.frame.height < height - 100, "the same place closes it")
+        #expect(await thread.reachesTheEnd(), "\(thread.distanceFromBottom) pt away")
+        thread.click(at: point)
+        var away: [CGFloat] = []
+        for _ in 0..<20 {
+            await Self.settle(0.01)
+            away.append(thread.distanceFromBottom)
+        }
+        #expect(away.last! < 30, "it opens upward, without a jump at the end: \(away)")
+    }
+
+    /// Its steps open above its label, which must not leave the window with them.
+    @Test func openingTheWorkingPillWhileScrolledUpKeepsItUnderThePointer() async {
+        let thread = Thread(turns: 12)
+        defer { thread.close() }
+        thread.startAgentTurn()
+        for index in 0..<6 {
+            let call = ToolCall(id: "w\(index)", name: "Bash", kind: .command, summary: "ls \(index)")
+            thread.controller.model.apply(.toolCall(call))
+        }
+        #expect(await thread.reachesTheEnd(), "\(thread.distanceFromBottom) pt away")
+        thread.wheel(lines: 1)
+        await Self.settle()
+        let away = thread.distanceFromBottom
+        #expect(away > 5 && away < 60, "\(away)")
+        let height = thread.scrollView.documentView!.frame.height
+        let pill = NSPoint(x: 90, y: 104)
+        thread.click(at: pill)
+        await Self.settle(0.8)
+        #expect(thread.scrollView.documentView!.frame.height > height + 100)
+        #expect(abs(thread.distanceFromBottom - away) < 2, "\(thread.distanceFromBottom), was \(away)")
+        thread.click(at: pill)
+        await Self.settle(0.8)
+        #expect(abs(thread.scrollView.documentView!.frame.height - height) < 1, "the same place closes it")
+    }
+
     @Test func expandingARowWhileScrolledUpKeepsItsPlace() async throws {
         let thread = Thread(turns: 12, withWork: true)
         defer { thread.close() }
@@ -600,6 +655,119 @@ extension NSScrollView {
     // MARK: - Beside the panel
 
     /// Shows the panel and waits until it and the thread have their widths.
+    private static let push = ApprovalRequest(
+        id: "r", toolCallID: nil,
+        kind: .tool(name: "Bash", summary: "git push", detail: nil, sessionRule: nil, switchMode: nil))
+
+    @Test func aRisingCardKeepsTheEndInView() async {
+        let thread = Thread(turns: 12)
+        defer { thread.close() }
+        thread.startStreaming()
+        await thread.stream(3)
+        #expect(await thread.reachesTheEnd(), "\(thread.distanceFromBottom) pt away")
+        let before = thread.offset
+        thread.controller.model.apply(.approvalRequested(Self.push))
+        var seen: [CGFloat] = []
+        for _ in 0..<40 {
+            await Self.settle(0.01)
+            seen.append(thread.offset)
+        }
+        #expect(await thread.reachesTheEnd(), "\(thread.distanceFromBottom) pt away")
+        #expect(thread.offset > before + 100)
+        #expect(seen.contains { $0 > before + 5 && $0 < thread.offset - 5 }, "it moves with the card: \(seen)")
+        await thread.stream(3)
+        #expect(await thread.reachesTheEnd(), "\(thread.distanceFromBottom) pt away")
+        thread.controller.model.apply(.approvalWithdrawn(id: "r"))
+        #expect(await thread.reachesTheEnd(viewportHeight: 640), "\(thread.distanceFromBottom) pt away")
+    }
+
+    @Test func aReaderWhoScrollsStopsTheMoveToTheEnd() async {
+        let thread = Thread(turns: 12)
+        defer { thread.close() }
+        thread.startStreaming()
+        await thread.stream(3)
+        #expect(await thread.reachesTheEnd(), "\(thread.distanceFromBottom) pt away")
+        thread.controller.model.apply(.approvalRequested(Self.push))
+        await Self.settle(0.05)
+        thread.wheel(lines: 3)
+        await Self.settle(0.15)
+        thread.wheel(lines: 3)
+        await Self.settle(0.8)
+        #expect(thread.distanceFromBottom > 10)
+    }
+
+    /// A reader faster than the ride isn't pulled back up.
+    @Test func aRideNeverMovesAReaderBackUp() async {
+        let thread = Thread(turns: 12)
+        defer { thread.close() }
+        thread.startStreaming()
+        await thread.stream(3)
+        #expect(await thread.reachesTheEnd(), "\(thread.distanceFromBottom) pt away")
+        thread.controller.model.apply(.approvalRequested(Self.push))
+        await Self.settle(0.04)
+        thread.scrollView.readerMovesOutsideAPhase(by: thread.distanceFromBottom)
+        var last = thread.offset
+        for _ in 0..<30 {
+            await Self.settle(0.01)
+            #expect(thread.offset >= last - 1, "\(thread.offset) after \(last)")
+            last = thread.offset
+        }
+        #expect(await thread.reachesTheEnd(), "\(thread.distanceFromBottom) pt away")
+    }
+
+    /// In a long thread every step of a scroll costs; there only the message flies.
+    @Test(arguments: [(6, true), (40, false)]) func onlyAShortThreadRidesWithASend(turns: Int, rides: Bool) async {
+        let thread = Thread(turns: turns, withWork: true)
+        defer { thread.close() }
+        #expect(await thread.reachesTheEnd(), "\(thread.distanceFromBottom) pt away")
+        let before = thread.offset
+        Thread.userTurn(thread.controller.model, text: String(repeating: "A message of some length. ", count: 12))
+        var seen: [CGFloat] = []
+        for _ in 0..<45 {
+            await Self.settle(0.01)
+            seen.append(thread.offset)
+        }
+        #expect(await thread.reachesTheEnd(), "\(thread.distanceFromBottom) pt away")
+        let isBetween = seen.contains { $0 > before + 5 && $0 < thread.offset - 5 }
+        #expect(isBetween == rides, "\(before) to \(thread.offset): \(seen)")
+    }
+
+    @Test(arguments: [true, false]) func aKeyStopsTheMoveToTheEndOnlyWhenItScrolls(scrolls: Bool) async throws {
+        let thread = Thread(turns: 12)
+        defer { thread.close() }
+        thread.startStreaming()
+        await thread.stream(3)
+        #expect(await thread.reachesTheEnd(), "\(thread.distanceFromBottom) pt away")
+        thread.controller.model.apply(.approvalRequested(Self.push))
+        await Self.settle(0.05)
+        try Self.press(kVK_PageUp, in: thread.window)
+        if scrolls { thread.scrollView.pageUp(nil) }
+        await Self.settle(0.8)
+        #expect((thread.distanceFromBottom > 100) == scrolls, "\(thread.distanceFromBottom) pt away")
+        #expect(scrolls || thread.distanceFromBottom < 1, "\(thread.distanceFromBottom) pt away")
+    }
+
+    @Test func aRisingCardLeavesAReaderAlone() async {
+        let thread = Thread(turns: 12)
+        defer { thread.close() }
+        thread.startStreaming()
+        await thread.stream(3)
+        #expect(await thread.reachesTheEnd(), "\(thread.distanceFromBottom) pt away")
+        for _ in 0..<10 {
+            thread.wheel(lines: 3)
+            await Self.settle(0.05)
+        }
+        await Self.settle()
+        let offset = thread.offset
+        #expect(thread.distanceFromBottom > 100)
+        thread.controller.model.apply(.approvalRequested(Self.push))
+        await Self.settle(0.8)
+        #expect(abs(thread.offset - offset) < 1)
+        thread.controller.model.apply(.approvalWithdrawn(id: "r"))
+        await Self.settle(0.8)
+        #expect(abs(thread.offset - offset) < 1)
+    }
+
     private static func show(_ content: PanelContent, panelWidth: CGFloat, threadWidth: CGFloat,
                              in thread: Thread) async {
         thread.panel.content = content

@@ -19,6 +19,16 @@ struct StatusLookTests {
         #expect(StatusLook(.idle) == nil)
     }
 
+    @Test func onlyWhatNeedsTheUserHasAColoredWord() {
+        for status in [SessionStatus.approval, .question, .failed] {
+            #expect(StatusLook(status)?.wordColor == StatusLook(status)?.color)
+        }
+        for status in [SessionStatus.working, .finished] {
+            #expect(StatusLook(status)?.wordColor == ActivityPalette.secondary)
+        }
+        #expect(StatusLook(.finished)?.color == ActivityPalette.finished)
+    }
+
     @Test func folderCount() {
         #expect(StatusLook.folderCount(0) == nil)
         #expect(StatusLook.folderCount(1) == "1 needs you")

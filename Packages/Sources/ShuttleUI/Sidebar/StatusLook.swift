@@ -3,10 +3,13 @@ import SwiftUI
 
 /// A status as the sidebar and the notice pill show it; an idle session has none.
 nonisolated struct StatusLook: Equatable {
-    /// nil for the spinner.
+    /// nil for the weaving threads.
     let symbol: String?
     let symbolSize: CGFloat
     let color: Color
+    /// The word's, which has one only when something needs the user.
+    var wordColor: Color { needsUser ? color : ActivityPalette.secondary }
+    private let needsUser: Bool
     /// For the status area.
     let reason: String
     /// For a folder's row.
@@ -17,18 +20,21 @@ nonisolated struct StatusLook: Equatable {
         case .approval: self.init("shield", 12.5, ActivityPalette.waiting, "Needs approval", "Approve")
         case .question: self.init("questionmark.circle", 12, ActivityPalette.waiting, "Has a question", "Question")
         case .failed: self.init("exclamationmark.circle", 12, ActivityPalette.failed, "Stopped with an error", "Error")
-        case .working: self.init(nil, 0, ActivityPalette.link, "Working", "Working")
-        case .finished: self.init("checkmark.circle", 12, ActivityPalette.finished, "Finished", "Finished")
+        case .working: self.init(nil, 0, ActivityPalette.secondary, "Working", "Working", needsUser: false)
+        case .finished: self.init("checkmark.circle", 12, ActivityPalette.finished, "Finished", "Finished",
+                                   needsUser: false)
         case .idle: return nil
         }
     }
 
-    private init(_ symbol: String?, _ symbolSize: CGFloat, _ color: Color, _ reason: String, _ word: String) {
+    private init(_ symbol: String?, _ symbolSize: CGFloat, _ color: Color, _ reason: String, _ word: String,
+                 needsUser: Bool = true) {
         self.symbol = symbol
         self.symbolSize = symbolSize
         self.color = color
         self.reason = reason
         self.word = word
+        self.needsUser = needsUser
     }
 
     static func folderCount(_ count: Int) -> String? {
@@ -43,7 +49,6 @@ nonisolated struct StatusLook: Equatable {
 /// Keeps its width without a status, so titles line up.
 struct StatusIcon: View {
     let look: StatusLook?
-    var color: Color?
 
     var body: some View {
         ZStack {
@@ -51,10 +56,10 @@ struct StatusIcon: View {
                 if let symbol = look.symbol {
                     Image(systemName: symbol)
                         .font(.system(size: look.symbolSize, weight: .semibold))
-                        .foregroundStyle(color ?? look.color)
+                        .foregroundStyle(look.color)
                 } else {
-                    ActivitySpinner(tint: color)
-                        .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1.5 }
+                    WeaveView(.icon)
+                        .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 2.5 }
                 }
             }
         }

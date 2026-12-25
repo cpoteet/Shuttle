@@ -47,7 +47,7 @@ private struct SessionRowTrailing: View {
         } else if let look = StatusLook(workspace.status(of: ref)) {
             Text(verbatim: look.word)
                 .font(.system(size: SidebarMetrics.small))
-                .foregroundStyle(isSelected ? ActivityPalette.text : look.color)
+                .foregroundStyle(isSelected ? ActivityPalette.text : look.wordColor)
                 .help(Text(verbatim: look.reason))
         } else {
             TimelineView(.everyMinute) { context in

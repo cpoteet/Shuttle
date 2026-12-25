@@ -84,6 +84,18 @@ struct MessageBoxSmokeTests {
         #expect(host.fittingSize.height > 100)
     }
 
+    /// The message box of a new session is in the middle, with less room above it.
+    @Test func theCommandListKeepsToTheRoomThereIs() {
+        let tabs = SlashTabs(ReportedClaudeCatalog.catalog.commands)
+        func height(room: CGFloat) -> CGFloat {
+            let host = NSHostingView(rootView: SlashCommandList(tabs: tabs) { _ in }.environment(\.menuRoom, room))
+            host.layoutSubtreeIfNeeded()
+            return host.fittingSize.height
+        }
+        #expect(height(room: .infinity) > 300)
+        #expect(height(room: 260) <= 260 && height(room: 260) > 150)
+    }
+
     // MARK: - Keys
 
     private final class Log {

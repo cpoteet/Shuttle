@@ -971,6 +971,9 @@ check unavailable. The name is the one in the Agent SDK's documentation (0.3.339
 `ApprovalChoices` and `QuestionDraft`/`QuestionFlow` (pure, tested); the views only draw them. The titles and mode ids
 of the choices that switch modes come from the request (`ModeSwitch`), so ShuttleUI holds no mode id.
 
+Every card starts with a small symbol in a thread color and its title in SF Rounded (`CardHeader`): the tool's kind in
+orange, a question in teal, a plan in red. Return's choice is a row filled with the accent, a picked answer is gold.
+
 Tool card, numbered in this order (a row is left out when it doesn't apply):
 
 | Choice | Key | Sends |
@@ -982,7 +985,7 @@ Tool card, numbered in this order (a row is left out when it doesn't apply):
 | Deny | last digit, Esc | `.deny(nil, interrupt: true)` |
 | Deny with a note | Tab or the chevron, type, Return | `.deny(note, interrupt: false)`; a blank note is a bare Deny |
 
-Esc with the note open still sends a bare Deny and drops the note, as the terminal does. Allow is highlighted as
+Esc with the note open still sends a bare Deny and drops the note, as the terminal does. Allow is filled as
 Return's choice only while the note is closed; with it open, Return sends the note. The summary is monospaced
 for command tools (and when the thread's tool call is not passed); other tools show their full input in a "Full
 input" disclosure when the call carries one. The session rule's backticked spans show as inline code. The note
@@ -998,6 +1001,10 @@ note: the session's own agent would get it, not the one that asked. Its Deny row
 bare Deny, and Tab is used up without doing anything, so it types no tab into the message box. A question card says who
 asks the same way; a plan card doesn't.
 
+With several questions the title is "Question" with "1 of 2" beside it, and "Your answers" on the last tab; a single one
+shows its header. A step comes in 26 pt from its side with a fade. The view stays the same one, so an open "Other" field
+keeps the caret, and keys and clicks go to the new step at once.
+
 Question card: one tab per question (its header, else "Question N") with a check once answered, then "Submit".
 Digits pick an option; the digit after the last option opens "Other". A single-choice pick moves to the next tab, and
 with only one question it answers at once. Multi-select digits toggle, and Return or "Next" moves on. On the Submit
@@ -1008,12 +1015,12 @@ hidden and shown as dots on the Submit tab.
 Single-choice: a pick clears Other, non-blank Other clears the pick. Esc or "Decline" sends
 `.deny("The user declined to answer.", interrupt: true)`. ←/→ move between tabs while the card has focus.
 
-Plan card: the plan as markdown (scrolls past 360 pt), then one row per `approvals` entry, each its title and
-`.allowAndSetMode(modeID)`. The feedback field with "Keep planning" sends `.deny(note, interrupt: false)`; "Keep
-planning" with a blank note sends "Keep planning." instead. Typed feedback is never dropped for an approval: Return
-and Esc send it wherever the focus is, and a digit while the field holds text but not the caret focuses the field
-instead of approving. Return with a blank note in the field does nothing; Esc with a blank note sends "Keep
-planning.".
+Plan card: the plan as markdown (scrolls past 360 pt), which starts open and folds to the title with the chevron, then
+one row per `approvals` entry, each its title and `.allowAndSetMode(modeID)`. The feedback field with "Keep planning"
+sends `.deny(note, interrupt: false)`; "Keep planning" with a blank note sends "Keep planning." instead. Typed feedback
+is never dropped for an approval: Return and Esc send it wherever the focus is, and a digit while the field holds text
+but not the caret focuses the field instead of approving. Return with a blank note in the field does nothing; Esc with a
+blank note sends "Keep planning.".
 
 Keys reach a card while it has focus (a click on it) through `onKeyPress` (key-down only, no repeats), and from the
 message box through `ApprovalKeyRouter.handle(_:isRepeat:)`: the box forwards digits, Return, Esc and Tab while it
@@ -1048,14 +1055,32 @@ key (Tab, the Other digit) asks for focus again when it appears, since a focus r
 adds the field can miss it.
 
 Heights: the plan text shows at its natural height up to 360 pt, a question with its options up to 360 pt, a tool's
-summary block up to 8 code lines and its full input up to 200 pt, each scrolling beyond (`ApprovalScrollBlock`, which
-measures its content). When the card is offered less, these blocks give way first, but never below a floor (100 pt of
-plan or question, 4 code lines, 60 pt of input, or
-the content's own height when smaller), so the choices stay on screen and opening the Deny note adds its field
-without shrinking anything above it. A stack gives each of two flexible children half its height before the rest,
-so with the thread and the composer column as plain siblings a long plan stays near its floor in windows under about
-1,000 pt; `.layoutPriority(1)` on the composer column lets the card take its full height (measured: 584 pt card at
-900 pt, 520 pt at 650 pt).
+summary block up to 8 code lines and its full input up to 200 pt, each scrolling beyond (`ApprovalScrollBlock`, whose
+layout asks the scroll view for its content's height in the same pass; measured a step later, a new card had three
+heights before it stood still). When the card is offered less, these blocks give way first, but never below a floor (100
+pt of plan or question, 4 code lines, 60 pt of input, or the content's own height when smaller), so the choices stay on
+screen and opening the Deny note adds its field without shrinking anything above it. A stack gives each of two flexible
+children half its height before the rest, so with the thread and the composer column as plain siblings a long plan stays
+near its floor in windows under about 1,000 pt; `.layoutPriority(1)` on the composer column lets the card take its full
+height (measured: 584 pt card at 900 pt, 520 pt at 650 pt).
+
+### Cards that rise and sink
+
+`ApprovalStage` holds the place above the message box. A new card has its full height at once and is drawn 26 pt lower
+and clear, then rises with `move`, cut off at the message box's top edge. It takes clicks from the first moment, where it
+will stand; keys keep their 300 ms.
+
+- **Answered or withdrawn, the card itself sinks**, for the 0.32 s of the move. A still picture is too slow (see [Panel
+  moves](#panel-moves)). The thread gets the room back at once, and the card is drawn over it (`StageLayout`). It is out
+  of reach: disabled, hidden from VoiceOver, and detached from the key router as it starts to sink (`isCardLeaving`), or
+  it would swallow the keys typed next.
+- **Every visit is a new card**, also with the same request id: an agent that turns an answer down asks again with it,
+  often while the answered card still sinks. The router knows a card by an id of its own, for the same reason.
+- **The next waiting card** stands where the last one stood, with no trip down and up; what is in it fades in
+  (`replacesACard`).
+- **The thread moves with a rising card.** `EndRide` scrolls a reader who is at the end there with the same curve. See
+  [Following the thread](#following-the-thread).
+- With Reduce Motion only the fades stay.
 
 Built from the terminal capture (`docs/spikes/2026-12-claude-terminal-prompts.md`), not the Claude desktop app,
 which could not be driven. Guesses about the desktop app's cards, for Chris to check:
@@ -1926,10 +1951,10 @@ A changed-files card whose availability is nil (a read-only thread, see
 [Detail panel](#detail-panel)) offers no Undo and shows none of the undo footnotes,
 also not the line about commands.
 
-While a turn runs without a work row, the thread's footer says "Working · 12s", in every density: a model may send
-nothing to show for a long time, as when its thinking arrives whole at the end of a block. `WorkingLabel` draws that
-line and the work row's, from the same text function and the same `startedAt` of the turn, so the time doesn't jump when
-the work row takes over. Without a start time it reads "Working…".
+While a turn runs without a work row, the thread's footer is a pill that says "Working", in every density: a model may
+send nothing to show for a long time, as when its thinking arrives whole at the end of a block. It counts from the same
+`startedAt` of the turn as a work row's pill, so the time doesn't jump when the work row takes over. See [The working
+pill](#the-working-pill).
 
 A user row is a bubble at the right (`UserMessageView`), and everything else keeps the full column.
 `TrailingBubbleLayout` offers the bubble 80% of the column and lets it be narrower, so a short message hugs its text.
@@ -2003,7 +2028,7 @@ that. `ScrollFollow` (a pure type) decides from intent, not from geometry alone:
   offset-only changes Shuttle makes itself (its own scroll landing in two steps, clamps after height corrections), so
   one landing while the end was 120 pt or more away (a taller bottom area) could switch following off.
 - **Sending** (a new user message in the model, which only a send records after history loads) follows and scrolls to
-  the end.
+  the end, together with the message that flies there (see [The message flies](#the-message-flies)).
 - **Expanding or collapsing a row** (work summary, tool, thinking, changed files) is reported by the row through `RowToggleRelay`
   before it toggles, with its direction, and never scrolls the thread. An expand stops following at once; 350 ms
   after the last toggle following comes back only if it was on and the end of the thread is still in view (the
@@ -2014,6 +2039,14 @@ that. `ScrollFollow` (a pure type) decides from intent, not from geometry alone:
   pinning the end on size changes and animated the expanded row's top out of view (hosted probe); a point position
   stops that, an edge position or `isPositionedByUser` does not. A `ScrollPosition` point is the content offset plus
   the top inset (the toolbar's), so `ScrollMetrics.offset` is measured that way.
+
+- **A card that rises, or the working pill when it opens**, takes a reader at the end along (`EndRide`) instead of
+  jumping. SwiftUI didn't animate `scrollTo` here, whether asked in the geometry callback or a turn later, so a display
+  link steps the clip view, the way a wheel does, 60 times a second. Requests to scroll wait until it is over, then one goes
+  for what came meanwhile. Whatever the reader scrolls with ends it, also downward, or its next step would pull them back.
+  For one who scrolled up, a pill that opens holds its place instead (`holdsPlace`). The pill reports its
+  toggle on its own (`onTogglePill`): its steps open above the label, so the label stays under the pointer, where an
+  expand of any other row stops following.
 
 **Row heights.** A thread of up to 400 rows is a plain `VStack`, so every row has its real height from the start. A
 `LazyVStack` guesses the rows it hasn't drawn: in real sessions, with their long replies, the thread grew from 4,000 to
@@ -2027,8 +2060,8 @@ Text that changes on its own, without the model, sits in an overlay over a fixed
 the state behind it: the footer's elapsed time, which redraws each second, and the line under a sent message, which
 changes on hover (`MessageHover`). Laid out in the row, or with the row's own body reading the state, a change makes the
 `LazyVStack` lay out again and estimate the rows out of view, even when the row keeps its height; the document's height
-then moved by up to 130 pt under a reader who had scrolled up (hosted probe). A running work row's own timer is a known
-exception: its `WorkingLabel` sits in the row, not in an overlay.
+then moved by up to 130 pt under a reader who had scrolled up (hosted probe). A running work row's time is in an overlay
+too (see [The working pill](#the-working-pill)).
 
 A docked panel narrows the thread, so its replies wrap again. A reader at the end stays there. For one who scrolled up,
 SwiftUI may shift the text by a few lines, as the rows above them grow or shrink; Shuttle doesn't correct that, since a
@@ -2091,13 +2124,47 @@ which equal the ones on screen, so nothing is laid out again; two views would bu
 
 ## Animations that run while an agent works
 
-The pulse beside "Working" and the spinner of a running task, step or session are Core Animation layers
-(`LoopingLayerView`), not SwiftUI animations. SwiftUI computes every frame in the app: three small rings kept the main
-thread at 14% of a core for as long as an agent ran, with nothing else happening. Layers are animated by WindowServer,
-whose own work grows with the frame rate, so the pulse, which takes 3 s to grow, runs at 15 frames a second and the
-spinner at 20. With Reduce Motion both stand still. In the sidebar, three working sessions (six spinners) cost Shuttle
-nothing measurable and WindowServer about 5% of a core (2026-12-23, the sidebar shown and hidden in turn). A layer loses
-its animations when its view leaves the window, so they start again when it comes back.
+The threads that weave in the working pill and in the sidebar (`WeaveView`), and the spinner of a running task or step,
+are Core Animation layers (`LoopingLayerView`), not SwiftUI animations. SwiftUI computes every frame in the app: three
+small rings kept the main thread at 14% of a core for as long as an agent ran, with nothing else happening. Layers are
+animated by WindowServer, whose own work grows with the frame rate, so the threads weave at 15 frames a second and the
+spinner turns at 20. A layer loses its animations when its view leaves the window, so they start again when it comes
+back.
+
+Movement that repeats means an agent is working, and nothing else. When it waits for the user, the pill's threads lie
+flat and the sidebar shows a shield or a question mark instead of threads.
+
+- **One thread** is a sine line drawn a period (24 pt) longer than the view at both ends, which slides by exactly one
+  period, so the loop has no seam. Neighbors slide opposite ways, one in 2.6 s and the next in 3.2 s. Each loop starts at
+  a multiple of its time, so every weave on screen is in step, and a row's pill goes on where the footer's was.
+- **Going to rest** bends the lines flat in 0.5 s from where they are: the slide seen last is kept, or they would jump
+  first. Both paths have the same points, or Core Animation couldn't bend one into the other.
+- **The pill's ends** fade through a gradient mask on the view's own layer.
+- **With Reduce Motion** the threads stand still, woven while the agent works and flat while it waits. They change at
+  once.
+- **The five threads in Activity** when nothing runs are plain shapes that never move.
+
+## The working pill
+
+Every running work row and the "Working" line at the end of the thread look like a pill. `PillRow` draws one around its
+content and adds the time; without `isPill` it shows the content alone. A work row is the same view while it runs and
+after: the steps opened inside it stay open when the turn ends. `StepsLayout` puts the steps above the label in the pill
+and below the finished line.
+
+- **The label** (`StepLabel`) keeps a step for at least 0.6 s and then takes the newest, so fast tools don't flicker.
+  "Waiting for you" doesn't wait. `ThreadRowView` gets `isWaiting`, part of its `==`: without it, a row whose items
+  don't change would go on weaving under an approval card.
+- **A new step's words** come in 55 ms apart, drawn by a `TextRenderer`, so the label stays one text that can be cut in
+  the middle. `WordMotion` splits a step in at most seven groups: all are in before the next step may show. With Reduce
+  Motion they fade in together. The first label is there at once, so opening a session in mid-turn moves nothing.
+- **A long thread is mostly finished rows**, so without a pill `PillRow` and `StepsLayout` do next to nothing: a line
+  alone is measured once. Measured three times, 50 of them made a switch 45 ms longer.
+- **The width** moves only in what is drawn. The row has its final width at once, and `PillShape` and what keeps to the
+  pill's end (the chevron and the time) follow it with `move`.
+- **The time** is in an overlay, so a tick lays out no row; see [Following the thread](#following-the-thread). The pill
+  leaves 72 pt free for it.
+- **VoiceOver** reads the footer as one line ("Working · 12s"), and a work row as a button ("Working · swift test") with
+  the time after it.
 
 ## Reading the CLI's session history
 
@@ -3280,11 +3347,42 @@ The window server's own capture is fast, but needs an obsoleted call or the scre
 Between Activity and a detail nothing slides: the new content fades in with `swap` over the panel's background. With
 Reduce Motion the panel fades in and out in place and the thread is where it belongs at once.
 
+**A fade inside an animated modifier** needs `.animation(nil, value:)`. The modifier's own value is animated already;
+without it, SwiftUI animates each frame's opacity once more, and the fade trails behind the move (`FadeIn`, `StepSlide`).
+
 ## New session start
 
 `SessionStart` fills the thread of a session that has no saved history and no message yet: the folder's name, its path
 and "Change folder", which opens the folder chip's menu. New session uses the selected session's folder, so a wrong one
 is easy to miss, and a session can't move once it has started.
+
+**The message box is in the middle** (`StartPlacement`, a pure type). The composer keeps its place at the bottom of the
+layout and is lifted by an `offset`, so its slash list and menus follow. The greeting and what is over it have a fixed
+height while a draft grows: the box takes one more line upward and then grows down, or the ribbon would shrink with
+every line. The lift changes with a resize at once; only a change between lifted and not glides, with `send`. A panel
+over the thread puts the box at the bottom, since it would cover it, and the greeting takes the space left free.
+
+**The ribbon** is the S of `scripts/make-icon.swift` with its ends at the edges, up to 216 pt high, from 640 by 560 pt;
+the small S from 360 by 440. Five shape layers lie on each other, so no gap shows between them. It draws itself with
+`strokeEnd` and runs out with `strokeStart` when a message is sent; the start stays that long (`leavingTime`) with the
+placement it last had. `RibbonOnce` is the window's: the ribbon counts as shown once it goes, so a start too small for
+it doesn't use it up. With Reduce Motion it fades. Neither takes clicks and VoiceOver skips both.
+
+## The message flies
+
+A sent text lifts out of the message box and becomes its bubble (`SendFlight`, one for each session's detail).
+
+- `submit` calls `leave` with the text's frame before the draft is emptied. From then on a copy stands where the text
+  was, so it is never in neither place, and the box keeps its placeholder back until the flight is over.
+- The message's row hides its bubble as soon as the thread hears of it (`arrive`) and says where it is (`land`), again
+  with every step of the scroll. The copy goes from the box to wherever that is by then. The thread's scroll to the end
+  is an `EndRide` with the same time and curve, so both end together.
+- A bubble never stays hidden: without a place in 150 ms, after the flight, with the next send or with another session
+  it shows. Only the row of the message sent last gets the flight, so no other row is drawn again.
+- What doesn't fly comes up 7 pt in its place: attachments, a text over 140 pt high in the box, Reduce Motion (which only
+  fades). Commands Shuttle handles itself send nothing.
+- A reader more than a window's height from the end jumps there, as before, and so does any thread of more than 60 rows
+  (`ThreadStackChoice.longestToRide`), since every step of a scroll costs with each row laid out.
 
 ## Right panel background
 
@@ -3632,9 +3730,11 @@ titled by its kind ("Command", "Subagent", "Task"), which also names its stop bu
 only when the panel's `canStop` (the engine's `canStopTasks`) and the row's own `canStop` are both true, so an engine
 that can't stop its tasks, or only some of them, needs no change here.
 
-With no rows the tasks section says "No background tasks", or "This agent doesn't report background tasks." when the
-engine's `reportsBackgroundTasks` is false; rows the model does hold always show. `AgentUsage.groups(for:planUsage:)`
-makes the usage groups from the engine descriptors, leaving out an engine whose `reportsPlanUsage` is false.
+With no rows the tasks section shows five still threads and "Nothing running right now." The threads run out to the
+right, one after another, as the first task fades in; tasks move to their places when one starts or ends. The section
+says "This agent doesn't report background tasks." when the engine's `reportsBackgroundTasks` is false; rows the model
+does hold always show. `AgentUsage.groups(for:planUsage:)` makes the usage groups from the engine descriptors, leaving
+out an engine whose `reportsPlanUsage` is false.
 
 A command card with a `.log` output polls `TaskLogTail` every second, off the main actor, for the last two lines of
 the last 4 KB. The tail reader splits at the byte level (Swift treats `\r\n` as one character), keeps only the text
@@ -3802,8 +3902,12 @@ and 2:1. A new color or a new surface for an old one belongs in that table.
 - **`selected`**, the gold, is the open session's row and the picked answer. Everything on it takes the main text color,
   since the secondary one measures 4.0:1 there in dark. A task chip is that gold at half strength, but opaque.
 - **Thread colors** are never the only sign of something: orange and gold are too faint on cream (2.9:1 and 1.7:1).
-- **Statuses** keep their hues: orange waits or nears a limit, red is an error, green is finished. So do links, skill
-  names and code. The completed green, the failed red and the muted grey have little room in dark: white on them needs
+- **Links** are a deep teal, and so are skill names, commands and "Change folder" (`link`). The old look's blue is gone;
+  `PaletteTests` watches that none comes back, except in system controls and in drawings, which are pages of their own.
+  In code, numbers are navy and properties teal.
+- **The sidebar's words** have a color only when something needs the user (`StatusLook.wordColor`). A row that just
+  changed lights up in the half-strength gold (`lit`).
+- **Statuses** keep their hues: orange waits or nears a limit, red is an error, green is finished. The completed green, the failed red and the muted grey have little room in dark: white on them needs
   3:1 and they need 4.5:1 or 3:1 on a tool row in the panel.
 - **Text** is `text`, set on the window's two columns, on menus and on cards; a view that needs another says so. System
   label colors aren't used: on white, `secondaryLabelColor` measures 3.95:1 and `tertiaryLabelColor` 1.9:1.
@@ -3820,7 +3924,7 @@ nothing read at length uses it. `Font.symbol` is for SF Symbols, whose size belo
 any literal radius or size in the views; the few allowed ones are bars and marks up to 8 pt. The headings in a reply
 (21, 18, 16) are a list in `MarkdownView`. The log in a running task's card is 11.5, not 13: that card is narrow.
 
-A finished work row is a line of quiet text with a chevron, without a box.
+A finished work row is a line of quiet text with a chevron, without a box. While it runs it is a pill (`Corner.card`).
 
 ## Motion
 

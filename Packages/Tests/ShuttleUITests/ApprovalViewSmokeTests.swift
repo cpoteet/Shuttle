@@ -59,6 +59,16 @@ struct ApprovalViewSmokeTests {
         #expect(height([lines]) > height(nil))
     }
 
+    /// A subagent's edit comes without its call, but the request still says what it is.
+    @Test func aCardShowsWhatKindOfToolAsks() {
+        func symbol(_ call: ToolKind?, _ request: ToolKind?) -> String {
+            PermissionCard.symbol(call: call.map { ToolCall(id: "t", name: "x", kind: $0, summary: "x") }, toolKind: request)
+        }
+        #expect(symbol(.read, .edit) == ToolRowView.symbol(for: .read))
+        #expect(symbol(nil, .edit) == ToolRowView.symbol(for: .edit))
+        #expect(symbol(nil, nil) == "terminal")
+    }
+
     @Test func requesterLineShows() {
         #expect(Self.host(Self.toolCard(requester: "Atlas")).height > Self.host(Self.toolCard(requester: nil)).height)
         #expect(ApprovalLook.askedBy("Atlas") == "Asked by Atlas")

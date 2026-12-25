@@ -729,6 +729,102 @@ import Testing
         #expect(texts.contains("Working · 1h 2m"), "\(texts)")
     }
 
+    // MARK: - The working pill
+
+    private static func shown(_ density: ThreadDensity = .summary) -> (model: SessionModel, window: NSWindow) {
+        let controller = SessionController(engine: ClaudeEngine(projectsRoot: URL(fileURLWithPath: "/nonexistent"),
+                                                                tasksRoot: URL(fileURLWithPath: "/nonexistent")),
+                                           request: SessionRequest(folder: URL(fileURLWithPath: "/tmp/p3")))
+        controller.model.apply(.turnStarted(.agent))
+        controller.model.apply(.toolCall(ToolCall(id: "c1", name: "Run", kind: .command, summary: "swift test")))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 500), styleMask: [.borderless],
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: ThreadView(controller: controller, density: density))
+        window.orderFront(nil)
+        window.contentView?.layoutSubtreeIfNeeded()
+        return (controller.model, window)
+    }
+
+    private static func weaves(in view: NSView) -> [WeaveLayerView] {
+        (view as? WeaveLayerView).map { [$0] } ?? view.subviews.flatMap(weaves)
+    }
+
+    private static func isWeaving(_ view: WeaveLayerView) -> Bool {
+        view.drawnLayers.allSatisfy { $0.animation(forKey: "loop") != nil }
+    }
+
+    private static func names(_ step: String) -> ([String]) -> Bool { { $0.contains { $0.contains(step) } } }
+
+    @Test func aRunningRowLearnsThatItWaits() async throws {
+        let (model, window) = Self.shown()
+        defer { window.close() }
+        let view = try #require(window.contentView)
+        #expect(Self.names("swift test")(try await AccessibilityText.read(in: view, until: Self.names("swift test"))))
+        let weave = try #require(Self.weaves(in: view).first)
+        #expect(Self.isWeaving(weave))
+
+        model.apply(.approvalRequested(ApprovalRequest(
+            id: "r", toolCallID: "c1",
+            kind: .tool(name: "Run", summary: "swift test", detail: nil, sessionRule: nil, switchMode: nil))))
+        let waiting = try await AccessibilityText.read(in: view, until: Self.names("Waiting for you"))
+        #expect(Self.names("Waiting for you")(waiting) && !Self.names("swift test")(waiting), "\(waiting)")
+        #expect(Self.weaves(in: view).first === weave && !Self.isWeaving(weave))
+
+        model.apply(.approvalWithdrawn(id: "r"))
+        let again = try await AccessibilityText.read(in: view, until: Self.names("swift test"))
+        #expect(Self.names("swift test")(again) && !Self.names("Waiting for you")(again), "\(again)")
+        #expect(Self.isWeaving(weave))
+    }
+
+    @Test func thePillEndsAsQuietText() async throws {
+        let (model, window) = Self.shown()
+        defer { window.close() }
+        let view = try #require(window.contentView)
+        #expect(try await AccessibilityText.press("Working · swift test", in: view))
+        model.apply(.toolResult(ToolResult(toolCallID: "c1", isError: false, text: "All of them passed")))
+        #expect(try await AccessibilityText.press("Run, swift test", in: view))
+        let opened = try await AccessibilityText.read(in: view, until: Self.names("All of them passed"))
+        #expect(opened.contains("Expanded") && Self.names("All of them passed")(opened), "\(opened)")
+        #expect(Self.weaves(in: view).count == 1)
+
+        model.apply(.turnFinished(TurnUsage(inputTokens: 1, outputTokens: 1, cacheCreationTokens: 0,
+                                            cacheReadTokens: 0, durationMs: 5_000, outcome: .completed)))
+        let ended = try await AccessibilityText.read(in: view, until: Self.names("Worked 5s"))
+        #expect(ended.contains("Worked 5s · 1 command"), "\(ended)")
+        #expect(ended.contains("Expanded") && Self.names("All of them passed")(ended), "\(ended)")
+        #expect(Self.weaves(in: view).isEmpty)
+    }
+
+    @Test func theChevronOfAnOpenPillClosesIt() async throws {
+        let (_, window) = Self.shown()
+        defer { window.close() }
+        let view = try #require(window.contentView)
+        #expect(try await AccessibilityText.press("Working · swift test", in: view))
+        try await Task.sleep(for: .milliseconds(500))
+        let frames = try await AccessibilityText.frames(in: view) { $0.contains("Expanded") }
+        let button = try #require(frames.first { $0.text == "Working · swift test" }?.frame)
+        let steps = try #require(frames.first { $0.text.contains("Run") }?.frame)
+        let chevron = NSPoint(x: steps.maxX - 8, y: button.midY)
+        await window.click(at: window.convertPoint(fromScreen: chevron))
+        let closed = try await AccessibilityText.read(in: view) { $0.contains("Collapsed") }
+        #expect(closed.contains("Collapsed"), "\(closed)")
+    }
+
+    @Test(arguments: [ThreadDensity.full, .answersOnly]) func otherDensitiesHaveOnePill(density: ThreadDensity) async throws {
+        let (model, window) = Self.shown(density)
+        defer { window.close() }
+        let view = try #require(window.contentView)
+        let texts = try await AccessibilityText.read(in: view, until: Self.names("Working"))
+        let line = try #require(texts.first { $0.hasPrefix("Working") }, "\(texts)")
+        #expect(Self.weaves(in: view).count == 1)
+        #expect(try await !AccessibilityText.press(line, in: view))
+
+        model.apply(.approvalRequested(ApprovalRequest(id: "r", toolCallID: "c1", kind: .questions([]))))
+        let waiting = try await AccessibilityText.read(in: view, until: Self.names("Waiting for you"))
+        #expect(Self.names("Waiting for you")(waiting), "\(waiting)")
+    }
+
     @Test func workingLineShowsFilesRelativeToTheFolder() {
         let folder = URL(fileURLWithPath: "/Users/me/p3-window")
         let edit = ToolCall(id: "e", name: "Edit", kind: .edit, summary: "/Users/me/p3-window/docs/notes.md",

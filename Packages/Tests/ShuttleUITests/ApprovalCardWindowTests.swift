@@ -137,6 +137,194 @@ struct ApprovalCardWindowTests {
         await settle()
     }
 
+    // MARK: - Cards that come and go
+
+    @MainActor @Observable final class Requests {
+        var waiting: [ApprovalRequest] = []
+        @ObservationIgnored var decisions: [String: ApprovalDecision] = [:]
+        @ObservationIgnored var heights: [CGFloat] = []
+    }
+
+    private struct Marker: NSViewRepresentable {
+        final class View: NSView {}
+        func makeNSView(context: Context) -> View { View() }
+        func updateNSView(_ view: View, context: Context) {}
+    }
+
+    private struct StageHarness: View {
+        let requests: Requests
+        let router: ApprovalKeyRouter
+
+        var body: some View {
+            VStack(spacing: 0) {
+                Spacer(minLength: 0)
+                ApprovalStage(request: requests.waiting.first) { request in
+                    ApprovalView(request: request, agentName: "Agent", keys: router) { decision in
+                        requests.decisions[request.id] = decision
+                        requests.waiting.removeFirst()
+                    }
+                    .background(Marker())
+                    .padding(.bottom, 10)
+                }
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { requests.heights.append($0) }
+                Color.gray.frame(height: 90)
+            }
+            .frame(width: 720, height: 700)
+        }
+    }
+
+    private static func stage(settleTime: Duration = .zero) async -> (NSWindow, Requests, ApprovalKeyRouter) {
+        let requests = Requests()
+        let router = ApprovalKeyRouter(settleTime: settleTime)
+        let window = KeyWindow(contentRect: NSRect(x: 200, y: 100, width: 720, height: 700), styleMask: [.borderless],
+                               backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: StageHarness(requests: requests, router: router))
+        window.makeKeyAndOrderFront(nil)
+        await settle()
+        return (window, requests, router)
+    }
+
+    private static func request(_ id: String, _ kind: ApprovalRequest.Kind = bash) -> ApprovalRequest {
+        ApprovalRequest(id: id, toolCallID: nil, kind: kind)
+    }
+
+    private static func cards(in window: NSWindow) -> Int { views(Marker.View.self, in: window.contentView!).count }
+
+    private static func place(of text: String, in window: NSWindow) async throws -> NSPoint {
+        let found = try await AccessibilityText.frames(in: window.contentView!) { $0.contains(text) }
+        let frame = try #require(found.first { $0.text == text }?.frame, "\(found.map(\.text))")
+        return window.convertPoint(fromScreen: NSPoint(x: frame.midX, y: frame.midY))
+    }
+
+    @Test func aCardTakesClicksAtOnce() async throws {
+        let (window, requests, _) = await Self.stage()
+        defer { window.close() }
+        requests.waiting = [Self.request("first")]
+        try await Task.sleep(for: .milliseconds(500))
+        let allow = try await Self.place(of: "1, Allow", in: window)
+        requests.waiting = []
+        try await Task.sleep(for: .milliseconds(600))
+
+        requests.waiting = [Self.request("second")]
+        try await Task.sleep(for: .milliseconds(20))
+        await window.click(at: allow)
+        #expect(requests.decisions["second"] == .allow)
+    }
+
+    @Test func theNextCardDoesNotFallFirst() async throws {
+        let (window, requests, router) = await Self.stage(settleTime: .milliseconds(300))
+        defer { window.close() }
+        requests.waiting = [Self.request("first"), Self.request("second")]
+        try await Task.sleep(for: .milliseconds(500))
+        let height = try #require(requests.heights.last)
+        #expect(height > 100)
+        requests.heights = []
+        #expect(router.handle(.confirm, isRepeat: false))
+        try await Task.sleep(for: .milliseconds(60))
+        #expect(requests.decisions == ["first": .allow])
+        #expect(!router.handle(.confirm, isRepeat: false), "a late Return isn't for the next card")
+        #expect(Self.cards(in: window) == 1)
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(requests.heights.allSatisfy { abs($0 - height) < 1 }, "\(requests.heights)")
+        #expect(router.handle(.digit(1), isRepeat: false))
+        #expect(requests.decisions["second"] == .allow)
+    }
+
+    @Test func anAnsweredCardSinksOutOfReach() async throws {
+        let (window, requests, router) = await Self.stage()
+        defer { window.close() }
+        requests.waiting = [Self.request("only")]
+        try await Task.sleep(for: .milliseconds(500))
+        let allow = try await Self.place(of: "1, Allow", in: window)
+        #expect(router.handle(.digit(1), isRepeat: false))
+        try await Task.sleep(for: .milliseconds(60))
+        #expect(requests.heights.last == 0, "the thread has the room at once")
+        #expect(Self.cards(in: window) == 1, "it still sinks")
+        #expect(!router.hasCard && !router.handle(.confirm, isRepeat: false))
+        requests.decisions = [:]
+        await window.click(at: allow)
+        #expect(requests.decisions.isEmpty)
+        try await Task.sleep(for: .milliseconds(600))
+        #expect(Self.cards(in: window) == 0)
+    }
+
+    @Test func aCardThatComesWhileOneSinksIsTheOnlyOne() async throws {
+        let (window, requests, router) = await Self.stage()
+        defer { window.close() }
+        requests.waiting = [Self.request("first")]
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(router.handle(.digit(1), isRepeat: false))
+        try await Task.sleep(for: .milliseconds(80))
+        requests.waiting = [Self.request("second")]
+        try await Task.sleep(for: .milliseconds(700))
+        #expect(Self.cards(in: window) == 1)
+        #expect((requests.heights.last ?? 0) > 100)
+        #expect(router.handle(.digit(1), isRepeat: false))
+        #expect(requests.decisions["second"] == .allow)
+    }
+
+    /// An agent that turns an answer down asks again with the same id, while the card may still sink.
+    @Test func aRequestThatComesBackTakesAnAnswerAgain() async throws {
+        let (window, requests, router) = await Self.stage(settleTime: .milliseconds(300))
+        defer { window.close() }
+        requests.waiting = [Self.request("same", Self.plan)]
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(router.handle(.digit(1), isRepeat: false))
+        #expect(requests.decisions["same"] != nil)
+        requests.decisions = [:]
+        try await Task.sleep(for: .milliseconds(80))
+        requests.waiting = [Self.request("same", Self.plan)]
+        try await Task.sleep(for: .milliseconds(80))
+        #expect(!router.handle(.confirm, isRepeat: false), "a late Return isn't for it")
+        try await Task.sleep(for: .milliseconds(600))
+        #expect(Self.cards(in: window) == 1 && router.hasCard)
+        #expect(router.handle(.digit(1), isRepeat: false))
+        #expect(requests.decisions["same"] != nil)
+    }
+
+    @Test func twoQuestionsSayWhichOne() async throws {
+        func question(_ text: String) -> AgentQuestion {
+            AgentQuestion(question: text, header: nil, options: [.init(label: "Yes " + text, detail: nil)],
+                          allowsMultiple: false)
+        }
+        let (window, requests, router) = await Self.stage()
+        defer { window.close() }
+        let view = try #require(window.contentView)
+        requests.waiting = [Self.request("two", .questions([question("A?"), question("B?")]))]
+        #expect(try await AccessibilityText.read(in: view) { $0.contains("1 of 2") }.contains("1 of 2"))
+        #expect(router.handle(.digit(1), isRepeat: false))
+        let second = try await AccessibilityText.read(in: view) { $0.contains("2 of 2") }
+        #expect(second.contains("2 of 2") && second.contains("B?"), "\(second)")
+        #expect(router.handle(.digit(1), isRepeat: false))
+        #expect(router.handle(.confirm, isRepeat: false))
+        #expect(requests.decisions["two"] == .answer(["A?": ["Yes A?"], "B?": ["Yes B?"]]))
+
+        requests.waiting = [Self.request("one", .questions([question("C?")]))]
+        let single = try await AccessibilityText.read(in: view) { $0.contains("C?") }
+        #expect(single.contains("C?") && !single.contains { $0.contains(" of ") }, "\(single)")
+    }
+
+    @Test func aPlanStartsOpenAndFolds() async throws {
+        let (window, requests, router) = await Self.stage()
+        defer { window.close() }
+        let view = try #require(window.contentView)
+        requests.waiting = [Self.request("plan", Self.plan)]
+        func hasText(_ texts: [String]) -> Bool { texts.contains { $0.contains("Create hello.txt") } }
+        let open = try await AccessibilityText.read(in: view, until: hasText)
+        #expect(hasText(open), "\(open)")
+        let choices = ApprovalChoices.forPlan(approvals: ApprovalTestData.plan(offersAuto: true)).map(\.title)
+            .filter { title in open.contains { $0.contains(title) } }
+        #expect(choices.count >= 2, "\(open)")
+
+        #expect(try await AccessibilityText.press("Fold plan", in: view))
+        let folded = try await AccessibilityText.read(in: view) { !hasText($0) && !$0.isEmpty }
+        #expect(!hasText(folded) && folded.contains("Plan"), "\(folded)")
+        #expect(choices.allSatisfy { title in folded.contains { $0.contains(title) } }, "\(folded)")
+        #expect(router.handle(.digit(1), isRepeat: false))
+        #expect(requests.decisions["plan"] != nil)
+    }
+
     // MARK: - Return in a card's text field sends what the field says
 
     private static let plan = ApprovalRequest.Kind.plan(text: "1. Create hello.txt\n2. Read it back",
@@ -536,7 +724,7 @@ extension ApprovalCardWindowTests {
 
             var body: some View {
                 VStack(spacing: 0) {
-                    if let request = desk.request {
+                    ApprovalStage(request: desk.request) { request in
                         ApprovalView(request: request, agentName: "Claude", keys: desk.router,
                                      chooseFolder: desk.chooseFolder) { desk.decisions.append($0) }
                             .focused($isCardFocused)
@@ -736,6 +924,31 @@ extension ApprovalCardWindowTests {
             #expect(desk.panelsOpened == 1)
             await desk.closePanel(choosing: "/tmp/trips")
             #expect(desk.decisions == [Self.saveInTrips])
+        }
+
+        /// The card is still there to sink, but its panel isn't its any more.
+        @Test func aWithdrawnRequestTakesItsFolderPanelAlongAtOnce() async {
+            let desk = await Desk(.file)
+            defer { desk.window.close() }
+            await desk.press("2", code: 19)
+            await desk.waitUntil { desk.isPanelOpen }
+            #expect(desk.isPanelOpen)
+            desk.request = nil
+            try? await Task.sleep(for: .milliseconds(100))
+            await desk.closePanel(choosing: "/tmp/trips")
+            #expect(desk.wasPanelCancelled && desk.decisions.isEmpty)
+        }
+
+        @Test func aKeyReleasedAfterTheRequestIsGoneOpensNoPanel() async {
+            let desk = await Desk(.file)
+            defer { desk.window.close() }
+            desk.keysDown = [19]
+            await desk.press("2", code: 19)
+            desk.request = nil
+            try? await Task.sleep(for: .milliseconds(60))
+            desk.keysDown = []
+            try? await Task.sleep(for: .milliseconds(200))
+            #expect(desk.panelsOpened == 0)
         }
 
         @Test func choosingAfterTheRequestIsGoneDoesNothing() async {

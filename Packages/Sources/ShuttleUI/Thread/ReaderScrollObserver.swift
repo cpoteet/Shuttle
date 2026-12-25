@@ -14,19 +14,26 @@ nonisolated enum ReaderScroll: Equatable {
 
 // See docs/notes/implementation-notes.md#following-the-thread
 struct ReaderScrollObserver: NSViewRepresentable {
+    var ride: EndRide?
     let onScroll: (ReaderScroll) -> Void
 
     func makeNSView(context: Context) -> ReaderScrollView { ReaderScrollView() }
 
     func updateNSView(_ view: ReaderScrollView, context: Context) {
         view.onScroll = onScroll
+        view.ride = ride
     }
 }
 
 final class ReaderScrollView: NSView {
     var onScroll: (ReaderScroll) -> Void = { _ in }
+    var ride: EndRide? {
+        didSet { ride?.scrollView = scrollView }
+    }
 
-    private weak var scrollView: NSScrollView?
+    private weak var scrollView: NSScrollView? {
+        didSet { ride?.scrollView = scrollView }
+    }
     private var offset: CGFloat = 0
     private var previousOffset: CGFloat = 0
     private var observers: [any NSObjectProtocol] = []

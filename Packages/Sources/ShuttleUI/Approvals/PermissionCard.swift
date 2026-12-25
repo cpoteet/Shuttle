@@ -2,7 +2,6 @@ import ShuttleCore
 import SwiftUI
 
 struct PermissionCard: View {
-    let id: String
     let name: String
     let summary: String
     let detail: String?
@@ -17,6 +16,7 @@ struct PermissionCard: View {
     let link: URL?
     let changes: [ProposedChangeRows]
     let takesNote: Bool
+    let toolKind: ToolKind?
     let chooseFolder: () async -> URL?
     let respond: (ApprovalDecision) -> Void
 
@@ -33,6 +33,7 @@ struct PermissionCard: View {
     @State private var isAnswered = false
     @State private var gate = KeyEventGate()
     @Environment(\.panelBack) private var panelBack
+    @Environment(\.isCardLeaving) private var isLeaving
     @State private var showsInput = false
     @State private var focusesNoteWhenShown = false
     /// Set from the choice until the panel closes; the card takes no other answer meanwhile.
@@ -63,7 +64,7 @@ struct PermissionCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             VStack(alignment: .leading, spacing: 3) {
-                Text(verbatim: name).font(ApprovalLook.titleFont)
+                CardHeader(symbol: Self.symbol(call: call, toolKind: toolKind), thread: 1, title: name)
                 if let requester {
                     Text(verbatim: ApprovalLook.askedBy(requester))
                         .font(ApprovalLook.detailFont)
@@ -101,8 +102,13 @@ struct PermissionCard: View {
             }
         }
         .approvalCard()
-        .approvalKeys(id: id, router: keys, focus: $focus, card: .card, handle: handle)
+        .approvalKeys(router: keys, focus: $focus, card: .card, handle: handle)
         .task(id: folderPick) { await pickFolder() }
+        .onChange(of: isLeaving) { if isLeaving { folderPick = nil } }
+    }
+
+    static func symbol(call: ToolCall?, toolKind: ToolKind?) -> String {
+        ToolRowView.symbol(for: call?.kind ?? toolKind ?? .command)
     }
 
     private var summaryBlock: some View {
@@ -179,7 +185,7 @@ struct PermissionCard: View {
     }
 
     private func openFolderPanel() {
-        guard !isAnswered, folderPick == nil else { return }
+        guard !isAnswered, !isLeaving, folderPick == nil else { return }
         folderPick = FolderPick(key: heldKey.pressed())
     }
 
@@ -228,7 +234,7 @@ struct PermissionCard: View {
     }
 
     private func send(_ decision: ApprovalDecision) {
-        guard !isAnswered, folderPick == nil else { return }
+        guard !isAnswered, !isLeaving, folderPick == nil else { return }
         isAnswered = true
         respond(decision)
     }

@@ -15,6 +15,9 @@ struct UserMessageView: View {
     let onOpenImage: (ThreadAttachment) -> Void
     let sendNow: SendNowState?
     let onSendNow: () -> Void
+    /// Set for the message sent last.
+    let flight: SendFlight?
+    let id: UUID?
 
     static let footerHeight: CGFloat = 20
 
@@ -24,7 +27,8 @@ struct UserMessageView: View {
          sentAt: Date? = nil, skillNames: Set<String> = [],
          bytes: @escaping (ThreadAttachment) -> Data? = { _ in nil },
          onOpenImage: @escaping (ThreadAttachment) -> Void = { _ in }, sendNow: SendNowState? = nil,
-         onSendNow: @escaping () -> Void = {}, hover: MessageHover = MessageHover()) {
+         onSendNow: @escaping () -> Void = {}, flight: SendFlight? = nil, id: UUID? = nil,
+         hover: MessageHover = MessageHover()) {
         self.text = text
         self.attachments = attachments
         self.isCommand = isCommand
@@ -35,6 +39,8 @@ struct UserMessageView: View {
         self.onOpenImage = onOpenImage
         self.sendNow = sendNow
         self.onSendNow = onSendNow
+        self.flight = flight
+        self.id = id
         _hover = State(initialValue: hover)
     }
 
@@ -52,6 +58,7 @@ struct UserMessageView: View {
                     UserBubble(text: text, isCommand: isCommand, sentAt: sentAt, skillNames: skillNames) {
                         hover.copy(text)
                     }
+                    .modifier(FlightTarget(flight: flight, id: id, isCommand: isCommand, skillNames: skillNames))
                 }
             }
             // An overlay, so hovering lays out no row; see docs/notes/implementation-notes.md#following-the-thread
@@ -65,6 +72,7 @@ struct UserMessageView: View {
         .frame(maxWidth: .infinity, alignment: .trailing)
         .contentShape(Rectangle())
         .onHover { hover.isOver = $0 }
+        .modifier(RisesInPlace(flight: flight, id: id))
     }
 
     static func copy(_ text: String, to pasteboard: NSPasteboard = .general) {

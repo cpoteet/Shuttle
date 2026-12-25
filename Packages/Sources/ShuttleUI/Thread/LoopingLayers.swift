@@ -5,18 +5,13 @@ import SwiftUI
 struct LoopingLayers<Drawn: LoopingLayerView>: NSViewRepresentable {
     let make: () -> Drawn
     let isStill: Bool
-    var tint: Color?
+    var update: (Drawn) -> Void = { _ in }
 
-    func makeNSView(context: Context) -> Drawn {
-        let view = make()
-        view.tint = tint
-        view.isStill = isStill
-        return view
-    }
+    func makeNSView(context: Context) -> Drawn { make() }
 
     func updateNSView(_ view: Drawn, context: Context) {
-        view.tint = tint
         view.isStill = isStill
+        update(view)
     }
 }
 
@@ -25,10 +20,6 @@ class LoopingLayerView: NSView {
 
     var isStill = false {
         didSet { if isStill != oldValue { restartLoops() } }
-    }
-
-    var tint: Color? {
-        didSet { if tint != oldValue { needsDisplay = true } }
     }
 
     // MARK: - For subclasses
@@ -99,12 +90,12 @@ class LoopingLayerView: NSView {
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-    private func restartLoops() {
+    final func restartLoops() {
         for drawn in drawnLayers { drawn.removeAnimation(forKey: Self.loopKey) }
         withoutActions(startLoops)
     }
 
-    private func withoutActions(_ change: () -> Void) {
+    final func withoutActions(_ change: () -> Void) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         change()

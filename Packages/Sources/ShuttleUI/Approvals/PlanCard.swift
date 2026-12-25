@@ -2,7 +2,6 @@ import ShuttleCore
 import SwiftUI
 
 struct PlanCard: View {
-    let id: String
     let text: String
     let approvals: [ModeSwitch]
     let agentName: String
@@ -11,10 +10,12 @@ struct PlanCard: View {
 
     private enum Field { case card, note }
 
+    @State private var isFolded = false
     @State private var note = ""
     @State private var isAnswered = false
     @State private var gate = KeyEventGate()
     @Environment(\.panelBack) private var panelBack
+    @Environment(\.isCardLeaving) private var isLeaving
     @FocusState private var focus: Field?
 
     private var choices: [ApprovalChoice] { ApprovalChoices.forPlan(approvals: approvals) }
@@ -23,8 +24,8 @@ struct PlanCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Plan").font(ApprovalLook.titleFont)
-            plan
+            CardHeader(symbol: "list.bullet.rectangle", thread: 0, title: "Plan") { foldButton }
+            if !isFolded { plan }
             VStack(alignment: .leading, spacing: 2) {
                 ForEach(approvalChoices) { choice in
                     ApprovalChoiceRow(key: choice.key, title: AttributedString(choice.title),
@@ -36,7 +37,20 @@ struct PlanCard: View {
             feedback
         }
         .approvalCard()
-        .approvalKeys(id: id, router: keys, focus: $focus, card: .card, handle: handle)
+        .approvalKeys(router: keys, focus: $focus, card: .card, handle: handle)
+    }
+
+    private var foldButton: some View {
+        Button { isFolded.toggle() } label: {
+            Image(systemName: isFolded ? "chevron.right" : "chevron.down")
+                .font(.symbol(10, .semibold))
+                .foregroundStyle(ShuttleTheme.secondaryText)
+                .frame(width: 28, height: 22)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(isFolded ? "Show plan" : "Fold plan")
+        .accessibilityLabel(Text(isFolded ? "Show plan" : "Fold plan"))
     }
 
     private var plan: some View {
@@ -87,7 +101,7 @@ struct PlanCard: View {
     }
 
     private func send(_ decision: ApprovalDecision) {
-        guard !isAnswered else { return }
+        guard !isAnswered, !isLeaving else { return }
         isAnswered = true
         respond(decision)
     }

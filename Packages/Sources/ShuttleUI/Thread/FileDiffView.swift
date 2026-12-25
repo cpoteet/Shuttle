@@ -95,7 +95,7 @@ struct FileDiffView: View {
                 }
                 if shown.count < rows.count {
                     Button("\(rows.count - shown.count) more lines") { showsAll = true }
-                        .buttonStyle(.link)
+                        .buttonStyle(ActivityLinkButtonStyle())
                         .padding(12)
                 }
             }

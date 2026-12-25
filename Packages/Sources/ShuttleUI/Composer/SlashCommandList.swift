@@ -9,6 +9,7 @@ struct SlashCommandList: View {
     var onTab: (SlashTab) -> Void = { _ in }
     var onHover: (Int, Bool) -> Void = { _, _ in }
     let onPick: (SlashCommand) -> Void
+    @Environment(\.menuRoom) private var room
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -22,7 +23,7 @@ struct SlashCommandList: View {
                     .foregroundStyle(ShuttleTheme.secondaryText)
                     .padding(16)
             } else {
-                SlashTabbedRows(tabs: tabs, selection: selection, maxHeight: 372, onTab: onTab, onHover: onHover,
+                SlashTabbedRows(tabs: tabs, selection: selection, maxHeight: min(372, max(room - 40, 160)), onTab: onTab, onHover: onHover,
                                 onPick: onPick)
             }
         }

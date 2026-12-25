@@ -74,9 +74,9 @@ struct AudioPlayer: View {
             Button(action: playback.toggle) {
                 Image(systemName: playback.isPlaying ? "pause.fill" : "play.fill")
                     .font(.symbol(14))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(ActivityPalette.onAccent)
                     .frame(width: 34, height: 34)
-                    .background(ActivityPalette.link, in: Circle())
+                    .background(ActivityPalette.accent, in: Circle())
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)

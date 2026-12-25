@@ -60,7 +60,8 @@ These are starting values. The other colors in `ActivityPalette` (greys, hover f
 - **Thread colors are never the only sign of anything.** Orange and gold are too faint on cream for that (2.9:1 and 1.7:1), so a folder's mark always stands beside its name.
 - **Text on a selected row uses the main text color**, its time included: secondary text reaches only 4.0:1 there in dark.
 - **The accent is light in dark mode**, so whatever sits on it needs the "on the accent" color. White is written out today in the Tasks count and the Fast switch's knob.
-- Links and code highlighting keep their hues. Settings, sheets and alerts stay standard.
+- **Links are teal**, `#1B6B61` in light and `#6FD3C4` in dark, and so are skill names and commands: Chris found the old blue out of place on 2026-12-24. In code, the blues became navy and teal. Settings, sheets and alerts stay standard.
+- **Words in the sidebar** have a color only when something needs Chris. "Working", "Finished" and "Clear" are secondary text, and a row that just changed lights up in gold.
 - **System controls** (switches, standard buttons, text selection) take their color from the app's `AccentColor`, today the same blue as the palette's accent. It becomes navy `#1B3A57` in light and `#44739C` in dark, since cream would make a switched-on switch look off. The palette gets an entry for it, and the test that ties the two together checks that entry. A Mac set to an accent of its own keeps it.
 
 ## Shape and type
