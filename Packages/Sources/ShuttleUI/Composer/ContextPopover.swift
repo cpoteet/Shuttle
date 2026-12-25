@@ -79,7 +79,7 @@ public struct ContextPopover: View {
         ComposerMenuCard(width: Self.width, padding: 0) {
             ScrollView {
                 content
-                    .font(.system(size: 12))
+                    .font(.system(size: TypeSize.small))
                     .monospacedDigit()
                     .padding(Self.padding)
                     .frame(width: Self.width, alignment: .leading)
@@ -140,7 +140,7 @@ public struct ContextPopover: View {
 
     private var title: some View {
         Text("Context")
-            .font(.system(size: 13, weight: .semibold))
+            .font(.system(size: TypeSize.body, weight: .semibold))
             .accessibilityAddTraits(.isHeader)
     }
 
@@ -215,7 +215,7 @@ public struct ContextPopover: View {
                         .rotationEffect(.degrees(isOpen ? 90 : 0))
                         .frame(width: 8)
                     Text(verbatim: "\(list.title) · \(list.items.count)")
-                        .font(.system(size: 12))
+                        .font(.system(size: TypeSize.small))
                         .lineLimit(1)
                 }
             }
@@ -250,7 +250,7 @@ public struct ContextPopover: View {
                 .fixedSize()
                 .layoutPriority(2)
         }
-        .font(.system(size: 11.5))
+        .font(.system(size: TypeSize.small))
         .lineLimit(1)
         .padding(.leading, 16)
         .frame(height: Self.itemHeight)

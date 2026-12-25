@@ -36,7 +36,7 @@ private struct AttachmentStripItem: View {
     @State private var isHovered = false
     @State private var thumbnail: Thumbnail?
 
-    static let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+    static let shape = Corner.shape(Corner.row)
 
     var body: some View {
         content
@@ -47,7 +47,7 @@ private struct AttachmentStripItem: View {
                 if isHovered {
                     Button(action: onRemove) {
                         Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 15))
+                            .font(.symbol(15))
                             .symbolRenderingMode(.palette)
                             .foregroundStyle(.white, .black.opacity(0.65))
                     }
@@ -80,15 +80,15 @@ private struct AttachmentStripItem: View {
         } else {
             HStack(spacing: 8) {
                 Image(systemName: attachment.kind == .document ? "doc.richtext" : "doc")
-                    .font(.system(size: 18))
+                    .font(.symbol(18))
                     .foregroundStyle(ShuttleTheme.secondaryText)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(attachment.name)
-                        .font(.system(size: 12.5))
+                        .font(.system(size: TypeSize.detail))
                         .lineLimit(1)
                         .truncationMode(.middle)
                     Text(kindName)
-                        .font(.system(size: 11))
+                        .font(.system(size: TypeSize.small))
                         .foregroundStyle(ShuttleTheme.secondaryText)
                 }
             }

@@ -34,7 +34,7 @@ private struct TaskChipLabel: View {
                 }
             }
         }
-        .font(.system(size: 12.5))
+        .font(.system(size: TypeSize.detail))
         .padding(.horizontal, 12)
         .frame(height: 30)
         .background(ActivityPalette.taskChip.opacity(isHovered ? 0.8 : 1), in: Capsule())

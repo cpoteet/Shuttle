@@ -52,7 +52,7 @@ public struct NoticePill: View {
                 .foregroundStyle(ActivityPalette.secondary)
                 .fixedSize()
         }
-        .font(.system(size: 13))
+        .font(.system(size: TypeSize.body))
         .padding(.horizontal, 12)
         .frame(height: 32)
         .background(ActivityPalette.card, in: Capsule())

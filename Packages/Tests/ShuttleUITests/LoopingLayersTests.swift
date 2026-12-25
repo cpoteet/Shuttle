@@ -61,12 +61,13 @@ struct LoopingLayersTests {
 
     @Test func aWorkingSessionSpinsAndTurnsWhiteWhenItsRowIsSelected() async throws {
         let window = Self.window(StatusIcon(look: StatusLook(.working)))
+        window.appearance = NSAppearance(named: .aqua)
         defer { window.close() }
         try await Task.sleep(for: .milliseconds(200))
         let view = try #require(Self.looping(in: window.contentView))
         #expect(Self.loops(of: view).count == 1)
-        let blue = try Self.arcColor(of: view)
-        #expect(blue.redComponent < 0.5)
+        let navy = try Self.arcColor(of: view)
+        #expect(navy.redComponent < 0.5)
 
         window.contentView = NSHostingView(rootView: ScrollView {
             StatusIcon(look: StatusLook(.working), color: .white)
@@ -76,7 +77,7 @@ struct LoopingLayersTests {
         #expect(try Self.arcColor(of: selected).redComponent > 0.99)
         selected.tint = nil
         try await Task.sleep(for: .milliseconds(200))
-        #expect(try Self.arcColor(of: selected) == blue)
+        #expect(try Self.arcColor(of: selected) == navy)
     }
 
     @Test func aStatusOtherThanWorkingStandsStill() async throws {

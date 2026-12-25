@@ -38,7 +38,8 @@ struct ComposerMenuCard<Content: View>: View {
         }
         .padding(padding)
         .frame(width: width, alignment: .leading)
-        .background(Color(nsColor: .textBackgroundColor), in: ComposerLook.menuShape)
+        .foregroundStyle(ActivityPalette.text)
+        .background(ActivityPalette.card, in: ComposerLook.menuShape)
         .overlay(ComposerLook.menuShape.strokeBorder(ShuttleTheme.hairline, lineWidth: 1))
         .clipShape(ComposerLook.menuShape)
     }
@@ -62,8 +63,8 @@ struct MenuRowStyle: ButtonStyle {
 
         var body: some View {
             configuration.label
-                .font(.system(size: 13))
-                .foregroundStyle(isEnabled ? Color.primary : ShuttleTheme.tertiaryText)
+                .font(.system(size: TypeSize.body))
+                .foregroundStyle(isEnabled ? ActivityPalette.text : ShuttleTheme.tertiaryText)
                 .padding(.horizontal, 10)
                 .padding(.vertical, verticalPadding)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -96,7 +97,7 @@ struct MenuSectionHeader: View {
 
     var body: some View {
         Text(title)
-            .font(.system(size: 11, weight: .semibold))
+            .font(.system(size: TypeSize.small, weight: .semibold))
             .kerning(0.4)
             .textCase(.uppercase)
             .foregroundStyle(ShuttleTheme.secondaryText)
@@ -108,7 +109,7 @@ struct MenuSectionHeader: View {
 struct MenuCheck: View {
     var body: some View {
         Image(systemName: "checkmark")
-            .font(.system(size: 11, weight: .semibold))
+            .font(.symbol(11, .semibold))
             .foregroundStyle(ShuttleTheme.accent)
             .frame(width: 14)
             .accessibilityHidden(true)
@@ -120,7 +121,7 @@ struct MenuTrailingText: View {
 
     var body: some View {
         Text(text)
-            .font(.system(size: 12))
+            .font(.system(size: TypeSize.small))
             .foregroundStyle(ShuttleTheme.secondaryText)
     }
 }
@@ -128,7 +129,7 @@ struct MenuTrailingText: View {
 struct MenuChevron: View {
     var body: some View {
         Image(systemName: "chevron.right")
-            .font(.system(size: 9, weight: .semibold))
+            .font(.symbol(9, .semibold))
             .foregroundStyle(ShuttleTheme.secondaryText)
             .accessibilityHidden(true)
     }

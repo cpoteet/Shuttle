@@ -31,23 +31,26 @@ struct WorkSummaryView: View {
                 rowToggles?.onToggle(!isExpanded)
                 withAnimation(.easeInOut(duration: 0.2)) { isExpanded.toggle() }
             } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                        .font(.system(size: 9, weight: .semibold))
-                        .foregroundStyle(ShuttleTheme.tertiaryText)
+                HStack(spacing: 7) {
                     if isRunning { PulseRingView() }
                     label
-                        .font(.system(size: 12.5))
+                        .font(.system(size: TypeSize.detail))
                         .foregroundStyle(ShuttleTheme.secondaryText)
                         .lineLimit(1)
                         .truncationMode(.middle)
+                    Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                        .font(.symbol(9, .semibold))
+                        .foregroundStyle(ShuttleTheme.tertiaryText)
+                        .frame(width: 10)
                 }
-                .padding(.vertical, 6)
-                .padding(.leading, 10)
-                .padding(.trailing, 12)
-                .background(ShuttleTheme.rowBackground, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(ShuttleTheme.hairline, lineWidth: 0.5))
+                .padding(.vertical, isRunning ? 6 : 4)
+                .padding(.horizontal, isRunning ? 12 : 0)
+                .background {
+                    if isRunning {
+                        Corner.shape(Corner.row).fill(ShuttleTheme.rowBackground)
+                            .strokeBorder(ShuttleTheme.hairline, lineWidth: 0.5)
+                    }
+                }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)

@@ -73,9 +73,9 @@ import Testing
             bytes.withUnsafeBytes { (pixels: UnsafeRawBufferPointer) in
                 var (minX, minY, maxX, maxY) = (Int.max, Int.max, -1, -1)
                 for y in (top * 2)..<high {
-                    let reds = stride(from: y * rowBytes, to: y * rowBytes + wide * 4, by: 4)
-                    guard let first = reds.first(where: { pixels[$0] < 247 }),
-                          let last = reds.reversed().first(where: { pixels[$0] < 247 }) else { continue }
+                    let blues = stride(from: y * rowBytes + 2, to: y * rowBytes + wide * 4, by: 4)
+                    guard let first = blues.first(where: { pixels[$0] < 247 }),
+                          let last = blues.reversed().first(where: { pixels[$0] < 247 }) else { continue }
                     minX = min(minX, (first - y * rowBytes) / 4)
                     maxX = max(maxX, (last - y * rowBytes) / 4)
                     (minY, maxY) = (min(minY, y), y)

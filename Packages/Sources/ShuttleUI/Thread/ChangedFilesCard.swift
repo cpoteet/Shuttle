@@ -27,7 +27,7 @@ struct ChangedFilesCard: View {
         VStack(alignment: .leading, spacing: 0) {
             header
             ForEach(Array(shownFiles(all: showsAll).enumerated()), id: \.element.path) { index, file in
-                if index > 0 { Divider().padding(.leading, 14) }
+                if index > 0 { Hairline().padding(.leading, 14) }
                 fileRow(file)
             }
             if files.count > Self.mostFilesShownWhole { showMoreRow }
@@ -57,7 +57,7 @@ struct ChangedFilesCard: View {
             withAnimation(.easeInOut(duration: 0.2)) { showsAll.toggle() }
         } label: {
             Text(verbatim: showsAll ? "Show less" : "Show \(files.count - Self.filesShownFolded) more")
-                .font(.system(size: 13))
+                .font(.system(size: TypeSize.body))
                 .foregroundStyle(ShuttleTheme.secondaryText)
                 .padding(.leading, 26)
                 .padding(.horizontal, 14)
@@ -66,14 +66,14 @@ struct ChangedFilesCard: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .overlay(alignment: .top) { Divider().padding(.leading, 14) }
+        .overlay(alignment: .top) { Hairline().padding(.leading, 14) }
     }
 
     private var header: some View {
         HStack(spacing: 8) {
             Text(verbatim: files.count == 1 ? "1 file changed" : "\(files.count) files changed")
-                .font(.system(size: 12.5))
-                .foregroundStyle(ShuttleTheme.secondaryText)
+                .font(.heading(TypeSize.body))
+                .foregroundStyle(ActivityPalette.text)
             if files.contains(where: { $0.lineCount != .unknown }) {
                 LineCounts(added: files.reduce(0) { $0 + $1.added }, removed: files.reduce(0) { $0 + $1.removed })
             }
@@ -85,7 +85,7 @@ struct ChangedFilesCard: View {
         .padding(.trailing, 8)
         .padding(.vertical, 5)
         .background(ShuttleTheme.rowBackground)
-        .overlay(alignment: .bottom) { Divider() }
+        .overlay(alignment: .bottom) { Hairline() }
     }
 
     @ViewBuilder
@@ -100,7 +100,7 @@ struct ChangedFilesCard: View {
             }
         } else if availability == .undone {
             Text("Undone")
-                .font(.system(size: 12.5))
+                .font(.system(size: TypeSize.detail))
                 .foregroundStyle(ShuttleTheme.secondaryText)
         }
     }
@@ -111,19 +111,19 @@ struct ChangedFilesCard: View {
         } label: {
             HStack(spacing: 10) {
                 Image(systemName: file.isFromCommand ? "terminal" : "doc")
-                    .font(.system(size: 12))
+                    .font(.symbol(12))
                     .foregroundStyle(ShuttleTheme.secondaryText)
                     .frame(width: 16)
                     .accessibilityLabel(file.isFromCommand ? "Changed by a command" : "")
                     .accessibilityHidden(!file.isFromCommand)
                 Text(verbatim: URL(fileURLWithPath: file.path).lastPathComponent)
-                    .font(.system(size: 13.5))
+                    .font(.system(size: TypeSize.body))
                     .lineLimit(1)
                     .layoutPriority(1)
                 let parent = FilePaths.parent(of: file.path, in: folder)
                 if !parent.isEmpty {
                     Text(verbatim: parent)
-                        .font(.system(size: 12))
+                        .font(.system(size: TypeSize.small))
                         .foregroundStyle(ShuttleTheme.secondaryText)
                         .lineLimit(1)
                         .truncationMode(.head)
@@ -131,7 +131,7 @@ struct ChangedFilesCard: View {
                 Spacer(minLength: 8)
                 if file.isDeleted {
                     Text("Deleted")
-                        .font(.system(size: 12))
+                        .font(.system(size: TypeSize.small))
                         .foregroundStyle(ShuttleTheme.secondaryText)
                 }
                 if file.lineCount != .unknown { LineCounts(added: file.added, removed: file.removed) }
@@ -156,11 +156,11 @@ struct ChangedFilesCard: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            .font(.system(size: 12))
+            .font(.system(size: TypeSize.small))
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 14)
             .padding(.vertical, 8)
-            .overlay(alignment: .top) { Divider() }
+            .overlay(alignment: .top) { Hairline() }
         }
     }
 

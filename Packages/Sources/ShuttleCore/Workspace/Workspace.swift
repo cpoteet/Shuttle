@@ -5,11 +5,22 @@ public struct Project: Identifiable, Codable, Equatable, Sendable {
     public let id: UUID
     public let folder: URL
     public var name: String
+    // See docs/notes/implementation-notes.md#folder-threads
+    public var thread: FolderThread?
 
-    public init(id: UUID = UUID(), folder: URL, name: String) {
+    public init(id: UUID = UUID(), folder: URL, name: String, thread: FolderThread? = nil) {
         self.id = id
         self.folder = folder
         self.name = name
+        self.thread = thread
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        folder = try container.decode(URL.self, forKey: .folder)
+        name = try container.decode(String.self, forKey: .name)
+        thread = try? container.decodeIfPresent(FolderThread.self, forKey: .thread)
     }
 }
 
@@ -245,7 +256,7 @@ public final class Workspace {
         let unresolved = storage.appending(path: "No Folder")
         let ownFolder = HistoryWatcher.canonicalPath(unresolved)
         noFolder = Project(id: Project.noFolderID, folder: URL(fileURLWithPath: ownFolder, isDirectory: true),
-                           name: "No folder")
+                           name: "No folder", thread: .navy)
         self.store = WorkspaceStore(storage: storage)
         self.catalogStore = CatalogStore(storage: storage)
         self.activityStore = ActivityStore(storage: storage)
@@ -255,7 +266,7 @@ public final class Workspace {
         // As text: resolving could wait for a network volume at every launch.
         let own = [noFolder.folder, unresolved]
         let kept = state.projects.filter { project in !own.contains { Self.sameText($0, project.folder) } }
-        projects = kept
+        projects = Self.givingThreads(to: kept)
         noFolderIndex = min(max(state.noFolderIndex, 0), kept.count)
         titles = state.titles
         generatedTitles = state.generatedTitles
@@ -276,7 +287,7 @@ public final class Workspace {
         otherEnginesUsage = usage
         if var selection = state.selection, byID[selection.engine] != nil,
            let saved = ([noFolder] + state.projects).first(where: { $0.id == selection.projectID }) {
-            if !projects.contains(saved) {
+            if !kept.contains(saved) {
                 selection = SessionRef(engine: selection.engine, sessionID: selection.sessionID,
                                        projectID: Project.noFolderID)
             }
@@ -284,9 +295,18 @@ public final class Workspace {
             restoredSelection = selection
         }
         rebuildSessions()
+        if projects != kept { save() }
     }
 
     // MARK: - Projects
+
+    private static func givingThreads(to projects: [Project]) -> [Project] {
+        var projects = projects
+        for index in projects.indices where projects[index].thread == nil {
+            projects[index].thread = .leastUsed(in: projects.compactMap(\.thread))
+        }
+        return projects
+    }
 
     /// What the sidebar lists, in its order.
     public var sections: [Project] { projects[..<noFolderIndex] + [noFolder] + projects[noFolderIndex...] }
@@ -314,7 +334,8 @@ public final class Workspace {
         let real = URL(fileURLWithPath: HistoryWatcher.canonicalPath(folder))
         if Self.sameText(real, noFolder.folder) { return noFolder }
         if let existing = projects.first(where: { Self.samePath($0.folder, folder) }) { return existing }
-        let project = Project(folder: folder, name: folder.lastPathComponent)
+        let project = Project(folder: folder, name: folder.lastPathComponent,
+                              thread: .leastUsed(in: projects.compactMap(\.thread)))
         projects.append(project)
         save()
         rebuildSessions()

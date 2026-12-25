@@ -66,8 +66,8 @@ import Testing
 
     // MARK: - Surfaces
 
-    static let window = Surface(name: "window", layers: [Color(nsColor: .windowBackgroundColor)])
-    static let box = Surface(name: "message box, card or menu", layers: [Color(nsColor: .textBackgroundColor)])
+    static let window = Surface(name: "window", layers: [ActivityPalette.window])
+    static let box = Surface(name: "message box, card or menu", layers: [ActivityPalette.card])
     static let hoveredRow = box.with("hovered row", ComposerLook.hoverFill)
     static let badge = hoveredRow.with("key badge in a hovered row", ComposerLook.hoverFill)
     static let openChip = window.with("open menu chip", ComposerLook.pressedFill)
@@ -87,6 +87,9 @@ import Testing
     static let toolbarHover = window.with("toolbar button", ActivityPalette.hover)
     static let logBox = Surface(name: "log box", layers: [ActivityPalette.logBox])
     static let chip = Surface(name: "task chip", layers: [ActivityPalette.taskChip])
+    static let selectedRow = panel.with("selected row", ActivityPalette.selected)
+    static let pickedAnswer = box.with("picked answer", ActivityPalette.selected)
+    static let accent = Surface(name: "accent", layers: [ShuttleTheme.accent])
     static let sidebarRow = panel.with("sidebar row under the pointer", ComposerLook.hoverFill)
     static let searchField = window.with("sidebar search field", ActivityPalette.searchField)
     static let bubble = window.with("sent message bubble", ShuttleTheme.bubble)
@@ -145,7 +148,9 @@ import Testing
         Pair("task chip text", ActivityPalette.taskChipText, on: [chip, hoveredChip], text),
         Pair("task chip time", ActivityPalette.taskChipElapsed, on: [chip, hoveredChip], text),
 
-        Pair("white count", .white, on: [Surface(name: "accent", layers: [ShuttleTheme.accent])], text),
+        Pair("text", ActivityPalette.text, on: thread + codeLines + [openChip, inlineCode, bubble, panelBubble], text),
+        Pair("text on gold", ActivityPalette.text, on: [selectedRow, pickedAnswer], text),
+        Pair("on the accent", ActivityPalette.onAccent, on: [accent], text),
         Pair("white glyph", .white, on: [ActivityPalette.completed, ActivityPalette.failed, ActivityPalette.muted]
             .map { Surface(name: "status dot", layers: [$0]) }, muted),
 
@@ -189,12 +194,27 @@ import Testing
 
     @Test func darkSurfacesKeepTheirOrder() {
         func light(_ color: Color, _ appearance: NSAppearance.Name) -> Double { RGBA(color, appearance).luminance }
-        let window = Color(nsColor: .windowBackgroundColor)
+        let window = ActivityPalette.window
         for appearance in [NSAppearance.Name.aqua, .darkAqua] {
             #expect(light(ActivityPalette.card, appearance) > light(ActivityPalette.panel, appearance))
             #expect(light(ActivityPalette.logBox, appearance) < light(ActivityPalette.card, appearance))
         }
         #expect(light(ActivityPalette.panel, .aqua) < light(window, .aqua))
+    }
+
+    @Test func noViewUsesTheSystemsSurfaces() throws {
+        let sources = URL(fileURLWithPath: #filePath).appending(path: "../../../Sources/ShuttleUI").standardizedFileURL
+        let files = try #require(FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil))
+        var count = 0
+        for case let file as URL in files where file.pathExtension == "swift" {
+            count += 1
+            guard file.deletingLastPathComponent().lastPathComponent != "Theme" else { continue }
+            let text = try String(contentsOf: file, encoding: .utf8)
+            for name in ["windowBackgroundColor", "textBackgroundColor"] {
+                #expect(!text.contains(name), "\(name) in \(file.lastPathComponent)")
+            }
+        }
+        #expect(count > 80)
     }
 
     /// System controls take the app's accent color, which only the asset catalog can set.
@@ -214,7 +234,7 @@ import Testing
         #expect(set.colors.count == 2)
         for entry in set.colors {
             let isDark = entry.appearances?.contains { $0.value == "dark" } ?? false
-            let accent = RGBA(ShuttleTheme.accent, isDark ? .darkAqua : .aqua)
+            let accent = RGBA(ActivityPalette.systemAccent, isDark ? .darkAqua : .aqua)
             for (name, value) in [("red", accent.red), ("green", accent.green), ("blue", accent.blue)] {
                 let hex = try #require(entry.color.components[name]?.dropFirst(2))
                 #expect(Int(hex, radix: 16) == Int((value * 255).rounded()), "\(name), dark: \(isDark)")

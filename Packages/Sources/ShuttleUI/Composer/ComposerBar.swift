@@ -80,17 +80,17 @@ public struct ComposerChipLabel: View {
         HStack(spacing: 6) {
             if let systemImage {
                 Image(systemName: systemImage)
-                    .font(.system(size: 12))
+                    .font(.symbol(12))
             }
             Text(title)
                 .lineLimit(1)
             if showsChevron {
                 Image(systemName: "chevron.down")
-                    .font(.system(size: 8, weight: .semibold))
+                    .font(.symbol(8, .semibold))
                     .foregroundStyle(ShuttleTheme.secondaryText)
             }
         }
-        .font(.system(size: 12.5))
+        .font(.system(size: TypeSize.detail))
         .foregroundStyle(tone.color)
     }
 }
@@ -145,21 +145,21 @@ struct ComposerChipFrame: ViewModifier {
         content
             .padding(.horizontal, 10)
             .frame(height: 28)
-            .background(background, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-            .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .background(background, in: Capsule())
+            .contentShape(Capsule())
     }
 }
 
 enum ComposerLook {
-    static let hoverFill = Color.primary.opacity(0.06)
-    static let pressedFill = Color.primary.opacity(0.08)
-    static let plusFill = Color.primary.opacity(0.04)
-    static let boxShape = RoundedRectangle(cornerRadius: 14, style: .continuous)
-    static let menuShape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+    static let hoverFill = ActivityPalette.menuHover
+    static let pressedFill = ActivityPalette.menuPressed
+    static let plusFill = ActivityPalette.code
+    static let boxShape = Corner.shape(Corner.box)
+    static let menuShape = Corner.shape(Corner.block)
     nonisolated static let boxSpace = "ComposerBox"
     /// The thread and the composer under it, below the window's toolbar.
     nonisolated static let sessionSpace = "Session"
-    static let rowShape = RoundedRectangle(cornerRadius: 7, style: .continuous)
+    static let rowShape = Corner.shape(Corner.row)
     static let maxWidth: CGFloat = 680
     static let buttonSize: CGFloat = 32
 }

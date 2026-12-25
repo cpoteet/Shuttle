@@ -91,14 +91,14 @@ private struct OutputRow: View {
             HStack(spacing: 9) {
                 icon.frame(width: 24, height: 24)
                 Text(verbatim: item.title)
-                    .font(.system(size: 13))
+                    .font(.system(size: TypeSize.body))
                     .foregroundStyle(ActivityPalette.text)
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .layoutPriority(1)
                 if let place {
                     Text(verbatim: place)
-                        .font(.system(size: 12))
+                        .font(.system(size: TypeSize.small))
                         .foregroundStyle(ActivityPalette.secondary)
                         .lineLimit(1)
                 }
@@ -106,7 +106,7 @@ private struct OutputRow: View {
             }
             .padding(.horizontal, 6)
             .padding(.vertical, 4)
-            .background(RoundedRectangle(cornerRadius: 7, style: .continuous)
+            .background(Corner.shape(Corner.row)
                 .fill(isHovered ? ActivityPalette.hover : .clear))
             .contentShape(Rectangle())
         }
@@ -135,10 +135,10 @@ private struct OutputRow: View {
                 .resizable()
                 .scaledToFill()
                 .frame(width: 24, height: 24)
-                .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                .clipShape(Corner.shape(Corner.small))
         } else if item.isGone {
             Image(systemName: "doc")
-                .font(.system(size: 14))
+                .font(.symbol(14))
                 .foregroundStyle(ActivityPalette.secondary)
         } else if item.url.isFileURL {
             Image(nsImage: NSWorkspace.shared.icon(forFile: item.url.path(percentEncoded: false)))
@@ -146,7 +146,7 @@ private struct OutputRow: View {
                 .scaledToFit()
         } else {
             Image(systemName: "globe")
-                .font(.system(size: 14))
+                .font(.symbol(14))
                 .foregroundStyle(ActivityPalette.secondary)
         }
     }

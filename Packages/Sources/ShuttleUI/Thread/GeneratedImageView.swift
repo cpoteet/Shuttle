@@ -17,16 +17,16 @@ struct GeneratedImageView: View {
                     ProgressView().controlSize(.mini).frame(width: 16, height: 16)
                 } else {
                     Image(systemName: "photo")
-                        .font(.system(size: 12, weight: .medium))
+                        .font(.symbol(12, .medium))
                         .frame(width: 16, height: 16)
                 }
-                Text(verbatim: status).font(.system(size: 13))
+                Text(verbatim: status).font(.system(size: TypeSize.body))
             }
             .foregroundStyle(result?.isError == true ? ShuttleTheme.error : ShuttleTheme.secondaryText)
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
-            .background(ShuttleTheme.rowBackground, in: ShuttleTheme.cardShape)
-            .overlay(ShuttleTheme.cardShape.strokeBorder(ShuttleTheme.hairline, lineWidth: 0.5))
+            .background(ShuttleTheme.rowBackground, in: ShuttleTheme.blockShape)
+            .overlay(ShuttleTheme.blockShape.strokeBorder(ShuttleTheme.hairline, lineWidth: 0.5))
             .accessibilityElement(children: .combine)
         }
     }
@@ -84,7 +84,7 @@ struct LargeImage: View {
                     Image(decorative: image.cgImage, scale: 2).resizable()
                 } else if failed {
                     Text("This image can't be shown.")
-                        .font(.system(size: 13))
+                        .font(.system(size: TypeSize.body))
                         .foregroundStyle(ShuttleTheme.secondaryText)
                 } else {
                     ProgressView().controlSize(.small)

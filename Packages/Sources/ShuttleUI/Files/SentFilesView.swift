@@ -61,7 +61,7 @@ struct SentFilesView: View {
 
     private func note(_ text: String) -> some View {
         Text(verbatim: text)
-            .font(.system(size: 13))
+            .font(.system(size: TypeSize.body))
             .foregroundStyle(ShuttleTheme.secondaryText)
             .textSelection(.enabled)
             .fixedSize(horizontal: false, vertical: true)
@@ -88,12 +88,12 @@ private struct SentFileRow: View {
                     Text("no longer available").foregroundStyle(ShuttleTheme.tertiaryText)
                 }
             }
-            .font(.system(size: 13))
+            .font(.system(size: TypeSize.body))
             .foregroundStyle(file == nil ? ShuttleTheme.secondaryText : .primary)
             .padding(.horizontal, 10)
             .padding(.vertical, 7)
-            .background(ShuttleTheme.rowBackground, in: ShuttleTheme.cardShape)
-            .overlay(ShuttleTheme.cardShape.strokeBorder(ShuttleTheme.hairline, lineWidth: 0.5))
+            .background(ShuttleTheme.rowBackground, in: ShuttleTheme.blockShape)
+            .overlay(ShuttleTheme.blockShape.strokeBorder(ShuttleTheme.hairline, lineWidth: 0.5))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

@@ -2524,11 +2524,23 @@ Three ways that didn't work, tried 2026-12-24 on macOS 27.3:
 `folderRowDrop` goes inside `sidebarRow()`: outside it the row loses its insets, and the list makes it 8 points taller.
 While searching there is no drag and no "Move Up" or "Move Down", since folders are hidden.
 
+## Folder threads
+
+Each folder has one of the icon's five threads (`Project.thread`), shown as a small S before its name (`ThreadMark`).
+A new folder takes the one used least, a tie going in the order teal, orange, gold, red, navy: red on the first folder
+would look like an error. No folder is always navy and doesn't count as a use. The thread is saved with the folder in
+`workspace.json`, so a move keeps it. Folders saved without one get theirs in their order when the workspace loads,
+which saves at once. A thread this version doesn't know counts as none, since a value that failed to decode would lose
+the whole file. An older Shuttle ignores the field, and drops it when it saves.
+
+The mark has the chevron's column. The chevron follows the name: always there on a closed folder, under the pointer on
+an open one, its place kept so the name doesn't move.
+
 ## Sidebar measures
 
 The sidebar follows the status area's mockup (link in `docs/superpowers/specs/2026-12-23-status-area-design.md`), whose
 290 px sidebar is 256 pt here, so its measures are times 0.88: status rows 43 pt, folder rows 28, icons in a 14 pt
-column, small text 11.5. Titles stay at 13, the size of the rest of the sidebar. Icons, chevrons, titles and folder names
+column, small text 11.5. Titles stay at 13, the size of the rest of the sidebar. Icons, thread marks, titles and folder names
 share two left edges, which `DisclosureGroup` can't do, as the list places its chevron and indents its rows; the folder
 headings are therefore plain rows with a button. The list's `sidebarRowSize` is small, because a medium row is never
 under 32 pt. It keeps 6 pt of its selection's width on each side, which `SidebarRowModifier` counts in. Even a small row
@@ -2536,6 +2548,16 @@ is at least 28 pt, so the line under the status area belongs to the first folder
 
 A status row's identity (`StatusRow.ID`) differs from its session's: with the same one the list drew the folder's row as
 a second status row.
+
+## Sidebar background and selection
+
+macOS draws a sidebar on glass and its selected row in the accent color, neither of which takes a color of ours.
+`SidebarSurface` therefore lies over the glass, opaque and up to the window's top edge, lighter in an inactive window.
+For the row, `plainSelection()` finds the `NSTableView` behind the list and sets its `selectionHighlightStyle` to
+none, again whenever SwiftUI sets it back, and `SelectedRowFill` paints the row by the workspace's selection. The table
+still selects: arrow keys, typing a title and VoiceOver's "selected" are its own, and only the highlight is gone. The
+row looks the same with and without focus and in an inactive window, so its text needs one color, the main one, its
+time included.
 
 ## Agent-assigned session ids
 
@@ -3155,8 +3177,8 @@ near zero, where unlimited text wraps to a letter a line. Two update rows then a
 taller content in the window, which cut off the sidebar's top and foot and the message box. `SidebarFooterTests` holds
 this.
 
-**Accent.** The asset catalog's `AccentColor` is the palette's accent, so system controls use the same blue as
-Shuttle's own views, each where macOS wants it: switches, the default button, focus, the selection. It is not a
+**Accent.** The asset catalog's `AccentColor` is the palette's `systemAccent`, so system controls fit Shuttle's own
+views, each where macOS wants it: switches, the default button, focus, the selection. It is not a
 `.tint` at the root, which also colors the text of pickers, bordered and borderless buttons. macOS uses an app's
 accent color only while the user's own is "Multicolor"; a color picked in System Settings wins. `PaletteTests` holds
 the catalog and the palette together.
@@ -3171,7 +3193,7 @@ the draft. The app delegate owns it, since `nextResponder` doesn't retain it and
 **Activity panel.** `activityPanelShown` in user defaults (default on) decides whether the session detail shows
 `ActivityPanel`; it is app-wide, so it stays as it was across sessions and launches. The title bar's primary-action
 item "Activity" is `ActivityToolbarChip`, a plain button that toggles that value, drawn as the mockup's chip: sidebar-right
-icon, "Activity" and a blue count badge of the shown session's `runningTasks` (hidden at 0), 28 pt high, radius 7, with
+icon, "Activity" and a count badge in the accent of the shown session's `runningTasks` (hidden at 0), a capsule 28 pt high, with
 the `ActivityPalette.hover` fill while the panel shows or the pointer is over it and no fill otherwise. On
 macOS 26 and later its toolbar item hides the shared glass background (`sharedBackgroundVisibility(.hidden)`), which
 otherwise wraps it in a capsule; a button-style toggle drew the open state as a filled blue capsule. The on state is
@@ -3198,6 +3220,13 @@ versions, rereads the models that are due (see [Catalog](#catalog)) and checks f
 [Update notice](#update-notice)). macOS calls it at launch too, beside the launch reading, which costs one more
 `--version` per CLI and no second check for updates.
 
+## Title
+
+The toolbar has no background and no line. `fadesUnderTitle()` lays the window's color over the top of the thread,
+solid behind the toolbar and fading out over the 24 pt below it, so no text shows behind the title. It is an overlay
+and not a mask, which would have the thread drawn again on every scroll. From macOS 26 on, the system's own scroll edge
+effect is turned off there. The sidebar and the right panel reach up beside it with their own backgrounds.
+
 ## Switching sessions
 
 The session on screen stays until the one picked has loaded, so a switch never blanks the window. Meanwhile
@@ -3214,12 +3243,9 @@ is easy to miss, and a session can't move once it has started.
 
 ## Right panel background
 
-The right panel has the sidebar's shade and, like it, runs behind the title bar: `PanelBackground` and its edge line
-ignore the top safe area. The sidebar is a system glass view whose style is private (`_variant` 18 on macOS 27), and
-the public `.sidebar` material doesn't look like it: on macOS 27.3 it was `#454547` in an active dark window, where the
-sidebar is `#25262A`. So the panel is painted in the sidebar's colors as measured there: `#EEECED` in light, `#F3F1F2`
-in an inactive light window, `#25262A` in dark. The desktop picture tints the real sidebar slightly, and the panel
-doesn't follow that.
+The right panel has the sidebar's color and, like it, runs behind the title bar: `PanelBackground` and its edge line
+ignore the top safe area. Both take `ActivityPalette.panel`, or `panelInactive` in an inactive window; see [Sidebar
+background and selection](#sidebar-background-and-selection).
 
 ## Session status
 
@@ -3470,6 +3496,37 @@ take over the screen. It is optional and nothing else depends on it.
 `vmpal_tree` reads Shuttle Dev's controls once the VM allows it: System & App Protection Override, VMPal Tools,
 Shuttle Dev, Always.
 
+## Measuring
+
+`scripts/perf.sh build <name>` makes Shuttle Perf (`SHUTTLE_EDITION=PERF`, `com.siolon.Shuttle.perf`), a third edition
+beside those in [Shuttle and Shuttle Dev](#shuttle-and-shuttle-dev), from the files as they are, in
+`build/perf/<name>/`. Only that build defines `SHUTTLE_PERF` and so has `Shuttle/Perf`: `PerfEngine`, an agent with two
+fixed threads (200 and 20 rows) that streams a fixed text at a fixed pace, and `PerfDriver`, which plays one scene,
+prints one line and quits. Everything it stores is in a new temporary folder that it removes, and its settings are
+cleared at every launch, so a run touches neither app's data nor the plan and starts the same each time.
+
+`scripts/perf.sh run <name>…` plays every scene three times with each build, taking turns so that a warm Mac doesn't
+favor one, and prints medians. Judge by `minstr` (million instructions): CPU time depends on the clock. `ws_pct` is
+WindowServer's CPU over the scene, everything else on the screen included, so leave the Mac alone meanwhile, and run
+nothing else. Compare only builds that took turns in one run: the same build once took 60% more to scroll in another. `main_max_ms` is the longest the main run loop worked without waiting, and `main_over16` how often that
+was more than 16.7 ms.
+
+| Scene | What it plays |
+|---|---|
+| `idle` | the long thread, 10 s |
+| `working` | a tool that runs and says nothing, 8 s |
+| `scroll_200` | the long thread, 5 s up and 5 s down |
+| `stream_200` | a 9 KB reply at the end of the long thread, 300 events in 5 s |
+| `panel_200` | Activity closed and opened 10 times beside the long thread |
+| `send_200` | 5 messages, each with a one-line reply |
+| `switch` | 10 switches between the two threads |
+| `start_send` | new sessions, one message in each |
+
+The driver reaches the app only through the workspace's selection, the `activityPanelShown` setting, text put in the
+message box, and Return and scroll events sent to the window. The window floats above the others and has to stay in
+view, since macOS doesn't draw a covered one; the driver stops when it isn't. A build keeps the driver it was made
+with: after a change to `Shuttle/Perf`, build the older version again too, with the new `Shuttle/Perf` in it.
+
 ## CLI assumptions
 
 What Shuttle takes for granted about the two CLIs, where it lives, and what notices when it stops being true.
@@ -3674,37 +3731,50 @@ first behind.
 
 ## Colors
 
-All of Shuttle's own colors are in `ActivityPalette` (`Theme/Palette.swift`), a light and a dark value each;
-`ShuttleTheme` names the ones the thread, the message box and the cards use, so one grey, one green, one red and one
-blue serve the whole window. Fills in the thread (`codeBackground`, `rowBackground`, the hover fills) are the label
-color at a few percent, so they work on the window, on a card and in the panel.
+All of Shuttle's own colors are in `ActivityPalette` (`Theme/Palette.swift`), a light and a dark value each, so the
+whole look can change there. They come from the app's icon and its five threads
+(`thread(_:)`); the spec is `docs/superpowers/specs/2026-12-24-warm-look-design.md`. The large surfaces are cream; gold
+is for what is selected and for what the user said. `ShuttleTheme` names the ones the thread, the message box and
+the cards use. No view uses `windowBackgroundColor` or `textBackgroundColor`; Settings, sheets and alerts stay the
+system's.
 
 `PaletteTests` holds the table of pairs: each color, every surface it sits on and the contrast it needs, measured with
 the WCAG formula in both appearances. A surface is a stack of layers painted on each other, since a tint's real color
 depends on what is under it. Text needs 4.5:1; muted text, icons and the accent arc 3:1; hairlines stay between 1.15:1
 and 2:1. A new color or a new surface for an old one belongs in that table.
 
-- **Light** values are the mockup's, except where one fails, mostly on the panel, which has the sidebar's shade: the
-  secondary grey (the mockup's `#6B6B73`), the completed green and the warning orange are darker. The muted grey has no
-  mockup value.
-- **Surfaces**: a card is lighter than the panel (see [Right panel background](#right-panel-background)), the log box
-  darker than a card.
-- **Lines, tracks and hover fills** are black or white at a few percent (`tint`), so one value shows on the window, a
-  card and the panel.
-- **System label and status colors** aren't used for text: on white, `secondaryLabelColor` measures 3.95:1,
-  `tertiaryLabelColor` 1.9:1, and the system green, orange and red 2.2 to 3.6:1.
-- **The dark accent has almost no room.** White on it (the Tasks count) needs 4.5:1 and the accent itself 3:1 on a card
-  and a task chip, so a lighter or darker blue breaks one of the two. The pressed fill of a menu row or an open
-  chip is 8% for the same reason: at 9% no blue passes both. The accent is for glyphs, bars and arcs, never for text.
-- **The sent-message bubble** (`bubble`) is opaque, so it is the same grey on the window and in the panel. It
-  carries primary text and the link color.
-- **Links** in replies are tinted with the panel's link color, not the system's link blue. Skill names in the message
-  box and the bubble use it too, since the accent is too weak for text.
-- **Code colors** come from Clarc; the light keyword, comment, attribute and string colors are darker than there, same hue.
-- `outline` is a little stronger than `hairline` because menus draw it at 60%.
+- **Surfaces**, from dark to light: the panel and the sidebar, the window, a card (which is also a menu and the message
+  box). The log box is darker than a card.
+- **Fills** (hover, code, a tool row) are brown in light and cream in dark at a few percent (`tint`), so one value works
+  on every surface. `menuHover` is 5% in dark: a key badge in a hovered row is two of them, and at 6% its text fails.
+- **Lines** are opaque. A shade lighter and they measure 1.14:1 on a tool row in the panel, under the limit. Menus draw
+  theirs at 60%.
+- **The accent** is navy in light and cream in dark, so whatever sits on it takes `onAccent`, never white. It is for
+  the Send button, glyphs, bars and arcs.
+- **`systemAccent`** is what the asset catalog's `AccentColor` gives the system's own controls. In dark it is a blue:
+  a switch in cream would look off.
+- **`selected`**, the gold, is the open session's row and the picked answer. Everything on it takes the main text color,
+  since the secondary one measures 4.0:1 there in dark. A task chip is that gold at half strength, but opaque.
+- **Thread colors** are never the only sign of something: orange and gold are too faint on cream (2.9:1 and 1.7:1).
+- **Statuses** keep their hues: orange waits or nears a limit, red is an error, green is finished. So do links, skill
+  names and code. The completed green, the failed red and the muted grey have little room in dark: white on them needs
+  3:1 and they need 4.5:1 or 3:1 on a tool row in the panel.
+- **Text** is `text`, set on the window's two columns, on menus and on cards; a view that needs another says so. System
+  label colors aren't used: on white, `secondaryLabelColor` measures 3.95:1 and `tertiaryLabelColor` 1.9:1.
+- **The sent-message bubble** is opaque, so it is the same on the window and in the panel.
+- **Code colors** come from Clarc; the light keyword, comment, attribute and string colors are darker than there, same
+  hue.
 
-The system surfaces (`windowBackgroundColor`, `textBackgroundColor`) are measured as the Mac running the tests draws
-them; macOS 27 draws both `#FFFFFF` in light and `#1E1E1E` in dark.
+## Corners and type
+
+`Corner` and `TypeSize` (`Theme/Shapes.swift`, `Theme/Type.swift`) hold the only corners and text sizes: 6, 10, 14 and
+20 with 26 for the message box, and 11.5, 12.5, 13 and 15 with 28 for the greeting and 13 for code. Buttons and chips
+are capsules. `Font.heading` is SF Rounded and goes on folder names, panel headings, card titles and the greeting;
+nothing read at length uses it. `Font.symbol` is for SF Symbols, whose size belongs to the drawing. `ThemeTests` lists
+any literal radius or size in the views; the few allowed ones are bars and marks up to 8 pt. The headings in a reply
+(21, 18, 16) are a list in `MarkdownView`. The log in a running task's card is 11.5, not 13: that card is narrow.
+
+A finished work row is a line of quiet text with a chevron, without a box.
 
 ## Codex connection
 

@@ -123,19 +123,20 @@ public struct ApprovalView: View {
 // MARK: - Shared look
 
 enum ApprovalLook {
-    static let titleFont = Font.system(size: 13.5, weight: .semibold)
-    static let bodyFont = Font.system(size: 13)
-    static let detailFont = Font.system(size: 12)
-    static let hintFont = Font.system(size: 11)
-    static let codeFont = Font.system(size: 12, design: .monospaced)
-    static let rowShape = RoundedRectangle(cornerRadius: 7, style: .continuous)
+    static let titleFont = Font.heading(TypeSize.reading)
+    static let bodyFont = Font.system(size: TypeSize.body)
+    static let detailFont = Font.system(size: TypeSize.small)
+    static let hintFont = Font.system(size: TypeSize.small)
+    static let codeFont = Font.system(size: TypeSize.code, design: .monospaced)
+    static let rowShape = Corner.shape(Corner.row)
+    static let blockShape = Corner.shape(Corner.block)
     static let plan = BlockLimits(floor: 100, cap: 360)
     static let question = BlockLimits(floor: 100, cap: 360)
     static let command = BlockLimits(floor: ceil(codeLineHeight * 4 + 16), cap: ceil(codeLineHeight * 8 + 16))
     static let changes = BlockLimits(floor: command.floor + 28, cap: command.cap + 28)
     static let input = BlockLimits(floor: 60, cap: 200)
     private static let codeLineHeight = NSLayoutManager()
-        .defaultLineHeight(for: .monospacedSystemFont(ofSize: 12, weight: .regular))
+        .defaultLineHeight(for: .monospacedSystemFont(ofSize: TypeSize.code, weight: .regular))
     static let border = ShuttleTheme.hairline
 
     static func scrollHint(for text: String) -> String {
@@ -188,7 +189,7 @@ struct ApprovalScrollBlock<Content: View>: View {
                    maxHeight: min(natural, limits.cap))
             .onGeometryChange(for: CGFloat.self, of: \.size.height) { visibleHeight = $0 }
             if let scrollHint, visibleHeight > 0, height > visibleHeight + 1 {
-                Divider()
+                Hairline()
                 Text(verbatim: scrollHint)
                     .font(ApprovalLook.hintFont)
                     .foregroundStyle(ShuttleTheme.secondaryText)
@@ -204,7 +205,8 @@ struct ApprovalCardChrome: ViewModifier {
         content
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color(nsColor: .textBackgroundColor), in: ShuttleTheme.cardShape)
+            .foregroundStyle(ActivityPalette.text)
+            .background(ActivityPalette.card, in: ShuttleTheme.cardShape)
             .overlay(ShuttleTheme.cardShape.strokeBorder(ApprovalLook.border, lineWidth: 1))
             .shadow(color: .black.opacity(0.04), radius: 1, y: 1)
     }
@@ -250,7 +252,7 @@ struct ApprovalChoiceRow<Trailing: View>: View {
             trailing()
         }
         .opacity(isEnabled ? 1 : 0.45)
-        .background(isHovered || isDefault ? Color.primary.opacity(isHovered ? 0.06 : 0.035) : .clear,
+        .background(isHovered || isDefault ? (isHovered ? ActivityPalette.menuHover : ActivityPalette.faintFill) : .clear,
                     in: ApprovalLook.rowShape)
         .onHover { isHovered = $0 }
     }
@@ -269,11 +271,11 @@ struct KeyBadge: View {
 
     var body: some View {
         Text(verbatim: key.map(String.init) ?? "")
-            .font(.system(size: 11, weight: .medium, design: .rounded).monospacedDigit())
+            .font(.system(size: TypeSize.small, weight: .medium, design: .rounded).monospacedDigit())
             .foregroundStyle(ShuttleTheme.secondaryText)
             .frame(width: 18, height: 18)
-            .background(key == nil ? .clear : Color.primary.opacity(0.06),
-                        in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+            .background(key == nil ? .clear : ActivityPalette.menuHover,
+                        in: Corner.shape(Corner.small))
     }
 }
 

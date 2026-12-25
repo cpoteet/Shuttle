@@ -20,11 +20,11 @@ struct DrawingView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
                 Image(systemName: ToolRowView.symbol(for: .drawing))
-                    .font(.system(size: 15))
+                    .font(.symbol(15))
                     .foregroundStyle(ShuttleTheme.secondaryText)
                     .frame(width: 20, height: 20)
                 Text(verbatim: title)
-                    .font(.system(size: 13, weight: .medium))
+                    .font(.system(size: TypeSize.body, weight: .medium))
                     .lineLimit(1)
                     .truncationMode(.tail)
                 Spacer(minLength: 8)
@@ -36,7 +36,7 @@ struct DrawingView: View {
                     withAnimation(.easeInOut(duration: 0.2)) { showsCode.toggle() }
                 } label: {
                     Image(systemName: showsCode ? "chevron.up" : "chevron.down")
-                        .font(.system(size: 9, weight: .semibold))
+                        .font(.symbol(9, .semibold))
                         .foregroundStyle(ShuttleTheme.tertiaryText)
                         .frame(width: 20, height: 24)
                         .contentShape(Rectangle())
@@ -47,18 +47,18 @@ struct DrawingView: View {
             }
             if failed {
                 Text("The drawing couldn’t be opened in a browser.")
-                    .font(.system(size: 12))
+                    .font(.system(size: TypeSize.small))
                     .foregroundStyle(ShuttleTheme.error)
             }
             if showsCode {
                 CappedScrollText(text: code, color: .primary)
                     .padding(8)
-                    .background(ShuttleTheme.codeBackground, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .background(ShuttleTheme.codeBackground, in: Corner.shape(Corner.row))
             }
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
-        .background(ShuttleTheme.rowBackground, in: ShuttleTheme.cardShape)
-        .overlay(ShuttleTheme.cardShape.strokeBorder(ShuttleTheme.hairline, lineWidth: 0.5))
+        .background(ShuttleTheme.rowBackground, in: ShuttleTheme.blockShape)
+        .overlay(ShuttleTheme.blockShape.strokeBorder(ShuttleTheme.hairline, lineWidth: 0.5))
     }
 }

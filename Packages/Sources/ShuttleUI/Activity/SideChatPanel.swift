@@ -32,9 +32,9 @@ public struct SideChatPanel: View {
     private var intro: some View {
         VStack(spacing: 6) {
             Text("Ask about this conversation")
-                .font(.system(size: 14, weight: .semibold))
+                .font(.heading(TypeSize.reading))
             Text(verbatim: (note.isEmpty ? "" : note + " ") + "Nothing is added to the main conversation.")
-                .font(.system(size: 12.5))
+                .font(.system(size: TypeSize.detail))
                 .foregroundStyle(ActivityPalette.secondary)
                 .multilineTextAlignment(.center)
         }
@@ -68,7 +68,7 @@ public struct SideChatPanel: View {
             HStack(alignment: .bottom, spacing: 8) {
                 TextField("Ask a side question", text: Bindable(chat).draft, axis: .vertical)
                     .textFieldStyle(.plain)
-                    .font(.system(size: 13.5))
+                    .font(.system(size: TypeSize.body))
                     .lineLimit(1...6)
                     .focused($isFocused)
                     .onSubmit(send)
@@ -78,8 +78,8 @@ public struct SideChatPanel: View {
             .padding(.leading, 12)
             .padding(.trailing, 6)
             .padding(.vertical, 6)
-            .background(ActivityPalette.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(ActivityPalette.outline))
+            .background(ActivityPalette.card, in: Corner.shape(Corner.card))
+            .overlay(Corner.shape(Corner.card).strokeBorder(ActivityPalette.outline))
         }
         .padding(EdgeInsets(top: 10, leading: 14, bottom: 14, trailing: 14))
     }
@@ -87,14 +87,14 @@ public struct SideChatPanel: View {
     @ViewBuilder private var sendButton: some View {
         if chat.isWaiting {
             Button { chat.stop() } label: {
-                Image(systemName: "stop.fill").font(.system(size: 10))
+                Image(systemName: "stop.fill").font(.symbol(10))
             }
             .buttonStyle(ComposerSendButtonStyle())
             .help("Stop the answer")
             .accessibilityLabel("Stop the answer")
         } else {
             Button(action: send) {
-                Image(systemName: "arrow.up").font(.system(size: 13, weight: .semibold))
+                Image(systemName: "arrow.up").font(.symbol(13, .semibold))
             }
             .buttonStyle(ComposerSendButtonStyle())
             .disabled(chat.draft.allSatisfy(\.isWhitespace))
@@ -117,11 +117,11 @@ private struct SideChatEntryView: View {
         VStack(alignment: .leading, spacing: 10) {
             TrailingBubbleLayout {
                 Text(verbatim: entry.question)
-                    .font(.system(size: 13.5))
+                    .font(.system(size: TypeSize.body))
                     .textSelection(.enabled)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 8)
-                    .background(ShuttleTheme.bubble, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+                    .background(ShuttleTheme.bubble, in: Corner.shape(Corner.card))
                     .accessibilityLabel(Text(verbatim: "You asked: " + entry.question))
             }
             switch entry.state {
@@ -129,7 +129,7 @@ private struct SideChatEntryView: View {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
                     Text("Answering…")
-                        .font(.system(size: 12.5))
+                        .font(.system(size: TypeSize.detail))
                         .foregroundStyle(ActivityPalette.secondary)
                 }
             case .answered(let answer):
@@ -142,7 +142,7 @@ private struct SideChatEntryView: View {
                 .buttonStyle(ActivityLinkButtonStyle())
             case .failed(let reason):
                 Text(verbatim: reason)
-                    .font(.system(size: 12.5))
+                    .font(.system(size: TypeSize.detail))
                     .foregroundStyle(ActivityPalette.secondary)
                     .textSelection(.enabled)
             }

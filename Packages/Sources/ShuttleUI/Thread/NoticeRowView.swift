@@ -26,7 +26,7 @@ struct NoticeRowView: View {
         } icon: {
             Image(systemName: symbol)
         }
-        .font(.system(size: 13))
+        .font(.system(size: TypeSize.body))
         .foregroundStyle(color)
         .frame(maxWidth: .infinity, alignment: .leading)
     }

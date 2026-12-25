@@ -42,7 +42,7 @@ struct ToolRowView: View {
 
             if let refuser = result?.refusedBy {
                 Text(verbatim: Self.refusal(by: refuser, programName: programName))
-                    .font(.system(size: 12))
+                    .font(.system(size: TypeSize.small))
                     .foregroundStyle(ShuttleTheme.warning)
             }
 
@@ -60,22 +60,22 @@ struct ToolRowView: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
-        .background(ShuttleTheme.rowBackground, in: ShuttleTheme.cardShape)
-        .overlay(ShuttleTheme.cardShape.strokeBorder(borderColor, lineWidth: 0.5))
+        .background(ShuttleTheme.rowBackground, in: ShuttleTheme.blockShape)
+        .overlay(ShuttleTheme.blockShape.strokeBorder(borderColor, lineWidth: 0.5))
     }
 
     private var header: some View {
         HStack(spacing: 8) {
             Image(systemName: Self.symbol(for: call.kind))
-                .font(.system(size: 12, weight: .medium))
+                .font(.symbol(12, .medium))
                 .foregroundStyle(ShuttleTheme.secondaryText)
                 .frame(width: 16, height: 16)
             Text(verbatim: call.name)
-                .font(.system(size: 13, weight: .medium))
+                .font(.system(size: TypeSize.body, weight: .medium))
                 .layoutPriority(1)
             if let summary = Self.shownSummary(of: call) {
                 Text(verbatim: summary)
-                    .font(.system(size: 12.5))
+                    .font(.system(size: TypeSize.detail))
                     .foregroundStyle(ShuttleTheme.secondaryText)
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -84,7 +84,7 @@ struct ToolRowView: View {
             status
             if canExpand {
                 Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
-                    .font(.system(size: 9, weight: .semibold))
+                    .font(.symbol(9, .semibold))
                     .foregroundStyle(ShuttleTheme.tertiaryText)
             }
         }
@@ -94,7 +94,7 @@ struct ToolRowView: View {
     private var status: some View {
         if isError && !isDenied {
             Image(systemName: "exclamationmark.circle.fill")
-                .font(.system(size: 12))
+                .font(.symbol(12))
                 .foregroundStyle(ShuttleTheme.error)
                 .accessibilityLabel(Text("Failed"))
         } else if result == nil && isRunning {
@@ -111,7 +111,7 @@ struct ToolRowView: View {
     private func detail(_ text: String, color: Color) -> some View {
         CappedScrollText(text: text, color: color)
             .padding(8)
-            .background(ShuttleTheme.codeBackground, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .background(ShuttleTheme.codeBackground, in: Corner.shape(Corner.row))
     }
 
     private static func bytes(of image: ThreadAttachment, in images: [Attachment]) -> Data? {
@@ -168,7 +168,7 @@ struct CappedScrollText: View {
     var body: some View {
         ScrollView {
             Text(verbatim: text)
-                .font(.system(size: 11.5, design: .monospaced))
+                .font(.system(size: TypeSize.code, design: .monospaced))
                 .foregroundStyle(color)
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)

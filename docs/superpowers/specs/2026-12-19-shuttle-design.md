@@ -156,7 +156,7 @@ Follow the mockup. Details that matter:
 - **Thread:** "You" label over plain user text (no bubbles). Every reply stays visible; each stretch of tool work between them folds into one line ("Worked 4m 12s · Edited 3 files +214 −38 · 6 commands · 2 subagents") that expands, per the density setting. Running tasks appear as small chips in the reply that started them.
 - **Message box:** only +, the text field and Send live inside it. Below it, left: the folder chip (opens the folder menu) and the current permission mode. Right: the context meter and the model chip ("Opus 5.5 · High", "· Fast" when on).
 - **Menus:** native-feeling popovers as in the mockup. Permission modes show a one-line description each; the current one has a check. Model picker groups by agent; the group header is the agent's display name.
-- **Look:** one theme, light and dark following the Mac's appearance, system font, one blue accent for "running" and selection, hairline borders, no gradients.
+- **Look:** one theme, light and dark following the Mac's appearance, system font, one blue accent for "running" and selection, hairline borders, no gradients. The warm look (`2026-12-24-warm-look-design.md`) replaces the accent, the borders and the ring spinner; one light and one dark look stays.
 - **Settings:** one window, one page, the two groups in goal 7.
 
 ## Carried over from Clarc (ported, renamed, trimmed)

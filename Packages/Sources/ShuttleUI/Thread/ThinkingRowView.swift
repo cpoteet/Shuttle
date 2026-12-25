@@ -33,11 +33,11 @@ struct ThinkingRowView: View {
         } label: {
             HStack(spacing: 6) {
                 Image(systemName: "brain")
-                    .font(.system(size: 11))
+                    .font(.symbol(11))
                 Text(verbatim: label)
-                    .font(.system(size: 12.5, weight: .medium))
+                    .font(.system(size: TypeSize.detail, weight: .medium))
                 Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
-                    .font(.system(size: 9, weight: .semibold))
+                    .font(.symbol(9, .semibold))
                     .foregroundStyle(ShuttleTheme.tertiaryText)
             }
             .foregroundStyle(ShuttleTheme.secondaryText)

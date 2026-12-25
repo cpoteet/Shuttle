@@ -9,14 +9,14 @@ struct CommandOutputView: View {
                 MarkdownView(text)
             } else {
                 Text(verbatim: text)
-                    .font(.system(size: 12, design: .monospaced))
+                    .font(.system(size: TypeSize.code, design: .monospaced))
             }
         }
         .textSelection(.enabled)
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(ShuttleTheme.codeBackground, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .background(ShuttleTheme.codeBackground, in: Corner.shape(Corner.row))
     }
 
     /// A line opening with `|` directly above a `|---|` separator line.

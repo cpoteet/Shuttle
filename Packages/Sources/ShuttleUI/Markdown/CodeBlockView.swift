@@ -13,7 +13,7 @@ struct CodeBlockView: View {
             HStack {
                 if !language.isEmpty {
                     Text(verbatim: language)
-                        .font(.system(size: 11, weight: .medium, design: .monospaced))
+                        .font(.system(size: TypeSize.small, weight: .medium, design: .monospaced))
                         .foregroundStyle(ShuttleTheme.tertiaryText)
                 }
 
@@ -38,9 +38,9 @@ struct CodeBlockView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .background(ShuttleTheme.codeBackground)
-        .clipShape(ShuttleTheme.cardShape)
+        .clipShape(ShuttleTheme.blockShape)
         .overlay(
-            ShuttleTheme.cardShape
+            ShuttleTheme.blockShape
                 .strokeBorder(ShuttleTheme.hairline, lineWidth: 0.5)
         )
     }

@@ -222,7 +222,7 @@ private struct FolderPathText: View {
 
     var body: some View {
         Text(path)
-            .font(.system(size: 12, design: .monospaced))
+            .font(.system(size: TypeSize.code, design: .monospaced))
             .foregroundStyle(ShuttleTheme.secondaryText)
             .lineLimit(1)
             .truncationMode(.middle)
@@ -242,7 +242,7 @@ struct ExtraFolderRow: View {
             Spacer(minLength: 0)
             Button(action: onRemove) {
                 Image(systemName: "xmark")
-                    .font(.system(size: 9, weight: .semibold))
+                    .font(.symbol(9, .semibold))
                     .frame(width: Self.height, height: Self.height)
             }
             .buttonStyle(RemoveButtonStyle())
@@ -264,7 +264,7 @@ private struct RemoveButtonStyle: ButtonStyle {
 
         var body: some View {
             configuration.label
-                .foregroundStyle(isHovered || configuration.isPressed ? Color.primary : ShuttleTheme.tertiaryText)
+                .foregroundStyle(isHovered || configuration.isPressed ? ActivityPalette.text : ShuttleTheme.tertiaryText)
                 .contentShape(Rectangle())
                 .onHover { isHovered = $0 }
         }

@@ -123,7 +123,7 @@ final class WorkspaceNoFolderTests {
         """#
         try Data(json.utf8).write(to: storage.appending(path: "workspace.json"))
         let workspace = makeWorkspace()
-        let project = Project(id: id, folder: folderA, name: "a")
+        let project = Project(id: id, folder: folderA, name: "a", thread: .teal)
         #expect(workspace.sections == [workspace.noFolder, project])
         #expect(workspace.selection == SessionRef(engine: .fake, sessionID: "s1", projectID: id))
         #expect(workspace.titles == ["s1": "Kept"])
@@ -145,7 +145,7 @@ final class WorkspaceNoFolderTests {
         case .otherCase: link.appending(path: "no folder", directoryHint: .isDirectory)
         }
         let old = Project(folder: folder, name: "No Folder")
-        let project = Project(folder: folderA, name: "a")
+        let project = Project(folder: folderA, name: "a", thread: .teal)
         var state = WorkspaceState()
         state.projects = [old, project]
         state.recentFolders = [folder, folderA]
@@ -180,7 +180,7 @@ final class WorkspaceNoFolderTests {
         try FileManager.default.createDirectory(at: own, withIntermediateDirectories: true)
         let link = root.appending(path: "link", directoryHint: .isDirectory)
         try FileManager.default.createSymbolicLink(at: root.appending(path: "link"), withDestinationURL: own)
-        let linked = Project(folder: link, name: "link")
+        let linked = Project(folder: link, name: "link", thread: .teal)
         var state = WorkspaceState()
         state.projects = [linked]
         state.recentFolders = [link]

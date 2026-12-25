@@ -41,7 +41,7 @@ struct ImageViewer: View {
             Divider()
             HStack(spacing: 10) {
                 Text(verbatim: problem ?? attachment.name)
-                    .font(.system(size: 12.5))
+                    .font(.system(size: TypeSize.detail))
                     .foregroundStyle(problem == nil ? ShuttleTheme.secondaryText : ShuttleTheme.error)
                     .lineLimit(1)
                     .truncationMode(.middle)

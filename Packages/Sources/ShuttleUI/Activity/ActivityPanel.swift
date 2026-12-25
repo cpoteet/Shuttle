@@ -95,11 +95,11 @@ public struct ActivityPanel: View {
     private var header: some View {
         HStack {
             Text("Activity")
-                .font(.system(size: 14, weight: .semibold))
+                .font(.heading(TypeSize.reading))
             Spacer()
             Button(action: onClose) {
                 Image(systemName: "xmark")
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.symbol(11, .medium))
                     .frame(width: 28, height: 28)
             }
             .buttonStyle(ActivityChipButtonStyle())
@@ -138,10 +138,10 @@ struct ActivitySectionHeader<Trailing: View>: View {
             } label: {
                 HStack(spacing: 6) {
                     Text(verbatim: title)
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.heading(TypeSize.body))
                         .foregroundStyle(ActivityPalette.text)
                     Image(systemName: "chevron.down")
-                        .font(.system(size: 9, weight: .semibold))
+                        .font(.symbol(9, .semibold))
                         .foregroundStyle(ActivityPalette.secondary)
                         .rotationEffect(.degrees(isCollapsed ? -90 : 0))
                 }
@@ -169,7 +169,7 @@ struct ActivityGroupLabel: View {
 
     var body: some View {
         Text(verbatim: text.uppercased())
-            .font(.system(size: 11, weight: .semibold))
+            .font(.system(size: TypeSize.small, weight: .semibold))
             .tracking(0.44)
             .foregroundStyle(ActivityPalette.secondary)
             .padding(.horizontal, 4)
@@ -199,7 +199,7 @@ struct ActivityChipButtonStyle: ButtonStyle {
         var body: some View {
             configuration.label
                 .foregroundStyle(ActivityPalette.chipText)
-                .background(RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .background(Corner.shape(Corner.row)
                     .fill(isHovered || configuration.isPressed ? ActivityPalette.hover : .clear))
                 .opacity(isEnabled ? 1 : 0.4)
                 .contentShape(Rectangle())
@@ -219,7 +219,7 @@ struct ActivityLinkButtonStyle: ButtonStyle {
 
         var body: some View {
             configuration.label
-                .font(.system(size: 12.5))
+                .font(.system(size: TypeSize.detail))
                 .foregroundStyle(isHovered || configuration.isPressed ? ActivityPalette.linkHover
                                                                       : ActivityPalette.link)
                 .contentShape(Rectangle())

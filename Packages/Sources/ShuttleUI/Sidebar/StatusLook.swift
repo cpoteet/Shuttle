@@ -70,4 +70,6 @@ nonisolated enum SidebarMetrics {
     static let small: CGFloat = 11.5
     static let folderRow: CGFloat = 28
     static let folderGap: CGFloat = 5
+    /// From the sidebar's edge to a selected row's fill.
+    static let selectionInset: CGFloat = 10
 }

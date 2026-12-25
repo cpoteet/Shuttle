@@ -109,7 +109,7 @@ struct PermissionCard: View {
         ApprovalScrollBlock(limits: ApprovalLook.command, scrollHint: ApprovalLook.scrollHint(for: summary)) {
             summaryText
         }
-            .background(ShuttleTheme.codeBackground, in: ApprovalLook.rowShape)
+            .background(ShuttleTheme.codeBackground, in: ApprovalLook.blockShape)
     }
 
     private var changesBlock: some View {
@@ -117,7 +117,7 @@ struct PermissionCard: View {
             ProposedChangesView(files: changes)
         }
         .background(ShuttleTheme.codeBackground)
-        .clipShape(ApprovalLook.rowShape)
+        .clipShape(ApprovalLook.blockShape)
     }
 
     private var summaryText: some View {
@@ -140,7 +140,7 @@ struct PermissionCard: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(8)
             }
-            .background(ShuttleTheme.codeBackground, in: ApprovalLook.rowShape)
+            .background(ShuttleTheme.codeBackground, in: ApprovalLook.blockShape)
         } label: {
             Text("Full input")
                 .font(ApprovalLook.detailFont)
@@ -157,7 +157,7 @@ struct PermissionCard: View {
                     toggleNote()
                 } label: {
                     Image(systemName: isNoteOpen ? "chevron.up" : "chevron.down")
-                        .font(.system(size: 10, weight: .semibold))
+                        .font(.symbol(10, .semibold))
                         .foregroundStyle(ShuttleTheme.secondaryText)
                         .frame(width: 28, height: 28)
                         .contentShape(Rectangle())

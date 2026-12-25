@@ -464,7 +464,7 @@ private struct RenderGroupView: View, Equatable {
         case .listItem(let indent, let marker, let text):
             HStack(alignment: .firstTextBaseline, spacing: 7) {
                 Text(verbatim: marker)
-                    .font(.system(size: 14).monospacedDigit())
+                    .font(.system(size: TypeSize.body).monospacedDigit())
                     .foregroundStyle(ShuttleTheme.secondaryText)
                     .frame(minWidth: 16, alignment: .trailing)
                 InlineMarkdownText(text)
@@ -534,7 +534,7 @@ nonisolated enum RenderGroup: Equatable {
 
 // MARK: - Inline Markdown
 
-func parseInlineMarkdown(_ content: String, size: CGFloat = 15, weight: Font.Weight = .regular) -> AttributedString {
+func parseInlineMarkdown(_ content: String, size: CGFloat = TypeSize.reading, weight: Font.Weight = .regular) -> AttributedString {
     let markdown = MarkdownLinks.encodingSpaces(sanitizeMarkdownLinkURLs(content))
     guard var result = try? AttributedString(
         markdown: markdown,
@@ -580,12 +580,15 @@ func parseInlineMarkdown(_ content: String, size: CGFloat = 15, weight: Font.Wei
         }
     }
     for range in codeRanges.reversed() {
-        result[range].font = .system(size: size - 1, design: .monospaced)
+        result[range].font = .system(size: codeSize(in: size), design: .monospaced)
         result[range].foregroundColor = .primary
         result[range].baselineOffset = 0.5
     }
     return result
 }
+
+/// In a reply's text the size of its code blocks.
+private func codeSize(in size: CGFloat) -> CGFloat { size == TypeSize.reading ? TypeSize.code : size - 1 }
 
 // Code spans stay in the sentence's own selectable text layout.
 struct InlineMarkdownText: View {
@@ -598,7 +601,7 @@ struct InlineMarkdownText: View {
             for line in layout {
                 for run in line where run[CodeSpan.self] != nil {
                     let bounds = run.typographicBounds.rect.insetBy(dx: -1.5, dy: -0.5)
-                    let shape = RoundedRectangle(cornerRadius: 4, style: .continuous)
+                    let shape = Corner.shape(Corner.small)
                     context.fill(shape.path(in: bounds), with: .color(color))
                 }
                 context.draw(line)
@@ -724,7 +727,7 @@ private struct MarkdownTableView: View {
     private var table: some View {
         VStack(spacing: 0) {
             tableRow(headers, isHeader: true)
-            Divider()
+            Hairline()
             ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
                 tableRow(row, isHeader: false)
                 if index + 1 < rows.count { Rectangle().fill(ShuttleTheme.tableRowLine).frame(height: 1) }
@@ -745,10 +748,10 @@ private struct MarkdownTableView: View {
     }
 
     private func cellView(text: String, isHeader: Bool, alignment: TextAlignment) -> some View {
-        InlineMarkdownText(parseInlineMarkdown(text, size: 14, weight: isHeader ? .semibold : .regular))
+        InlineMarkdownText(parseInlineMarkdown(text, size: TypeSize.body, weight: isHeader ? .semibold : .regular))
             .multilineTextAlignment(alignment)
-            .font(.system(size: 14, weight: isHeader ? .semibold : .regular))
-            .foregroundStyle(.primary)
+            .font(.system(size: TypeSize.body, weight: isHeader ? .semibold : .regular))
+            .foregroundStyle(ActivityPalette.text)
             .lineLimit(nil)
             .fixedSize(horizontal: false, vertical: true)
             .lineSpacing(3)

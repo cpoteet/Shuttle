@@ -30,7 +30,7 @@ public struct SessionStart: View {
     private var content: some View {
         VStack(spacing: 8) {
             Text(verbatim: Self.title(place, folder: folder))
-                .font(.system(size: 20, weight: .semibold))
+                .font(.heading(TypeSize.greeting))
                 .lineLimit(2)
                 .truncationMode(.middle)
                 .accessibilityAddTraits(.isHeader)
@@ -43,7 +43,7 @@ public struct SessionStart: View {
                     .buttonStyle(ActivityLinkButtonStyle())
                     .fixedSize()
             }
-            .font(.system(size: 13))
+            .font(.system(size: TypeSize.body))
         }
         .multilineTextAlignment(.center)
         .padding(.horizontal, 24)

@@ -62,7 +62,7 @@ struct TaskSections: View {
             if !isCollapsed {
                 if let message = Self.emptyMessage(groups, reportsTasks: reportsTasks) {
                     Text(verbatim: message)
-                        .font(.system(size: 12.5))
+                        .font(.system(size: TypeSize.detail))
                         .foregroundStyle(ActivityPalette.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 4)
@@ -113,7 +113,7 @@ struct RunningTaskCard: View {
             HStack(spacing: 8) {
                 ActivitySpinner()
                 Text(verbatim: title)
-                    .font(.system(size: 13.5, weight: .semibold,
+                    .font(.system(size: TypeSize.body, weight: .semibold,
                                   design: task.kind == .command ? .monospaced : .default))
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -121,7 +121,7 @@ struct RunningTaskCard: View {
                 if let startedAt = task.startedAt {
                     TimelineView(.periodic(from: startedAt, by: 1)) { context in
                         Text(verbatim: ActivityFormat.elapsed(seconds: context.date.timeIntervalSince(startedAt)))
-                            .font(.system(size: 12).monospacedDigit())
+                            .font(.system(size: TypeSize.small).monospacedDigit())
                             .foregroundStyle(ActivityPalette.secondary)
                     }
                 }
@@ -148,14 +148,14 @@ struct RunningTaskCard: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(ActivityPalette.card, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(ActivityPalette.card, in: Corner.shape(Corner.block))
         .overlay {
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
+            Corner.shape(Corner.block)
                 .fill(ShuttleTheme.accent.opacity(isHighlighted ? 0.08 : 0))
                 .allowsHitTesting(false)
         }
         .overlay {
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
+            Corner.shape(Corner.block)
                 .strokeBorder(isHighlighted ? ShuttleTheme.accent : ActivityPalette.hairline, lineWidth: 1)
         }
         .accessibilityElement(children: .contain)
@@ -166,7 +166,7 @@ struct RunningTaskCard: View {
     private var detail: some View {
         if task.kind == .subagent {
             Text(verbatim: task.activity.map { "Subagent · \($0)" } ?? "Subagent")
-                .font(.system(size: 12))
+                .font(.system(size: TypeSize.small))
                 .foregroundStyle(ActivityPalette.secondary)
                 .lineLimit(2)
         } else if logURL != nil, !tail.isEmpty {
@@ -177,15 +177,15 @@ struct RunningTaskCard: View {
                         .truncationMode(.tail)
                 }
             }
-            .font(.system(size: 11.5, design: .monospaced))
+            .font(.system(size: TypeSize.small, design: .monospaced))
             .foregroundStyle(ActivityPalette.logText)
             .padding(.vertical, 7)
             .padding(.horizontal, 8)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(ActivityPalette.logBox, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .background(ActivityPalette.logBox, in: Corner.shape(Corner.small))
         } else if let activity = task.activity {
             Text(verbatim: activity)
-                .font(.system(size: 12))
+                .font(.system(size: TypeSize.small))
                 .foregroundStyle(ActivityPalette.secondary)
                 .lineLimit(2)
         }
@@ -245,20 +245,20 @@ struct FinishedTaskRow: View {
         HStack(spacing: 10) {
             TaskStatusDot(status: task.status)
             Text(verbatim: TaskTitle.of(task))
-                .font(.system(size: 13))
+                .font(.system(size: TypeSize.body))
                 .foregroundStyle(ActivityPalette.text)
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if let duration {
                 Text(verbatim: duration)
-                    .font(.system(size: 12).monospacedDigit())
+                    .font(.system(size: TypeSize.small).monospacedDigit())
                     .foregroundStyle(ActivityPalette.secondary)
             }
         }
         .padding(.vertical, 6)
         .padding(.horizontal, 10)
-        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(background))
+        .background(Corner.shape(Corner.row).fill(background))
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
     }
@@ -275,7 +275,7 @@ struct TaskStatusDot: View {
     var body: some View {
         Text(verbatim: glyph)
             .font(.system(size: glyphSize, weight: .bold))
-            .foregroundStyle(.white)
+            .foregroundStyle(status == .running ? ActivityPalette.onAccent : .white)
             .frame(width: 16, height: 16)
             .background(fill, in: Circle())
             .accessibilityLabel(Text(label))

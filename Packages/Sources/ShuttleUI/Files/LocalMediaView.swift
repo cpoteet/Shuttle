@@ -29,7 +29,7 @@ struct LocalMediaView: View {
 
     private var link: AttributedString {
         var link = AttributedString(title.isEmpty ? destination : title)
-        link.font = .system(size: 15)
+        link.font = .system(size: TypeSize.reading)
         link.link = URL(string: destination) ?? URL(fileURLWithPath: destination)
         return link
     }
@@ -58,8 +58,8 @@ struct AudioPlayer: View {
             .frame(maxWidth: 440)
             .frame(height: Self.height)
             .overlay { controls }
-            .background(ShuttleTheme.rowBackground, in: ShuttleTheme.cardShape)
-            .overlay(ShuttleTheme.cardShape.strokeBorder(ShuttleTheme.hairline, lineWidth: 0.5))
+            .background(ShuttleTheme.rowBackground, in: ShuttleTheme.blockShape)
+            .overlay(ShuttleTheme.blockShape.strokeBorder(ShuttleTheme.hairline, lineWidth: 0.5))
             .contextMenu { FileMenu(file: playback.file) }
             .onDisappear(perform: playback.pause)
             .task { await playback.loadDuration() }
@@ -73,7 +73,7 @@ struct AudioPlayer: View {
         HStack(spacing: 12) {
             Button(action: playback.toggle) {
                 Image(systemName: playback.isPlaying ? "pause.fill" : "play.fill")
-                    .font(.system(size: 14))
+                    .font(.symbol(14))
                     .foregroundStyle(.white)
                     .frame(width: 34, height: 34)
                     .background(ActivityPalette.link, in: Circle())
@@ -83,7 +83,7 @@ struct AudioPlayer: View {
             .accessibilityLabel(playback.isPlaying ? "Pause" : "Play")
             VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: title)
-                    .font(.system(size: 13, weight: .medium))
+                    .font(.system(size: TypeSize.body, weight: .medium))
                     .lineLimit(1)
                     .truncationMode(.middle)
                 TimelineView(.animation(minimumInterval: 0.25, paused: !playback.isPlaying)) { _ in
@@ -94,7 +94,7 @@ struct AudioPlayer: View {
                             .disabled(playback.duration == nil)
                             .accessibilityLabel("Position")
                         Text(verbatim: Self.time(playback))
-                            .font(.system(size: 11.5).monospacedDigit())
+                            .font(.system(size: TypeSize.small).monospacedDigit())
                             .foregroundStyle(ShuttleTheme.secondaryText)
                             .fixedSize()
                     }
@@ -158,7 +158,7 @@ struct VideoPlayer: View {
                 Image(decorative: still.cgImage, scale: 2).resizable().scaledToFit()
             }
             Image(systemName: "play.fill")
-                .font(.system(size: 22))
+                .font(.symbol(22))
                 .foregroundStyle(.white)
                 .frame(width: 58, height: 58)
                 .background(.black.opacity(0.55), in: Circle())
@@ -172,7 +172,7 @@ struct VideoPlayer: View {
                     Text(verbatim: MediaPlayback.clock(duration)).monospacedDigit()
                 }
             }
-            .font(.system(size: 12.5, weight: .medium))
+            .font(.system(size: TypeSize.detail, weight: .medium))
             .foregroundStyle(.white)
             .padding(.horizontal, 12)
             .padding(.top, 24)

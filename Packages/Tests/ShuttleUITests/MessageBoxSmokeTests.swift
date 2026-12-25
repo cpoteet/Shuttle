@@ -1072,7 +1072,7 @@ extension MessageBoxSmokeTests {
         #expect(box.draft.text == "👩‍💻 use /tidy, then /tools:lint /compact")
 
         box.textView.setSelectedRange(NSRange(location: 15, length: 0))
-        #expect(box.textView.typingAttributes[.foregroundColor] as? NSColor == .labelColor)
+        #expect(box.textView.typingAttributes[.foregroundColor] as? NSColor == ComposerTextView.plainColor)
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }
         box.textView.selectAll(nil)

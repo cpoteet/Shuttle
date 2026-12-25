@@ -66,14 +66,14 @@ private struct SlashTabButton: View {
         Button(action: action) {
             HStack(spacing: 4) {
                 Text(verbatim: item.title)
-                    .foregroundStyle(isSelected || isHovered ? Color.primary : ShuttleTheme.secondaryText)
+                    .foregroundStyle(isSelected || isHovered ? ActivityPalette.text : ShuttleTheme.secondaryText)
                 if let count = item.count {
                     Text(verbatim: "\(count)")
                         .monospacedDigit()
                         .foregroundStyle(ShuttleTheme.secondaryText)
                 }
             }
-            .font(.system(size: 12, weight: .medium))
+            .font(.system(size: TypeSize.small, weight: .medium))
             .lineLimit(1)
             .fixedSize()
             .padding(.horizontal, 8)

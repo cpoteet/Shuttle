@@ -10,26 +10,15 @@ struct SessionRow: View {
     var body: some View {
         HStack(spacing: SidebarMetrics.iconGap) {
             SessionRowIcon(workspace: workspace, ref: session.ref)
-            SessionRowTitle(title: session.title)
+            Text(verbatim: session.title)
                 .lineLimit(1)
                 .truncationMode(.tail)
             Spacer(minLength: 0)
             SessionRowTrailing(workspace: workspace, ref: session.ref, updatedAt: session.updatedAt)
         }
-        .font(.system(size: 13))
+        .font(.system(size: TypeSize.body))
+        .foregroundStyle(ActivityPalette.text)
         .frame(height: SidebarMetrics.folderRow)
-    }
-}
-
-/// The same in an inactive window, like the status area's titles.
-private struct SessionRowTitle: View {
-    let title: String
-
-    @Environment(\.backgroundProminence) private var prominence
-
-    var body: some View {
-        Text(verbatim: title)
-            .foregroundStyle(prominence == .increased ? .white : ActivityPalette.text)
     }
 }
 
@@ -37,10 +26,8 @@ private struct SessionRowIcon: View {
     let workspace: Workspace
     let ref: SessionRef
 
-    @Environment(\.backgroundProminence) private var prominence
-
     var body: some View {
-        StatusIcon(look: StatusLook(workspace.status(of: ref)), color: prominence == .increased ? .white : nil)
+        StatusIcon(look: StatusLook(workspace.status(of: ref)))
     }
 }
 
@@ -50,23 +37,23 @@ private struct SessionRowTrailing: View {
     let ref: SessionRef
     let updatedAt: Date
 
-    @Environment(\.backgroundProminence) private var prominence
+    private var isSelected: Bool { workspace.selection == ref }
 
     var body: some View {
         if workspace.isDeleting(ref) {
             Text("Deleting…")
                 .font(.system(size: SidebarMetrics.small))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(isSelected ? ActivityPalette.text : ActivityPalette.secondary)
         } else if let look = StatusLook(workspace.status(of: ref)) {
             Text(verbatim: look.word)
                 .font(.system(size: SidebarMetrics.small))
-                .foregroundStyle(prominence == .increased ? .white : look.color)
+                .foregroundStyle(isSelected ? ActivityPalette.text : look.color)
                 .help(Text(verbatim: look.reason))
         } else {
             TimelineView(.everyMinute) { context in
                 Text(verbatim: RelativeTime.string(for: updatedAt, now: context.date, calendar: .current))
                     .font(.system(size: SidebarMetrics.small))
-                    .foregroundStyle(prominence == .increased ? .white : ActivityPalette.secondary)
+                    .foregroundStyle(isSelected ? ActivityPalette.text : ActivityPalette.secondary)
                     .monospacedDigit()
             }
         }

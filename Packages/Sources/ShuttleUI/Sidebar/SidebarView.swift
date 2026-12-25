@@ -55,10 +55,11 @@ public struct SidebarView: View {
 
             sectionList
 
-            Divider()
+            Hairline()
             SidebarFooter(updates: workspace.updates, advisories: advisories, onAddProject: addProject,
                           onSettings: onSettings)
         }
+        .background { SidebarSurface() }
         .focusedSceneValue(\.sidebarActions, SidebarActions(newSession: newSession,
                                                             focusSearch: { searchFocusRequest &+= 1 }))
         .onChange(of: workspace.selection?.projectID, initial: true) { _, id in
@@ -95,7 +96,7 @@ public struct SidebarView: View {
                 Text("New session")
                 Spacer(minLength: 0)
             }
-            .font(.system(size: 13, weight: .medium))
+            .font(.system(size: TypeSize.body, weight: .medium))
             .foregroundStyle(ActivityPalette.text)
             .padding(.horizontal, 10)
             .frame(height: 30)
@@ -107,7 +108,7 @@ public struct SidebarView: View {
     private var searchRow: some View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
-                .font(.system(size: 12, weight: .medium))
+                .font(.symbol(12, .medium))
                 .foregroundStyle(ActivityPalette.value)
                 .frame(width: 14)
                 .accessibilityHidden(true)
@@ -120,7 +121,7 @@ public struct SidebarView: View {
         .onTapGesture { searchFocusRequest &+= 1 }
     }
 
-    private static let controlShape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+    private static let controlShape = Corner.shape(Corner.row)
 
     private var sectionList: some View {
         let grouped = workspace.filtered(searchText)
@@ -136,7 +137,7 @@ public struct SidebarView: View {
             }
             if searching && visibleSections.isEmpty {
                 Text("No matching sessions")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(ActivityPalette.secondary)
                     .selectionDisabled()
             }
             ForEach(visibleSections) { project in
@@ -161,6 +162,7 @@ public struct SidebarView: View {
         .environment(\.defaultMinListRowHeight, 1)
         .environment(\.sidebarRowSize, .small)
         .scrollContentBackground(.hidden)
+        .plainSelection()
         .overlay {
             FolderDropFloor(drag: folderDrag, landing: {
                 let ids = workspace.sections.map(\.id)
@@ -396,8 +398,8 @@ private struct SectionRows<RowMenu: View>: View {
 
         if sessions.isEmpty {
             Text("No sessions yet")
-                .font(.system(size: 13))
-                .foregroundStyle(.secondary)
+                .font(.system(size: TypeSize.body))
+                .foregroundStyle(ActivityPalette.secondary)
                 .padding(.leading, SidebarMetrics.icon + SidebarMetrics.iconGap)
                 .frame(maxWidth: .infinity, minHeight: SidebarMetrics.folderRow, maxHeight: SidebarMetrics.folderRow,
                        alignment: .leading)
@@ -409,6 +411,7 @@ private struct SectionRows<RowMenu: View>: View {
             SessionRow(session: session, workspace: workspace)
                 .folderRowDrop(dropArea, row: index + 1, of: count)
                 .sidebarRow()
+                .listRowBackground(SelectedRowFill(workspace: workspace, ref: session.ref))
                 .tag(session.ref)
                 .contextMenu { menu(session) }
         }
@@ -434,8 +437,8 @@ struct LengthRows: View {
     private func lengthRow(_ title: LocalizedStringKey, row: Int, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
-                .font(.system(size: 12))
-                .foregroundStyle(.secondary)
+                .font(.system(size: TypeSize.small))
+                .foregroundStyle(ActivityPalette.secondary)
                 .padding(.leading, SidebarMetrics.icon + SidebarMetrics.iconGap)
                 .frame(maxWidth: .infinity, minHeight: SidebarMetrics.folderRow, alignment: .leading)
                 .contentShape(Rectangle())
@@ -484,15 +487,18 @@ private struct SectionHeader: View {
         HStack(spacing: 4) {
             Button(action: onToggle) {
                 HStack(spacing: SidebarMetrics.iconGap) {
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 10, weight: .semibold))
-                        .rotationEffect(.degrees(isExpanded ? 90 : 0))
-                        .frame(width: SidebarMetrics.icon)
-                        .accessibilityHidden(true)
+                    ThreadMark(thread: project.thread ?? .navy)
                     Text(verbatim: project.name)
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.heading(TypeSize.body))
                         .lineLimit(1)
                         .truncationMode(.tail)
+                    Image(systemName: "chevron.right")
+                        .font(.symbol(9, .semibold))
+                        .foregroundStyle(ActivityPalette.secondary)
+                        .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                        .frame(width: 10)
+                        .opacity(isExpanded && !isHovering ? 0 : 1)
+                        .accessibilityHidden(true)
                     Spacer(minLength: 4)
                     if !isExpanded { ClosedSectionCount(workspace: workspace, projectID: project.id) }
                 }
@@ -505,7 +511,7 @@ private struct SectionHeader: View {
             .accessibilityValue(isExpanded ? "Expanded" : "Collapsed")
             Button(action: onNewSession) {
                 Image(systemName: "plus")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(ActivityPalette.secondary)
             }
             .buttonStyle(.borderless)
             .help(newSession)
@@ -578,7 +584,7 @@ private struct SidebarSearchField: NSViewRepresentable {
         field.placeholderString = "Search sessions"
         field.delegate = context.coordinator
         field.sendsSearchStringImmediately = true
-        field.font = .systemFont(ofSize: 13)
+        field.font = .systemFont(ofSize: TypeSize.body)
         field.isBezeled = false
         field.drawsBackground = false
         field.focusRingType = .none

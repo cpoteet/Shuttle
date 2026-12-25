@@ -30,7 +30,7 @@ struct JumpToLatest: View {
             if end.isAway {
                 Button(action: onJump) {
                     Image(systemName: "arrow.down")
-                        .font(.system(size: 13, weight: .medium))
+                        .font(.symbol(13, .medium))
                 }
                 .buttonStyle(JumpButtonStyle(hasNews: end.hasNews))
                 .help("Jump to latest")
@@ -69,7 +69,7 @@ private struct JumpButtonStyle: ButtonStyle {
                             .fill(ShuttleTheme.accent)
                             .frame(width: 9, height: 9)
                             .padding(2)
-                            .background(Color(nsColor: .windowBackgroundColor), in: Circle())
+                            .background(ActivityPalette.window, in: Circle())
                             .offset(x: 2, y: -2)
                     }
                 }

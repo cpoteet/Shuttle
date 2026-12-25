@@ -72,7 +72,7 @@ public struct DetailPanel: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                 line(of: entry.detail)
-                    .font(.system(size: 11.5))
+                    .font(.system(size: TypeSize.small))
                     .foregroundStyle(ActivityPalette.secondary)
                     .lineLimit(1)
             }
@@ -106,7 +106,7 @@ public struct DetailPanel: View {
 
     private func glyph(_ name: String) -> some View {
         Image(systemName: name)
-            .font(.system(size: 11, weight: .medium))
+            .font(.symbol(11, .medium))
             .frame(width: 28, height: 28)
     }
 
@@ -114,13 +114,14 @@ public struct DetailPanel: View {
         switch detail {
         case .task(let task):
             Text(verbatim: TaskTitle.of(task))
-                .font(.system(size: 14, weight: .semibold, design: task.kind == .command ? .monospaced : .default))
+                .font(task.kind == .command ? .system(size: TypeSize.code, weight: .semibold, design: .monospaced)
+                    : .heading(TypeSize.reading))
         case .file(let change, _):
             Text(verbatim: URL(fileURLWithPath: change.path).lastPathComponent)
-                .font(.system(size: 14, weight: .semibold))
+                .font(.heading(TypeSize.reading))
         case .sideChat:
             Text("Side chat")
-                .font(.system(size: 14, weight: .semibold))
+                .font(.heading(TypeSize.reading))
         }
     }
 

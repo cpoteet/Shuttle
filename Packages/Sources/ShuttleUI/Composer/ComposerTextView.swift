@@ -30,9 +30,10 @@ struct ComposerTextView: NSViewRepresentable {
     /// The leading edge of the "/" of the word at the cursor, in the view's own points.
     var onSlash: (CGFloat) -> Void
 
-    static let font = NSFont.systemFont(ofSize: 14.5)
+    static let font = NSFont.systemFont(ofSize: TypeSize.reading)
     static let skillColor = NSColor(ActivityPalette.link)
-    static let plainAttributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.labelColor]
+    static let plainColor = NSColor(ActivityPalette.text)
+    static let plainAttributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: plainColor]
     static let maxLines = 8
     static let verticalInset: CGFloat = 7
     static let lineFragmentPadding: CGFloat = 0
@@ -72,8 +73,8 @@ struct ComposerTextView: NSViewRepresentable {
         let textView = ComposerNSTextView()
         textView.delegate = context.coordinator
         textView.font = Self.font
-        textView.textColor = .labelColor
-        textView.insertionPointColor = .labelColor
+        textView.textColor = Self.plainColor
+        textView.insertionPointColor = Self.plainColor
         textView.drawsBackground = false
         textView.isRichText = false
         textView.importsGraphics = false
@@ -230,11 +231,11 @@ struct ComposerTextView: NSViewRepresentable {
             let whole = NSRange(location: 0, length: storage.length)
             var colored: [NSRange] = []
             storage.enumerateAttribute(.foregroundColor, in: whole) { color, range, _ in
-                if color as? NSColor != .labelColor { colored.append(range) }
+                if color as? NSColor == ComposerTextView.skillColor { colored.append(range) }
             }
             guard colored != wanted else { return }
             storage.beginEditing()
-            storage.addAttribute(.foregroundColor, value: NSColor.labelColor, range: whole)
+            storage.addAttribute(.foregroundColor, value: ComposerTextView.plainColor, range: whole)
             for range in wanted {
                 storage.addAttribute(.foregroundColor, value: ComposerTextView.skillColor, range: range)
             }
@@ -262,7 +263,7 @@ private final class ComposerNSTextView: NSTextView {
                              y: textContainerInset.height)
         placeholder.draw(at: origin, withAttributes: [
             .font: font ?? ComposerTextView.font,
-            .foregroundColor: NSColor.placeholderTextColor,
+            .foregroundColor: NSColor(ActivityPalette.muted),
         ])
     }
 

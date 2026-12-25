@@ -96,12 +96,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private lazy var dockBadge = DockBadge(workspace: workspace)
     private let launchDate = Date()
 
+    #if SHUTTLE_PERF
+    private let perf: PerfDriver
+    #endif
+
     override init() {
+        #if SHUTTLE_PERF
+        let storage = PerfDriver.prepareStorage()
+        #else
         let storage = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appending(path: AppIdentity.current.name, directoryHint: .isDirectory)
+        #endif
         drift = DriftRecorder(file: storage.appending(path: "drift.json"))
+        #if SHUTTLE_PERF
+        workspace = Workspace(engines: [PerfEngine()], storage: storage, drift: drift)
+        perf = PerfDriver(workspace: workspace, storage: storage)
+        #else
         workspace = Workspace(engines: [ClaudeEngine(drift: drift), CodexEngine(drift: drift)], storage: storage,
                               drift: drift, releases: HomebrewReleases())
+        #endif
         intake = AttachmentIntake(store: storage.appending(path: "Attachments", directoryHint: .isDirectory))
         super.init()
         workspace.startWatchingHistory()
@@ -109,9 +122,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillFinishLaunching(_ notification: Notification) {
+        #if !SHUTTLE_PERF
         notifications.install()
         notifications.onOpen = { [weak self] ref in self?.open(ref) }
         workspace.onNotice = { [weak self] event in self?.announce(event) }
+        #endif
         followMainWindow()
         dockBadge.start()
     }
@@ -121,6 +136,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let configured = UserDefaults.standard.double(forKey: Self.idleShutdownKey)
         let seconds = configured > 0 ? configured : Self.defaultIdleShutdownSeconds
         workspace.startIdleShutdown(after: .seconds(seconds), checkEvery: .seconds(60))
+        #if SHUTTLE_PERF
+        perf.start()
+        #endif
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {

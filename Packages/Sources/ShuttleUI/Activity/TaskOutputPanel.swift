@@ -87,7 +87,7 @@ struct TaskOutputContentView: View {
                 }
         case .unavailable:
             Text(verbatim: Self.unavailableText)
-                .font(.system(size: 13))
+                .font(.system(size: TypeSize.body))
                 .foregroundStyle(ActivityPalette.secondary)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -105,7 +105,7 @@ private struct TaskLogView: View {
     var body: some View {
         ScrollView {
             Text(verbatim: text)
-                .font(.system(size: 12, design: .monospaced))
+                .font(.system(size: TypeSize.code, design: .monospaced))
                 .foregroundStyle(ActivityPalette.logText)
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)

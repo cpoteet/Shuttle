@@ -39,12 +39,12 @@ struct AgentUsageGroup: View {
         VStack(alignment: .leading, spacing: 8) {
             if showsName {
                 Text(verbatim: agent.agentName)
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.system(size: TypeSize.small, weight: .semibold))
                     .padding(.horizontal, 4)
             }
             HStack(alignment: .firstTextBaseline) {
                 Text(verbatim: heading)
-                    .font(.system(size: 12))
+                    .font(.system(size: TypeSize.small))
                     .foregroundStyle(ActivityPalette.secondary)
                     .lineLimit(1)
                 Spacer(minLength: 8)
@@ -72,7 +72,7 @@ struct AgentUsageGroup: View {
 
     private func caption(_ text: String) -> some View {
         Text(verbatim: text)
-            .font(.system(size: 12))
+            .font(.system(size: TypeSize.small))
             .foregroundStyle(ActivityPalette.secondary)
             .padding(.horizontal, 4)
     }
@@ -113,7 +113,7 @@ struct UsageWindowRow: View {
                     .monospacedDigit()
                     .foregroundStyle(ActivityPalette.value)
             }
-            .font(.system(size: 13))
+            .font(.system(size: TypeSize.body))
             RoundedRectangle(cornerRadius: 2, style: .continuous)
                 .fill(ActivityPalette.track)
                 .frame(height: 4)
@@ -130,7 +130,7 @@ struct UsageWindowRow: View {
             if let line = Self.resetLine(window, now: now, calendar: .autoupdatingCurrent,
                                          locale: .autoupdatingCurrent) {
                 Text(verbatim: line)
-                    .font(.system(size: 12))
+                    .font(.system(size: TypeSize.small))
                     .foregroundStyle(ActivityPalette.secondary)
             }
         }
@@ -156,7 +156,7 @@ struct SessionStatsRows: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text("This session")
-                .font(.system(size: 12))
+                .font(.system(size: TypeSize.small))
                 .foregroundStyle(ActivityPalette.secondary)
                 .padding(.top, 8)
                 .padding(.bottom, 2)
@@ -169,7 +169,7 @@ struct SessionStatsRows: View {
                     Text(verbatim: "+\(stats.linesAdded)").foregroundStyle(ActivityPalette.completed)
                     Text(verbatim: "\u{2212}\(stats.linesRemoved)").foregroundStyle(ActivityPalette.failed)
                 }
-                .font(.system(size: 12, design: .monospaced))
+                .font(.system(size: TypeSize.code, design: .monospaced))
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(Text("Lines"))
@@ -184,7 +184,7 @@ struct SessionStatsRows: View {
             Spacer(minLength: 8)
             value()
         }
-        .font(.system(size: 13))
+        .font(.system(size: TypeSize.body))
         .padding(.vertical, 3)
         .padding(.horizontal, 4)
     }

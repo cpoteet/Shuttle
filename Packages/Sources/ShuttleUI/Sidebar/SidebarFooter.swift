@@ -23,7 +23,7 @@ public struct SidebarFooter: View {
                 UpdateRow(update: update)
                     .buttonStyle(.borderless)
                     .foregroundStyle(ActivityPalette.link)
-                    .font(.system(size: 12))
+                    .font(.system(size: TypeSize.small))
                     .padding(.horizontal, 8)
                     .padding(.vertical, 6)
             }
@@ -33,7 +33,7 @@ public struct SidebarFooter: View {
             Button(action: onSettings) { label("Settings", icon: "gearshape") }
                 .help("Settings (⌘,)")
         }
-        .font(.system(size: 13))
+        .font(.system(size: TypeSize.body))
         .foregroundStyle(ShuttleTheme.secondaryText)
         .buttonStyle(SidebarRowStyle(shape: ComposerLook.rowShape))
         .padding(.horizontal, 8)
@@ -50,7 +50,7 @@ public struct SidebarFooter: View {
                 .foregroundStyle(ShuttleTheme.secondaryText)
                 .lineLimit(2)
         }
-        .font(.system(size: 12))
+        .font(.system(size: TypeSize.small))
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
         .help(Text(verbatim: text))

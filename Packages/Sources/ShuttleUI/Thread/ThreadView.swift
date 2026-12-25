@@ -164,14 +164,14 @@ public struct ThreadView: View {
                     .hidden()
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .overlay(alignment: .leading) { WorkingLabel(startedAt: startedAt) }
-                    .font(.system(size: 13))
+                    .font(.system(size: TypeSize.body))
                     .foregroundStyle(ShuttleTheme.secondaryText)
             }
             .id("footer-working")
         }
         if let error = model.lastError {
             Text(verbatim: error)
-                .font(.system(size: 13))
+                .font(.system(size: TypeSize.body))
                 .foregroundStyle(ShuttleTheme.error)
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -179,7 +179,7 @@ public struct ThreadView: View {
         }
         if model.hasEnded {
             Text("Session ended.")
-                .font(.system(size: 13))
+                .font(.system(size: TypeSize.body))
                 .foregroundStyle(ShuttleTheme.secondaryText)
                 .id("footer-ended")
         }

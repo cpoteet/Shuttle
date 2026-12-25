@@ -79,15 +79,15 @@ struct QuestionCard: View {
             HStack(spacing: 4) {
                 Text(verbatim: title)
                 if isAnswered {
-                    Image(systemName: "checkmark").font(.system(size: 9, weight: .bold))
+                    Image(systemName: "checkmark").font(.symbol(9, .bold))
                         .foregroundStyle(ShuttleTheme.added)
                 }
             }
-            .font(.system(size: 12.5, weight: flow.step == step ? .semibold : .regular))
+            .font(.system(size: TypeSize.detail, weight: flow.step == step ? .semibold : .regular))
             .padding(.horizontal, 9)
             .padding(.vertical, 4)
-            .background(flow.step == step ? Color.primary.opacity(0.07) : .clear,
-                        in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .background(flow.step == step ? ActivityPalette.hover : .clear,
+                        in: Capsule())
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -110,7 +110,7 @@ struct QuestionCard: View {
                 ApprovalScrollBlock(limits: ApprovalLook.question) {
                     VStack(alignment: .leading, spacing: 8) {
                         Text(verbatim: question.question)
-                            .font(ApprovalLook.titleFont)
+                            .font(.system(size: TypeSize.body, weight: .semibold))
                             .fixedSize(horizontal: false, vertical: true)
                             .frame(maxWidth: .infinity, alignment: .leading)
                         if question.isOptional {
@@ -161,7 +161,7 @@ struct QuestionCard: View {
                         .foregroundStyle(isPicked ? ShuttleTheme.accent : ShuttleTheme.tertiaryText)
                 } else if isPicked {
                     Image(systemName: "checkmark")
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.symbol(11, .semibold))
                         .foregroundStyle(ShuttleTheme.accent)
                 }
             }

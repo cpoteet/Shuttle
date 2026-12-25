@@ -40,14 +40,14 @@ struct UserBubble: View {
     var skillNames: Set<String> = []
     let onCopy: () -> Void
 
-    private static let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+    private static let shape = Corner.shape(Corner.card)
 
     var body: some View {
         Text(Self.colored(text, skillNames: skillNames))
-            .font(isCommand ? .system(size: 13.5, design: .monospaced) : .system(size: 15))
+            .font(isCommand ? .system(size: TypeSize.code, design: .monospaced) : .system(size: TypeSize.reading))
             .multilineTextAlignment(.leading)
             .textSelection(.enabled)
-            .padding(.horizontal, 14)
+            .padding(.horizontal, 16)
             .padding(.vertical, 9)
             .background(ShuttleTheme.bubble, in: Self.shape)
             .accessibilityElement(children: .ignore)

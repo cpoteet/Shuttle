@@ -91,4 +91,82 @@ final class WorkspaceOrderTests {
         WorkspaceStore(storage: storage).save(state)
         #expect(order(makeWorkspace()) == [project.id, none])
     }
+
+    // MARK: - Threads
+
+    private func threads(_ workspace: Workspace) -> [FolderThread?] { workspace.projects.map(\.thread) }
+
+    private func write(_ json: String) throws {
+        try FileManager.default.createDirectory(at: storage, withIntermediateDirectories: true)
+        try Data(json.utf8).write(to: storage.appending(path: "workspace.json"))
+    }
+
+    private static func saved(_ name: String, _ id: UUID, more: String = "") -> String {
+        #"{"id": "\#(id)", "folder": "file:///tmp/shuttle-order/\#(name)/", "name": "\#(name)"\#(more)}"#
+    }
+
+    @Test func newFoldersTakeTheThreadUsedLeast() async throws {
+        let workspace = makeWorkspace()
+        let ids = add("a", "b", "c", "d", "e", "f", to: workspace)
+        #expect(threads(workspace) == [.teal, .orange, .gold, .red, .navy, .teal])
+
+        try await workspace.removeProject(ids[2])
+        _ = add("g", to: workspace)
+        #expect(workspace.projects.last?.thread == .gold)
+    }
+
+    @Test func savedFoldersGetThreadsInTheirOrderOnce() throws {
+        let (a, b, c) = (UUID(), UUID(), UUID())
+        try write("""
+            {"projects": [\(Self.saved("a", a)), \(Self.saved("b", b)), \(Self.saved("c", c))]}
+            """)
+        let workspace = makeWorkspace()
+        #expect(threads(workspace) == [.teal, .orange, .gold])
+        workspace.moveSection(c, before: a)
+        #expect(threads(workspace) == [.gold, .teal, .orange])
+        #expect(threads(makeWorkspace()) == [.gold, .teal, .orange])
+    }
+
+    @Test func threadsGivenAtLaunchAreSavedAtOnce() throws {
+        try write("{\"projects\": [\(Self.saved("a", UUID()))]}")
+        _ = makeWorkspace()
+        #expect(WorkspaceStore(storage: storage).load().projects.map(\.thread) == [.teal])
+    }
+
+    @Test func noFolderIsNavy() {
+        let workspace = makeWorkspace()
+        #expect(workspace.noFolder.thread == .navy)
+        _ = add("a", "b", "c", "d", "e", to: workspace)
+        #expect(threads(workspace).last == .navy)
+    }
+
+    @Test func anUnknownThreadKeepsTheFolder() throws {
+        let (a, b) = (UUID(), UUID())
+        try write("""
+            {"projects": [\(Self.saved("a", a, more: #", "thread": "violet""#)),
+                          \(Self.saved("b", b, more: #", "thread": "teal""#))],
+             "titles": {"s1": "Kept"},
+             "selection": {"engine": "fake", "sessionID": "s1", "projectID": "\(a)"}}
+            """)
+        let workspace = Workspace(engines: [AgentsFakeEngine(id: .fake)], storage: storage)
+        #expect(workspace.projects.map(\.id) == [a, b])
+        #expect(threads(workspace) == [.orange, .teal])
+        #expect(workspace.titles["s1"] == "Kept")
+        #expect(workspace.selection == SessionRef(engine: .fake, sessionID: "s1", projectID: a))
+    }
+
+    @Test func todaysShuttleReadsTheFile() throws {
+        struct OldProject: Codable, Equatable {
+            let id: UUID
+            let folder: URL
+            var name: String
+        }
+        struct OldState: Codable { var projects: [OldProject] }
+        let workspace = makeWorkspace()
+        let ids = add("a", "b", to: workspace)
+        let data = try Data(contentsOf: storage.appending(path: "workspace.json"))
+        let old = try JSONDecoder().decode(OldState.self, from: data)
+        #expect(old.projects.map(\.id) == ids)
+        #expect(old.projects.map(\.name) == ["a", "b"])
+    }
 }

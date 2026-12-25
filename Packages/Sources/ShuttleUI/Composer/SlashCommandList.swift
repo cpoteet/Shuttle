@@ -18,7 +18,7 @@ struct SlashCommandList: View {
             }
             if tabs.all.isEmpty {
                 Text("No commands yet")
-                    .font(.system(size: 13))
+                    .font(.system(size: TypeSize.body))
                     .foregroundStyle(ShuttleTheme.secondaryText)
                     .padding(16)
             } else {
@@ -74,7 +74,7 @@ struct SlashCompletionList: View {
             .clipShape(ComposerLook.menuShape)
             .background {
                 ComposerLook.menuShape
-                    .fill(Color(nsColor: .textBackgroundColor))
+                    .fill(ActivityPalette.card)
                     .shadow(color: .black.opacity(0.14), radius: 16, y: 6)
             }
             .overlay(ComposerLook.menuShape.strokeBorder(ShuttleTheme.hairline, lineWidth: 1))
@@ -166,7 +166,7 @@ private struct PinnedHeadings: View {
                 MenuSectionHeader(title: heading.title)
                     .frame(maxWidth: .infinity, minHeight: SlashListRow.headerHeight,
                            maxHeight: SlashListRow.headerHeight, alignment: .bottomLeading)
-                    .background(Color(nsColor: .textBackgroundColor))
+                    .background(ActivityPalette.card)
                     .contentShape(Rectangle())
                     .visualEffect { [room = heading.room] content, proxy in
                         content.offset(y: PinnedHeading.shift(at: proxy.frame(in: .scrollView).minY, room: room))
@@ -281,17 +281,17 @@ struct SlashCommandRow: View {
         VStack(alignment: .leading, spacing: 1) {
             HStack(spacing: 6) {
                 Text("/" + command.name)
-                    .font(.system(size: 13, weight: .medium, design: .monospaced))
+                    .font(.system(size: TypeSize.code, weight: .medium, design: .monospaced))
                 if let hint = command.argumentHint {
                     Text(hint)
-                        .font(.system(size: 12, design: .monospaced))
+                        .font(.system(size: TypeSize.code, design: .monospaced))
                         .foregroundStyle(ShuttleTheme.secondaryText)
                 }
             }
             .lineLimit(1)
             if !command.summary.isEmpty {
                 Text(command.summary)
-                    .font(.system(size: 12))
+                    .font(.system(size: TypeSize.small))
                     .foregroundStyle(ShuttleTheme.secondaryText)
                     .lineLimit(1)
             }

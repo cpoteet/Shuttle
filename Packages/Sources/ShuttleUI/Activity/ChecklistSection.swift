@@ -15,7 +15,7 @@ struct ChecklistSection: View {
         VStack(alignment: .leading, spacing: 8) {
             ActivitySectionHeader(title: "Checklist", isCollapsed: $isCollapsed) {
                 Text(verbatim: list.progress)
-                    .font(.system(size: 12).monospacedDigit())
+                    .font(.system(size: TypeSize.small).monospacedDigit())
                     .foregroundStyle(ActivityPalette.secondary)
             }
             if !isCollapsed {
@@ -25,7 +25,7 @@ struct ChecklistSection: View {
                     }
                     if let closingLine = list.closingLine {
                         Text(verbatim: closingLine)
-                            .font(.system(size: 12))
+                            .font(.system(size: TypeSize.small))
                             .foregroundStyle(ActivityPalette.secondary)
                             .padding(.top, 4)
                     }
@@ -47,13 +47,13 @@ private struct ChecklistRowView: View {
                 .frame(width: 16, height: Self.titleLineHeight)
                 .accessibilityHidden(true)
             Text(verbatim: row.title)
-                .font(.system(size: 13))
+                .font(.system(size: TypeSize.body))
                 .foregroundStyle(isFullStrength ? ActivityPalette.text : ActivityPalette.secondary)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if case .other(let raw) = row.mark {
                 Text(verbatim: raw)
-                    .font(.system(size: 11))
+                    .font(.system(size: TypeSize.small))
                     .foregroundStyle(ActivityPalette.secondary)
                     .lineLimit(1)
                     .frame(height: Self.titleLineHeight)

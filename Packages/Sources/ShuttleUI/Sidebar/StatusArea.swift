@@ -108,7 +108,7 @@ private struct StatusAreaRow: View {
                 VStack(alignment: .leading, spacing: 1) {
                     HStack(spacing: 4) {
                         Text(verbatim: row.session.title)
-                            .font(.system(size: 13))
+                            .font(.system(size: TypeSize.body))
                             .foregroundStyle(ActivityPalette.text)
                             .lineLimit(1)
                             .truncationMode(.tail)
@@ -122,12 +122,12 @@ private struct StatusAreaRow: View {
                 }
             }
             .font(.system(size: SidebarMetrics.small))
-            .foregroundStyle(ActivityPalette.secondary)
+            .foregroundStyle(isOpen ? ActivityPalette.text : ActivityPalette.secondary)
             .padding(.vertical, 6)
             .contentShape(Rectangle())
             .background {
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(isLit ? ActivityPalette.link.opacity(0.2) : isOpen ? ActivityPalette.sidebarOpen
+                Corner.shape(Corner.row)
+                    .fill(isLit ? ActivityPalette.link.opacity(0.2) : isOpen ? ActivityPalette.selected
                         : isHovering ? ActivityPalette.sidebarHover : .clear)
                     .padding(.horizontal, -SidebarRowModifier.highlightInset)
                     .animation(reduceMotion ? nil : .easeOut(duration: 0.9), value: isLit)

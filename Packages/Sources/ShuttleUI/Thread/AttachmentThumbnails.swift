@@ -11,7 +11,7 @@ struct AttachmentThumbnails: View {
     let onOpen: (ThreadAttachment) -> Void
 
     static let size: CGFloat = 96
-    static let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+    static let shape = Corner.shape(Corner.row)
 
     var body: some View {
         WrappingRow(spacing: 8, maxItemWidth: 240, alignment: alignment) {
@@ -75,22 +75,22 @@ private struct FileChip: View {
     var body: some View {
         HStack(spacing: 8) {
             Image(systemName: attachment.kind == .document ? "doc.richtext" : "doc")
-                .font(.system(size: 18))
+                .font(.symbol(18))
                 .foregroundStyle(ShuttleTheme.secondaryText)
             VStack(alignment: .leading, spacing: 1) {
                 Text(verbatim: attachment.name)
-                    .font(.system(size: 12.5))
+                    .font(.system(size: TypeSize.detail))
                     .lineLimit(1)
                     .truncationMode(.middle)
                 Text(verbatim: kindName)
-                    .font(.system(size: 11))
+                    .font(.system(size: TypeSize.small))
                     .foregroundStyle(ShuttleTheme.secondaryText)
             }
         }
         .padding(.horizontal, 10)
         .frame(minHeight: 44)
-        .background(ShuttleTheme.rowBackground, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
+        .background(ShuttleTheme.rowBackground, in: Corner.shape(Corner.row))
+        .overlay(Corner.shape(Corner.row)
             .strokeBorder(ShuttleTheme.hairline, lineWidth: 1))
         .help(attachment.fileURL?.path(percentEncoded: false) ?? attachment.name)
         .accessibilityElement(children: .combine)

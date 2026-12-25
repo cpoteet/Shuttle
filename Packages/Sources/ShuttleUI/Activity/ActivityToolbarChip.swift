@@ -20,18 +20,18 @@ public struct ActivityToolbarChip: View {
         } label: {
             HStack(spacing: 6) {
                 Image(systemName: "sidebar.right")
-                    .font(.system(size: 13))
+                    .font(.symbol(13))
                 Text("Activity")
                 if running > 0 {
                     Text(verbatim: "\(running)")
-                        .font(.system(size: 11, weight: .semibold).monospacedDigit())
-                        .foregroundStyle(.white)
+                        .font(.system(size: TypeSize.small, weight: .semibold).monospacedDigit())
+                        .foregroundStyle(ActivityPalette.onAccent)
                         .padding(.horizontal, 5)
                         .frame(minWidth: 18, minHeight: 18)
                         .background(Capsule().fill(ShuttleTheme.accent))
                 }
             }
-            .font(.system(size: 12.5))
+            .font(.system(size: TypeSize.detail))
             .foregroundStyle(ActivityPalette.chipText)
         }
         .buttonStyle(ActivityChipStyle(isOn: isOn))
@@ -53,10 +53,10 @@ public struct SideChatToolbarChip: View {
         Button(action: details.toggleSideChat) {
             HStack(spacing: 6) {
                 Image(systemName: "bubble.left.and.bubble.right")
-                    .font(.system(size: 13))
+                    .font(.symbol(13))
                 Text("Side chat")
             }
-            .font(.system(size: 12.5))
+            .font(.system(size: TypeSize.detail))
             .foregroundStyle(ActivityPalette.chipText)
         }
         .buttonStyle(ActivityChipStyle(isOn: isOn))
@@ -82,8 +82,8 @@ private struct ActivityChipStyle: ButtonStyle {
                 .padding(.horizontal, 10)
                 .frame(height: 28)
                 .background(isOn || isHovered || configuration.isPressed ? ActivityPalette.hover : .clear,
-                            in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                            in: Capsule())
+                .contentShape(Capsule())
                 .onHover { isHovered = $0 }
         }
     }

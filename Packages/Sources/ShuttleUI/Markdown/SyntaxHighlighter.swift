@@ -47,7 +47,7 @@ enum SyntaxHighlighter {
     private static func attributes(of kind: TokenKind) -> AttributeContainer {
         var attributes = AttributeContainer()
         attributes.foregroundColor = color(for: kind)
-        attributes.font = .system(size: 14, weight: kind == .keyword || kind == .builtinType ? .medium : .regular,
+        attributes.font = .system(size: TypeSize.code, weight: kind == .keyword || kind == .builtinType ? .medium : .regular,
                                   design: .monospaced)
         return attributes
     }

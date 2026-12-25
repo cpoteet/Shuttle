@@ -224,6 +224,32 @@ struct StatusAreaTests {
         #expect(sidebar.workspace.statusGroups.needsYou.count == 1)
     }
 
+    /// The secondary text color is too faint on the open session's gold.
+    @Test func theOpenSessionsRowHasNoSecondaryText() async throws {
+        for isOpen in [false, true] {
+            let sidebar = try Sidebar(sessions: 2)
+            defer { sidebar.close() }
+            sidebar.window.appearance = NSAppearance(named: .darkAqua)
+            sidebar.window.colorSpace = .sRGB
+            await sidebar.ask(sidebar.sessions[isOpen ? 0 : 1])
+            let host = sidebar.showAreaAlone()
+            let texts = try await AccessibilityText.frames(in: host) { $0.contains { $0.contains("Needs approval") } }
+            let row = try #require(texts.first { $0.text.contains("Needs approval") }?.frame)
+            let place = host.convert(sidebar.window.convertFromScreen(row), from: nil)
+            let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: place))
+            host.cacheDisplay(in: place, to: bitmap)
+            var secondary = 0
+            for x in 0..<bitmap.pixelsWide {
+                for y in 0..<bitmap.pixelsHigh {
+                    var pixel = [0, 0, 0, 0]
+                    bitmap.getPixel(&pixel, atX: x, y: y)
+                    if zip(pixel, [0xB0, 0xAB, 0x9F]).allSatisfy({ abs($0 - $1) <= 3 }) { secondary += 1 }
+                }
+            }
+            #expect((secondary == 0) == isOpen, "open: \(isOpen), \(secondary) pixels")
+        }
+    }
+
     @Test func searchingHidesTheArea() async throws {
         let sidebar = try Sidebar(sessions: 2)
         defer { sidebar.close() }

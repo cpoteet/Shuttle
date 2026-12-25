@@ -40,7 +40,7 @@ public struct ContextMeter: View {
                     .monospacedDigit()
                     .lineLimit(1)
             }
-            .font(.system(size: 12.5))
+            .font(.system(size: TypeSize.detail))
             .foregroundStyle(ShuttleTheme.secondaryText)
         }
         .buttonStyle(ComposerChipButtonStyle(isOpen: isOpen))

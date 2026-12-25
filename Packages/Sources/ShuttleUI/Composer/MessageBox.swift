@@ -52,7 +52,7 @@ public struct MessageBox<Plus: View, Bar: View>: View {
             box
             if let notice = draft.notice {
                 Text(notice)
-                    .font(.system(size: 12))
+                    .font(.system(size: TypeSize.small))
                     .foregroundStyle(ShuttleTheme.error)
                     .padding(.horizontal, 4)
                     .padding(.top, 6)
@@ -94,10 +94,8 @@ public struct MessageBox<Plus: View, Bar: View>: View {
             }
             sendButton
         }
-        .padding(.vertical, 10)
-        .padding(.leading, 8)
-        .padding(.trailing, 10)
-        .background(Color(nsColor: .textBackgroundColor), in: ComposerLook.boxShape)
+        .padding(10)
+        .background(ActivityPalette.card, in: ComposerLook.boxShape)
         .overlay(ComposerLook.boxShape.strokeBorder(isDropTargeted ? ShuttleTheme.accent : ShuttleTheme.hairline,
                                                     lineWidth: isDropTargeted ? 2 : 1))
         .shadow(color: .black.opacity(0.04), radius: 1, y: 1)
@@ -132,7 +130,7 @@ public struct MessageBox<Plus: View, Bar: View>: View {
         if showsStop {
             Button(action: stop) {
                 Image(systemName: "stop.fill")
-                    .font(.system(size: 10))
+                    .font(.symbol(10))
             }
             .buttonStyle(ComposerSendButtonStyle())
             .keyboardShortcut(".", modifiers: .command)
@@ -141,7 +139,7 @@ public struct MessageBox<Plus: View, Bar: View>: View {
         } else {
             Button(action: submit) {
                 Image(systemName: "arrow.up")
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.symbol(13, .semibold))
             }
             .buttonStyle(ComposerSendButtonStyle())
             .disabled(!canSubmit)
@@ -390,11 +388,11 @@ public struct ComposerPlusButton: View {
     public var body: some View {
         Button(action: action) {
             Image(systemName: "plus")
-                .font(.system(size: 15))
+                .font(.symbol(15))
                 .frame(width: ComposerLook.buttonSize, height: ComposerLook.buttonSize)
                 .background(isOpen ? ComposerLook.pressedFill : ComposerLook.plusFill,
-                            in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            in: Circle())
+                .contentShape(Circle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Add")
@@ -435,9 +433,9 @@ struct ComposerSendButtonStyle: ButtonStyle {
 
         var body: some View {
             configuration.label
-                .foregroundStyle(Color(nsColor: .textBackgroundColor))
+                .foregroundStyle(isEnabled ? ActivityPalette.onAccent : ActivityPalette.secondary)
                 .frame(width: ComposerLook.buttonSize, height: ComposerLook.buttonSize)
-                .background(Circle().fill(Color.primary.opacity(isEnabled ? 1 : 0.2)))
+                .background(Circle().fill(isEnabled ? ActivityPalette.accent : ActivityPalette.track))
                 .opacity(configuration.isPressed ? 0.8 : 1)
                 .contentShape(Circle())
         }

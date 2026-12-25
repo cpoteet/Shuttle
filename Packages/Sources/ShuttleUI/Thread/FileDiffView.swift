@@ -71,7 +71,7 @@ struct FileDiffView: View {
         if let rows {
             if rows.isEmpty {
                 Text(change.lineCount == .inHunks ? "No changes" : "No preview of this change")
-                    .font(.system(size: 13))
+                    .font(.system(size: TypeSize.body))
                     .foregroundStyle(ShuttleTheme.secondaryText)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -115,12 +115,12 @@ struct DiffRowView: View {
             number(row.oldNumber)
             number(row.newNumber)
             Text(verbatim: marker + (row.text.isEmpty ? " " : row.text))
-                .foregroundStyle(row.kind == .hunk ? ShuttleTheme.tertiaryText : Color.primary)
+                .foregroundStyle(row.kind == .hunk ? ShuttleTheme.tertiaryText : ActivityPalette.text)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.leading, 8)
                 .padding(.trailing, 12)
         }
-        .font(.system(size: 12, design: .monospaced))
+        .font(.system(size: TypeSize.code, design: .monospaced))
         .padding(.vertical, 0.5)
         .background(background)
     }
@@ -159,7 +159,7 @@ struct LineCounts: View {
             Text(verbatim: "+\(added.formatted())").foregroundStyle(ShuttleTheme.added)
             Text(verbatim: "\u{2212}\(removed.formatted())").foregroundStyle(ShuttleTheme.removed)
         }
-        .font(.system(size: 12, design: .monospaced))
+        .font(.system(size: TypeSize.code, design: .monospaced))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(verbatim: "\(added.formatted()) added, \(removed.formatted()) removed"))
     }

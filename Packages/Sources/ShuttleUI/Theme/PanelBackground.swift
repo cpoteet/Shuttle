@@ -13,3 +13,9 @@ struct PanelBackground: View {
             .accessibilityHidden(true)
     }
 }
+
+struct Hairline: View {
+    var body: some View {
+        Rectangle().fill(ActivityPalette.hairline).frame(height: 1).accessibilityHidden(true)
+    }
+}

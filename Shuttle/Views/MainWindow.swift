@@ -35,11 +35,16 @@ struct MainWindow: View {
         NavigationSplitView {
             SidebarView(workspace: workspace, notices: notices, advisories: advisories,
                         onDeleteFinished: { reload &+= 1 }, onSettings: { openSettings() })
+                .foregroundStyle(ShuttleTheme.text)
                 .navigationSplitViewColumnWidth(min: 200, ideal: 256, max: 400)
         } detail: {
             detail
+                .foregroundStyle(ShuttleTheme.text)
+                .buttonBorderShape(.capsule)
+                .background { ShuttleTheme.window.ignoresSafeArea() }
                 .navigationTitle(title)
                 .navigationSubtitle(projectName)
+                .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
                 .toolbar {
                     ActivityToolbarItem(isActivityOn: $activityPanelShown, details: details,
                                         controller: shownController,
@@ -71,7 +76,7 @@ struct MainWindow: View {
                 .id(shown.ref)
         } else if workspace.selection == nil {
             Text("Choose a session or press ⌘N.")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(ShuttleTheme.secondaryText)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .overlay(alignment: .top) { NoticePill(notices: notices, workspace: workspace) }
         } else {
@@ -180,6 +185,7 @@ private struct SessionDetail: View {
                        onOpenFile: { details.show(.file($0, folder: controller.request.folder)) })
                 .overlay { StartSlot(workspace: workspace, ref: ref, controller: controller) { openMenu = .folder } }
                 .opacity(isLeaving && hidesThread ? 0 : 1)
+                .fadesUnderTitle()
                 .overlay(alignment: .top) { NoticePill(notices: notices, workspace: workspace) }
         } composer: {
             composer

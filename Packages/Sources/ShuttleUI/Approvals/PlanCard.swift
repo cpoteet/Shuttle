@@ -43,8 +43,8 @@ struct PlanCard: View {
         ApprovalScrollBlock(limits: ApprovalLook.plan) { planText }
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
-            .background(ShuttleTheme.rowBackground, in: ApprovalLook.rowShape)
-            .overlay(ApprovalLook.rowShape.strokeBorder(ApprovalLook.border.opacity(0.6), lineWidth: 1))
+            .background(ShuttleTheme.rowBackground, in: ApprovalLook.blockShape)
+            .overlay(ApprovalLook.blockShape.strokeBorder(ApprovalLook.border.opacity(0.6), lineWidth: 1))
     }
 
     private var planText: some View {

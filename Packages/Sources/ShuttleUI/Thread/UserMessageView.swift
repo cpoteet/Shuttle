@@ -106,7 +106,7 @@ private struct MessageFooter: View {
             if isQueued { Text(sendNow == .sending ? "Sending…" : "Queued") }
             if isQueued, sendNow == .offered { sendNowButton }
         }
-        .font(.system(size: 11.5))
+        .font(.system(size: TypeSize.small))
         .foregroundStyle(ShuttleTheme.tertiaryText)
         .fixedSize()
         .hidesCopyMark($hover.copyMark)

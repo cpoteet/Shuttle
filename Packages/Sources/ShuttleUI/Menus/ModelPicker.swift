@@ -243,13 +243,13 @@ struct ModelPickerContent: View {
 private struct DefaultTag: View {
     var body: some View {
         Text("Default")
-            .font(.system(size: 11))
+            .font(.system(size: TypeSize.small))
             .foregroundStyle(ShuttleTheme.secondaryText)
             .lineLimit(1)
             .fixedSize()
             .padding(.horizontal, 7)
             .padding(.vertical, 1)
-            .background(Color.primary.opacity(0.06), in: Capsule())
+            .background(ActivityPalette.menuHover, in: Capsule())
     }
 }
 
@@ -265,7 +265,7 @@ private struct ModelRowLabel: View {
             Spacer(minLength: 8)
             if row.isCurrent { MenuCheck() }
             Text(row.key.map(String.init) ?? "")
-                .font(.system(size: 12))
+                .font(.system(size: TypeSize.small))
                 .foregroundStyle(ShuttleTheme.secondaryText)
                 .frame(width: 14, alignment: .trailing)
                 .accessibilityLabel(row.key.map { "Key \($0)" } ?? "")
@@ -291,7 +291,7 @@ private struct FastModeRow: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Fast mode")
                     Text(reason ?? "Faster output, same model")
-                        .font(.system(size: 12))
+                        .font(.system(size: TypeSize.small))
                         .foregroundStyle(ShuttleTheme.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -312,11 +312,11 @@ private struct SwitchTrack: View {
 
     var body: some View {
         Capsule()
-            .fill(isOn ? ShuttleTheme.accent : Color.primary.opacity(0.18))
+            .fill(isOn ? ShuttleTheme.accent : ActivityPalette.switchedOff)
             .frame(width: 30, height: 18)
             .overlay(alignment: isOn ? .trailing : .leading) {
                 Circle()
-                    .fill(.white)
+                    .fill(isOn ? ActivityPalette.onAccent : .white)
                     .shadow(color: .black.opacity(0.25), radius: 1, y: 1)
                     .frame(width: 14, height: 14)
                     .padding(2)

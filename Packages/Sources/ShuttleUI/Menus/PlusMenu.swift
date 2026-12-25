@@ -184,7 +184,7 @@ struct PlusMenuContent: View {
                 Button { actions.open(.slashCommands) } label: {
                     PlusMenuRow(title: "Slash commands") {
                         Text(verbatim: "/")
-                            .font(.system(size: 14, weight: .medium))
+                            .font(.system(size: TypeSize.body, weight: .medium))
                     } trailing: {
                         EmptyView()
                     }
@@ -247,7 +247,7 @@ private struct PlusMenuSymbol: View {
 
     var body: some View {
         Image(systemName: name)
-            .font(.system(size: 13))
+            .font(.symbol(13))
     }
 }
 
@@ -275,7 +275,7 @@ struct PermissionModeList: View {
                         Text(mode.name)
                             .fontWeight(.medium)
                         Text(mode.summary)
-                            .font(.system(size: 12))
+                            .font(.system(size: TypeSize.small))
                             .foregroundStyle(ShuttleTheme.secondaryText)
                             .fixedSize(horizontal: false, vertical: true)
                     }

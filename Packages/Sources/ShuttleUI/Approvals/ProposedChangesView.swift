@@ -105,8 +105,8 @@ struct ProposedChangesView: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
         .background(ShuttleTheme.codeHeaderBackground)
-        .background(Color(nsColor: .textBackgroundColor))
-        .overlay(alignment: .bottom) { Divider() }
+        .background(ActivityPalette.card)
+        .overlay(alignment: .bottom) { Hairline() }
     }
 }
 
@@ -121,7 +121,7 @@ private struct ProposedChangeRow: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         .font(ApprovalLook.codeFont)
-        .foregroundStyle(row.kind == .gap ? ShuttleTheme.tertiaryText : Color.primary)
+        .foregroundStyle(row.kind == .gap ? ShuttleTheme.tertiaryText : ActivityPalette.text)
         .padding(.horizontal, 10)
         .padding(.vertical, 1)
         .background(background)
