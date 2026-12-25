@@ -1,0 +1,749 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-25T13:19:05-05:00",
+  "title": "Design System: Shuttle website",
+  "extensions": {
+    "colorMeta": {
+      "thread-red": {
+        "role": "thread",
+        "displayName": "Thread red",
+        "canonical": "light-dark(#d9263e, #f04050)",
+        "tonalRamp": [
+          "#200002",
+          "#4f000c",
+          "#85001c",
+          "#bf022e",
+          "#ed3e4e",
+          "#fe8484",
+          "#ffbebc",
+          "#ffe8e7"
+        ]
+      },
+      "thread-orange": {
+        "role": "thread",
+        "displayName": "Thread orange",
+        "canonical": "light-dark(#f46036, #ff7a45)",
+        "tonalRamp": [
+          "#1f0000",
+          "#4a0e00",
+          "#7c1f00",
+          "#b33100",
+          "#e45126",
+          "#fe8767",
+          "#ffc0ae",
+          "#ffe9e3"
+        ]
+      },
+      "thread-gold": {
+        "role": "thread",
+        "displayName": "Thread gold",
+        "canonical": "light-dark(#f9b233, #ffc145)",
+        "tonalRamp": [
+          "#140800",
+          "#362200",
+          "#5d3e02",
+          "#875d07",
+          "#b57d0b",
+          "#dda23f",
+          "#f1ca91",
+          "#ffebd0"
+        ]
+      },
+      "thread-teal": {
+        "role": "thread",
+        "displayName": "Thread teal",
+        "canonical": "light-dark(#2a9d8f, #3dbfae)",
+        "tonalRamp": [
+          "#000f0c",
+          "#002e29",
+          "#025148",
+          "#05766b",
+          "#2a9d8f",
+          "#6ac0b3",
+          "#a9ded4",
+          "#dbf5f0"
+        ]
+      },
+      "navy": {
+        "role": "primary",
+        "displayName": "Navy",
+        "canonical": "light-dark(#1b3a57, #f5e6c8)",
+        "tonalRamp": [
+          "#020c18",
+          "#12283d",
+          "#2a4764",
+          "#496989",
+          "#6b8dae",
+          "#94b1cf",
+          "#c0d3e7",
+          "#e6f0fa"
+        ]
+      },
+      "on-navy": {
+        "role": "neutral",
+        "displayName": "On navy",
+        "canonical": "light-dark(#ffffff, #1b2436)",
+        "tonalRamp": [
+          "#0b0b0b",
+          "#262626",
+          "#454545",
+          "#666666",
+          "#898989",
+          "#aeaeae",
+          "#d1d1d1",
+          "#eeeeee"
+        ]
+      },
+      "ground-cream": {
+        "role": "neutral",
+        "displayName": "Cream ground, top",
+        "canonical": "light-dark(#fff5e2, #212f49)",
+        "tonalRamp": [
+          "#0e0b05",
+          "#2b261b",
+          "#4c4435",
+          "#6e6555",
+          "#918877",
+          "#b5ad9e",
+          "#d6d0c6",
+          "#f1eee9"
+        ]
+      },
+      "ground-cream-deep": {
+        "role": "neutral",
+        "displayName": "Cream ground, end",
+        "canonical": "light-dark(#ffe9c8, #131b2d)",
+        "tonalRamp": [
+          "#110a02",
+          "#302410",
+          "#534227",
+          "#766346",
+          "#9a8668",
+          "#bdab91",
+          "#dbcfbe",
+          "#f4eee4"
+        ]
+      },
+      "page": {
+        "role": "neutral",
+        "displayName": "Page",
+        "canonical": "light-dark(#fffefa, #191f2c)",
+        "tonalRamp": [
+          "#0b0b0a",
+          "#272624",
+          "#464542",
+          "#676663",
+          "#8a8986",
+          "#afaeab",
+          "#d1d1cf",
+          "#efeeed"
+        ]
+      },
+      "panel": {
+        "role": "neutral",
+        "displayName": "Panel",
+        "canonical": "light-dark(#fbf4e6, #202838)",
+        "tonalRamp": [
+          "#0d0b07",
+          "#2a261e",
+          "#4a443a",
+          "#6b6559",
+          "#8f887c",
+          "#b3ada2",
+          "#d4d0c9",
+          "#f0eeea"
+        ]
+      },
+      "card": {
+        "role": "neutral",
+        "displayName": "Card",
+        "canonical": "light-dark(#ffffff, #232c3d)",
+        "tonalRamp": [
+          "#0b0b0b",
+          "#262626",
+          "#454545",
+          "#666666",
+          "#898989",
+          "#aeaeae",
+          "#d1d1d1",
+          "#eeeeee"
+        ]
+      },
+      "ink": {
+        "role": "neutral",
+        "displayName": "Ink",
+        "canonical": "light-dark(#26231d, #f4ecdc)",
+        "tonalRamp": [
+          "#0c0b08",
+          "#282622",
+          "#48453e",
+          "#69665f",
+          "#8c8981",
+          "#b1ada7",
+          "#d3d1cc",
+          "#efeeec"
+        ]
+      },
+      "ink-soft": {
+        "role": "neutral",
+        "displayName": "Soft ink",
+        "canonical": "light-dark(#5d564a, #c2bcaf)",
+        "tonalRamp": [
+          "#0d0b07",
+          "#2a261e",
+          "#4b4439",
+          "#6c6559",
+          "#90887b",
+          "#b4ada2",
+          "#d5d0c9",
+          "#f0eeea"
+        ]
+      },
+      "window-ink-soft": {
+        "role": "neutral",
+        "displayName": "Soft ink, window",
+        "canonical": "light-dark(#686155, #b0ab9f)",
+        "tonalRamp": [
+          "#0d0b07",
+          "#2a261e",
+          "#4a4439",
+          "#6c6559",
+          "#90887b",
+          "#b4ada2",
+          "#d5d0c9",
+          "#f0eeea"
+        ]
+      },
+      "line": {
+        "role": "neutral",
+        "displayName": "Line",
+        "canonical": "light-dark(#e8dcc5, #343e51)",
+        "tonalRamp": [
+          "#0e0b04",
+          "#2c2518",
+          "#4d4432",
+          "#6f6550",
+          "#938873",
+          "#b7ad9a",
+          "#d7d0c4",
+          "#f1eee8"
+        ]
+      },
+      "link-teal": {
+        "role": "tertiary",
+        "displayName": "Link teal",
+        "canonical": "light-dark(#1b6b61, #6fd3c4)",
+        "tonalRamp": [
+          "#000f0c",
+          "#002e29",
+          "#045148",
+          "#27746a",
+          "#4e988d",
+          "#7fbcb2",
+          "#b4dad3",
+          "#e0f3f0"
+        ]
+      },
+      "night": {
+        "role": "field",
+        "displayName": "Night field",
+        "canonical": "light-dark(#1b3a57, #0f1624)",
+        "tonalRamp": [
+          "#020c18",
+          "#12283d",
+          "#2a4764",
+          "#496989",
+          "#6b8dae",
+          "#94b1cf",
+          "#c0d3e7",
+          "#e6f0fa"
+        ]
+      },
+      "on-night": {
+        "role": "neutral",
+        "displayName": "On night",
+        "canonical": "light-dark(#fff6e6, #fff6e6)",
+        "tonalRamp": [
+          "#0e0b06",
+          "#2b261d",
+          "#4b4438",
+          "#6d6557",
+          "#90887a",
+          "#b4ada0",
+          "#d5d0c8",
+          "#f1eeea"
+        ]
+      },
+      "on-night-soft": {
+        "role": "neutral",
+        "displayName": "On night, soft",
+        "canonical": "light-dark(#d6dbe0, #d6dbe0)",
+        "tonalRamp": [
+          "#0a0b0d",
+          "#24272a",
+          "#424549",
+          "#62676b",
+          "#858a8e",
+          "#aaaeb2",
+          "#ced1d4",
+          "#edeff0"
+        ]
+      },
+      "gold-field": {
+        "role": "field",
+        "displayName": "Gold field",
+        "canonical": "light-dark(#f9b233, #3b321c)",
+        "tonalRamp": [
+          "#140800",
+          "#362200",
+          "#5d3e02",
+          "#875d07",
+          "#b57d0b",
+          "#dda23f",
+          "#f1ca91",
+          "#ffebd0"
+        ]
+      },
+      "gold-field-ink": {
+        "role": "field",
+        "displayName": "Gold field headings",
+        "canonical": "light-dark(#1b3a57, #ffc145)",
+        "tonalRamp": [
+          "#020c18",
+          "#12283d",
+          "#2a4764",
+          "#496989",
+          "#6b8dae",
+          "#94b1cf",
+          "#c0d3e7",
+          "#e6f0fa"
+        ]
+      },
+      "command-cream": {
+        "role": "neutral",
+        "displayName": "Command box",
+        "canonical": "light-dark(#fff8ea, #1f1a0f)",
+        "tonalRamp": [
+          "#0d0b07",
+          "#2a261e",
+          "#4a443a",
+          "#6b6559",
+          "#8f887c",
+          "#b3ada2",
+          "#d4d0c9",
+          "#f0eeea"
+        ]
+      },
+      "selected-gold": {
+        "role": "state",
+        "displayName": "Selected",
+        "canonical": "light-dark(#f9dfa3, #54461f)",
+        "tonalRamp": [
+          "#120a00",
+          "#322400",
+          "#574204",
+          "#7a6329",
+          "#9e864d",
+          "#c1ac7b",
+          "#ded0b0",
+          "#f5eede"
+        ]
+      },
+      "return-sand": {
+        "role": "state",
+        "displayName": "Return choice",
+        "canonical": "light-dark(#f3ebda, #323d52)",
+        "tonalRamp": [
+          "#0d0b06",
+          "#2a261c",
+          "#4b4437",
+          "#6c6557",
+          "#908879",
+          "#b4ada0",
+          "#d5d0c7",
+          "#f0eee9"
+        ]
+      },
+      "bubble-gold": {
+        "role": "state",
+        "displayName": "Your message",
+        "canonical": "light-dark(#fcedc9, #43391f)",
+        "tonalRamp": [
+          "#0f0a02",
+          "#2e2510",
+          "#504426",
+          "#726545",
+          "#968867",
+          "#b9ad90",
+          "#d8d0bd",
+          "#f2eee4"
+        ]
+      },
+      "code-sand": {
+        "role": "neutral",
+        "displayName": "Code",
+        "canonical": "light-dark(#f8f3e8, #141924)",
+        "tonalRamp": [
+          "#0d0b08",
+          "#292620",
+          "#48453c",
+          "#6a665c",
+          "#8d897f",
+          "#b1aea5",
+          "#d3d1cb",
+          "#f0eeeb"
+        ]
+      },
+      "waiting": {
+        "role": "state",
+        "displayName": "Waiting",
+        "canonical": "light-dark(#b23a0a, #ee8f54)",
+        "tonalRamp": [
+          "#1e0100",
+          "#491000",
+          "#792302",
+          "#af3705",
+          "#d95e36",
+          "#f88c6b",
+          "#ffc0ad",
+          "#ffe9e2"
+        ]
+      },
+      "done": {
+        "role": "state",
+        "displayName": "Done",
+        "canonical": "light-dark(#2a7247, #5cba84)",
+        "tonalRamp": [
+          "#001004",
+          "#003016",
+          "#07532c",
+          "#2f764b",
+          "#549b6d",
+          "#83be96",
+          "#b6dcc1",
+          "#e1f4e6"
+        ]
+      },
+      "removed": {
+        "role": "state",
+        "displayName": "Removed",
+        "canonical": "light-dark(#b42318, #ee6c61)",
+        "tonalRamp": [
+          "#200000",
+          "#4f0000",
+          "#860301",
+          "#b7271c",
+          "#e25242",
+          "#ff8674",
+          "#febfb5",
+          "#ffe9e5"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Display",
+        "purpose": "The h1, one per page."
+      },
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Section headings on the home page, and Keys."
+      },
+      "headline-page": {
+        "displayName": "Headline page",
+        "purpose": "Dates and steps on the other pages."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Small headings."
+      },
+      "lead": {
+        "displayName": "Lead",
+        "purpose": "The sentence under the first headline."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Text. 17px on phones."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Buttons, menu links and choices."
+      },
+      "small": {
+        "displayName": "Small",
+        "purpose": "Requirements, measurements and the footer."
+      },
+      "command": {
+        "displayName": "Command",
+        "purpose": "Commands to copy."
+      },
+      "window": {
+        "displayName": "Window",
+        "purpose": "Text in the window. Copies the Mac app."
+      },
+      "window-thread": {
+        "displayName": "Window thread",
+        "purpose": "Messages, replies and the message box in the window."
+      }
+    },
+    "shadows": [
+      {
+        "name": "window-light",
+        "value": "0 0 0 1px rgb(38 35 29 / .16), 0 24px 60px -12px rgb(60 40 0 / .34), 0 6px 16px rgb(60 40 0 / .1)",
+        "purpose": "Lifts the window off the ribbon."
+      },
+      {
+        "name": "window-dark",
+        "value": "0 0 0 1px rgb(255 236 200 / .16), 0 24px 60px -12px rgb(0 0 0 / .6), 0 6px 16px rgb(0 0 0 / .3)",
+        "purpose": "Lifts the window off the ribbon."
+      },
+      {
+        "name": "answer-card-light",
+        "value": "0 0 0 1px #e8dcc5, 0 8px 24px rgb(60 40 0 / .1)",
+        "purpose": "A card that needs you."
+      },
+      {
+        "name": "answer-card-dark",
+        "value": "0 0 0 1px #343e51, 0 8px 24px rgb(0 0 0 / .3)",
+        "purpose": "A card that needs you."
+      },
+      {
+        "name": "message-box-light",
+        "value": "0 0 0 1px #e8dcc5, 0 2px 8px rgb(60 40 0 / .06)",
+        "purpose": "The message box at rest."
+      },
+      {
+        "name": "message-box-dark",
+        "value": "0 0 0 1px #343e51, 0 2px 8px rgb(0 0 0 / .2)",
+        "purpose": "The message box at rest."
+      },
+      {
+        "name": "menu-light",
+        "value": "0 0 0 1px #e8dcc5, 0 12px 32px rgb(60 40 0 / .18)",
+        "purpose": "The model menu."
+      },
+      {
+        "name": "menu-dark",
+        "value": "0 0 0 1px #343e51, 0 12px 32px rgb(0 0 0 / .45)",
+        "purpose": "The model menu."
+      },
+      {
+        "name": "cloth-label",
+        "value": "0 6px 18px rgb(0 0 0 / .22)",
+        "purpose": "The note on the cloth, both modes."
+      }
+    ],
+    "motion": [
+      {
+        "name": "ease",
+        "value": "cubic-bezier(.2, .8, .2, 1)",
+        "purpose": "Everything that moves."
+      },
+      {
+        "name": "ease-card-leaves",
+        "value": "cubic-bezier(.8, 0, .6, .4)",
+        "purpose": "An answered card. It plays the rise backwards."
+      },
+      {
+        "name": "quick",
+        "value": ".15s",
+        "purpose": "Small things: the menu, the sound icon."
+      },
+      {
+        "name": "swap",
+        "value": ".2s",
+        "purpose": "Swaps, fades, and a card that leaves."
+      },
+      {
+        "name": "move",
+        "value": ".32s",
+        "purpose": "Cards, panels, the sliding choice, the button stripes."
+      },
+      {
+        "name": "flight",
+        "value": ".42s",
+        "purpose": "A sent message, a rearranged day. Set in app.js and day.js; there is no CSS variable."
+      },
+      {
+        "name": "ribbon-draw",
+        "value": "1150ms per stripe, 45ms apart",
+        "purpose": "The ribbon draws itself on arrival."
+      },
+      {
+        "name": "cloth-weave",
+        "value": "2000ms",
+        "purpose": "The cloth weaves itself once."
+      },
+      {
+        "name": "weave-loop",
+        "value": "2.6s and 3.2s linear infinite",
+        "purpose": "Only while a session works."
+      },
+      {
+        "name": "ring-loop",
+        "value": "1s linear infinite",
+        "purpose": "Only while a task runs."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "ribbon-hint",
+        "value": "1279px"
+      },
+      {
+        "name": "tablet",
+        "value": "1079px"
+      },
+      {
+        "name": "one-column",
+        "value": "860px"
+      },
+      {
+        "name": "short-header",
+        "value": "819px"
+      },
+      {
+        "name": "phone",
+        "value": "699px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Main button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "The one main action. The five stripes slide in on hover.",
+      "html": "<button class=\"ds-button\"><span>Download for Mac</span></button>",
+      "css": ".ds-button{display:inline-flex;align-items:center;justify-content:center;min-height:52px;padding:0 26px;border:0;border-radius:99px;background:var(--accent);color:var(--on-accent);font-family:Figtree,system-ui,sans-serif;font-size:17px;font-weight:600;line-height:1;white-space:nowrap;cursor:pointer;position:relative;overflow:hidden;}.ds-button span{position:relative}.ds-button::before{content:'';position:absolute;inset:auto 0 0;height:5px;transform:translateX(-101%);transition:transform .32s cubic-bezier(.2,.8,.2,1);background:linear-gradient(90deg,#f04050 20%,#ff7a45 20% 40%,#ffc145 40% 60%,#3dbfae 60% 80%,var(--on-accent) 80%)}.ds-button:hover::before,.ds-button:focus-visible::before{transform:none}.ds-button:active{filter:brightness(.92)}.ds-button:focus-visible{outline:3px solid light-dark(#1b3a57,#ffc145);outline-offset:3px}"
+    },
+    {
+      "name": "Small button",
+      "kind": "button",
+      "refersTo": "button-small",
+      "description": "The same button in the header.",
+      "html": "<button class=\"ds-button-small\"><span>Download</span></button>",
+      "css": ".ds-button-small{display:inline-flex;align-items:center;justify-content:center;min-height:52px;padding:0 26px;border:0;border-radius:99px;background:var(--accent);color:var(--on-accent);font-family:Figtree,system-ui,sans-serif;font-size:17px;font-weight:600;line-height:1;white-space:nowrap;cursor:pointer;position:relative;overflow:hidden;min-height:40px;padding:0 18px;font-size:15px;}.ds-button-small span{position:relative}.ds-button-small::before{content:'';position:absolute;inset:auto 0 0;height:5px;transform:translateX(-101%);transition:transform .32s cubic-bezier(.2,.8,.2,1);background:linear-gradient(90deg,#f04050 20%,#ff7a45 20% 40%,#ffc145 40% 60%,#3dbfae 60% 80%,var(--on-accent) 80%)}.ds-button-small:hover::before,.ds-button-small:focus-visible::before{transform:none}.ds-button-small:active{filter:brightness(.92)}.ds-button-small:focus-visible{outline:3px solid light-dark(#1b3a57,#ffc145);outline-offset:3px}"
+    },
+    {
+      "name": "Quiet button",
+      "kind": "button",
+      "refersTo": "button-quiet",
+      "description": "A second action next to a main button.",
+      "html": "<button class=\"ds-button-quiet\"><span>Save it as a wallpaper</span></button>",
+      "css": ".ds-button-quiet{display:inline-flex;align-items:center;justify-content:center;min-height:52px;padding:0 26px;border:0;border-radius:99px;background:var(--accent);color:var(--on-accent);font-family:Figtree,system-ui,sans-serif;font-size:17px;font-weight:600;line-height:1;white-space:nowrap;cursor:pointer;position:relative;overflow:hidden;background:transparent;color:var(--accent);box-shadow:inset 0 0 0 1.5px currentColor;}.ds-button-quiet span{position:relative}.ds-button-quiet::before{content:'';position:absolute;inset:auto 0 0;height:5px;transform:translateX(-101%);transition:transform .32s cubic-bezier(.2,.8,.2,1);background:linear-gradient(90deg,#f04050 20%,#ff7a45 20% 40%,#ffc145 40% 60%,#3dbfae 60% 80%,var(--on-accent) 80%)}.ds-button-quiet:hover::before,.ds-button-quiet:focus-visible::before{transform:none}.ds-button-quiet:active{filter:brightness(.92)}.ds-button-quiet:focus-visible{outline:3px solid light-dark(#1b3a57,#ffc145);outline-offset:3px}"
+    },
+    {
+      "name": "Icon button",
+      "kind": "button",
+      "refersTo": "icon-button",
+      "description": "Sound, light and dark, menu, copy.",
+      "html": "<button class=\"ds-icon-button\" aria-label=\"Light or dark\"><svg viewBox=\"0 0 16 16\" width=\"20\" height=\"20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><circle cx=\"8\" cy=\"8\" r=\"5.7\"/><path d=\"M8 2.3v11.4a5.7 5.7 0 0 0 0-11.4z\" fill=\"currentColor\"/></svg></button>",
+      "css": ".ds-icon-button{display:grid;place-items:center;width:44px;height:44px;padding:0;border:0;border-radius:99px;background:transparent;color:var(--accent);cursor:pointer}.ds-icon-button:hover,.ds-icon-button:active{background:var(--hover)}.ds-icon-button:focus-visible{outline:3px solid light-dark(#1b3a57,#ffc145);outline-offset:3px}"
+    },
+    {
+      "name": "Choices",
+      "kind": "input",
+      "refersTo": "segmented-choice",
+      "description": "One of two or three. In the site the fill slides to the choice.",
+      "html": "<div class=\"ds-segmented\" role=\"radiogroup\" aria-label=\"Which agent\"><button role=\"radio\" aria-checked=\"true\">Both</button><button role=\"radio\" aria-checked=\"false\">Claude Code</button><button role=\"radio\" aria-checked=\"false\">Codex</button></div>",
+      "css": ".ds-segmented{display:inline-flex;padding:4px;border-radius:99px;background:light-dark(rgb(60 40 0 / .09),rgb(255 236 200 / .1))}.ds-segmented button{min-height:44px;padding:0 18px;border:0;border-radius:99px;background:transparent;color:var(--text);font-family:Figtree,system-ui,sans-serif;font-size:16px;font-weight:600;cursor:pointer;transition:color .2s cubic-bezier(.2,.8,.2,1)}.ds-segmented button[aria-checked=true]{background:var(--accent);color:var(--on-accent)}.ds-segmented button:focus-visible{outline:3px solid light-dark(#1b3a57,#ffc145);outline-offset:3px}"
+    },
+    {
+      "name": "Menu link",
+      "kind": "nav",
+      "description": "A link in the header. The current page has an orange underline.",
+      "html": "<nav class=\"ds-nav\"><a href=\"#\" aria-current=\"page\">Setup</a><a href=\"#\">What’s new</a></nav>",
+      "css": ".ds-nav{display:flex;gap:4px}.ds-nav a{display:inline-flex;align-items:center;min-height:44px;padding:0 14px;border-radius:99px;color:var(--accent);font-family:Figtree,system-ui,sans-serif;font-size:16px;font-weight:600;text-decoration:none}.ds-nav a:hover,.ds-nav a:active{background:var(--hover)}.ds-nav a[aria-current]{text-decoration:underline;text-decoration-thickness:3px;text-decoration-color:var(--t1);text-underline-offset:7px}.ds-nav a:focus-visible{outline:3px solid light-dark(#1b3a57,#ffc145);outline-offset:3px}"
+    },
+    {
+      "name": "Command box",
+      "kind": "custom",
+      "refersTo": "command-box",
+      "description": "A command to copy.",
+      "html": "<div class=\"ds-command\"><code>brew install --cask codex</code><button aria-label=\"Copy the command\"><svg viewBox=\"0 0 16 16\" width=\"18\" height=\"18\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><rect x=\"5.5\" y=\"5.5\" width=\"8\" height=\"8\" rx=\"1.8\"/><path d=\"M10.5 5.5V4.3c0-1-.8-1.8-1.8-1.8H4.3c-1 0-1.8.8-1.8 1.8v4.4c0 1 .8 1.800 1.800 1.800h1.200\"/></svg></button></div>",
+      "css": ".ds-command{display:flex;align-items:center;gap:6px;min-height:52px;padding:4px 4px 4px 16px;border-radius:14px;background:light-dark(#fff8ea,#141924);color:var(--text);box-shadow:inset 0 0 0 1px var(--line)}.ds-command code{flex:1;min-width:0;font:14px/1.45 ui-monospace,'SF Mono',Menlo,Consolas,monospace}.ds-command button{display:grid;place-items:center;width:44px;height:44px;padding:0;border:0;border-radius:99px;background:transparent;color:var(--accent);cursor:pointer}.ds-command button:hover,.ds-command button:active{background:var(--hover)}.ds-command button:focus-visible{outline:3px solid light-dark(#1b3a57,#ffc145);outline-offset:3px}"
+    },
+    {
+      "name": "Answer card",
+      "kind": "card",
+      "refersTo": "answer-card",
+      "description": "Rises from the message box when a session needs you.",
+      "html": "<div class=\"ds-card\" role=\"group\" aria-label=\"Claude Code asks for approval\"><div class=\"ds-card-head\"><svg viewBox=\"0 0 16 16\" width=\"17\" height=\"17\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><rect x=\"1.8\" y=\"3\" width=\"12.4\" height=\"10\" rx=\"2\"/><path d=\"m4.5 6.2 2 1.800-2 1.800M8.500 10h3\"/></svg><strong>Bash</strong></div><p>Run the checkout tests</p><pre>npm test -- checkout</pre><button class=\"ds-choice ds-choice-return\"><kbd>1</kbd>Allow</button><button class=\"ds-choice\"><kbd>2</kbd>Deny</button></div>",
+      "css": ".ds-card{max-width:600px;padding:14px 10px 10px;border-radius:20px;background:var(--card);color:var(--text);font-family:system-ui,-apple-system,sans-serif;font-size:13px;line-height:1.45;box-shadow:0 0 0 1px var(--line),0 8px 24px light-dark(rgb(60 40 0 / .1),rgb(0 0 0 / .3));animation:ds-rise .32s cubic-bezier(.2,.8,.2,1)}.ds-card-head{display:flex;align-items:center;gap:8px;margin:0 8px;font:600 15px/1.35 ui-rounded,system-ui,sans-serif}.ds-card-head svg{color:var(--t1)}.ds-card p{margin:3px 8px 0;color:light-dark(#686155,#b0ab9f)}.ds-card pre{margin:8px;padding:9px 12px;border-radius:10px;background:light-dark(#f8f3e8,#141924);font:13px/1.5 ui-monospace,Menlo,monospace}.ds-choice{display:flex;align-items:center;gap:10px;width:100%;min-height:34px;padding:4px 8px;margin-top:2px;border:0;border-radius:10px;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}.ds-choice:hover{background:var(--hover)}.ds-choice kbd{display:grid;place-items:center;width:20px;height:20px;border-radius:6px;background:var(--hover);font:600 11.5px/1 system-ui,sans-serif}.ds-choice-return{background:light-dark(#f3ebda,#323d52)}.ds-choice-return:hover{background:light-dark(#e8dfcd,#3c4658)}.ds-choice-return kbd{background:var(--accent);color:var(--on-accent)}.ds-choice:active{background:light-dark(#f9dfa3,#54461f)}.ds-choice:focus-visible{outline:2px solid var(--t1);outline-offset:1px}@keyframes ds-rise{from{opacity:0;transform:translateY(46px) scale(.97)}}@media (prefers-reduced-motion:reduce){.ds-card{animation:none}}"
+    },
+    {
+      "name": "Message bubble",
+      "kind": "custom",
+      "refersTo": "message-bubble",
+      "description": "What you wrote, in the thread.",
+      "html": "<div class=\"ds-bubble\">The gift note disappears when you go back from payment. Fix it?</div>",
+      "css": ".ds-bubble{display:inline-block;max-width:480px;padding:10px 15px;border-radius:20px;background:light-dark(#fcedc9,#43391f);color:var(--text);font-family:system-ui,-apple-system,sans-serif;font-size:15px;line-height:1.42}"
+    },
+    {
+      "name": "Message box",
+      "kind": "input",
+      "refersTo": "message-box",
+      "description": "Where you write to the agent.",
+      "html": "<div class=\"ds-box\"><textarea rows=\"1\" aria-label=\"Message\" placeholder=\"Ask for a change\"></textarea><button aria-label=\"Send\"><svg viewBox=\"0 0 16 16\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M8 13V3.5M3.9 7.4 8 3.3l4.1 4.1\"/></svg></button></div>",
+      "css": ".ds-box{display:flex;align-items:end;gap:8px;max-width:600px;padding:7px 7px 7px 18px;border-radius:26px;background:var(--card);box-shadow:0 0 0 1px var(--line),0 2px 8px light-dark(rgb(60 40 0 / .06),rgb(0 0 0 / .2))}.ds-box:focus-within{box-shadow:0 0 0 1.5px var(--accent),0 2px 8px light-dark(rgb(60 40 0 / .06),rgb(0 0 0 / .2))}.ds-box textarea{flex:1;min-width:0;height:32px;padding:5px 0;border:0;outline:0;resize:none;background:none;color:var(--text);font:15px/1.45 system-ui,sans-serif}.ds-box textarea::placeholder{color:light-dark(#686155,#b0ab9f);opacity:1}.ds-box button{display:grid;place-items:center;width:32px;height:32px;padding:0;border:0;border-radius:99px;background:light-dark(#f3ebda,#323d52);color:light-dark(#686155,#b0ab9f);cursor:pointer}.ds-box:has(textarea:not(:placeholder-shown)) button{background:var(--accent);color:var(--on-accent)}.ds-box button:focus-visible{outline:2px solid var(--t1);outline-offset:1px}"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Loom",
+    "overview": "The page is a loom. The five stripes of the app's icon are its threads, and each one is a project in a working copy of the app. What you do in that window moves the threads. What you do on the site is woven into a piece of cloth at the end.\n\nThis is not a new look. It is the look of the Shuttle app, made bigger for the web. The five stripes are as big as a painted wall. They sit on the icon's cream or, in dark, on its navy. Headings look like a painted sign, and the text stays quiet.\n\nThe site has two layers. The page has its own type, sizes and buttons. The window is a copy of a Mac app and follows the app's. Don't mix the two sets of sizes.",
+    "keyCharacteristics": [
+      "Five flat stripes, always in the same order: red, orange, gold, teal, navy.",
+      "Warm cream in light, deep navy in dark. Both are complete.",
+      "One heavy, rounded sign face for headings. One plain face to read.",
+      "Round buttons, and cards with soft corners.",
+      "A real, working window instead of a screenshot.",
+      "Repeating movement only while an agent works."
+    ],
+    "rules": [
+      {
+        "name": "The Flat Stripe Rule",
+        "body": "A stripe is one solid color with a hard edge. Colors never blend into each other. Only the cream ground behind them blends.",
+        "section": "colors"
+      },
+      {
+        "name": "The Same Order Rule",
+        "body": "The stripes always run red, orange, gold, teal, navy. When all five appear, none is left out or moved.",
+        "section": "colors"
+      },
+      {
+        "name": "The Never Only Color Rule",
+        "body": "A thread color never carries a meaning by itself. A word, an icon or a shape says it too.",
+        "section": "colors"
+      },
+      {
+        "name": "The Sign and Page Rule",
+        "body": "Tilt Warp is for headings and short lines. Running text is always Figtree.",
+        "section": "typography"
+      },
+      {
+        "name": "The Working Thread Rule",
+        "body": "Movement that repeats means an agent is working. Nothing else on the site loops.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "Do change a copied color in the app's `Palette.swift` first, then in `app.css`, `site.css` and `core.js`.",
+      "Do set both the light and the dark value of every color.",
+      "Do keep the page's sizes and the window's sizes apart.",
+      "Do use the four times (0.15, 0.2, 0.32 and 0.42s) for anything that answers the visitor.",
+      "Do give every movement a still version for Reduce Motion.",
+      "Do say in words what a color shows.",
+      "Do keep page controls at least 40px high, and 44px on phones where they fit."
+    ],
+    "donts": [
+      "Don't blend the stripes into each other or change their order.",
+      "Don't loop any movement unless an agent is working.",
+      "Don't tie movement to the scroll position, or make sections fade in as you scroll.",
+      "Don't put a screenshot where the working window can stand.",
+      "Don't set running text in Tilt Warp, or page headings in a system font. The window keeps the system font because the app does.",
+      "Don't describe features with a row of cards that all look the same.",
+      "Don't load fonts, scripts or images from other sites."
+    ]
+  }
+}

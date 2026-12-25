@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Set up Shuttle</title>
+<meta name="description" content="Install Claude Code or Codex, sign in, open Shuttle. Then the keys, updates, and how to remove it.">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#fff5e2">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#212f49">
+<link rel="icon" href="assets/img/favicon.png">
+<link rel="stylesheet" href="assets/css/site.css">
+<link rel="stylesheet" href="assets/css/pages.css">
+<script src="assets/js/core.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the page</a>
+
+<header class="bar" data-bar>
+  <div class="wrap">
+    <a class="brand" href="index.html" aria-label="Shuttle, home">
+      <svg class="stripes" viewBox="-300 -345 600 690" aria-hidden="true"><g fill="none" stroke-width="35"><path style="stroke:var(--t0)" d="M-330 182H90A57 57 0 0 0 90 68H-90A193 193 0 0 1 -90 -318H330"/><path style="stroke:var(--t1)" d="M-330 216H90A91 91 0 0 0 90 34H-90A159 159 0 0 1 -90 -284H330"/><path style="stroke:var(--t2)" d="M-330 250H90A125 125 0 0 0 90 0H-90A125 125 0 0 1 -90 -250H330"/><path style="stroke:var(--t3)" d="M-330 284H90A159 159 0 0 0 90 -34H-90A91 91 0 0 1 -90 -216H330"/><path style="stroke:var(--t4)" d="M-330 318H90A193 193 0 0 0 90 -68H-90A57 57 0 0 1 -90 -182H330"/></g></svg>
+      <span>Shuttle</span>
+    </a>
+    <nav id="menu" aria-label="Main">
+      <a href="index.html#agents">Both agents</a>
+      <a href="whats-new.html">What’s new</a>
+      <a href="setup.html" aria-current="page">Setup</a>
+    </nav>
+    <div class="tools">
+      <a class="button small" href="setup.html#download" data-download data-bar-download><span>Download</span></a>
+      <a class="swatch" href="index.html#cloth" data-swatch hidden></a>
+      <button class="icon-button" data-sound aria-pressed="false" aria-label="Sound" title="Sound"></button>
+      <button class="icon-button" data-theme-toggle aria-label="Switch between light and dark" title="Light or dark"></button>
+      <button class="icon-button menu-button" data-menu aria-expanded="false" aria-controls="menu" aria-label="Menu"></button>
+    </div>
+  </div>
+</header>
+
+<main id="main" class="setup" data-weave="setup">
+  <div class="top" id="download">
+    <div class="wrap">
+      <h1>Set up Shuttle</h1>
+      <div class="tested on-arrival">
+        <h2>Your download would start now</h2>
+        <p>This is a prototype, so nothing was downloaded. On the real page the file arrives while you do step 1.</p>
+      </div>
+      <div class="tested at-rest">
+        <p>Shuttle runs on a Mac with Apple silicon and macOS 15 or later. It needs Claude Code or Codex.</p>
+        <a class="button" href="#download" data-download><span>Download for Mac</span></a>
+      </div>
+    </div>
+  </div>
+  <div class="wrap">
+    <div class="segmented" role="radiogroup" aria-label="Which agent you use" data-agent-pick>
+      <button type="button" role="radio" aria-checked="true" data-value="both">Both</button>
+      <button type="button" role="radio" aria-checked="false" data-value="claude" tabindex="-1">Claude Code</button>
+      <button type="button" role="radio" aria-checked="false" data-value="codex" tabindex="-1">Codex</button>
+    </div>
+    <ol class="long-steps">
+      <li>
+        <h2>Install from Homebrew</h2>
+        <div>
+          <p>Shuttle runs Homebrew’s copy and no other. If you installed Claude Code or Codex another way, install it again here. Both copies share your sign-in and your sessions.</p>
+          <div class="command" data-command="install"><code>brew install --cask claude-code@latest codex</code></div>
+          <p class="fine">No Homebrew yet? Get it from <a href="https://brew.sh">brew.sh</a> first.</p>
+        </div>
+      </li>
+      <li>
+        <h2>Sign in</h2>
+        <div>
+          <p>Once, in a terminal. Shuttle uses the plan or API key you sign in with.</p>
+          <div class="command" data-command="login"><code>claude auth login &amp;&amp; codex login</code></div>
+        </div>
+      </li>
+      <li>
+        <h2>Open Shuttle</h2>
+        <div><p>Drag it to Applications and open it. Pick a project’s folder, or start without one, and hand it a task. Your earlier sessions there are in the sidebar.</p></div>
+      </li>
+    </ol>
+  </div>
+  <section class="keys" id="keys">
+    <div class="wrap">
+      <h2>Keyboard shortcuts</h2>
+      <div><h3>In the window</h3><dl><div><dt>New session</dt><dd><kbd>⌘</kbd><kbd>N</kbd></dd></div><div><dt>Search sessions</dt><dd><kbd>⌘</kbd><kbd>F</kbd></dd></div><div><dt>Add files or photos</dt><dd><kbd>⌘</kbd><kbd>U</kbd></dd></div><div><dt>Stop the agent</dt><dd><kbd>⌘</kbd><kbd>.</kbd></dd></div><div><dt>Settings</dt><dd><kbd>⌘</kbd><kbd>,</kbd></dd></div><div><dt>Commands and skills</dt><dd><kbd>/</kbd></dd></div><div><dt>Side chat</dt><dd><kbd>/btw</kbd></dd></div></dl></div>
+      <div><h3>On a card</h3><dl><div><dt>Pick a choice</dt><dd><kbd>1 to 9</kbd></dd></div><div><dt>Allow</dt><dd><kbd>Return</kbd></dd></div><div><dt>Deny</dt><dd><kbd>Esc</kbd></dd></div><div><dt>Deny with a note</dt><dd><kbd>Tab</kbd></dd></div></dl></div>
+    </div>
+  </section>
+  <div class="wrap rest">
+    <section>
+      <h2>Keep the agents up to date</h2>
+      <div>
+        <p>When Homebrew has a newer version, the sidebar says so and copies the command for you. <a href="whats-new.html">What’s new</a> lists the versions Shuttle was tested with.</p>
+        <div class="command" data-command="update"><code>brew upgrade --cask claude-code@latest codex</code></div>
+      </div>
+    </section>
+    <section id="remove">
+      <h2>Remove Shuttle</h2>
+      <div>
+        <p>Move the app to the Trash, then delete its own folder. Your sessions stay where Claude Code and Codex keep them, and still open in the terminal.</p>
+        <p><code>~/Library/Application Support/Shuttle</code></p>
+      </div>
+    </section>
+  </div>
+</main>
+
+<footer class="foot">
+  <div class="wrap">
+    <nav aria-label="Footer"><a href="whats-new.html">What’s new</a><a href="setup.html">Setup</a><a href="setup.html#keys">Keyboard shortcuts</a><a href="setup.html#remove">Removing Shuttle</a></nav>
+    <p>Shuttle is independent. It isn’t made by or affiliated with Anthropic or OpenAI. Claude Code is a product of Anthropic, Codex of OpenAI.</p>
+    <p>This site is a prototype. There is no download yet.</p>
+  </div>
+</footer>
+
+<script src="assets/js/symbols.js"></script>
+<script src="assets/js/cloth.js"></script>
+<script src="assets/js/site.js"></script>
+</body>
+</html>

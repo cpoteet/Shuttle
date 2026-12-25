@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>What’s new in Shuttle</title>
+<meta name="description" content="What changed in Shuttle, newest first, for Claude Code and Codex.">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#fff5e2">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#212f49">
+<link rel="icon" href="assets/img/favicon.png">
+<link rel="stylesheet" href="assets/css/site.css">
+<link rel="stylesheet" href="assets/css/pages.css">
+<script src="assets/js/core.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the page</a>
+
+<header class="bar" data-bar>
+  <div class="wrap">
+    <a class="brand" href="index.html" aria-label="Shuttle, home">
+      <svg class="stripes" viewBox="-300 -345 600 690" aria-hidden="true"><g fill="none" stroke-width="35"><path style="stroke:var(--t0)" d="M-330 182H90A57 57 0 0 0 90 68H-90A193 193 0 0 1 -90 -318H330"/><path style="stroke:var(--t1)" d="M-330 216H90A91 91 0 0 0 90 34H-90A159 159 0 0 1 -90 -284H330"/><path style="stroke:var(--t2)" d="M-330 250H90A125 125 0 0 0 90 0H-90A125 125 0 0 1 -90 -250H330"/><path style="stroke:var(--t3)" d="M-330 284H90A159 159 0 0 0 90 -34H-90A91 91 0 0 1 -90 -216H330"/><path style="stroke:var(--t4)" d="M-330 318H90A193 193 0 0 0 90 -68H-90A57 57 0 0 1 -90 -182H330"/></g></svg>
+      <span>Shuttle</span>
+    </a>
+    <nav id="menu" aria-label="Main">
+      <a href="index.html#agents">Both agents</a>
+      <a href="whats-new.html" aria-current="page">What’s new</a>
+      <a href="setup.html">Setup</a>
+    </nav>
+    <div class="tools">
+      <a class="button small" href="setup.html#download" data-download data-bar-download><span>Download</span></a>
+      <a class="swatch" href="index.html#cloth" data-swatch hidden></a>
+      <button class="icon-button" data-sound aria-pressed="false" aria-label="Sound" title="Sound"></button>
+      <button class="icon-button" data-theme-toggle aria-label="Switch between light and dark" title="Light or dark"></button>
+      <button class="icon-button menu-button" data-menu aria-expanded="false" aria-controls="menu" aria-label="Menu"></button>
+    </div>
+  </div>
+</header>
+
+<main id="main" class="news" data-weave="changes">
+  <div class="top">
+    <div class="wrap">
+      <h1>What’s new</h1>
+      <div class="tested">
+        <h2>Safe to upgrade?</h2>
+        <p>Shuttle was last tested with <strong>Claude Code 2.1.355</strong> and <strong>Codex 0.179.0</strong>. Newer versions may work, but they haven’t been checked. Settings shows yours, and whether it was tested.</p>
+        <div class="command" data-command="update"><code>brew upgrade --cask claude-code@latest codex</code></div>
+      </div>
+    </div>
+  </div>
+  <div class="wrap">
+    <div class="segmented" role="radiogroup" aria-label="Which agent you use" data-news-pick>
+      <button type="button" role="radio" aria-checked="true" data-value="both">Everything</button>
+      <button type="button" role="radio" aria-checked="false" data-value="claude" tabindex="-1">I use Claude Code</button>
+      <button type="button" role="radio" aria-checked="false" data-value="codex" tabindex="-1">I use Codex</button>
+    </div>
+    <div class="dates">
+      <section class="date" data-date>
+        <h2><time datetime="2026-12-25">December 25</time></h2>
+        <div class="entries">
+          <article data-for="claude"><h3>Sessions that start sessions</h3><p>Claude Code can start a sub-session, message it and hear back when it finishes. Sub-sessions fold under the one that started them, and what they say to each other shows in both sessions.</p><span class="only">Claude Code only</span></article>
+          <article data-for="both"><h3>It opens ready to type</h3><p>Shuttle now starts with a new session in the last folder you used, with the agent you used last.</p></article>
+          <article data-for="both"><h3>See at a glance when an agent is working</h3><p>The status line names the current step. It moves while the agent works and goes still when it’s your turn. Cards rise out of the message box, and a message flies up as you send it.</p></article>
+        </div>
+      </section>
+      <section class="date" data-date>
+        <h2><time datetime="2026-12-24">December 24</time></h2>
+        <div class="entries">
+          <article data-for="both"><h3>The colors of its own icon</h3><p>Cream and gold in light, navy in dark. Each project gets one of the icon’s five colors.</p></article>
+          <article data-for="claude"><h3>Send now</h3><p>A message that waits behind a long command has a button. The command moves to the background and keeps running. Codex usually reads such messages within seconds, so it has no button.</p><span class="only">Claude Code only</span></article>
+          <article data-for="both"><h3>The changed files card lists what commands changed</h3><p>With a terminal icon, because Undo can’t bring those back.</p></article>
+          <article data-for="codex"><h3>See when Codex approves for you</h3><p>When Codex’s Auto-review answers approvals in your place, the mode’s name says so, also under Full access.</p><span class="only">Codex only</span></article>
+          <article data-for="both"><h3>Put your projects in order</h3><p>Drag a project by its name, or use Move Up and Move Down.</p></article>
+        </div>
+      </section>
+      <section class="date" data-date>
+        <h2><time datetime="2026-12-23">December 23</time></h2>
+        <div class="entries">
+          <article data-for="both"><h3>Needs you, Working, Finished</h3><p>The top of the sidebar says where every session stands. The Dock icon counts the ones that need you.</p></article>
+          <article data-for="both"><h3>Approval cards say what you allow</h3><p>The command exactly as it runs, the lines an edit removes and adds, and why the agent asks.</p></article>
+          <article data-for="both"><h3>Pictures, sound and video in the session</h3><p>When an agent hands you a file, you see it where you’re reading.</p></article>
+        </div>
+      </section>
+      <section class="date" data-date>
+        <h2><time datetime="2026-12-22">December 22</time></h2>
+        <div class="entries">
+          <article data-for="both"><h3>Side chat</h3><p>Ask about a session without adding to it. Click Side chat, or type /btw.</p></article>
+          <article data-for="both"><h3>Lighter on your Mac</h3><p>While an agent waits on a tool, Shuttle took 15% of a core. Now it’s 0.6%. With a heavy project, memory went from 253 MB to 69 MB.</p></article>
+          <article data-for="both"><h3>Sessions without a folder</h3><p>For questions that don’t belong to a project. The agent asks where before it saves anything.</p></article>
+          <article data-for="codex"><h3>Apps that Codex wants to use ask first</h3><p>Each request comes as a card. They used to be refused without a word.</p><span class="only">Codex only</span></article>
+        </div>
+      </section>
+      <section class="date" data-date>
+        <h2><time datetime="2026-12-21">December 21</time></h2>
+        <div class="entries">
+          <article data-for="both"><h3>Know when an agent has an update</h3><p>Shuttle tells you and copies the command. It never upgrades anything itself.</p></article>
+        </div>
+      </section>
+      <section class="date" data-date>
+        <h2><time datetime="2026-12-20">December 20</time></h2>
+        <div class="entries">
+          <article data-for="both"><h3>Codex joins Claude Code</h3><p>The same window, cards and panels, for a second agent.</p></article>
+          <article data-for="both"><h3>The Activity panel</h3><p>Background tasks while they run, and how much of your plan is left.</p></article>
+        </div>
+      </section>
+      <section class="date" data-date>
+        <h2><time datetime="2026-12-19">December 19</time></h2>
+        <div class="entries">
+          <article data-for="both"><h3>The first session</h3><p>One window, a sidebar and a session that stays alive after the reply ends.</p></article>
+        </div>
+      </section>
+    </div>
+  </div>
+</main>
+
+<footer class="foot">
+  <div class="wrap">
+    <nav aria-label="Footer"><a href="whats-new.html">What’s new</a><a href="setup.html">Setup</a><a href="setup.html#keys">Keyboard shortcuts</a><a href="setup.html#remove">Removing Shuttle</a></nav>
+    <p>Shuttle is independent. It isn’t made by or affiliated with Anthropic or OpenAI. Claude Code is a product of Anthropic, Codex of OpenAI.</p>
+    <p>This site is a prototype. There is no download yet.</p>
+  </div>
+</footer>
+
+<script src="assets/js/symbols.js"></script>
+<script src="assets/js/cloth.js"></script>
+<script src="assets/js/site.js"></script>
+</body>
+</html>

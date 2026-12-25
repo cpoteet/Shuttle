@@ -1,0 +1,143 @@
+# Shuttle website: content strategy
+
+2026-12-25. Stage 1 of 3 (strategy, wireframe, prototype).
+
+## The short version
+
+- **Say one thing:** Shuttle puts the session that is waiting for you at the top, and you answer it with one key.
+- **Prove it by letting people use it.** The opening is a working copy of the app, not a screenshot.
+- **One main page, two small ones:** Home, What's new, Setup.
+- **One action:** Download for Mac. On a phone it becomes "Send to my Mac", since nobody can install a Mac app there.
+- **Some things must become true before launch.** They are listed at the end, and the prototype marks them.
+
+## Who comes, and what they ask
+
+| Visitor | Arrives thinking | Needs, in this order | Leaves when |
+|---|---|---|---|
+| **New: runs several sessions** (the one we write for) | "Two of these were waiting on me for an hour." | What is it, does it work with what I have, can I trust it with approvals, what does it cost me in setup | It looks like another dashboard for running 20 agents |
+| **New: uses one agent, casually** | "The terminal is fine, mostly." | A reason to switch, no lock-in, my old sessions still there | It asks for an account or a migration |
+| **Comparing** | "How is this different from the Claude or Codex app, Conductor, T3 Code?" | A straight answer, including what it doesn't do | It dodges |
+| **Current user** | "What changed? Is it safe to update Claude Code? How do I…?" | What's new, setup and keys, in one click from anywhere | It has to scroll past the pitch |
+
+A current user should never have to read the home page. That is the case for the two extra pages.
+
+## What the market says
+
+I read twelve product pages and searched for comparisons on 2026-12-25; the nine closest are below. Vendor pages describe themselves, so features are self-reported.
+
+| Product | Its opening line | Leads with | Can you try it on the page? |
+|---|---|---|---|
+| [Conductor](https://conductor.build) | "Run parallel coding agents on your Mac." | Isolated parallel workspaces | No |
+| [Nimbalyst](https://nimbalyst.com) | "Manage your coding agents" | Side by side sessions, phone steering | No, screenshots |
+| [T3 Code](https://t3.codes) | "The best way to manage your agents." | Any agent, any computer, your subscription | No, screenshots |
+| [cmux](https://cmux.com) | "The open-source multiplexer for agentic work." | Terminals, notifications | **Yes, a tour** |
+| [Clarc](https://github.com/ttnear/Clarc) (where Shuttle began) | "a native macOS workspace for Claude Code and OpenAI Codex" | Switching agents mid-conversation | No |
+| [Claude Code](https://claude.com/product/claude-code) | "Hand Claude a bug fix, test, or multi-day migration." | Delegation, every surface | No |
+| [Codex](https://openai.com/codex/) | "Build anything with Codex" | Teams, cloud, multi-agent | No |
+| [Zed](https://zed.dev/agentic) | "AI coding at native speed" | Speed, agentic editing | No, video |
+| [Warp](https://www.warp.dev) | "The software factory infrastructure platform" | Factories, governance | A diagram to drag |
+
+What to take from it:
+
+1. **"Parallel" is taken.** Most rivals sell *more agents at once*. The result of more agents is more things waiting for you, and nobody opens with that. That is Shuttle's opening.
+2. **Almost nobody lets you touch the product.** Only cmux embeds a tour. Shuttle's interface is small and calm enough to rebuild in a page, so we do that.
+3. **Requirements are buried**, usually in an FAQ. Shuttle needs a CLI, a Mac and a recent macOS. Saying so beside the button costs a few clicks and saves bad downloads.
+4. **Proof is logos and quotes.** Shuttle has neither, and must not imply them. It has something rarer: measured numbers with a written method.
+5. **Things to skip:** star counts, "trusted by", newsletter boxes, a pricing page with one price.
+
+The strongest rivals are the vendors' own apps, which are free with the plan. Shuttle's answer is both agents in one window, and a small native app that does less. It isn't "better than Claude Desktop".
+
+## The message
+
+**Position.** Shuttle is a Mac app for people who already use Claude Code or Codex and lose track of which session is waiting. One window sorts the sessions you run in it into Needs you, Working and Finished. Sessions running in a terminal or in the vendors' apps aren't watched, and the page says so.
+
+**Headline.** *Don't lose the thread.* It is the everyday phrase for the problem, sessions are threads, and a shuttle is what carries thread. The sentence under it does the explaining: *One Mac app for all your Claude Code and Codex sessions. When one needs you, read the diff and answer with one keypress.*
+
+Other headlines considered: "Know which one needs you" (clear, less memorable; used lower down), "One calm window for Claude Code and Codex" (any rival could say it).
+
+**Voice.** The app's own: short, plain, exact, a little dry. It names limits. No "supercharge", no "10x", no exclamation marks.
+
+## Which features lead
+
+Ranked by how much each supports the one message, not by how hard it was to build.
+
+| Rank | Feature | What we say | Where |
+|---|---|---|---|
+| 1 | Status area, "needs you" pill | You can see what's waiting without opening each session | Opening, then its own section |
+| 2 | Approval cards with keys and notes | Answer with one keypress. Deny with a note | Opening demo |
+| 3 | Both agents in one window | Same window, same keys, with the differences stated | Its own section |
+| 4 | Changed files, diffs, Undo | See what a reply changed and take it back | Opening demo |
+| 5 | Background tasks and plan usage | What is still running, and how much plan is left | Opening demo |
+| 6 | Mac notifications and the Dock count | You hear about it in another app too | Afternoon section |
+| 7 | Light on the Mac | 0.6% of one core while an agent waits on a tool, about 20% while a reply streams | A short band |
+| 8 | Side chat, sub-sessions, no-folder sessions | For people who are already interested | "Also in the window" and What's new |
+
+Left off the home page: slash command tabs, folder order, title generation, drawings, model refresh. They are good, and they belong in What's new.
+
+## How the page makes the case
+
+Each part answers the next question a new visitor has.
+
+| # | Part | Question it answers | Evidence |
+|---|---|---|---|
+| 1 | **Opening** with the live window | What is it? | The app, working, with something waiting for your answer |
+| 2 | **An afternoon with five sessions** | When would I need this? | Drag a shuttle through a sample day and see what waited, and for how long. Then see the same day answered sooner |
+| 3 | **It runs what you already have** | Can I trust it, and can I leave? | The CLIs' own sign-in, history, settings and tools. No account, no analytics. What it does ask the network for |
+| 4 | **Claude Code and Codex, same window** | Does it work with mine, and why not the vendor's app? | A short table with the gap left in, and a straight answer about the vendors' apps |
+| 5 | **0.6% of one core**, one of 167 threads | What does it cost my machine? | One number, its exact condition, and the less flattering one beside it |
+| 6 | **Three steps, and not for you if** | What do I do? Is this the wrong tool? | Commands to copy, limits in plain words |
+| 7 | **Your cloth** | (a small reward) | What you did on the page, woven. Never in the way of Download |
+
+**Getting the download**
+- The button is in the opening, in the header once the opening has scrolled away, in the steps, and at the end. Same words every time.
+- Requirements sit beside it: Apple silicon, macOS 15 or later, and Claude Code or Codex **from Homebrew**. Shuttle doesn't use a copy installed another way, and that surprises people.
+- No email field, no account, no pop-up.
+- Most drop-off will come *after* the click, when someone has no CLI installed. So the button leads to Setup, which starts the download and says what to do meanwhile.
+
+## One page or several?
+
+| Page | For | Why it's separate |
+|---|---|---|
+| **Home** | New visitors | One argument in one scroll |
+| **What's new** | Current users, and new ones checking for a pulse | Changes often so far, and can be linked from the app |
+| **Setup** | Both | The step after Download, and the page to link from support: install, sign in, keys, updating a CLI, removing Shuttle |
+
+Not now: Pricing, Blog, Docs site, Compare pages, About. Each needs upkeep, and none answers a question the three pages don't. A Privacy page becomes necessary at launch.
+
+## What we don't say, and why
+
+| Tempting | Why not |
+|---|---|
+| "Free" or "open source" | The code is Apache 2.0, but the repository is private and no price is decided |
+| "Nothing leaves your Mac" | The CLIs talk to their vendors, Shuttle asks Homebrew for new versions at most every six hours, and one view loads an icon font from the web. "No account, no analytics" is what the code supports |
+| "Undo anything" | Undo restores the agent's edits, not what commands changed |
+| "Works the same with both" | Sub-sessions are Claude Code only |
+| Quotes, user counts, logos | There are none |
+
+The page also says Shuttle is independent of Anthropic and OpenAI, and uses their product names only as names.
+
+## Must be true before launch
+
+1. **A release to download**, notarized. macOS rejects today's build as unnotarized.
+2. **A decision on price and source**, so the page can say one or the other.
+3. **An Intel answer.** The current build is Apple silicon only.
+4. **An update path**, a support address and a privacy page.
+5. Worth checking: each vendor's terms and brand rules for an app that drives its CLI with a customer's plan.
+
+## How we'd know it works
+
+Without analytics on the page by default: downloads per release, and how many issues are about setup. If simple counting is added later: how many visitors answer the approval in the demo, and how many of those download.
+
+## Second opinion
+
+Fable read this and the product docs. What changed because of it:
+
+- The promise covers only sessions run in Shuttle, and says so.
+- The sentence under the headline is about answering, not about watching a dashboard.
+- Trust moved up to third. Performance shrank to a band, and its number got its exact condition ("while an agent waits on a tool") with the streaming figure beside it.
+- "Send now" is no longer a gap for Codex, which gets such messages at once.
+- The Homebrew requirement sits beside the button. The vendors' own apps get a direct answer.
+
+Not taken: softening "macOS rejects today's build". `spctl` said so on 2026-12-25: "rejected, source=Unnotarized Developer ID".
+
+Still open, and only Chris can answer: who stands behind Shuttle, and whether it will be maintained. A skeptic will ask.

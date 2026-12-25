@@ -1,0 +1,67 @@
+# Product
+
+<!-- impeccable:product-schema 1 -->
+
+*Written unattended on 2026-12-25 from the repository and Chris's brief. Lines marked (inferred) need his yes.*
+
+## Platform
+
+web
+
+## Stack
+delegated: static HTML, CSS and JavaScript with no dependencies and no build step, fonts self-hosted. It matches the app's own rule (no third-party code) and can be hosted anywhere.
+
+## Users
+- **Primary:** people on a Mac who already use Claude Code, Codex or both, often with several sessions going at once, and who lose track of which one is waiting for them. (inferred from the status area's intent)
+- **Current users:** want to know what changed, whether a CLI update is safe, and how something works.
+- **Not for:** people without either CLI, Windows or Linux users, teams looking for cloud agents.
+
+## Product Purpose
+Shuttle is a native Mac window for the Claude Code and Codex command line tools: a sidebar of projects and sessions, a narrow reading thread, a message box and an Activity panel. It exists because the author's earlier app lost background work when a turn ended. The website succeeds when the right visitor downloads the app and gets to a first reply.
+
+## Positioning
+The name comes from the part of a loom that carries thread back and forth. Sessions are threads. One calm window says what needs you, what is working and what finished. Neighbors sell more agents at once; Shuttle sells knowing where you stand with them.
+
+## Operating Context
+Used beside an editor, a browser and a terminal, on the user's own machine, with the user's own plan or key through each vendor's own CLI. Claude Code and Codex must be installed with Homebrew and signed in.
+
+## Capabilities and Constraints
+Verified in code, specs or notes:
+- Claude Code and Codex in one window; one agent per session.
+- Status area: Needs you, Working, Finished. A pill says when another session needs you.
+- Approval, question and plan cards rise from the message box; digits, Return and Esc answer them; Deny can carry a note.
+- Activity panel: background tasks with elapsed time, output and stop; plan usage limits; per-session tokens, cache hit, active time, lines.
+- Changed files card with diffs and Undo per reply. Undo does not restore files changed by commands.
+- Side chat: ask about a session without adding to it.
+- Sub-sessions (Claude Code only): start, steer and hear back.
+- Sessions without a folder; Shuttle asks where before anything is saved.
+- Sessions are read from the CLIs' own history, so earlier ones are already there.
+- Shuttle never upgrades a CLI; it says when Homebrew has a newer one.
+- Native SwiftUI, no third-party dependencies, macOS 15 or later. The installed build is Apple silicon only and 17 MB.
+- Measured on an M5 with 16 GB: 0.6% of one core while an agent waits on a tool, 20.2% while one reply streams, 69 MB of memory with a project of 89 long sessions (`docs/notes/performance-2026-12-22.md`).
+- Knows the live state only of sessions it runs. Quitting ends their agents, after asking.
+- No account and no analytics in the code. Asks Homebrew's site for CLI versions at most every 6 hours.
+- Apache 2.0 license; includes code from Clarc.
+
+Not decided or not true yet:
+- The repository is private, there is no release, and the build is not notarized.
+- Price, domain, support address, Intel build, update mechanism.
+
+## Brand Commitments
+- Name: Shuttle. Icon: five threads (red, orange, gold, teal, navy) forming an S on cream, or on navy in dark.
+- The app's warm look, light and dark (`docs/superpowers/specs/2026-12-24-warm-look-design.md`). Chris asked for the site to use the app's design and feel.
+- Thread colors are never the only sign of anything. Repeating movement means an agent is working, and nothing else.
+- Agents are called Claude Code and Codex.
+- Chris likes animations that surprise and delight, does not care for heavy scroll animation, and wants something innovative and interactive.
+
+## Evidence on Hand
+Performance notes, the git history (for a real changelog), the icon, the app's own strings and palette. No testimonials, users, logos, ratings, press or star counts: none may be implied.
+
+## Product Principles
+1. Show the app working before describing it.
+2. Say the limits out loud; a wrong claim is worse than none.
+3. Calm: color marks what is yours or active, the rest is quiet.
+4. Nothing makes the visitor wait for an animation.
+
+## Accessibility & Inclusion
+Keyboard use throughout, Reduce Motion honored, light and dark, WCAG AA contrast.

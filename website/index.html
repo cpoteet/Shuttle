@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shuttle: a Mac app for Claude Code and Codex</title>
+<meta name="description" content="One Mac app for all your Claude Code and Codex sessions. When one needs you, read the diff and answer with one keypress.">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#fff5e2">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#212f49">
+<link rel="icon" href="assets/img/favicon.png">
+<link rel="stylesheet" href="assets/css/site.css">
+<link rel="stylesheet" href="assets/css/app.css">
+<script src="assets/js/core.js"></script>
+</head>
+<body class="home">
+<a class="skip" href="#main">Skip to the page</a>
+
+<header class="bar" data-bar>
+  <div class="wrap">
+    <a class="brand" href="index.html" aria-label="Shuttle, home">
+      <svg class="stripes" viewBox="-300 -345 600 690" aria-hidden="true"><g fill="none" stroke-width="35"><path style="stroke:var(--t0)" d="M-330 182H90A57 57 0 0 0 90 68H-90A193 193 0 0 1 -90 -318H330"/><path style="stroke:var(--t1)" d="M-330 216H90A91 91 0 0 0 90 34H-90A159 159 0 0 1 -90 -284H330"/><path style="stroke:var(--t2)" d="M-330 250H90A125 125 0 0 0 90 0H-90A125 125 0 0 1 -90 -250H330"/><path style="stroke:var(--t3)" d="M-330 284H90A159 159 0 0 0 90 -34H-90A91 91 0 0 1 -90 -216H330"/><path style="stroke:var(--t4)" d="M-330 318H90A193 193 0 0 0 90 -68H-90A57 57 0 0 1 -90 -182H330"/></g></svg>
+      <span>Shuttle</span>
+    </a>
+    <nav id="menu" aria-label="Main">
+      <a href="#agents">Both agents</a>
+      <a href="whats-new.html">What’s new</a>
+      <a href="setup.html">Setup</a>
+    </nav>
+    <div class="tools">
+      <a class="button small" href="setup.html#download" data-download data-bar-download><span>Download</span></a>
+      <a class="swatch" href="#cloth" data-swatch hidden></a>
+      <button class="icon-button" data-sound aria-pressed="false" aria-label="Sound" title="Sound"></button>
+      <button class="icon-button" data-theme-toggle aria-label="Switch between light and dark" title="Light or dark"></button>
+      <button class="icon-button menu-button" data-menu aria-expanded="false" aria-controls="menu" aria-label="Menu"></button>
+    </div>
+  </div>
+</header>
+
+<main id="main">
+  <section class="hero" data-hero>
+    <canvas class="ribbon" data-ribbon aria-hidden="true"></canvas>
+    <div class="wrap">
+      <div class="pitch">
+        <h1>Don’t lose the&nbsp;thread.</h1>
+        <p class="lead">One Mac app for all your Claude Code and Codex sessions. When one needs you, read the diff and answer with one keypress.</p>
+        <div class="act">
+          <a class="button" href="setup.html#download" data-download data-main-download><span>Download for Mac</span></a>
+          <p class="needs">For Apple silicon and macOS 15 or later. Needs <a href="setup.html">Claude Code or Codex from Homebrew</a>.</p>
+        </div>
+      </div>
+
+      <p class="cue" data-cue>This window works.<br>Press <kbd>1</kbd> to allow.</p>
+
+      <div class="window" data-window role="group" aria-label="A working copy of Shuttle with made-up projects">
+        <noscript><p class="noscript">With scripts on, this is a working copy of Shuttle: two sessions wait for your answer, two are working and one has finished.</p></noscript>
+      </div>
+
+      <div class="tries" data-tries></div>
+    </div>
+  </section>
+
+  <section class="day" id="afternoon" data-weave="day">
+    <div class="wrap">
+      <div class="day-head">
+        <h2>An afternoon with five&nbsp;sessions</h2>
+        <div>
+          <p>Each thread is a session in a made-up afternoon. Agents ask before they install, push or delete, often while you’re elsewhere. Drag the shuttle to see what waited.</p>
+          <div class="segmented" role="radiogroup" aria-label="How soon you answered" data-day-mode>
+            <button type="button" role="radio" aria-checked="true" data-value="late">If you notice late</button>
+            <button type="button" role="radio" aria-checked="false" data-value="soon" tabindex="-1">If you answer in two minutes</button>
+          </div>
+        </div>
+      </div>
+      <p class="day-says" data-day-says></p>
+    </div>
+    <div class="day-chart" data-day-chart></div>
+    <div class="wrap day-now">
+      <div class="day-list" data-day-list></div>
+      <p class="day-note">In Shuttle, what waits is at the top of the sidebar. When you’re in another app, macOS notifies you and the Dock icon keeps count. It covers the sessions you run in Shuttle, not ones in a terminal.</p>
+    </div>
+  </section>
+
+  <section class="yours" data-weave="yours">
+    <div class="wrap">
+      <h2>It runs what you already&nbsp;have</h2>
+      <div class="facts">
+        <p><strong>Your plan and your sign-in.</strong> Shuttle starts the <code>claude</code> and <code>codex</code> commands on your Mac. It has no account of its own.</p>
+        <p><strong>Your settings.</strong> Skills, plugins, MCP servers, <code>CLAUDE.md</code> and <code>AGENTS.md</code> load as they do in the terminal, because the same agent loads them.</p>
+        <p><strong>Your sessions.</strong> Earlier ones are there the first time you open a project. Shuttle reads the agents’ own history, so if you stop using it, nothing is lost.</p>
+        <p><strong>No analytics.</strong> Shuttle does ask Homebrew for newer versions of the agents, at most every six hours, and a diagram an agent draws may load an icon font from the web. The agents talk to Anthropic and OpenAI, as always.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="agents" id="agents" data-weave="agents">
+    <div class="wrap">
+      <div class="agents-head">
+        <h2>Claude Code and Codex, same&nbsp;window</h2>
+        <p>Pick one when you start a session. The cards, the keys and the panels stay the same.</p>
+        <p><strong>Why not Anthropic’s and OpenAI’s own apps?</strong> If you use one agent and like its app, stay there. Shuttle is for having both in one list, in a small Mac app that does less.</p>
+      </div>
+      <table>
+        <thead><tr><th scope="col">Claude Code</th><th scope="col">Codex</th><td></td></tr></thead>
+        <tbody>
+          <tr><td class="has"><span>Yes</span></td><td class="has"><span>Yes</span></td><th scope="row">Approvals that show the exact command or diff</th></tr>
+          <tr><td class="has"><span>Yes</span></td><td class="has"><span>Yes</span></td><th scope="row">Changed files, with the diff beside the session</th></tr>
+          <tr><td class="has"><span>Yes</span></td><td class="has"><span>Yes</span></td><th scope="row">Undo for the edits of a reply</th></tr>
+          <tr><td class="has"><span>Yes</span></td><td class="has"><span>Yes</span></td><th scope="row">Background tasks and plan limits</th></tr>
+          <tr><td class="has"><span>Yes</span></td><td class="has"><span>Yes</span></td><th scope="row">Side chat that adds nothing to the session</th></tr>
+          <tr><td class="has"><span>Yes</span></td><td class="has"><span>Yes</span></td><th scope="row">Pictures with your message. Claude Code also takes PDFs and other files</th></tr>
+          <tr><td class="has is-last"><span>Yes</span></td><td class="ends"><span>No</span></td><th scope="row">Sub-sessions that report back, with Claude Code only</th></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="light" data-weave="light">
+    <div class="field" data-field aria-hidden="true"></div>
+    <div class="wrap">
+      <h2>0.6% of one&nbsp;core</h2>
+      <p>That’s Shuttle while an agent waits on a tool. Each line is 0.6% of a core, and the orange one is Shuttle. While a reply streams in, it’s about 20%.</p>
+      <p class="fine">Measured on December 22, 2026, on an M5 Mac with 16 GB. The app is 17 MB, written in Swift, with no third-party packages.</p>
+    </div>
+  </section>
+
+  <section class="start" id="start" data-weave="start">
+    <div class="wrap">
+      <div class="start-head">
+        <h2>Three steps to a first&nbsp;reply</h2>
+        <div class="segmented" role="radiogroup" aria-label="Which agent" data-agent-pick>
+          <button type="button" role="radio" aria-checked="true" data-value="both">Both</button>
+          <button type="button" role="radio" aria-checked="false" data-value="claude" tabindex="-1">Claude Code</button>
+          <button type="button" role="radio" aria-checked="false" data-value="codex" tabindex="-1">Codex</button>
+        </div>
+      </div>
+      <ol class="steps">
+        <li>
+          <h3>Install from Homebrew</h3>
+          <p>Shuttle only runs Homebrew’s copy, so it always knows which version it has.</p>
+          <div class="command" data-command="install"><code>brew install --cask claude-code@latest codex</code></div>
+        </li>
+        <li>
+          <h3>Sign in</h3>
+          <p>Once, in a terminal. If you’re signed in already, skip this.</p>
+          <div class="command" data-command="login"><code>claude auth login &amp;&amp; codex login</code></div>
+        </li>
+        <li>
+          <h3>Open Shuttle</h3>
+          <p>Pick a project and hand it a task.</p>
+          <a class="button" href="setup.html#download" data-download><span>Download for Mac</span></a>
+        </li>
+      </ol>
+      <div class="not-for">
+        <h3>It’s the wrong tool if you want</h3>
+        <ul>
+          <li>an editor or a terminal in the same window</li>
+          <li>a separate worktree for each session</li>
+          <li>agents that keep going after you quit the app</li>
+          <li>Windows, Linux or an Intel Mac</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section class="end" id="cloth" data-end>
+    <div class="wrap">
+      <div>
+        <h2>This is what you&nbsp;wove</h2>
+        <p data-cloth-says>A shuttle carries thread back and forth until there’s cloth. This piece is made of what you did on this page.</p>
+      </div>
+      <div class="act">
+        <a class="button" href="setup.html#download" data-download><span>Download for Mac</span></a>
+        <button type="button" class="button quiet" data-cloth-save>Save it as a wallpaper</button>
+      </div>
+    </div>
+    <div class="cloth" data-cloth><canvas aria-hidden="true"></canvas><p class="cloth-tip" data-cloth-tip hidden></p></div>
+  </section>
+</main>
+
+<footer class="foot">
+  <div class="wrap">
+    <nav aria-label="Footer"><a href="whats-new.html">What’s new</a><a href="setup.html">Setup</a><a href="setup.html#keys">Keyboard shortcuts</a><a href="setup.html#remove">Removing Shuttle</a></nav>
+    <p>Shuttle is independent. It isn’t made by or affiliated with Anthropic or OpenAI. Claude Code is a product of Anthropic, Codex of OpenAI.</p>
+    <p>This site is a prototype. The projects and the afternoon in it are made up, and there is no download yet.</p>
+  </div>
+</footer>
+
+<script src="assets/js/ribbon.js"></script>
+<script src="assets/js/symbols.js"></script>
+<script src="assets/js/demo.js"></script>
+<script src="assets/js/app.js"></script>
+<script src="assets/js/day.js"></script>
+<script src="assets/js/field.js"></script>
+<script src="assets/js/cloth.js"></script>
+<script src="assets/js/site.js"></script>
+</body>
+</html>
