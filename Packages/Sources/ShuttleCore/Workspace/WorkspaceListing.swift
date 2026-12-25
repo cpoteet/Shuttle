@@ -28,6 +28,7 @@ extension Workspace {
         let generations = refreshGenerations
         let agents = asked.compactMap { engines[$0] }
         let folders = targets.map(\.folder)
+        agents.forEach(readCompanionRecords)
         return await withTaskGroup(of: (EngineID, [SessionSummary]?).self) { group in
             for agent in agents {
                 group.addTask { (agent.descriptor.id, try? await agent.sessions(in: folders)) }

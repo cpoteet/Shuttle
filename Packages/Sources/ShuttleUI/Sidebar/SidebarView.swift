@@ -21,10 +21,13 @@ public struct SidebarView: View {
     private let onSettings: () -> Void
 
     @AppStorage("sidebarExpandedProjects") private var expandedProjectsJSON = "[]"
+    /// By session id.
+    @AppStorage("sidebarOpenParents") private var openParentsJSON = "[]"
 
     @State private var searchText = ""
     @State private var searchFocusRequest = 0
     @State private var limits: [UUID: Int] = [:]
+    @State private var familyLimits: [String: Int] = [:]
     @State private var finishedLimit = SidebarSessions.short
     @State private var renaming: SidebarSession?
     @State private var renameText = ""
@@ -65,6 +68,12 @@ public struct SidebarView: View {
                                                             focusSearch: { searchFocusRequest &+= 1 }))
         .onChange(of: workspace.selection?.projectID, initial: true) { _, id in
             if let id { setExpanded(id, true) }
+        }
+        .onChange(of: shownSelection, initial: true) { _, shown in
+            if let parent = shown.parent { setOpen(parent.sessionID, true) }
+        }
+        .onChange(of: workspace.links) { old, new in
+            for (child, link) in new where old[child] == nil { openParent(of: child, link: link) }
         }
         .sheet(item: $renaming) { session in
             RenameSessionSheet(title: $renameText) {
@@ -154,7 +163,9 @@ public struct SidebarView: View {
                 if isExpanded {
                     SectionRows(sessions: grouped[project.id] ?? [], workspace: workspace, searching: searching,
                                 limit: limits[project.id] ?? SidebarSessions.short,
-                                onLimit: { limits[project.id] = $0 }, dropArea: dropArea,
+                                folds: folds, onLimit: { limits[project.id] = $0 },
+                                onFamilyLimit: { familyLimits[$0.sessionID] = $1 },
+                                onToggle: { toggleOpen($0.sessionID) }, dropArea: dropArea,
                                 menu: sessionContextMenu)
                 }
             }
@@ -186,7 +197,7 @@ public struct SidebarView: View {
         return workspace.sections.map { section in
             guard expanded.contains(section.id) else { return FolderOrder.Block(id: section.id, rows: 0) }
             let list = SidebarSessions(workspace.sessions[section.id] ?? [], in: workspace,
-                                       limit: limits[section.id] ?? SidebarSessions.short)
+                                       limit: limits[section.id] ?? SidebarSessions.short, folds: folds)
             return FolderOrder.Block(id: section.id, rows: list.rowCount)
         }
     }
@@ -349,20 +360,22 @@ public struct SidebarView: View {
     // MARK: - Expansion
 
     private var expandedProjects: Set<UUID> {
-        guard let data = expandedProjectsJSON.data(using: .utf8),
-              let strings = try? JSONDecoder().decode([String].self, from: data)
-        else { return [] }
-        return Set(strings.compactMap(UUID.init(uuidString:)))
+        Set(Self.strings(in: expandedProjectsJSON).compactMap(UUID.init(uuidString:)))
     }
 
     private func setExpanded(_ id: UUID, _ expanded: Bool) {
         var set = expandedProjects
         guard set.contains(id) != expanded else { return }
         if expanded { set.insert(id) } else { set.remove(id) }
-        if let data = try? JSONEncoder().encode(set.map(\.uuidString).sorted()),
-           let json = String(data: data, encoding: .utf8) {
-            expandedProjectsJSON = json
-        }
+        if let json = Self.json(set.map(\.uuidString)) { expandedProjectsJSON = json }
+    }
+
+    private static func strings(in json: String) -> [String] {
+        (try? JSONDecoder().decode([String].self, from: Data(json.utf8))) ?? []
+    }
+
+    private static func json(_ strings: [String]) -> String? {
+        (try? JSONEncoder().encode(strings.sorted())).flatMap { String(data: $0, encoding: .utf8) }
     }
 
     private func toggleExpanded(_ id: UUID) {
@@ -370,14 +383,49 @@ public struct SidebarView: View {
             setExpanded(id, !expandedProjects.contains(id))
         }
     }
+
+    // MARK: - Open parents
+
+    private var folds: SidebarSessions.Folds {
+        SidebarSessions.Folds(open: Set(Self.strings(in: openParentsJSON)), limits: familyLimits)
+    }
+
+    private func setOpen(_ id: String, _ isOpen: Bool) {
+        var open = folds.open
+        guard open.contains(id) != isOpen else { return }
+        if isOpen { open.insert(id) } else { open.remove(id) }
+        if let json = Self.json(Array(open)) { openParentsJSON = json }
+    }
+
+    private func toggleOpen(_ id: String) {
+        withAnimation(Motion.move.move(reduceMotion: reduceMotion)) { setOpen(id, !folds.open.contains(id)) }
+    }
+
+    private func openParent(of child: String, link: SessionLink) {
+        let row = workspace.sessions.values.joined().first { $0.ref.sessionID == child }
+        setOpen(row?.parent?.sessionID ?? link.parentID, true)
+    }
+
+    /// Changes when the selected session, opened again or not, may be hidden in a closed parent.
+    private struct ShownSelection: Equatable {
+        let ref: SessionRef?
+        let parent: SessionRef?
+        let openCount: Int
+    }
+
+    private var shownSelection: ShownSelection {
+        let ref = workspace.selection
+        let row = ref.flatMap { ref in workspace.sessions[ref.projectID]?.first { $0.ref == ref } }
+        return ShownSelection(ref: ref, parent: row?.parent, openCount: workspace.openCount)
+    }
 }
 
 // MARK: - Section rows
 
 private extension SidebarSessions {
     @MainActor
-    init(_ sessions: [SidebarSession], in workspace: Workspace, limit: Int, isSearching: Bool = false) {
-        self.init(sessions, limit: limit, isSearching: isSearching) {
+    init(_ sessions: [SidebarSession], in workspace: Workspace, limit: Int, folds: Folds, isSearching: Bool = false) {
+        self.init(sessions, limit: limit, isSearching: isSearching, folds: folds) {
             $0 == workspace.selection || workspace.isActive($0)
         }
     }
@@ -389,12 +437,16 @@ private struct SectionRows<RowMenu: View>: View {
     let workspace: Workspace
     let searching: Bool
     let limit: Int
+    let folds: SidebarSessions.Folds
     let onLimit: (Int) -> Void
+    let onFamilyLimit: (SessionRef, Int) -> Void
+    let onToggle: (SessionRef) -> Void
     let dropArea: FolderDropArea
     let menu: (SidebarSession) -> RowMenu
 
     var body: some View {
-        let list = SidebarSessions(sessions, in: workspace, limit: limit, isSearching: searching)
+        let list = SidebarSessions(sessions, in: workspace, limit: limit, folds: folds,
+                                   isSearching: searching)
         let count = list.rowCount
 
         if sessions.isEmpty {
@@ -408,15 +460,35 @@ private struct SectionRows<RowMenu: View>: View {
                 .sidebarRow()
                 .selectionDisabled()
         }
-        ForEach(Array(list.rows.enumerated()), id: \.element.id) { index, session in
-            SessionRow(session: session, workspace: workspace)
-                .folderRowDrop(dropArea, row: index + 1, of: count)
-                .sidebarRow()
-                .listRowBackground(SelectedRowFill(workspace: workspace, ref: session.ref))
-                .tag(session.ref)
-                .contextMenu { menu(session) }
+        ForEach(Array(list.lines.enumerated()), id: \.element.id) { index, line in
+            switch line {
+            case .session(let session):
+                row(SessionRow(session: session, workspace: workspace), index + 1, of: count)
+            case .parent(let session, let isOpen, let inside):
+                let fold = SessionFold(isOpen: isOpen, inside: inside) { onToggle(session.ref) }
+                row(SessionRow(session: session, workspace: workspace, fold: fold), index + 1, of: count)
+            case .child(let session):
+                row(SessionRow(session: session, workspace: workspace, isChild: true), index + 1, of: count)
+            case .more(let parent, let limit):
+                LengthRow(title: "Show more", isChild: true, dropArea: dropArea, row: index + 1, count: count) {
+                    onFamilyLimit(parent, limit)
+                }
+            case .fewer(let parent, let limit):
+                LengthRow(title: "Show fewer", isChild: true, dropArea: dropArea, row: index + 1, count: count) {
+                    onFamilyLimit(parent, limit)
+                }
+            }
         }
         LengthRows(list: list, onLimit: onLimit, dropArea: dropArea)
+    }
+
+    private func row(_ row: SessionRow, _ index: Int, of count: Int) -> some View {
+        row
+            .folderRowDrop(dropArea, row: index, of: count)
+            .sidebarRow()
+            .listRowBackground(SelectedRowFill(workspace: workspace, ref: row.session.ref))
+            .tag(row.session.ref)
+            .contextMenu { menu(row.session) }
     }
 }
 
@@ -428,24 +500,34 @@ struct LengthRows: View {
     var body: some View {
         let count = list.rowCount
         if let more = list.moreLimit {
-            lengthRow("Show more", row: list.fewerLimit == nil ? count : count - 1) { onLimit(more) }
+            LengthRow(title: "Show more", dropArea: dropArea, row: list.fewerLimit == nil ? count : count - 1,
+                      count: count) { onLimit(more) }
         }
         if let fewer = list.fewerLimit {
-            lengthRow("Show fewer", row: count) { onLimit(fewer) }
+            LengthRow(title: "Show fewer", dropArea: dropArea, row: count, count: count) { onLimit(fewer) }
         }
     }
+}
 
-    private func lengthRow(_ title: LocalizedStringKey, row: Int, action: @escaping () -> Void) -> some View {
+private struct LengthRow: View {
+    let title: LocalizedStringKey
+    var isChild = false
+    let dropArea: FolderDropArea?
+    let row: Int
+    let count: Int
+    let action: () -> Void
+
+    var body: some View {
         Button(action: action) {
             Text(title)
                 .font(.system(size: TypeSize.small))
                 .foregroundStyle(ActivityPalette.secondary)
-                .padding(.leading, SidebarMetrics.icon + SidebarMetrics.iconGap)
+                .padding(.leading, isChild ? 2 * SidebarMetrics.indent : SidebarMetrics.indent)
                 .frame(maxWidth: .infinity, minHeight: SidebarMetrics.folderRow, alignment: .leading)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .folderRowDrop(dropArea, row: row, of: list.rowCount)
+        .folderRowDrop(dropArea, row: row, of: count)
         .sidebarRow()
         .selectionDisabled()
     }

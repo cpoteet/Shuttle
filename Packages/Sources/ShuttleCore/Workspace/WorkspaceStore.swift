@@ -75,6 +75,16 @@ struct WorkspaceState: Codable, Equatable {
     var titlesGivenUp: Set<String> = []
     /// By session id.
     var marks: [String: SessionMark] = [:]
+    /// By sub-session id, those Shuttle started.
+    var links: [String: SessionLink] = [:]
+    /// By session id: when the user last had it in front of them.
+    var seenAt: [String: Date] = [:]
+    /// Everything before it counts as seen.
+    var newSince: Date?
+    /// By parent id: reports it hasn't been given.
+    var waitingReports: [String: [SessionReport]] = [:]
+    /// Sub-sessions that owe their parent a report.
+    var owedReports: Set<String> = []
 
     init() {}
 
@@ -95,6 +105,12 @@ struct WorkspaceState: Codable, Equatable {
         generatedTitles = (try? container.decodeIfPresent([String: String].self, forKey: .generatedTitles)) ?? [:]
         titlesGivenUp = (try? container.decodeIfPresent(Set<String>.self, forKey: .titlesGivenUp)) ?? []
         marks = (try? container.decodeIfPresent([String: SessionMark].self, forKey: .marks)) ?? [:]
+        links = (try? container.decodeIfPresent([String: SessionLink].self, forKey: .links)) ?? [:]
+        seenAt = (try? container.decodeIfPresent([String: Date].self, forKey: .seenAt)) ?? [:]
+        newSince = try? container.decodeIfPresent(Date.self, forKey: .newSince)
+        waitingReports = (try? container.decodeIfPresent([String: [SessionReport]].self,
+                                                         forKey: .waitingReports)) ?? [:]
+        owedReports = (try? container.decodeIfPresent(Set<String>.self, forKey: .owedReports)) ?? []
     }
 }
 

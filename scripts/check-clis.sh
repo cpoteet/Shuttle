@@ -190,8 +190,10 @@ REAL CLI claude defaults|RealClaudeTests/defaultsInEffectAreReadable
 REAL CLI claude servers|RealClaudeTests/theServersStatusIsReadable
 REAL CLI claude title|RealClaudeTests/theTitleRequestIsAccepted
 REAL CLI claude side question|RealClaudeTests/theSideQuestionRequestIsKnown
+REAL CLI claude running session|RealClaudeTests/aRunningSessionIsFound
 REAL CLI claude no folder|RealClaudeTests/aNoFolderSessionAsksAndAllowsTheWeb
 REAL CLI claude tool questions|RealClaudeTests/toolServerQuestionsAreAnswered
+REAL CLI claude family tools|RealClaudeTests/shuttlesToolsAreConnected
 REAL CLI codex catalog|RealCodexTests/catalogListsModelsModesAndCommands
 REAL CLI codex thread|RealCodexTests/aNewThreadReportsUsageAndTakesSettings
 REAL CLI codex defaults|RealCodexTests/defaultsInEffectAreReadable
@@ -264,6 +266,12 @@ note "$history_status" "Recent history" "$out/tests.log"
 sed -n 's/^REAL HISTORY /        /p' "$results"
 if [ -n "$missing" ]; then echo "$missing"; fi
 issues_in RealHistoryTests
+# Not the CLI's files, so what is wrong with them only warns.
+desktop=$(sed -n 's/^DESKTOP FILES //p' "$results")
+case "$desktop" in
+    ok:*) echo "        desktop app's sessions:${desktop#ok:}" ;;
+    *) echo "WARN  Sub-sessions of the desktop app: ${desktop:-DesktopFilesTests printed nothing}" ;;
+esac
 
 suite_status=0
 if [ -n "$other_failures" ] || { [ "$tests_status" != 0 ] && [ -z "$failed_suites" ]; }; then suite_status=1; fi
@@ -334,6 +342,7 @@ if [ "$live" = 1 ]; then
     else
         echo "Live tests (these use your plan):"
         run_live "Claude live tests" LiveClaudeTests SHUTTLE_LIVE_CLAUDE
+        run_live "Sub-session live tests" LiveFamilyTests SHUTTLE_LIVE_CLAUDE
         run_live "Codex live tests" LiveCodexTests SHUTTLE_LIVE_CODEX
     fi
 fi

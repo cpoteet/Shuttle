@@ -382,7 +382,7 @@ actor CodexLiveSession: LiveSession {
         }
         switch control {
         case .interrupt: try await interrupt()
-        case .sendNow: break
+        case .sendNow, .setName: break
         case .stopTask(let id): try await stopTask(id)
         case .setModel(let model): try await change { $0.model = model }
         case .setEffort(let effort): try await change { $0.effort = effort }
@@ -856,7 +856,7 @@ actor CodexLiveSession: LiveSession {
         for event in events {
             if case .approvalRequested(let request) = event, !mapper.isAwaitedByServer(request.id) {
                 switch request.kind {
-                case .plan, .questions: openCards[request.id] = request
+                case .plan, .questions, .subSession: openCards[request.id] = request
                 case .tool: break
                 }
             }

@@ -47,6 +47,32 @@ struct ApprovalChoicesTests {
         #expect(choices.map(\.key) == ["1", "2", "3"])
     }
 
+    // MARK: - Sub-sessions
+
+    @Test func aSubSessionStartsOrNot() {
+        let choices = ApprovalChoices.forSubSession
+        #expect(choices.map(\.title) == ["Start", "Not now"])
+        #expect(choices.map(\.key) == ["1", "2"])
+        #expect(choices.map(\.decision) == [.allow, .deny(message: nil, interrupt: false)])
+        #expect(ApprovalChoices.notNow(note: " Later \n") == .deny(message: "Later", interrupt: false))
+        #expect(ApprovalChoices.notNow(note: " ") == .deny(message: nil, interrupt: false))
+    }
+
+    @Test func subSessionKeysNeverDropANote() {
+        let notNow = ApprovalKeyOutcome.respond(.deny(message: nil, interrupt: false))
+        let noted = ApprovalKeyOutcome.respond(.deny(message: "Later", interrupt: false))
+        let closed: [(ApprovalKey, ApprovalKeyOutcome)] = [
+            (.confirm, .respond(.allow)), (.digit(1), .respond(.allow)), (.digit(2), notNow), (.digit(3), .ignored),
+            (.cancel, notNow), (.tab, .openNote), (.next, .ignored),
+        ]
+        for (key, outcome) in closed { #expect(ApprovalChoices.subSessionKey(key, note: nil) == outcome) }
+        let open: [(ApprovalKey, ApprovalKeyOutcome)] = [
+            (.confirm, noted), (.cancel, noted), (.digit(1), .ignored), (.tab, .ignored),
+        ]
+        for (key, outcome) in open { #expect(ApprovalChoices.subSessionKey(key, note: "Later") == outcome) }
+        #expect(ApprovalChoices.subSessionKey(.confirm, note: "") == notNow)
+    }
+
     // MARK: - Without a folder
 
     @Test func aFileElsewhereOrACommandCanGoToAnotherFolder() {

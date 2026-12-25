@@ -60,7 +60,7 @@ before relying on a new feature.
 
 | Line | What a failure means |
 |---|---|
-| Claude startup | Claude didn't sign in with your subscription, lists no models, or didn't find the scratch project's skill or command. This is how a change to how `-p` starts shows up. |
+| Claude startup | Claude didn't sign in with your subscription, lists no models, didn't find the scratch project's skill or command, or didn't connect a tool server that runs in the app, as Shuttle's own does. This is how a change to how `-p` starts shows up. |
 | Codex schema | A method Shuttle sends or handles is gone from the server, or the comparison didn't use the installed server's own list. Added and removed methods are listed either way. A failure in `everyItemTypeIsKnown` means Codex can put something new in a thread that Shuttle wouldn't show: handle it, or add it to `ignoredItems` or `unseenItems` in `CodexWireDrift`. |
 | Features that need no reply | Shuttle's own code, run against the real CLIs without sending a message, can't list models, commands, skills or plugins, can't read context, settings or the values in effect, can't ask Claude for a title or give Codex's title a thread without tools, can't open a session without a folder in a mode that asks, or a control (model, effort, mode, fast mode, folders, interrupt) was refused. `missing: …`, here and in the lines above and below, names a test that did not run, did not pass or was renamed; `not in expected_lines: …` names one the script was never told about. |
 | Recent history | Shuttle's reader can't open one of your newest saved sessions, reads no message in any of them, or finds messages without their time (Codex: no time on any). "Nothing to check" is not a failure: no saved session was found. |
@@ -105,6 +105,7 @@ feature is tested on sessions recorded from older versions and nothing looks at 
 | A local command's output (`/context`) | | `localCommandIsOutput` |
 | A title for the session | `theTitleRequestIsAccepted` | `aSessionGetsATitle`, `noFolderSessionGetsATitle` |
 | Side chat, and continuing it as its own session | `theSideQuestionRequestIsKnown` | `aSideQuestionLeavesTheThreadAlone` |
+| Sub-sessions: which sessions have a process, in Shuttle or elsewhere (`~/.claude/sessions/<pid>.json`) | `aRunningSessionIsFound` | |
 | No folder: asking first, web allowed | `aNoFolderSessionAsksAndAllowsTheWeb` | |
 | No folder: research without cards | | `noFolderResearchNeverAsks` |
 | No folder: asks, then saves where told | | `noFolderAsksThenSaves` |
@@ -116,8 +117,13 @@ feature is tested on sessions recorded from older versions and nothing looks at 
 | Pictures in a reply (`--append-system-prompt`) | | `aPictureIsShownInTheReply` |
 | Artifacts, sent files in Outputs and drawings: tested on the shapes of saved Claude app sessions, since `-p` offers no such tool | | |
 | Saved history: list, read, resume, the time a message was sent | Recent history | `historyMatchesTheLiveThread`, `resumeContinuesHistory` |
+| Sub-sessions the desktop app started, folded under their parent (its own files, not the CLI's) | Recent history (`DesktopFilesTests`, a warning only) | |
 | A refused call still marked after reopening (`permissionDecision` on the saved line): not checked, free or live | | |
 | Tool server questions: form, yes or no, link, and a no | `toolServerQuestionsAreAnswered` | |
+| Shuttle's own tools (`sdkMcpServers`, `mcp_message`): connected, called without a permission card, and a call that waits for the user (`CLAUDE_CODE_SDK_MCP_TOOL_IDLE_TIMEOUT`) | Claude startup, `shuttlesToolsAreConnected` | `aSessionStartsASubSessionThroughTheTool` |
+| A session's name for others (`--name`, `rename_session`) | `shuttlesToolsAreConnected` (that both are taken) | `aMessageBetweenSessionsReadsTheSameFromHistory` |
+| Messages between sessions (`SendMessage`, `--replay-user-messages`), live and saved | | `aMessageBetweenSessionsReadsTheSameFromHistory` |
+| A message on hold between permission modes (`peer_message_hold`) | | `aMessageAcrossPermissionModesIsHeld` |
 | Asking when Auto mode can't run its check (`askWhenAutoModeCannotCheck`): not checked, since `initialize` takes any key and nothing here can switch the check off | | |
 | The project's `CLAUDE.md` | reported by Claude startup | `projectInstructionsAreLoaded` |
 | Message types Shuttle doesn't know | Drift record, as you work | |

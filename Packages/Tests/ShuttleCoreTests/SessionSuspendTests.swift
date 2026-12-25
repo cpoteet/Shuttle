@@ -674,6 +674,34 @@ struct SessionSuspendTests {
         #expect(engine.requests.count == 2)
     }
 
+    @Test func workFromAnotherSessionMakesAnOpenAheadUsed() async {
+        let engine = SuspendFakeEngine(opensAhead: true) { _ in
+            SuspendFakeSession(emitting: [.sessionStarted(id: "s1", model: nil)])
+        }
+        let (controller, _) = await settledController(engine: engine)
+        #expect(await controller.suspend())
+        controller.openAhead()
+        await waitFor { controller.model.isLive }
+        #expect(controller.isAhead)
+        controller.receive(.sessionLine(SessionLine(id: "1", kind: .received, name: "Other")))
+        #expect(!controller.isAhead)
+        await controller.close()
+    }
+
+    @Test func aSessionAnotherOneWroteToFirstIsResumed() async {
+        let engine = SuspendFakeEngine { _ in SuspendFakeSession(emitting: [.sessionStarted(id: "n1", model: nil)]) }
+        let controller = SessionController(engine: engine, request: SessionRequest(folder: suspendFolder,
+                                                                                   newSessionID: "n1"))
+        await controller.start()
+        await waitFor { controller.model.isLive }
+        #expect(controller.hasUnusedProcess)
+        controller.receive(.sessionLine(SessionLine(id: "1", kind: .received, name: "Other")))
+        #expect(!controller.hasUnusedProcess)
+        #expect(await controller.suspend())
+        #expect(controller.request.resumeSessionID == "n1")
+        await controller.close()
+    }
+
     @Test func onlyAnEngineThatAllowsItOpensAhead() async {
         let (controller, engine) = await settledController()
         #expect(await controller.suspend())

@@ -46,11 +46,14 @@ public struct SidebarSession: Identifiable, Equatable, Sendable {
     public let ref: SessionRef
     public let title: String
     public let updatedAt: Date
+    /// The session it is shown under: always one of the same list that has no parent itself.
+    public let parent: SessionRef?
 
-    public init(ref: SessionRef, title: String, updatedAt: Date) {
+    public init(ref: SessionRef, title: String, updatedAt: Date, parent: SessionRef? = nil) {
         self.ref = ref
         self.title = title
         self.updatedAt = updatedAt
+        self.parent = parent
     }
 }
 
@@ -92,6 +95,7 @@ public final class Workspace {
         didSet {
             guard selection != oldValue else { return }
             if selection != nil { notifiedSelection = nil }
+            noteSelectedForNews()
             save()
             dropUnstartedControllers()
             noteViewed(keepingManual: false)
@@ -99,11 +103,35 @@ public final class Workspace {
     }
     /// Whether the user has the main window in front of them.
     @ObservationIgnored public var isInFront = false {
-        didSet { if isInFront && !oldValue { noteViewed(keepingManual: true) } }
+        didSet {
+            if isInFront && !oldValue { noteViewed(keepingManual: true) }
+            if noteLook() { save() }
+        }
     }
+    @ObservationIgnored var news: SessionNews
     // See docs/notes/implementation-notes.md#session-status
     var marks: [String: SessionMark]
+    // See docs/notes/implementation-notes.md#who-started-a-session
+    /// By session id, the sub-sessions Shuttle started. A change rebuilds the lists; `save()` keeps it.
+    public internal(set) var links: [String: SessionLink] {
+        didSet { if links != oldValue { rebuildSessions() } }
+    }
+    @ObservationIgnored var records: [EngineID: CompanionRecords] = [:] { didSet { companionRecordsChanged() } }
+    @ObservationIgnored var recordReadings: [EngineID: Task<Void, Never>] = [:]
+    @ObservationIgnored var recordsAskedAgain: Set<EngineID> = []
+    /// How often `open(_:)` ran, since the session it opens may be selected already.
+    public internal(set) var openCount = 0
+    /// How often the selected session got another controller by itself.
+    public internal(set) var controllerChanges = 0
     @ObservationIgnored private(set) var isTerminating = false
+    // See docs/notes/implementation-notes.md#sub-sessions
+    /// By parent, reports its agent hasn't been given.
+    @ObservationIgnored var waitingReports: [String: [SessionReport]] = [:]
+    /// Sub-sessions that owe their parent a report.
+    @ObservationIgnored var owedReports: Set<String> = []
+    /// By the family's top session: the brake holds these.
+    public internal(set) var pausedFamilies: Set<String> = []
+    @ObservationIgnored let familyWork = FamilyWork()
     /// By session id, for the thread that opens next.
     @ObservationIgnored var errorsToShow: [String: String] = [:]
 
@@ -272,6 +300,8 @@ public final class Workspace {
         generatedTitles = state.generatedTitles
         titlesGivenUp = state.titlesGivenUp
         marks = state.marks
+        news = SessionNews(state, now: now())
+        links = state.links
         undone = state.undone.mapValues(Set.init)
         sessionSettings = state.sessionSettings
         sessionDefaults = state.defaults
@@ -285,6 +315,8 @@ public final class Workspace {
         var usage = activityStore.loadUsage()
         for id in byID.keys { planUsage[id] = usage.removeValue(forKey: id.rawValue) }
         otherEnginesUsage = usage
+        // Before the selection, whose change saves.
+        restoreReports(from: state)
         if var selection = state.selection, byID[selection.engine] != nil,
            let saved = ([noFolder] + state.projects).first(where: { $0.id == selection.projectID }) {
             if !kept.contains(saved) {
@@ -295,7 +327,7 @@ public final class Workspace {
             restoredSelection = selection
         }
         rebuildSessions()
-        if projects != kept { save() }
+        if projects != kept || state.newSince == nil { save() }
     }
 
     // MARK: - Projects
@@ -390,12 +422,7 @@ public final class Workspace {
     /// A session of its own that starts with everything said in `ref`, in the same folder and settings.
     // See docs/notes/implementation-notes.md#side-chat
     public func copySession(_ ref: SessionRef, title: String) -> SessionRef {
-        var settings = settingsToCopy(of: ref, to: ref.projectID)
-        if let source = controllers[SessionKey(ref)]?.controller {
-            settings.model = settings.model ?? source.model.model
-            settings.effort = settings.effort ?? source.model.effort
-            settings.permissionMode = source.permissionMode ?? settings.permissionMode
-        }
+        let settings = settingsInForce(of: ref)
         let new = SessionRef(engine: ref.engine, sessionID: UUID().uuidString.lowercased(), projectID: ref.projectID)
         let (agent, folder) = resolve(new)
         var request = landed(settings.request(folder: folder, newSessionID: new.sessionID), as: new)
@@ -413,6 +440,34 @@ public final class Workspace {
         rename(new, to: title)
         selection = new
         return new
+    }
+
+    private func settingsInForce(of ref: SessionRef) -> SessionSettings {
+        var settings = settingsToCopy(of: ref, to: ref.projectID)
+        if let source = controllers[SessionKey(ref)]?.controller {
+            settings.model = settings.model ?? source.model.model
+            settings.effort = settings.effort ?? source.model.effort
+            settings.permissionMode = source.permissionMode ?? settings.permissionMode
+        }
+        return settings
+    }
+
+    /// In `parent`'s folder and settings, linked and named before it opens. The selection stays.
+    func startSubSession(of parent: SessionRef, title: String, model: String?) -> SessionRef {
+        var settings = settingsInForce(of: parent)
+        if let model {
+            let folder = sections.first { $0.id == parent.projectID }?.folder
+            let option = catalog(for: parent.engine, folder: folder).model(named: model)
+            settings.model = option?.id ?? model
+            if let effort = settings.effort, option?.effortLevels.contains(effort) != true { settings.effort = nil }
+            if settings.fastMode == true, option?.supportsFast != true { settings.fastMode = nil }
+        }
+        return startSession(in: parent.projectID, engine: parent.engine, settings: settings) { new in
+            titles[new.sessionID] = title
+            owedReports.insert(new.sessionID)
+            links[new.sessionID] = SessionLink(parentID: agentSessionID(of: parent))
+            save()
+        }
     }
 
     // See docs/notes/implementation-notes.md#workspace
@@ -485,6 +540,7 @@ public final class Workspace {
             } else {
                 await hosted.historyLoaded?.value
                 showError(of: ref, in: hosted.controller)
+                showPause(of: ref, in: hosted.controller)
                 return hosted.controller
             }
         }
@@ -508,6 +564,7 @@ public final class Workspace {
                                               historyLoaded: historyLoaded)
         await historyLoaded.value
         showError(of: ref, in: controller)
+        showPause(of: ref, in: controller)
         return controller
     }
 
@@ -603,12 +660,14 @@ public final class Workspace {
             rebuildSessions()
             throw error
         }
+        forgetFamilyWork(of: ref)
         titles[ref.sessionID] = nil
         generatedTitles[ref.sessionID] = nil
         titlesGivenUp.remove(ref.sessionID)
         marks[ref.sessionID] = nil
         undone[ref.sessionID] = nil
         sessionSettings[ref.sessionID] = nil
+        forgetLinks(of: ref)
         aliases[ref.sessionID] = nil
         activityStore.removeTasks(of: ref.sessionID)
         sideChats[SessionKey(ref)] = nil
@@ -616,6 +675,7 @@ public final class Workspace {
             summaries[key]?.removeAll { $0.id == agentID }
         }
         if selection?.sessionID == ref.sessionID { selection = nil }
+        news.seenAt[ref.sessionID] = nil
         save()
         rebuildSessions()
         await refresh()
@@ -635,6 +695,7 @@ public final class Workspace {
     // See docs/notes/implementation-notes.md#quitting-the-app
     public func terminateAllNow() {
         isTerminating = true
+        if endLook() { save() }
         stopIdleShutdown()
         for key in Array(taskSaves.keys) { saveTasksNow(key, dropping: false) }
         for hosted in controllers.values { hosted.controller.terminateNow() }
@@ -765,6 +826,8 @@ public final class Workspace {
         rebuildSessions()
     }
 
+    func shuttleSessionID(for agentID: String) -> String { shuttleIDs[agentID] ?? agentID }
+
     /// Agent id to Shuttle id; of two ids aliased to one agent id, the first in sorted order wins.
     private static func reversed(_ aliases: [String: String]) -> [String: String] {
         var reversed: [String: String] = [:]
@@ -797,10 +860,19 @@ public final class Workspace {
     private func suspendIdleSessions(idleFor limit: Duration) async {
         let now = now()
         let seconds = Double(limit.components.seconds) + Double(limit.components.attoseconds) / 1e18
+        sendOverdueReports()
         await suspendSessions {
+            if self.awaitsReports($0.ref) { return false }
             let allowed = $0.controller.hasUnusedProcess ? min(seconds, Self.unusedProcessLimit) : seconds
             return Self.canMoveToInstalledCLI($0, at: now)
                 || now.timeIntervalSince($0.controller.lastActivityAt) >= allowed
+        }
+    }
+
+    /// Its process was opened for another role; the next one gets the right one.
+    func noteRoleChanged(of sessionID: String) {
+        for (key, hosted) in controllers where key.sessionID == sessionID && hosted.controller.mayHaveProcess {
+            controllers[key]?.outdatedOpen = hosted.controller.openCount
         }
     }
 
@@ -812,7 +884,7 @@ public final class Workspace {
 
     func suspendOutdatedSessions() async {
         let now = now()
-        await suspendSessions { Self.canMoveToInstalledCLI($0, at: now) }
+        await suspendSessions { Self.canMoveToInstalledCLI($0, at: now) && !self.awaitsReports($0.ref) }
     }
 
     // See docs/notes/implementation-notes.md#idle-shutdown
@@ -865,13 +937,16 @@ public final class Workspace {
         controllers.contains { $0.key.sessionID == sessionID && $0.value.controller.mayHaveProcess }
     }
 
-    private func isListed(_ ref: SessionRef) -> Bool {
+    func isListed(_ ref: SessionRef) -> Bool {
         let agentID = agentSessionID(of: ref)
         return summaries[ListingKey(ref)]?.contains { $0.id == agentID } ?? false
     }
 
-    private func startSession(in projectID: UUID, engine: EngineID, settings: SessionSettings) -> SessionRef {
+    /// `prepare` runs before the session opens.
+    private func startSession(in projectID: UUID, engine: EngineID, settings: SessionSettings,
+                              prepare: (SessionRef) -> Void = { _ in }) -> SessionRef {
         let ref = SessionRef(engine: engine, sessionID: UUID().uuidString.lowercased(), projectID: projectID)
+        prepare(ref)
         let (agent, folder) = resolve(ref)
         let request = settings.request(folder: folder, newSessionID: ref.sessionID)
         let controller = SessionController(engine: agent, request: landed(request, as: ref), now: now)
@@ -921,7 +996,8 @@ public final class Workspace {
     }
 
     /// A session that never saved a message leaves the sidebar with its metadata; its process is closed.
-    private func forgetUnsaved(_ ref: SessionRef) {
+    func forgetUnsaved(_ ref: SessionRef) {
+        forgetFamilyWork(of: ref)
         taskSaves.removeValue(forKey: SessionKey(ref))?.cooldown?.cancel()
         if let hosted = controllers.removeValue(forKey: SessionKey(ref)) {
             _ = beginClosing([hosted.controller])
@@ -934,8 +1010,10 @@ public final class Workspace {
         marks[ref.sessionID] = nil
         undone[ref.sessionID] = nil
         sessionSettings[ref.sessionID] = nil
+        forgetLinks(of: ref)
         aliases[ref.sessionID] = nil
         if selection?.sessionID == ref.sessionID { selection = nil }
+        news.seenAt[ref.sessionID] = nil
         save()
         rebuildSessions()
     }
@@ -948,6 +1026,7 @@ public final class Workspace {
             sideChats[SessionKey(ref)] = controller.sideChat
         }
         controller.model.catalog = catalog(for: ref.engine, folder: controller.request.folder)
+        observeFamily(controller, ref: ref)
         controller.onUndone = { [weak self] messageIDs in
             guard let self else { return }
             undone[sessionID, default: []].formUnion(messageIDs)
@@ -956,7 +1035,10 @@ public final class Workspace {
         controller.onTurnEnded = { [weak self, weak controller] in
             Task { await self?.refresh(engine: ref.engine) }
             Task { await self?.suspendOutdatedSessions() }
-            if let controller { self?.replyEnded(in: controller, of: ref) }
+            if let controller {
+                self?.replyEnded(in: controller, of: ref)
+                self?.familyTurnEnded(in: controller, of: ref)
+            }
         }
         controller.onReplyStarted = { [weak self, weak controller] in
             if let controller { self?.replyStarted(in: controller, of: ref) }
@@ -973,10 +1055,12 @@ public final class Workspace {
         controller.onSend = { [weak self, weak controller] in
             guard let self, let controller, hosts(controller, as: ref) else { return }
             noteEngineUsed(ref.engine)
+            noteAnswered(ref, in: controller)
         }
         controller.onSessionStarted = { [weak self, weak controller] agentID in
             guard let self, let controller, hosts(controller, as: ref) else { return }
             noteSessionStarted(agentID, of: ref)
+            passNamesOn()
         }
         controller.onCatalog = { [weak self, weak controller] catalog in
             guard let self, let controller else { return }
@@ -993,6 +1077,7 @@ public final class Workspace {
             guard let self, let controller, hosts(controller, as: ref) else { return }
             errorsToShow[ref.sessionID] = nil
             setMark(nil, of: ref)
+            familyTurnStarted(in: controller, of: ref)
         }
         controller.onNotice = { [weak self, weak controller] notice in
             guard let self, let controller, hosts(controller, as: ref) else { return }
@@ -1001,8 +1086,9 @@ public final class Workspace {
             case .taskFinished: noteTaskFinished(in: ref)
             case .waiting: break
             }
-            onNotice?(SessionNoticeEvent(ref: ref, sessionTitle: title(of: ref), agentName: controller.agentName,
-                                         notice: notice))
+            let event = SessionNoticeEvent(ref: ref, sessionTitle: title(of: ref), agentName: controller.agentName,
+                                           notice: notice)
+            if !holdsNotice(event) { onNotice?(event) }
         }
     }
 
@@ -1210,7 +1296,7 @@ public final class Workspace {
         if isHostedOrListed(notified) { open(notified) }
     }
 
-    private func isHostedOrListed(_ ref: SessionRef) -> Bool {
+    func isHostedOrListed(_ ref: SessionRef) -> Bool {
         controllers[SessionKey(ref)] != nil || isListed(ref)
     }
 
@@ -1243,11 +1329,17 @@ public final class Workspace {
                 let title = name(of: hosted.ref.sessionID, listedAs: nil)
                 listed[hosted.ref] = SidebarSession(ref: hosted.ref, title: title, updatedAt: hosted.createdAt)
             }
+            let refs = Set(listed.keys)
+            for (ref, session) in listed {
+                guard let top = ancestors(of: ref, among: refs).last else { continue }
+                listed[ref] = SidebarSession(ref: ref, title: session.title, updatedAt: session.updatedAt, parent: top)
+            }
             rebuilt[project.id] = listed.values.sorted {
                 ($0.updatedAt, $0.ref.sessionID) > ($1.updatedAt, $1.ref.sessionID)
             }
         }
         if rebuilt != sessions { sessions = rebuilt }
+        passNamesOn()
     }
 
     func save() {
@@ -1258,6 +1350,11 @@ public final class Workspace {
         state.generatedTitles = generatedTitles
         state.titlesGivenUp = titlesGivenUp
         state.marks = marks
+        state.seenAt = news.seenAt
+        state.newSince = news.since
+        state.links = links
+        state.waitingReports = waitingReports
+        state.owedReports = owedReports
         state.selection = selection
         state.undone = undone.mapValues { $0.sorted { $0.uuidString < $1.uuidString } }
         state.sessionSettings = sessionSettings

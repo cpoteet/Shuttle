@@ -72,6 +72,8 @@ struct StatusIcon: View {
 nonisolated enum SidebarMetrics {
     static let icon: CGFloat = 14
     static let iconGap: CGFloat = 6
+    /// What is under a session starts where its title does.
+    static let indent = icon + iconGap
     static let small: CGFloat = 11.5
     static let folderRow: CGFloat = 28
     static let folderGap: CGFloat = 5

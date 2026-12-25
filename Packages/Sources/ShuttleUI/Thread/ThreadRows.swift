@@ -12,6 +12,9 @@ public nonisolated enum ThreadRow: Identifiable, Equatable, Sendable {
     case notice(id: String, kind: NoticeKind, text: String)
     case commandOutput(id: String, text: String)
     case taskChips(turnID: String, chips: [TaskChip])
+    case session(SessionLine)
+    /// Above the first row the user hasn't seen.
+    case new
 
     public var id: String {
         switch self {
@@ -22,6 +25,8 @@ public nonisolated enum ThreadRow: Identifiable, Equatable, Sendable {
         case .notice(let id, _, _): id
         case .commandOutput(let id, _): id
         case .taskChips(let turnID, _): "tasks-" + turnID
+        case .session(let line): "session-" + line.id
+        case .new: "new"
         }
     }
 }
@@ -88,6 +93,7 @@ public enum ThreadRows {
         var isStretchOpen = false
         var seen = Array(repeating: 0, count: model.turns.count)
         for item in model.items {
+            if item.id == model.newItemID { rows.append(.new) }
             guard let index = turnIndexByItem[item.id] else {
                 if let row = row(showing: item, queued: model.queuedMessageIDs) {
                     rows.append(row)
@@ -136,6 +142,7 @@ public enum ThreadRows {
                   isCommand: message.isCommand, isQueued: queued.contains(message.id), sentAt: message.sentAt)
         case .notice(let id, let kind, let text): .notice(id: "notice-" + id, kind: kind, text: text)
         case .commandOutput(_, let text): neverShows(item) ? nil : .commandOutput(id: item.id, text: text)
+        case .session(let line): .session(line)
         case .assistant, .thinking, .tool: neverShows(item) ? nil : .item(item)
         }
     }
@@ -146,7 +153,7 @@ public enum ThreadRows {
         case .assistant(_, let text), .thinking(_, let text, _), .commandOutput(_, let text):
             text.allSatisfy(\.isWhitespace)
         case .tool(let call, _): call.kind == .checklist
-        case .user, .notice: false
+        case .user, .notice, .session: false
         }
     }
 }
@@ -208,7 +215,7 @@ private struct TurnPlan {
         if density == .full { return .show }
         let work: Disposition = density == .summary ? .folded : .hidden
         switch item {
-        case .user, .notice, .commandOutput:
+        case .user, .notice, .commandOutput, .session:
             return .show
         case .assistant:
             return density == .summary || item.id == answerID ? .show : work

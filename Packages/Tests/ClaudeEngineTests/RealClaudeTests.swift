@@ -211,6 +211,26 @@ struct RealClaudeTests {
         }
     }
 
+    /// Before any message, since a session that was woken has none.
+    @Test(.timeLimit(.minutes(2)))
+    func aRunningSessionIsFound() async throws {
+        try await Self.withProject { project in
+            let id = UUID().uuidString.lowercased()
+            let session = try await Self.engine.open(SessionRequest(folder: project, newSessionID: id))
+            let deadline = ContinuousClock.now + .seconds(30)
+            var isFound = await Self.engine.hasProcess(for: id)
+            while isFound == false, ContinuousClock.now < deadline {
+                try? await Task.sleep(for: .milliseconds(250))
+                isFound = await Self.engine.hasProcess(for: id)
+            }
+            await session.close()
+            try #require(isFound == true, "no file in ~/.claude/sessions names the session")
+            let staysFound = await Self.engine.hasProcess(for: id)
+            try #require(staysFound == false, "the session still counts as running after its process went")
+            print("REAL CLI claude running session: found while it ran, gone afterwards")
+        }
+    }
+
     /// `mode` is looser than allowed, so what the CLI reports is what the arguments made of it.
     @Test(.timeLimit(.minutes(2)))
     func aNoFolderSessionAsksAndAllowsTheWeb() async throws {
@@ -305,6 +325,40 @@ struct RealClaudeTests {
             await session.close()
             if let failure { throw failure }
             print("REAL CLI claude tool questions: form, yes or no, link and a no answered")
+        }
+    }
+
+    /// What the CLI lists has come through `ClaudeFamilyTools`, so its handshake and its list were taken.
+    @Test(.timeLimit(.minutes(2)))
+    func shuttlesToolsAreConnected() async throws {
+        try await Self.withProject { project in
+            var listed: [FamilyRole: [String]] = [:]
+            for role in [FamilyRole.parent, .child] {
+                let request = SessionRequest(folder: project, model: "haiku", familyRole: role, name: "Shuttle check")
+                let session = try #require(try await Self.engine.open(request) as? ClaudeLiveSession)
+                var failure: (any Error)?
+                do {
+                    for _ in 0..<100 where listed[role] == nil {
+                        let status = try await session.sendControl(nil) {
+                            try ClaudeControl.requestLine(id: $0, request: ["subtype": "mcp_status"])
+                        }
+                        if let server = status?["mcpServers"]?.arrayValue?.first(where: { $0["name"] == "shuttle" }),
+                           server["status"] == "connected" {
+                            listed[role] = (server["tools"]?.arrayValue ?? []).compactMap { $0["name"]?.stringValue }.sorted()
+                        }
+                        try await Task.sleep(for: .milliseconds(100))
+                    }
+                    try await session.perform(.setName("Shuttle check, renamed"))
+                } catch {
+                    failure = error
+                }
+                await session.close()
+                if let failure { throw failure }
+            }
+            #expect(try await Self.engine.sessions(in: project).isEmpty, "a name alone saved a session")
+            try #require(listed[.parent] == ["family", "start_session"], "a parent's tools: \(listed[.parent] ?? [])")
+            try #require(listed[.child] == ["family"], "a sub-session's tools: \(listed[.child] ?? [])")
+            print("REAL CLI claude family tools: connected, two for a parent and one for a sub-session, name taken")
         }
     }
 

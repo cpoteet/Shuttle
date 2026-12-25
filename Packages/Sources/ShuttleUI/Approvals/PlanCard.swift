@@ -25,7 +25,7 @@ struct PlanCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             CardHeader(symbol: "list.bullet.rectangle", thread: 0, title: "Plan") { foldButton }
-            if !isFolded { plan }
+            if !isFolded { CardDocument(text: text) }
             VStack(alignment: .leading, spacing: 2) {
                 ForEach(approvalChoices) { choice in
                     ApprovalChoiceRow(key: choice.key, title: AttributedString(choice.title),
@@ -51,20 +51,6 @@ struct PlanCard: View {
         .buttonStyle(.plain)
         .help(isFolded ? "Show plan" : "Fold plan")
         .accessibilityLabel(Text(isFolded ? "Show plan" : "Fold plan"))
-    }
-
-    private var plan: some View {
-        ApprovalScrollBlock(limits: ApprovalLook.plan) { planText }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            .background(ShuttleTheme.rowBackground, in: ApprovalLook.blockShape)
-            .overlay(ApprovalLook.blockShape.strokeBorder(ApprovalLook.border.opacity(0.6), lineWidth: 1))
-    }
-
-    private var planText: some View {
-        MarkdownView(text)
-            .textSelection(.enabled)
-            .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var feedback: some View {
@@ -104,5 +90,22 @@ struct PlanCard: View {
         guard !isAnswered, !isLeaving else { return }
         isAnswered = true
         respond(decision)
+    }
+}
+
+/// A plan or a brief to read before the answer.
+struct CardDocument: View {
+    let text: String
+
+    var body: some View {
+        ApprovalScrollBlock(limits: ApprovalLook.plan) {
+            MarkdownView(text)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(ShuttleTheme.rowBackground, in: ApprovalLook.blockShape)
+        .overlay(ApprovalLook.blockShape.strokeBorder(ApprovalLook.border.opacity(0.6), lineWidth: 1))
     }
 }

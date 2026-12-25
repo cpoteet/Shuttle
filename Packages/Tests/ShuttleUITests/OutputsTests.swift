@@ -5,7 +5,7 @@ import Testing
 
 @MainActor @Suite struct OutputsTests {
     /// A thread that began before `files` were made, unless it is said to be `later`.
-    private static func collect(_ files: [String], later: Bool = false,
+    private static func collect(_ files: [String], later: Bool = false, after first: ThreadItem? = nil,
                                 _ items: (URL) -> [ThreadItem]) throws -> (files: [String], links: [String]) {
         let folder = FileManager.default.temporaryDirectory.appending(path: "shuttle-outputs-\(UUID())",
                                                                       directoryHint: .isDirectory)
@@ -13,7 +13,7 @@ import Testing
         defer { try? FileManager.default.removeItem(at: folder) }
         for name in files { try Data("x".utf8).write(to: folder.appending(path: name)) }
         let start = Date(timeIntervalSinceNow: later ? 60 : -60)
-        let sent = ThreadItem.user(UserMessage(id: UUID(), text: "Go", sentAt: start))
+        let sent = first ?? ThreadItem.user(UserMessage(id: UUID(), text: "Go", sentAt: start))
         let outputs = OutputsCollector().collect([sent] + items(folder), folder: folder)
         return (outputs.files.map(\.title), outputs.links.map { "\($0.title) \($0.url.absoluteString)" })
     }
@@ -48,6 +48,13 @@ import Testing
              Self.reply("2", "[a](CLAUDE.md) [b](page.html) [c](report.md) [d](film.mp4)")]
         }
         #expect(found.files == ["report.md", "film.mp4"])
+    }
+
+    @Test func aSubSessionsTextFileIsListed() throws {
+        let brief = ThreadItem.session(SessionLine(id: "b", kind: .brief, name: "Parent",
+                                                   at: Date(timeIntervalSinceNow: -60)))
+        let found = try Self.collect(["notes.md"], after: brief) { _ in [Self.reply("1", "[notes](notes.md)")] }
+        #expect(found.files == ["notes.md"])
     }
 
     @Test func aTextFileMadeAfterTheNextMessageIsOnlyCited() throws {

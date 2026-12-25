@@ -5,10 +5,11 @@ import ShuttleCore
 enum ClaudeInitialize {
     static let requestID = "shuttle-initialize"
 
-    static func requestLine() throws -> Data {
+    static func requestLine(offersFamilyTools: Bool = false) throws -> Data {
         // See docs/notes/implementation-notes.md#auto-mode-without-its-check
-        try ClaudeControl.requestLine(id: requestID, request: ["subtype": "initialize",
-                                                               "askWhenAutoModeCannotCheck": true])
+        var request: [String: JSONValue] = ["subtype": "initialize", "askWhenAutoModeCannotCheck": true]
+        if offersFamilyTools { request["sdkMcpServers"] = [.string(ClaudeFamilyTools.server)] }
+        return try ClaudeControl.requestLine(id: requestID, request: .object(request))
     }
 
     /// nil when the reply lists no model. See docs/notes/implementation-notes.md#catalog-from-initialize

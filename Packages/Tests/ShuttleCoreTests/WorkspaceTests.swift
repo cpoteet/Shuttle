@@ -1108,7 +1108,6 @@ final class WorkspaceTests {
         let workspace = makeWorkspace()
         #expect(workspace.projects.isEmpty)
         #expect(workspace.selection == nil)
-        #expect(!FileManager.default.fileExists(atPath: file.path))
         #expect(try Data(contentsOf: setAside) == Data("not json".utf8))
 
         let project = workspace.addProject(folderA)

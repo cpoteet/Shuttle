@@ -8,6 +8,7 @@ public enum ThreadItem: Sendable, Equatable, Identifiable {
     case tool(call: ToolCall, result: ToolResult?)
     case notice(id: String, kind: NoticeKind, text: String)
     case commandOutput(id: String, text: String)
+    case session(SessionLine)
 
     public var id: String {
         switch self {
@@ -17,6 +18,18 @@ public enum ThreadItem: Sendable, Equatable, Identifiable {
         case .tool(let call, _): "tool-" + call.id
         case .notice(let id, _, _): "notice-" + id
         case .commandOutput(let id, _): "command-" + id
+        case .session(let line): "session-" + line.id
+        }
+    }
+}
+
+extension ThreadItem {
+    /// A message to the agent, from the user or another session.
+    public var isIncoming: Bool {
+        switch self {
+        case .user: true
+        case .session(let line): line.isIncoming
+        case .assistant, .thinking, .tool, .notice, .commandOutput: false
         }
     }
 }
@@ -122,6 +135,8 @@ public final class SessionModel {
     public internal(set) var hasEnded = false
     /// Set by `SessionController`; a bare model never sends.
     public internal(set) var canSend = false
+    /// The first item another session brought in since the user last looked; the thread marks it "New".
+    public internal(set) var newItemID: String?
 
     private let now: @Sendable () -> Date
     // See docs/notes/implementation-notes.md#user-close-is-not-an-error
@@ -146,6 +161,19 @@ public final class SessionModel {
     public func recordUserMessage(_ message: UserMessage, clearsError: Bool = true) {
         if clearsError { lastError = nil }
         append(.user(message))
+    }
+
+    func record(_ lines: [SessionLine], clearsError: Bool) {
+        if clearsError { lastError = nil }
+        for line in lines { upsert(.session(line)) }
+    }
+
+    /// `messageID` is shown already, and no turn runs.
+    func record(_ lines: [SessionLine], before messageID: UUID) {
+        let index = itemIndexes[messageID.uuidString] ?? items.count
+        items.insert(contentsOf: lines.map(ThreadItem.session), at: index)
+        for (id, place) in itemIndexes where place >= index { itemIndexes[id] = place + lines.count }
+        for (offset, line) in lines.enumerated() { itemIndexes[ThreadItem.session(line).id] = index + offset }
     }
 
     public var runningTasks: [TaskItem] {
@@ -407,10 +435,15 @@ public final class SessionModel {
         case .userMessage(let id, let delivery):
             switch delivery {
             case .queued: queuedMessageIDs.insert(id)
-            case .started, .completed: queuedMessageIDs.remove(id)
+            case .started, .startedForAgent, .completed: queuedMessageIDs.remove(id)
             }
             // See docs/notes/implementation-notes.md#turns-in-the-model
-            if delivery == .started, let openTurnIndex, turns[openTurnIndex].origin == .user,
+            let sender: TurnOrigin? = switch delivery {
+            case .started: .user
+            case .startedForAgent: .agent
+            case .queued, .completed: nil
+            }
+            if let openTurnIndex, turns[openTurnIndex].origin == sender,
                turns[openTurnIndex].userMessageID == nil {
                 turns[openTurnIndex].userMessageID = id
             }
@@ -427,6 +460,16 @@ public final class SessionModel {
 
         case .commandOutput(let id, let text):
             upsert(.commandOutput(id: id, text: text))
+
+        case .sessionLine(let line):
+            if let callID = line.toolCallID, itemIndexes["tool-" + callID] != nil {
+                replace("tool-" + callID, with: .session(line))
+            } else {
+                upsert(.session(line))
+            }
+
+        case .familyRequested, .familyRequestWithdrawn:
+            break
 
         case .failure(let message):
             if !isSuspending { lastError = message }
@@ -493,6 +536,15 @@ public final class SessionModel {
         } else {
             appendToOpenTurn(item)
         }
+    }
+
+    private func replace(_ id: String, with item: ThreadItem) {
+        guard let index = itemIndexes.removeValue(forKey: id) else { return }
+        items[index] = item
+        itemIndexes[item.id] = index
+        guard let turn = turns.lastIndex(where: { $0.itemIDs.contains(id) }),
+              let place = turns[turn].itemIDs.firstIndex(of: id) else { return }
+        turns[turn].itemIDs[place] = item.id
     }
 
     private func appendToOpenTurn(_ item: ThreadItem) {

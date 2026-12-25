@@ -132,6 +132,15 @@ public struct EngineCatalog: Sendable, Equatable {
             .max { ($0.resolvedID?.count ?? 0) < ($1.resolvedID?.count ?? 0) }
     }
 
+    /// As the user may say it: an id, or the name it is shown by.
+    func model(named name: String) -> ModelOption? {
+        if let known = model(matching: name) { return known }
+        let models = current + more
+        return models.first { $0.id.caseInsensitiveCompare(name) == .orderedSame }
+            ?? models.first { $0.displayName.caseInsensitiveCompare(name) == .orderedSame }
+            ?? models.first { $0.displayName.localizedCaseInsensitiveContains(name) }
+    }
+
     /// With no model, the levels every current model lists; an unknown model has none.
     public func effortLevels(forModel id: String?) -> [String] {
         if let id { return model(matching: id)?.effortLevels ?? [] }

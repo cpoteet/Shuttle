@@ -10,6 +10,8 @@ public struct ThreadView: View {
     private let flight: SendFlight?
     private let onShowTask: (String) -> Void
     private let onOpenFile: (FileChange) -> Void
+    private let folderThread: FolderThread
+    private let otherSessions: OtherSessions
 
     @State private var scrollPosition = ScrollPosition()
     @State private var follow = ScrollFollow()
@@ -26,13 +28,16 @@ public struct ThreadView: View {
 
     public init(controller: SessionController, density: ThreadDensity, skillNames: Set<String> = [],
                 flight: SendFlight? = nil, onShowTask: @escaping (String) -> Void = { _ in },
-                onOpenFile: @escaping (FileChange) -> Void = { _ in }) {
+                onOpenFile: @escaping (FileChange) -> Void = { _ in }, folderThread: FolderThread = .navy,
+                otherSessions: OtherSessions = OtherSessions()) {
         self.controller = controller
         self.density = density
         self.skillNames = skillNames
         self.flight = flight
         self.onShowTask = onShowTask
         self.onOpenFile = onOpenFile
+        self.folderThread = folderThread
+        self.otherSessions = otherSessions
     }
 
     private var model: SessionModel { controller.model }
@@ -49,11 +54,13 @@ public struct ThreadView: View {
         let running = RunningTurn(model: model)
         let isWaiting = !model.pendingApprovals.isEmpty
         let lastSent = lastSentMessageID
+        let pause = rows.openPauseID
         ScrollView {
             stack(isLazy: stackChoice.isLazy(controller, density, rowCount: rows.count)) {
                 ForEach(rows) { row in
                     PlainBox {
                         rowView(row, running: running, isWaiting: isWaiting && row.isRunningWork,
+                                canContinue: row.id == pause && otherSessions.isPaused,
                                 flight: row.isMessage(lastSent) ? flight : nil)
                     }
                 }
@@ -128,17 +135,22 @@ public struct ThreadView: View {
         }
     }
 
-    private func rowView(_ row: ThreadRow, running: RunningTurn, isWaiting: Bool, flight: SendFlight?) -> some View {
+    private func rowView(_ row: ThreadRow, running: RunningTurn, isWaiting: Bool, canContinue: Bool,
+                         flight: SendFlight?) -> some View {
         ThreadRowView(row: row, thread: ObjectIdentifier(controller), folder: controller.request.folder,
                       agentName: controller.agentName, skillNames: skillNames,
                       isRunning: row.itemID.map(running.itemIDs.contains) ?? false, isWaiting: isWaiting,
                       streamingItemID: row.isRunningNow(running) ? running.streamingItemID : nil,
                       undo: undoState(of: row), sendNow: sendNowState(of: row), flight: flight,
+                      folderThread: folderThread, isLinked: row.sessionLine.map(otherSessions.isLinked) ?? false,
+                      isNew: row.sessionLine.map { "session-" + $0.id == model.newItemID } ?? false,
+                      canContinue: canContinue,
                       actions: ThreadRowActions(bytes: bytes(of:), openImage: open, openFile: onOpenFile,
                                                 showTask: onShowTask,
                                                 undo: { undo.start(turnID: $0, controller: controller) },
                                                 allowBlocked: { id in Task { await controller.allowBlocked(id) } },
-                                                sendNow: { Task { await controller.sendNow() } }))
+                                                sendNow: { Task { await controller.sendNow() } },
+                                                otherSessions: otherSessions))
             .equatable()
     }
 
@@ -281,6 +293,7 @@ private struct ThreadRowActions {
     let undo: (String) -> Void
     let allowBlocked: (String) -> Void
     let sendNow: () -> Void
+    let otherSessions: OtherSessions
 }
 
 /// Equatable, so an update of the thread builds only the rows it changed. The actions are the same for one thread.
@@ -296,6 +309,10 @@ private struct ThreadRowView: View, Equatable {
     let undo: RowUndoState?
     let sendNow: SendNowState?
     let flight: SendFlight?
+    let folderThread: FolderThread
+    let isLinked: Bool
+    let isNew: Bool
+    let canContinue: Bool
     let actions: ThreadRowActions
 
     static func == (lhs: Self, rhs: Self) -> Bool {
@@ -303,6 +320,8 @@ private struct ThreadRowView: View, Equatable {
             && lhs.isWaiting == rhs.isWaiting && lhs.streamingItemID == rhs.streamingItemID
             && lhs.undo == rhs.undo && lhs.sendNow == rhs.sendNow && lhs.flight === rhs.flight
             && lhs.folder == rhs.folder && lhs.agentName == rhs.agentName && lhs.skillNames == rhs.skillNames
+            && lhs.folderThread == rhs.folderThread && lhs.isLinked == rhs.isLinked && lhs.isNew == rhs.isNew
+            && lhs.canContinue == rhs.canContinue
     }
 
     var body: some View {
@@ -327,7 +346,16 @@ private struct ThreadRowView: View, Equatable {
             CommandOutputView(text: text)
         case .taskChips(_, let chips):
             TaskChipsView(chips: chips, onShow: actions.showTask)
+        case .session(let line):
+            sessionLine(line)
+        case .new:
+            NewDivider(thread: folderThread)
         }
+    }
+
+    private func sessionLine(_ line: SessionLine) -> some View {
+        SessionLineView(line: line, isLinked: isLinked, isNew: isNew, onOpen: { actions.otherSessions.onOpen(line) },
+                        onContinue: canContinue ? actions.otherSessions.onContinue : nil)
     }
 
     @ViewBuilder
@@ -352,9 +380,29 @@ private struct ThreadRowView: View, Equatable {
             NoticeRowView(kind: kind, text: text) { actions.allowBlocked(id) }
         case .commandOutput(_, let text):
             CommandOutputView(text: text)
+        case .session(let line):
+            sessionLine(line)
         case .user(let message):
             UserMessageView(text: message.text, isQueued: false, sentAt: message.sentAt, skillNames: skillNames)
         }
+    }
+}
+
+/// What a thread can do with the sessions its lines name.
+public struct OtherSessions {
+    let isLinked: (SessionLine) -> Bool
+    let onOpen: (SessionLine) -> Void
+    /// Whether Shuttle still holds this family's sessions.
+    let isPaused: Bool
+    let onContinue: () -> Void
+
+    public init(isLinked: @escaping (SessionLine) -> Bool = { _ in false },
+                onOpen: @escaping (SessionLine) -> Void = { _ in }, isPaused: Bool = true,
+                onContinue: @escaping () -> Void = {}) {
+        self.isLinked = isLinked
+        self.onOpen = onOpen
+        self.isPaused = isPaused
+        self.onContinue = onContinue
     }
 }
 
@@ -397,7 +445,7 @@ struct RunningTurn {
                 length += text.utf8.count
             case .tool(_, let result):
                 if result != nil { results += 1 }
-            case .user, .notice:
+            case .user, .notice, .session:
                 break
             }
         }
@@ -597,6 +645,10 @@ extension ThreadRow {
         if case .work(_, _, _, true, _) = self { true } else { false }
     }
 
+    fileprivate var sessionLine: SessionLine? {
+        if case .session(let line) = self { line } else { nil }
+    }
+
     fileprivate func isMessage(_ messageID: UUID?) -> Bool {
         if case .user(let id, _, _, _, _, _) = self { id == messageID } else { false }
     }
@@ -608,6 +660,20 @@ extension ThreadRow {
     /// Whether the item being streamed is in this row.
     fileprivate func isRunningNow(_ running: RunningTurn) -> Bool {
         isRunningWork || itemID != nil && itemID == running.streamingItemID
+    }
+}
+
+extension [ThreadRow] {
+    /// The last pause, unless the user wrote after it, which lifts it.
+    var openPauseID: String? {
+        for row in reversed() {
+            switch row {
+            case .user: return nil
+            case .session(let line) where line.kind == .paused: return row.id
+            default: continue
+            }
+        }
+        return nil
     }
 }
 

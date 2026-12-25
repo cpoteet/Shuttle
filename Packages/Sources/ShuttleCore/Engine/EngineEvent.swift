@@ -55,7 +55,11 @@ public enum TurnOutcome: Sendable, Equatable {
     case interrupted
 }
 
-public enum MessageDelivery: Sendable, Equatable { case queued, started, completed }
+public enum MessageDelivery: Sendable, Equatable {
+    case queued, started, completed
+    /// Shuttle sent it for another session: its turn is the agent's, and an undo can go back to it.
+    case startedForAgent
+}
 
 public enum NoticeKind: Sendable, Equatable {
     case permissionDenied, interrupted, compacted
@@ -280,6 +284,10 @@ public enum EngineEvent: Sendable, Equatable {
     case commandOutput(id: String, text: String)
     /// The agent summarized earlier messages to free context.
     case compacted
+    /// About another session. It comes before the turn it begins, and takes the place of its tool call.
+    case sessionLine(SessionLine)
+    case familyRequested(FamilyRequest)
+    case familyRequestWithdrawn(id: String)
     case failure(message: String)
     case ended(exitCode: Int32)
 }

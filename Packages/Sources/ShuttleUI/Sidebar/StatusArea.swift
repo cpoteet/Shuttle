@@ -29,7 +29,7 @@ struct StatusArea<RowMenu: View>: View {
     @ViewBuilder
     private func finished(_ rows: [StatusRow], isFirst: Bool) -> some View {
         if !rows.isEmpty {
-            let shown = SidebarSessions(rows.map(\.session), limit: finishedLimit) { _ in false }
+            let shown = SidebarSessions(rows.map(\.session), limit: finishedLimit, isFlat: true) { _ in false }
             StatusHeading(title: "Finished", count: rows.count, isFirst: isFirst, onClear: workspace.clearFinished)
             list(Array(rows.prefix(shown.rows.count)))
             LengthRows(list: shown, onLimit: onFinishedLimit)

@@ -52,7 +52,7 @@ import Testing
                                trash: @escaping @Sendable (URL) throws -> Void = { _ in Issue.record("trash called") })
         -> ClaudeEngine {
         ClaudeEngine(projectsRoot: root, tasksRoot: root.appendingPathComponent("no-tasks", isDirectory: true),
-                     trash: trash)
+                     desktopSessionsRoot: root.appendingPathComponent("no-desktop", isDirectory: true), trash: trash)
     }
 
     private static var fixtureFolder: URL { URL(fileURLWithPath: fixtureCWD) }
@@ -73,6 +73,7 @@ import Testing
         case .assistant(_, let text), .thinking(_, let text, _), .notice(_, _, let text), .commandOutput(_, let text):
             text
         case .tool(let call, let result): (call.input ?? "") + (result?.text ?? "")
+        case .session(let line): line.text
         }
     }
 
@@ -211,7 +212,7 @@ import Testing
                 case .tool(let call, let result):
                     view.tools.append("\(call.id) \(call.kind)")
                     view.fileChanges.append(result?.fileChange)
-                case .user, .notice, .commandOutput: break
+                case .user, .notice, .commandOutput, .session: break
                 }
             }
             return view

@@ -47,9 +47,10 @@ public struct ClaudeEngine: AgentEngine {
                 PermissionModeOption(id: "auto", name: "Auto", summary: "A safety check reviews each action"),
                 PermissionModeOption(id: "bypassPermissions", name: "Bypass permissions",
                                      summary: "Runs everything without asking"),
-            ],
+            ], modesWithoutAsking: ["bypassPermissions"],
             supportsFastMode: true, attachmentKinds: [.image, .document, .file], addsFoldersInPlace: true,
-            noFolderModes: ClaudeNoFolder.modes, opensAhead: true, canSendNow: true),
+            noFolderModes: ClaudeNoFolder.modes, opensAhead: true, canSendNow: true,
+            hasSubSessions: true),
         bundledCatalog: ClaudeBundledCatalog.catalog, usagePageURL: URL(string: "https://claude.ai/settings/usage"),
         companionApp: CompanionApp(name: "Claude Desktop", sessionLinkPrefix: "claude://resume?session="),
         sideChatNote: "It knows what was said here, but can't open files or run anything.")
@@ -60,31 +61,41 @@ public struct ClaudeEngine: AgentEngine {
     private let extraEnvironment: [String: String]
     private let projectsRoot: URL
     private let tasksRoot: URL
+    let desktopSessions: ClaudeDesktopSessions
     private let trash: @Sendable (URL) throws -> Void
     private let drift: DriftRecorder?
+    private let runningSessions: ClaudeRunningSessions
 
+    public static let defaultSessionsRoot = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent(".claude/sessions", isDirectory: true)
     public static let defaultProjectsRoot = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent(".claude/projects", isDirectory: true)
     public static let defaultTasksRoot = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent(".claude/tasks", isDirectory: true)
+    public static let defaultDesktopSessionsRoot = ClaudeDesktopSessions.defaultRoot
 
     /// The overrides are for tests; `extraEnvironment` wins over the spawn environment.
     public init(locator: CLILocator = .shared, executableOverride: URL? = nil, extraArguments: [String] = [],
                 extraEnvironment: [String: String] = [:], projectsRoot: URL = defaultProjectsRoot,
-                tasksRoot: URL = defaultTasksRoot, drift: DriftRecorder? = nil,
+                tasksRoot: URL = defaultTasksRoot, desktopSessionsRoot: URL = defaultDesktopSessionsRoot,
+                drift: DriftRecorder? = nil,
                 trash: @escaping @Sendable (URL) throws -> Void = {
                     try FileManager.default.trashItem(at: $0, resultingItemURL: nil)
-                }) {
+                }, sessionsRoot: URL = defaultSessionsRoot) {
         self.locator = locator
         self.executableOverride = executableOverride
         self.extraArguments = extraArguments
         self.extraEnvironment = extraEnvironment
         self.projectsRoot = projectsRoot
         self.tasksRoot = tasksRoot
+        desktopSessions = ClaudeDesktopSessions(root: desktopSessionsRoot)
         self.drift = drift
         drift?.learn(ClaudeWireDrift.handled.union(ClaudeWireDrift.ignored), of: .claude)
         self.trash = trash
+        runningSessions = ClaudeRunningSessions(root: sessionsRoot)
     }
+
+    public func hasProcess(for sessionID: String) async -> Bool? { runningSessions.hasProcess(for: sessionID) }
 
     public func availability() async -> EngineAvailability {
         if let executableOverride { return .installed(executable: executableOverride) }
@@ -127,19 +138,25 @@ public struct ClaudeEngine: AgentEngine {
         environment["CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING"] = "1"
         environment["CLAUDE_CODE_ENABLE_TODO_TOOLS"] = "1"
         environment["CLAUDE_CODE_BASH_EDIT_DIFF"] = "1"
+        let familyRole = ClaudeArguments.familyRole(of: request, purpose: purpose)
+        // See docs/notes/implementation-notes.md#shuttles-tools
+        if familyRole != nil { environment["CLAUDE_CODE_SDK_MCP_TOOL_IDLE_TIMEOUT"] = "0" }
         environment.merge(extraEnvironment) { _, extra in extra }
         // An empty resume id counts as none, as in `ClaudeArguments`; the CLI's own ids are lowercase.
         let resuming = !(request.resumeSessionID ?? "").isEmpty
         let requested = (request.newSessionID ?? "").isEmpty ? nil : request.newSessionID
         let newSessionID = resuming ? nil : requested ?? UUID().uuidString.lowercased()
-        let arguments = ClaudeArguments.build(request, newSessionID: newSessionID, extra: extraArguments)
+        let arguments = ClaudeArguments.build(request, purpose: purpose, newSessionID: newSessionID,
+                                              extra: extraArguments)
         return try ClaudeLiveSession(executable: executable, arguments: arguments, environment: environment,
                                      folder: request.folder, initializes: true, fastMode: request.fastMode,
                                      purpose: purpose,
                                      projectDirectory: ClaudeProjectDirectory.projectDirectory(for: request.folder,
                                                                                                root: projectsRoot),
                                      tasksRoot: tasksRoot, launchedFolders: request.extraFolders, drift: drift,
-                                     hasNoFolder: request.hasNoFolder)
+                                     hasNoFolder: request.hasNoFolder, familyRole: familyRole,
+                                     sessionsRoot: runningSessions.root,
+                                     localSession: desktopSessions.sessionID(forLocal:))
     }
 
     public func sessions(in folders: [URL]) async throws -> [SessionSummary] {
@@ -155,7 +172,9 @@ public struct ClaudeEngine: AgentEngine {
         let newest = files.max { modified($0) < modified($1) } ?? files[0]
         return ClaudeHistoryReader.entries(from: try Data(contentsOf: newest, options: .mappedIfSafe),
                                            storedChecklist: ClaudeChecklistStore.read(sessionID: sessionID,
-                                                                                      root: tasksRoot))
+                                                                                      root: tasksRoot),
+                                           startedBy: desktopSessions.parent(ofSession: sessionID),
+                                           localSession: desktopSessions.sessionID(forLocal:))
     }
 
     // See docs/notes/implementation-notes.md#deleting-a-session
@@ -175,6 +194,8 @@ public struct ClaudeEngine: AgentEngine {
         let directories = ClaudeProjectDirectory.directories(for: folder, root: projectsRoot)
         return directories.isEmpty ? [projectsRoot] : directories
     }
+
+    public func companionRecords() async -> CompanionRecords { desktopSessions.records() }
 
     public func transcript(_ output: TaskOutput) async throws -> [HistoryEntry] {
         guard case .transcript(let url) = output else { throw ClaudeEngineError.noTranscript }

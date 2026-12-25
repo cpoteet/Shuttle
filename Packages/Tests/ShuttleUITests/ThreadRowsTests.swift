@@ -54,6 +54,7 @@ struct ThreadRowsTests {
         case .thinking(let id, let text, let durationMs): [.thinking(id: id, text: text, durationMs: durationMs)]
         case .tool(let call, let result): [.toolCall(call)] + (result.map { [.toolResult($0)] } ?? [])
         case .commandOutput(let id, let text): [.commandOutput(id: id, text: text)]
+        case .session(let line): [.sessionLine(line)]
         case .user, .notice: []
         }
     }

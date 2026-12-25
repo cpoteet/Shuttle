@@ -11,8 +11,10 @@ import Testing
             count += 1
             for line in try String(contentsOf: file, encoding: .utf8).split(separator: "\n") where !line.contains("//") {
                 for literal in line.matches(of: /"[^"]*"/).map(\.output) {
-                    // Another app's name is its own.
-                    let isWrong = literal.contains(/\bOpenAI\b/) || literal.contains(/\bClaude\b(?! (?:Code|Desktop|app)\b)/)
+                    // Another app's name is its own, also as its folder.
+                    let isWrong = literal.contains(/\bOpenAI\b/) || literal
+                        .replacing("Application Support/Claude/", with: "")
+                        .contains(/\bClaude\b(?! (?:Code|Desktop|app)\b)/)
                     #expect(!isWrong, "\(file.lastPathComponent): \(literal)")
                 }
             }

@@ -68,6 +68,9 @@ final class EventLog: Sendable {
         case let .extraFoldersChanged(folders): "extraFoldersChanged \(folders.map(\.path))"
         case let .commandOutput(id, text): "commandOutput \(id): \(text.prefix(80))"
         case .compacted: "compacted"
+        case let .sessionLine(line): "sessionLine \(line.kind) \(line.name): \(line.text.prefix(80))"
+        case let .familyRequested(request): "familyRequested \(request.id): \(request.kind)"
+        case let .familyRequestWithdrawn(id): "familyRequestWithdrawn \(id)"
         case let .failure(message): "failure: \(message)"
         case let .ended(code): "ended(exitCode: \(code))"
         }
@@ -690,9 +693,11 @@ func withTempFolder<T>(_ body: (URL) async throws -> T) async throws -> T {
         ]
         let capabilities = EngineCapabilities(acceptsInputMidTurn: true, canInterrupt: true, canStopTasks: true,
                                               changesModelInPlace: true, changesEffortInPlace: true,
-                                              canUndoFiles: true, permissionModes: modes, supportsFastMode: true,
+                                              canUndoFiles: true, permissionModes: modes,
+                                              modesWithoutAsking: ["bypassPermissions"], supportsFastMode: true,
                                               attachmentKinds: [.image, .document, .file], addsFoldersInPlace: true,
-                                              noFolderModes: ["default", "plan"], opensAhead: true, canSendNow: true)
+                                              noFolderModes: ["default", "plan"], opensAhead: true, canSendNow: true,
+                                              hasSubSessions: true)
         #expect(ClaudeEngine().descriptor == EngineDescriptor(id: .claude, displayName: "Claude Code", cliName: "claude",
                                                               capabilities: capabilities,
                                                               bundledCatalog: ClaudeBundledCatalog.catalog,

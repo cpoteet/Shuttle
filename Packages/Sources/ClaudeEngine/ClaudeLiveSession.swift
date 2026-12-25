@@ -104,6 +104,7 @@ actor ClaudeLiveSession: LiveSession {
     private var checklistReadsStarted = 0
     private var checklistReadsApplied = 0
     private var lastChecklist: Checklist?
+    private var familyTools: ClaudeFamilyTools?
 
     /// Throws if the process cannot be launched. Graces: docs/notes/implementation-notes.md#closing-a-session
     init(executable: URL, arguments: [String], environment: [String: String], folder: URL,
@@ -113,7 +114,8 @@ actor ClaudeLiveSession: LiveSession {
          purpose: Purpose = .session, projectDirectory: URL? = nil, tasksRoot: URL? = nil,
          launchedFolders: [URL] = [], contextTimeout: Duration = .seconds(30),
          contextClock: @escaping @Sendable () -> ContinuousClock.Instant = { .now },
-         drift: DriftRecorder? = nil, hasNoFolder: Bool = false) throws {
+         drift: DriftRecorder? = nil, hasNoFolder: Bool = false, familyRole: FamilyRole? = nil,
+         sessionsRoot: URL? = nil, localSession: @escaping ClaudePeers.LocalLookup = { _ in nil }) throws {
         _ = ignoreSIGPIPE
         let (events, continuation) = AsyncStream.makeStream(of: EngineEvent.self)
         let (rawItems, raw) = AsyncStream.makeStream(of: Raw.self)
@@ -163,7 +165,9 @@ actor ClaudeLiveSession: LiveSession {
         self.hasNoFolder = hasNoFolder
         self.contextTimeout = contextTimeout
         self.contextClock = contextClock
-        self.mapper = ClaudeEventMapper(projectDirectory: projectDirectory)
+        self.mapper = ClaudeEventMapper(projectDirectory: projectDirectory, sessionsRoot: sessionsRoot,
+                                        localSession: localSession)
+        self.familyTools = familyRole.map(ClaudeFamilyTools.init)
         let fastModeLine = initializes && purpose == .session && fastMode == true
             ? try? ClaudeControl.requestLine(id: "shuttle-1", .setFastMode(true)) : nil
         if fastModeLine != nil { controlsSent = 1 }
@@ -174,7 +178,7 @@ actor ClaudeLiveSession: LiveSession {
                   chunk: { raw.yield(.stdout($0)) }, eof: { raw.yield(.stdoutEOF) })
         Self.read(stderrPipe.fileHandleForReading, name: "stderr",
                   chunk: { raw.yield(.stderr($0)) }, eof: { raw.yield(.stderrEOF) })
-        if initializes, let line = try? ClaudeInitialize.requestLine() {
+        if initializes, let line = try? ClaudeInitialize.requestLine(offersFamilyTools: familyRole != nil) {
             stdin.write(line) { _ in }
             // No waiter: its reply changes nothing; see docs/notes/implementation-notes.md#opening-a-session
             if let fastModeLine { stdin.write(fastModeLine) { _ in } }
@@ -201,12 +205,13 @@ actor ClaudeLiveSession: LiveSession {
         guard closing == nil, !hasEnded, exitCode == nil else { throw ClaudeEngineError.sessionNotRunning }
         let line = try ClaudeUserLine.line(for: input)
         // Before the write, so output caused by this message can't be mapped first.
-        emit(mapper.userMessageSent(id: input.id.uuidString.lowercased()))
-        if hold(line, isUserLine: true, done: { _ in }) { return }
+        emit(mapper.userMessageSent(id: input.id.uuidString.lowercased(), isFromUser: input.isFromUser))
+        if !input.waitsUntilWritten, hold(line, isUserLine: true, done: { _ in }) { return }
         let writer = stdin
         // The body runs on the actor, so the write is queued before any later close of stdin.
         let result: Result<Void, any Error> = await withCheckedContinuation { continuation in
-            writer.write(line) { continuation.resume(returning: $0) }
+            let done: @Sendable (Result<Void, any Error>) -> Void = { continuation.resume(returning: $0) }
+            if !hold(line, isUserLine: true, done: done) { writer.write(line, done: done) }
         }
         if case .failure(let error) = result { throw Self.sendError(error) }
     }
@@ -329,6 +334,28 @@ actor ClaudeLiveSession: LiveSession {
         if case .failure(let error) = result { throw Self.sendError(error) }
     }
 
+    func answer(_ requestID: String, with answer: FamilyAnswer) async throws {
+        guard closing == nil, !hasEnded, exitCode == nil,
+              let line = familyTools?.answer(requestID, with: answer) else { return }
+        let writer = stdin
+        // Never behind the held lines: the turn waits for it.
+        let result: Result<Void, any Error> = await withCheckedContinuation { continuation in
+            writer.write(line) { continuation.resume(returning: $0) }
+        }
+        if case .failure(let error) = result { throw Self.sendError(error) }
+    }
+
+    private func serverMessageReceived(_ message: JSONValue, server: String, requestID: String) {
+        guard server == ClaudeFamilyTools.server,
+              let received = familyTools?.receive(message, requestID: requestID) else {
+            emit(mapper.map(.unhandledRequest(requestID: requestID, subtype: "mcp_message")))
+            drift?.note(engine: .claude, name: "control_request:mcp_message", reason: .refused, cliVersion: cliVersion)
+            return refuse(requestID)
+        }
+        if let reply = received.reply { stdin.write(reply) { _ in } }
+        emit(received.events)
+    }
+
     nonisolated func terminateNow() {
         group.terminate()
     }
@@ -347,8 +374,13 @@ actor ClaudeLiveSession: LiveSession {
         releaseHeldLines()
         let shutdown = Task { await self.shutDown() }
         closing = shutdown
+        dropFamilyRequests()
         failPendingControls()
         await shutdown.value
+    }
+
+    private func dropFamilyRequests() {
+        emit(familyTools?.withdrawAll() ?? [])
     }
 
     // MARK: - Closing
@@ -447,12 +479,16 @@ actor ClaudeLiveSession: LiveSession {
         emit(mapper.map(wire))
         if mapper.takeChecklistChange() { readChecklist() }
         switch wire {
+        case .serverMessage(let id, let server, let message):
+            serverMessageReceived(message, server: server, requestID: id)
+        case .promptWithdrawn(let id):
+            emit(familyTools?.withdraw(id) ?? [])
         case .elicitation(let id, _) where !mapper.isPending(id):
             drift?.note(engine: .claude, name: "control_request:elicitation", reason: .refused, cliVersion: cliVersion)
             refuse(id)
         case .unhandledRequest(let id, let subtype):
-            if subtype == "can_use_tool" {
-                drift?.note(engine: .claude, name: "control_request:can_use_tool", reason: .refused,
+            if ["can_use_tool", "mcp_message"].contains(subtype) {
+                drift?.note(engine: .claude, name: "control_request:" + subtype, reason: .refused,
                             cliVersion: cliVersion)
             }
             refuse(id)
@@ -758,6 +794,7 @@ actor ClaudeLiveSession: LiveSession {
         contextTimer?.cancel()
         flushPartialLine()
         failPendingControls()
+        dropFamilyRequests()
         answerReport(nil)
         releaseHeldLines()
         // -1: no exit status was ever seen (never the code of a real exit or signal death).

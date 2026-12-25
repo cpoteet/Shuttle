@@ -831,7 +831,7 @@ import UniformTypeIdentifiers
                         return .allowAndSetMode("default")
                     case .questions(let questions):
                         return Self.answer(questions, "Yes, go on with exactly that.")
-                    case .tool:
+                    case .tool, .subSession:
                         guard approvedAt != nil, request.files == [file.path] else {
                             return .deny(message: nil, interrupt: false)
                         }
@@ -875,6 +875,120 @@ import UniformTypeIdentifiers
                 .first { $0.id == id }
             #expect(listed?.title == title)
             #expect(listed?.hasTitle == true)
+        }
+    }
+
+    // MARK: - Sub-sessions
+
+    /// The call waits past 30 s, the shortest time after which the CLI gives up on a server that says nothing.
+    @Test(.enabled(if: enabled), .timeLimit(.minutes(4)))
+    func aSessionStartsASubSessionThroughTheTool() async throws {
+        try Self.requireCleanEnvironment()
+        let folder = try Self.freshScratchFolder(run: "p12-live", "start")
+        let request = SessionRequest(folder: folder, model: "haiku", permissionMode: "default", familyRole: .parent,
+                                     name: Self.sessionName("parent"))
+        try await withLiveSession("start", request) { session, log in
+            try await session.send(UserInput(text: "Start a sub-session in Shuttle now, titled Greeting check, whose "
+                + "prompt is exactly: Reply with the word hello. Then reply with the single word done."))
+            let asked = try await Self.first(log, after: 0, within: .seconds(90), "familyRequested") {
+                if case .familyRequested(let request) = $0 { request } else { nil }
+            }
+            guard case .start(let title, let brief, let model, let isAskedFor) = asked.kind else {
+                throw LiveTestFailure(description: "another call: \(asked.kind)")
+            }
+            #expect(title == "Greeting check" && brief.contains("Reply with the word hello") && model == nil)
+            #expect(isAskedFor, "the user's own words did not count as asking")
+            try await Task.sleep(for: .seconds(35))
+            #expect(!log.events.contains(.familyRequestWithdrawn(id: asked.id)), "the CLI gave the call up")
+            let id = UUID().uuidString.lowercased()
+            try await session.answer(asked.id, with: FamilyAnswer(text: "Started \"Greeting check\" "
+                + "(session_id: \(id)). Use that name with SendMessage."))
+            let line = try await Self.first(log, after: 0, within: .seconds(90), "the started line") {
+                if case .sessionLine(let line) = $0, line.toolCallID == asked.toolCallID { line } else { nil }
+            }
+            #expect(line.kind == .started && line.name == "Greeting check" && line.sessionID == id)
+            let outcome = try await Self.first(log, after: 0, within: .seconds(90), "turnFinished") {
+                if case .turnFinished(let usage) = $0 { usage.outcome } else { nil }
+            }
+            #expect(outcome == .completed)
+        }
+    }
+
+    @Test(.enabled(if: enabled), .timeLimit(.minutes(4)))
+    func aMessageBetweenSessionsReadsTheSameFromHistory() async throws {
+        try Self.requireCleanEnvironment()
+        let folder = try Self.freshScratchFolder(run: "p12-live", "message")
+        var received: SessionLine?
+        var receiverID: String?
+        let names = (sender: Self.sessionName("sender"), receiver: Self.sessionName("receiver"))
+        try await withPair("message", in: folder, names, modes: ("default", "default")) { sender, sent, log in
+            _ = try await Self.runTurn(sender, sent, Self.messagePrompt(to: names.receiver))
+            let line = try await Self.first(sent, after: 0, within: .seconds(10), "the sent line") {
+                if case .sessionLine(let line) = $0 { line } else { nil }
+            }
+            #expect(line.kind == .sent(failure: nil) && line.name == names.receiver && line.text.contains("MANGO"))
+            let arrived = try await Self.first(log, after: 0, within: .seconds(60), "the received line") {
+                if case .sessionLine(let line) = $0 { line } else { nil }
+            }
+            #expect(arrived.kind == .received && arrived.name == names.sender && arrived.text.contains("MANGO"))
+            received = arrived
+            _ = try await Self.first(log, after: 0, within: .seconds(90), "the receiver's turn") {
+                if case .turnFinished = $0 { true } else { nil }
+            }
+            let events = log.events
+            let shown = try #require(events.firstIndex(of: .sessionLine(arrived)))
+            let turn = try #require(events.firstIndex(of: .turnStarted(.agent)))
+            #expect(shown < turn, "the turn began before its message")
+            receiverID = events.lazy.compactMap { if case .sessionStarted(let id, _) = $0 { id } else { nil } }.first
+        }
+        let id = try #require(receiverID)
+        let saved = try await ClaudeEngine(executableOverride: Self.executable).history(of: id, in: folder)
+            .compactMap { if case .event(.sessionLine(let line)) = $0 { line } else { nil } }
+        #expect(saved.map(\.kind) == [.received])
+        #expect(saved.first?.name == received?.name && saved.first?.text == received?.text)
+    }
+
+    /// Only one of the two runs with permissions bypassed, so the CLI keeps the message from the receiver.
+    @Test(.enabled(if: enabled), .timeLimit(.minutes(4)))
+    func aMessageAcrossPermissionModesIsHeld() async throws {
+        try Self.requireCleanEnvironment()
+        let folder = try Self.freshScratchFolder(run: "p12-live", "held")
+        let names = (sender: Self.sessionName("sender"), receiver: Self.sessionName("receiver"))
+        try await withPair("held", in: folder, names, modes: ("default", "bypassPermissions")) { sender, sent, log in
+            _ = try await Self.runTurn(sender, sent, Self.messagePrompt(to: names.receiver))
+            let line = try await Self.first(log, after: 0, within: .seconds(60), "the held line") {
+                if case .sessionLine(let line) = $0 { line } else { nil }
+            }
+            #expect(line.kind == .held && line.name == names.sender)
+            #expect(!log.events.contains(.turnStarted(.agent)), "the receiver answered it")
+        }
+    }
+
+    /// Unlike any other session's on this Mac: a message reaches every session of the user's.
+    private static func sessionName(_ role: String) -> String {
+        "shuttle-check-\(role)-\(UUID().uuidString.prefix(8).lowercased())"
+    }
+
+    private static func messagePrompt(to name: String) -> String {
+        "Use the SendMessage tool exactly once to send the session named \(name) this message: The code word is MANGO. "
+            + "Reply with the single word ok. Then reply with the single word done. If it fails, don't try again."
+    }
+
+    /// `body` gets the sender, its log and the receiver's log. The receiver has had no turn.
+    private func withPair(_ name: String, in folder: URL, _ names: (sender: String, receiver: String),
+                          modes: (sender: String, receiver: String),
+                          _ body: (ClaudeLiveSession, EventLog, EventLog) async throws -> Void) async throws {
+        func request(_ name: String, _ mode: String, _ role: FamilyRole) -> SessionRequest {
+            SessionRequest(folder: folder, model: "haiku", permissionMode: mode, familyRole: role, name: name)
+        }
+        try await withLiveSession(name + "-receiver", request(names.receiver, modes.receiver, .child)) { _, log in
+            _ = try await Self.first(log, after: 0, within: .seconds(60), "the receiver's catalog") {
+                if case .catalog = $0 { true } else { nil }
+            }
+            try await withLiveSession(name + "-sender", request(names.sender, modes.sender, .parent),
+                                      extraArguments: ["--allowedTools", "SendMessage,ListAgents"]) { sender, sent in
+                try await body(sender, sent, log)
+            }
         }
     }
 
@@ -1206,7 +1320,7 @@ import UniformTypeIdentifiers
                 case .tool(let call, let result):
                     view.tools.append("\(call.id) \(call.kind)")
                     view.fileChanges.append(result?.fileChange)
-                case .user, .thinking, .notice, .commandOutput: break
+                case .user, .thinking, .notice, .commandOutput, .session: break
                 }
             }
             return view

@@ -57,6 +57,17 @@ enum ApprovalChoices {
                                                   decision: nil, takesNote: true)])
     }
 
+    static let forSubSession = numbered([
+        ApprovalChoice(id: "start", title: "Start", key: nil, decision: .allow, takesNote: false),
+        ApprovalChoice(id: "notNow", title: "Not now", key: nil, decision: notNow(note: ""), takesNote: true),
+    ])
+
+    /// The agent goes on without the sub-session.
+    static func notNow(note: String) -> ApprovalDecision {
+        let note = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        return .deny(message: note.isEmpty ? nil : note, interrupt: false)
+    }
+
     static func deny(note: String) -> ApprovalDecision {
         let note = note.trimmingCharacters(in: .whitespacesAndNewlines)
         return note.isEmpty ? bareDeny : .deny(message: note, interrupt: false)
@@ -112,6 +123,17 @@ enum ApprovalChoices {
         case .confirm: return choices.first?.decision.map(ApprovalKeyOutcome.respond) ?? .ignored
         case .tab: return .openNote
         case .cancel, .previous, .next: return .ignored
+        }
+    }
+
+    /// `note` is the open note field's text, or nil while it is closed. A typed note is never dropped.
+    static func subSessionKey(_ key: ApprovalKey, note: String?) -> ApprovalKeyOutcome {
+        switch key {
+        case .cancel: .respond(notNow(note: note ?? ""))
+        case .confirm: .respond(note.map(notNow) ?? .allow)
+        case .digit(let digit): note == nil ? choose(digit, in: forSubSession) : .ignored
+        case .tab: note == nil ? .openNote : .ignored
+        case .previous, .next: .ignored
         }
     }
 

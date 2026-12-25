@@ -28,6 +28,8 @@ struct ApprovalViewSmokeTests {
             .questions(Self.questions),
             .questions(Array(Self.questions.prefix(1))),
             .plan(text: "# Plan\n\n1. Create hello.txt", approvals: ApprovalTestData.plan(offersAuto: true)),
+            .subSession(title: "Read the notes", brief: "Read `docs/notes` and list what is out of date.",
+                        model: "some-model"),
         ]
         for kind in kinds {
             let view = ApprovalView(request: ApprovalRequest(id: "r", toolCallID: nil, kind: kind), agentName: "Agent",

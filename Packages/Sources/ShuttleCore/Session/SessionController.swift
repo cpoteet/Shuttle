@@ -106,6 +106,24 @@ public final class SessionController {
     var onTurnStarted: (() -> Void)?
     var onPlanUsage: ((PlanUsage) -> Void)?
     var onTasksChanged: (() -> Void)?
+    /// The user sent a message, as opposed to Shuttle for another session.
+    var onUserMessage: (() -> Void)?
+    /// From the live session only, after the model has it.
+    var onSessionLine: ((SessionLine) -> Void)?
+    var onFamilyRequest: ((FamilyRequest) -> Void)?
+    var onFamilyRequestWithdrawn: ((String) -> Void)?
+    /// Asked at every open.
+    var family: (() -> (role: FamilyRole?, name: String?))?
+    /// The process went by itself or was closed, but not to come back with the next message.
+    var onSessionEnded: (() -> Void)?
+    /// What goes along with the user's next message, and what the agent then has, that way or by `deliver(_:)`.
+    var waitingReports: (() -> [SessionReport])?
+    var onReportsDelivered: (([SessionReport]) -> Void)?
+    /// Of what Shuttle sends for others: the reports in it, and whether the agent took it.
+    private var reportsInFlight: [UUID: [SessionReport]] = [:]
+    private var deliveredForOthers: Set<UUID> = []
+    /// Cards Shuttle itself put up, by request id.
+    private var ownCards: [String: (ApprovalDecision) -> Void] = [:]
     /// Both start over when the process goes; see docs/notes/implementation-notes.md#session-titles
     var titleAttempts = TitleAttempts()
     var titleTask: Task<Void, Never>?
@@ -212,6 +230,10 @@ public final class SessionController {
         lastReported = ReportedSettings()
         let engine = engine
         opened.undoneMessageIDs = undoneMessageIDs
+        if !opened.hasNoFolder, let family = family?() {
+            opened.familyRole = family.role
+            opened.name = family.name
+        }
         if request.permissionMode == nil, shownSessionID != nil, let shownMode {
             opened.shownPermissionMode = shownMode
             opened.previousPermissionMode = modeBeneath(shownMode)
@@ -347,9 +369,36 @@ public final class SessionController {
 
     public func send(_ text: String, attachments: [Attachment] = []) async {
         let input = UserInput(text: text, attachments: attachments)
-        let sentAt = now()
         let message = UserMessage(id: input.id, text: text, attachments: attachments, isCommand: isCommand(text),
-                                  sentAt: sentAt)
+                                  sentAt: now())
+        if !isClosed { onUserMessage?() }
+        _ = await submit(input) { [model] in model.recordUserMessage(message, clearsError: $0) }
+    }
+
+    /// What other sessions told this one, for its agent to answer in a turn of its own; false when it didn't get it.
+    func deliver(_ reports: [SessionReport]) async -> Bool {
+        guard await wake() else { return false }
+        let input = UserInput(text: SessionEnvelope.text(for: reports), isFromUser: false)
+        let lines = SessionEnvelope.lines(inReminder: input.text, messageID: input.id.uuidString.lowercased(),
+                                          at: now())
+        reportsInFlight[input.id] = reports
+        defer { reportsInFlight[input.id] = nil }
+        return await submit(input) { [model] in model.record(lines, clearsError: $0) }
+    }
+
+    /// The first message of a sub-session; false when its agent didn't get it.
+    func deliver(brief: String, from parentID: String, titled parentTitle: String) async -> Bool {
+        guard await wake() else { return false }
+        let input = UserInput(text: SessionEnvelope.brief(brief, parentID: parentID, parentTitle: parentTitle),
+                              isFromUser: false)
+        let line = SessionLine(id: input.id.uuidString.lowercased(), kind: .brief, name: parentTitle,
+                               sessionID: parentID, text: brief, at: now())
+        return await submit(input) { [model] in model.record([line], clearsError: $0) }
+    }
+
+    /// `record` shows the message; it is passed whether that clears the error. The answer counts only for others'.
+    private func submit(_ input: UserInput, record: (Bool) -> Void) async -> Bool {
+        let sentAt = now()
         // See docs/notes/implementation-notes.md#stream-coalescing
         flushHeldEvents()
         lastActivityAt = sentAt
@@ -359,33 +408,43 @@ public final class SessionController {
             hasSent = true
             onFirstSend?()
         }
-        if !isClosed { onSend?() }
+        if !isClosed, input.isFromUser { onSend?() }
         awaitsReply = true
         switch phase {
         case .open where sessionEnded:
             // See docs/notes/implementation-notes.md#sends-after-the-session-ended
-            model.recordUserMessage(message, clearsError: false)
+            record(false)
             if model.lastError == nil { model.apply(.failure(message: "The session has ended.")) }
         case .open,
              .opening where !waitingWork.isEmpty,
              .suspending where !waitingWork.isEmpty:
-            model.recordUserMessage(message)
+            record(true)
             unanswered.insert(input.id)
             await chain(.message(input)).value
         case .opening:
-            model.recordUserMessage(message, clearsError: openFailure == nil)
+            record(openFailure == nil)
             unanswered.insert(input.id)
             queuedWhileOpening.append(input)
         case .idle, .suspending:
-            model.recordUserMessage(message, clearsError: openFailure == nil)
+            record(openFailure == nil)
             unanswered.insert(input.id)
             queuedWhileOpening.append(input)
             await startOrWaitForOpen()
             await lastDelivery?.value
         case .closed:
-            model.recordUserMessage(message)
+            record(true)
             model.apply(.failure(message: "No live session to send to."))
         }
+        return input.isFromUser || wasDelivered(input.id)
+    }
+
+    /// One that wasn't is taken back, since whoever sent it keeps it.
+    private func wasDelivered(_ id: UUID) -> Bool {
+        if deliveredForOthers.remove(id) != nil { return true }
+        queuedWhileOpening.removeAll { $0.id == id }
+        waitingWork.removeAll { if case .message(let input) = $0.work { input.id == id } else { false } }
+        unanswered.remove(id)
+        return false
     }
 
     private enum Work {
@@ -443,8 +502,12 @@ public final class SessionController {
             unanswered.remove(input.id)
             return
         }
+        var (input, reports) = withReports(input)
+        input.waitsUntilWritten = !reports.isEmpty || !input.isFromUser
         do {
             try await session.send(input)
+            if !input.isFromUser { deliveredForOthers.insert(input.id) }
+            if !reports.isEmpty { onReportsDelivered?(reports) }
             hasDelivered = true
             deliveriesThisOpen += 1
             clearOpenFailure()
@@ -453,6 +516,20 @@ public final class SessionController {
             report(error)
             if !isClosed && !sessionEnded { onNotice?(.replyFinished(failed: true, followsTask: false)) }
         }
+    }
+
+    // See docs/notes/implementation-notes.md#reports-to-the-parent
+    private func withReports(_ input: UserInput) -> (UserInput, [SessionReport]) {
+        guard input.isFromUser else { return (input, reportsInFlight[input.id] ?? []) }
+        guard !model.isTurnRunning, !input.text.hasPrefix("/"), let reports = waitingReports?(), !reports.isEmpty else {
+            return (input, [])
+        }
+        var input = input
+        let envelope = SessionEnvelope.text(for: reports)
+        input.text = envelope + "\n\n" + input.text
+        let lines = SessionEnvelope.lines(inReminder: envelope, messageID: input.id.uuidString.lowercased(), at: now())
+        model.record(lines, before: input.id)
+        return (input, reports)
     }
 
     private func clearOpenFailure() {
@@ -514,6 +591,11 @@ public final class SessionController {
 
     public func respond(to requestID: String, with decision: ApprovalDecision) async {
         lastActivityAt = now()
+        if let answer = ownCards.removeValue(forKey: requestID) {
+            model.removeApproval(id: requestID)
+            answer(decision)
+            return
+        }
         // See docs/notes/implementation-notes.md#approvals-without-a-folder
         guard let session = liveSession, model.pendingApprovals.contains(where: { $0.id == requestID }) else { return }
         let decision = request.hasNoFolder ? NoFolderApprovals.adjusted(decision, modes: noFolderModes) : decision
@@ -541,6 +623,44 @@ public final class SessionController {
             report(error)
         }
     }
+
+    // MARK: - Other sessions
+
+    /// Shows a card that Shuttle answers, not the agent.
+    func ask(_ request: ApprovalRequest, answer: @escaping (ApprovalDecision) -> Void) {
+        ownCards[request.id] = answer
+        apply([.approvalRequested(request)])
+    }
+
+    func withdrawOwnCard(_ id: String) {
+        guard ownCards.removeValue(forKey: id) != nil else { return }
+        apply([.approvalWithdrawn(id: id)])
+    }
+
+    func answer(_ requestID: String, with answer: FamilyAnswer) async {
+        try? await liveSession?.answer(requestID, with: answer)
+    }
+
+    /// Nothing while there is no process: the next open takes the name from `family`.
+    func setName(_ name: String) async {
+        try? await liveSession?.perform(.setName(name))
+    }
+
+    /// Opens an idle session so that others can reach it; false when it couldn't.
+    func wake() async -> Bool {
+        // Opening again would deliver what failed to go before.
+        if isIdle, hasUnsentMessages { return false }
+        await startOrWaitForOpen()
+        return liveSession != nil
+    }
+
+    /// A process others can reach, and no turn running or about to.
+    var takesReports: Bool {
+        liveSession != nil && !model.isTurnRunning && model.queuedMessageIDs.isEmpty && unanswered.isEmpty
+            && waitingMessages.isEmpty && queuedWhileOpening.isEmpty
+    }
+
+    var hasLiveSession: Bool { liveSession != nil }
 
     @discardableResult
     private func perform(_ control: SessionControl) async -> Bool {
@@ -597,7 +717,7 @@ public final class SessionController {
 
     /// Opens an idle session, and keeps it open until the answer is there.
     private func askSideQuestion(_ question: String, after earlier: [SideExchange]) async throws -> String {
-        guard model.items.contains(where: { if case .user = $0 { true } else { false } }) else {
+        guard model.items.contains(where: \.isIncoming) else {
             throw SideQuestionRefused("Send a message in the main conversation first, then ask about it here.")
         }
         // Opening again would deliver it.
@@ -786,7 +906,7 @@ public final class SessionController {
             request.permissionMode = mode
         case .setFastMode(let on): request.fastMode = on
         case .setExtraFolders(let folders): request.extraFolders = folders
-        case .interrupt, .sendNow, .stopTask: break
+        case .interrupt, .sendNow, .stopTask, .setName: break
         }
     }
 
@@ -848,7 +968,7 @@ public final class SessionController {
         case .setPermissionMode(let mode): .permissionModeChanged(mode)
         case .setFastMode(let on): .fastModeChanged(isOn: on, unavailableReason: nil)
         case .setExtraFolders(let folders): .extraFoldersChanged(folders)
-        case .interrupt, .sendNow, .stopTask: nil
+        case .interrupt, .sendNow, .stopTask, .setName: nil
         }
     }
 
@@ -1136,11 +1256,13 @@ public final class SessionController {
 
     private func markSessionEnded() {
         sessionEnded = true
+        ownCards = [:]
         dropTitleRequest()
         // A send while suspending waits for the next open.
         guard !isSuspending else { return }
         unanswered = []
         model.canSend = false
+        onSessionEnded?()
     }
 
     private var isClosed: Bool {
@@ -1300,11 +1422,24 @@ public final class SessionController {
                 if case .failure = event { continue }
                 if case .ended = event { endedAhead() }
             }
+            // Another session's message can start work in a process opened ahead.
+            switch event {
+            case .sessionLine(let line):
+                noteUsed()
+                if line.kind == .received {
+                    // The agent saves it, so the session has something to resume.
+                    hasDelivered = true
+                    deliveriesThisOpen += 1
+                }
+            case .turnStarted: noteUsed()
+            default: break
+            }
             if case .catalog(let catalog) = event { event = .catalog(withoutRepeats(catalog)) }
             if request.hasNoFolder, case .approvalRequested(let asked) = event {
                 event = .approvalRequested(NoFolderApprovals.adjusted(asked, ownFolder: request.folder,
                                                                       modes: noFolderModes))
             }
+            if case .sessionLine(let line) = event { event = .sessionLine(line.arrived(at: now())) }
             let wasRunning = model.isTurnRunning
             let wasWorking = isModelWorking
             let watched = backgroundRowThatMayFinish(on: event)
@@ -1322,6 +1457,9 @@ public final class SessionController {
             case .sessionStarted(let id, _): onSessionStarted?(id)
             case .catalog(let catalog): onCatalog?(catalog)
             case .planUsage(let usage): onPlanUsage?(usage)
+            case .sessionLine(let line): onSessionLine?(line)
+            case .familyRequested(let request): onFamilyRequest?(request)
+            case .familyRequestWithdrawn(let id): onFamilyRequestWithdrawn?(id)
             case .assistantText, .thinking, .toolCall: noteReplyStarted()
             case .modelChanged: resumeSettings.model = nil
             case .effortChanged: resumeSettings.effort = nil

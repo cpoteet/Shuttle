@@ -92,6 +92,8 @@ public struct ApprovalRequest: Sendable, Equatable, Identifiable {
         case questions([AgentQuestion])
         /// `approvals` in the order the card offers them.
         case plan(text: String, approvals: [ModeSwitch])
+        /// The agent's own idea to start a sub-session.
+        case subSession(title: String, brief: String, model: String?)
     }
 
     public let id: String
@@ -128,6 +130,7 @@ public struct ApprovalRequest: Sendable, Equatable, Identifiable {
 }
 
 /// `.tool` and `.plan`: allow, allowAndSetMode, deny, and `.tool` also allowForSession. `.questions`: answer, deny.
+/// `.subSession`: allow, deny.
 public enum ApprovalDecision: Sendable, Equatable {
     case allow
     case allowForSession

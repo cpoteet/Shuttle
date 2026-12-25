@@ -987,4 +987,28 @@ extension ApprovalCardWindowTests {
         stuck.cancel()
         #expect(await !stuck.value)
     }
+
+    // MARK: - Sub-sessions
+
+    private static let subSession = ApprovalRequest.Kind.subSession(title: "Notes", brief: "Read them.", model: nil)
+
+    @Test func aSubSessionStartsWithReturn() async {
+        let (window, log, router) = await Self.show(Self.subSession)
+        defer { window.close() }
+        await Self.routed(.confirm, router)
+        await Self.routed(.cancel, router)
+        #expect(log.decisions == [.allow])
+    }
+
+    @Test func notNowTakesATypedNote() async throws {
+        let (window, log, router) = await Self.show(Self.subSession)
+        defer { window.close() }
+        await Self.routed(.tab, router)
+        let field = try #require(Self.field(in: window))
+        #expect(Self.isEditing(field, in: window))
+        await Self.type("1 later", in: window)
+        #expect(log.decisions.isEmpty)
+        await Self.pressReturn(in: window)
+        #expect(log.decisions == [.deny(message: "1 later", interrupt: false)])
+    }
 }

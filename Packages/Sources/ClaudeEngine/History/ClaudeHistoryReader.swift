@@ -29,7 +29,9 @@ struct ClaudeHistoryReader {
     private enum Mode { case session, transcript }
 
     private let mode: Mode
-    private var mapper = ClaudeEventMapper()
+    private var mapper: ClaudeEventMapper
+    /// Who started this session, for a brief that doesn't say.
+    private let startedBy: (id: String, title: String)?
     private var checklist: ClaudeChecklistReplay?
     private var entries: [HistoryEntry] = []
     private var openTurn: OpenTurn?
@@ -43,14 +45,21 @@ struct ClaudeHistoryReader {
     private var chipTarget: Int?
     private let decoder = JSONDecoder()
 
-    private init(mode: Mode, replaysChecklist: Bool) {
+    private init(mode: Mode, replaysChecklist: Bool, startedBy: (id: String, title: String)? = nil,
+                 localSession: @escaping ClaudePeers.LocalLookup = { _ in nil }) {
         self.mode = mode
+        self.startedBy = startedBy
+        mapper = ClaudeEventMapper(localSession: localSession)
         checklist = replaysChecklist ? ClaudeChecklistReplay() : nil
     }
 
     /// `storedChecklist`, the CLI's own copy, wins over the list the history's checklist calls rebuild.
-    static func entries(from data: Data, storedChecklist: Checklist? = nil) -> [HistoryEntry] {
-        var reader = ClaudeHistoryReader(mode: .session, replaysChecklist: storedChecklist == nil)
+    /// `localSession` finds a session the desktop app names by its own id.
+    static func entries(from data: Data, storedChecklist: Checklist? = nil,
+                        startedBy: (id: String, title: String)? = nil,
+                        localSession: @escaping ClaudePeers.LocalLookup = { _ in nil }) -> [HistoryEntry] {
+        var reader = ClaudeHistoryReader(mode: .session, replaysChecklist: storedChecklist == nil,
+                                         startedBy: startedBy, localSession: localSession)
         reader.readAll(data)
         if let model = reader.lastModel { reader.entries.append(.event(.modelChanged(model))) }
         if let checklist = storedChecklist ?? reader.checklist?.checklist {
@@ -118,15 +127,15 @@ struct ClaudeHistoryReader {
     private static let userKey = BytePattern(#""user""#)
 
     private static func isCommand(_ line: HistoryLine) -> Bool {
-        if case .message(_, isCommand: true) = classify(line) { return true }
+        if case .message(_, isCommand: true) = classify(line).kind { return true }
         return line.subtype == "local_command" && line.systemContent?.drop { $0.isWhitespace }.hasPrefix("/") == true
     }
 
     private static func isConversation(_ line: HistoryLine) -> Bool {
         if line.type == "assistant" { return !line.isSidechain && !line.isSyntheticAssistant }
-        return switch classify(line) {
+        return switch classify(line).kind {
         case .message(_, let isCommand): !isCommand
-        case .agentTurn, .toolResults, .interruption: true
+        case .agentTurn, .brief, .toolResults, .interruption: true
         case .commandOutput, .skipped: false
         }
     }
@@ -147,8 +156,7 @@ struct ClaudeHistoryReader {
             }
             guard inHead, firstMessage == nil, userKey.isIn(line),
                   let head = try? decoder.decode(HistoryLine.self, from: line),
-                  case .message(let text, _) = classify(head),
-                  !oneLine(withoutMentions(text)).isEmpty else { return }
+                  let text = titleText(classify(head).kind), !oneLine(withoutMentions(text)).isEmpty else { return }
             firstMessage = oneLine(withoutMentions(text))
         }
         JSONLines.forEachLine(of: file, limit: headLines) { visit($0, inHead: true); return true }
@@ -157,39 +165,64 @@ struct ClaudeHistoryReader {
         return Title(text: firstMessage ?? untitled, isGiven: false)
     }
 
+    /// A brief of Shuttle's own counts: the session has no message before it.
+    private static func titleText(_ kind: UserLine.Kind) -> String? {
+        switch kind {
+        case .message(let text, _), .brief(let text, from: .some): text
+        default: nil
+        }
+    }
+
     // MARK: - Lines
 
-    private mutating func read(_ line: Data) {
-        guard let head = try? decoder.decode(HistoryLine.self, from: line) else { return }
+    private mutating func read(_ data: Data) {
+        guard let head = try? decoder.decode(HistoryLine.self, from: data) else { return }
         guard !head.isMeta || head.isPeerMessage, mode == .transcript || !head.isSidechain else { return }
         guard mode == .session || head.type == "user" || head.type == "assistant" else { return }
         switch head.type {
         case "user":
-            switch Self.classify(head, acceptsSidechain: mode == .transcript) {
+            let line = Self.classify(head, acceptsSidechain: mode == .transcript)
+            let news = mapper.sessionLines(in: line.reminders, id: head.uuid, at: head.timestamp)
+            switch line.kind {
             case .message(let text, let isCommand):
                 let id = head.uuid.flatMap(UUID.init(uuidString:)) ?? UUID()
+                closeTurn(before: news)
                 startUserTurn(UserMessage(id: id, text: text, attachments: Self.attachments(head.media, of: id),
                                           isCommand: isCommand, sentAt: head.timestamp), at: head.timestamp)
             case .agentTurn:
+                closeTurn(before: news + (head.peer.map {
+                    mapper.received($0, text: head.userText ?? "", id: head.uuid, at: head.timestamp)
+                } ?? []))
                 startTurn(.agent, at: head.timestamp)
+                if !news.isEmpty, head.peer == nil { noteUndoPoint(head.uuid) }
+                releaseCompaction()
+            case .brief(let text, let parent):
+                let parent = parent ?? startedBy
+                closeTurn(before: news + [SessionLine(id: (head.uuid ?? UUID().uuidString).lowercased(), kind: .brief,
+                                                      name: parent?.title ?? ClaudePeers.unknownName,
+                                                      sessionID: parent?.id, text: text, at: head.timestamp)])
+                startTurn(.agent, at: head.timestamp)
+                noteUndoPoint(head.uuid)
                 releaseCompaction()
             case .toolResults:
-                mapThroughMapper(line, at: head.timestamp)
-                checklist?.noteResult(in: line, at: head.timestamp)
+                mapThroughMapper(data, at: head.timestamp)
+                checklist?.noteResult(in: data, at: head.timestamp)
                 note(head.timestamp)
             case .interruption:
+                add(news)
                 openTurn?.interrupted = true
                 note(head.timestamp)
             case .commandOutput:
+                add(news)
                 note(head.timestamp)
             case .skipped:
-                break
+                add(news)
             }
         case "assistant":
             if let model = head.assistantModel { lastModel = model }
-            mapThroughMapper(line, at: head.timestamp)
+            mapThroughMapper(data, at: head.timestamp)
             if !head.isSyntheticAssistant { count(head.assistantUsage, of: head.assistantMessageID) }
-            checklist?.noteCalls(in: line)
+            checklist?.noteCalls(in: data)
             note(head.timestamp)
         case "system" where head.subtype == "compact_boundary":
             compactionHeld = true
@@ -212,9 +245,15 @@ struct ClaudeHistoryReader {
             note(head.timestamp)
         case "attachment" where head.midTurnMessage != nil:
             guard let sent = head.midTurnMessage else { return }
+            let (reminders, text) = ClaudeReminders.split(sent.text)
+            let news = sent.peer.map { mapper.received($0, text: text, id: sent.id ?? head.uuid, at: head.timestamp) }
+                ?? mapper.sessionLines(in: reminders, id: sent.id ?? head.uuid, at: head.timestamp)
+            add(news)
+            guard sent.peer == nil, !text.allSatisfy(\.isWhitespace) || !sent.media.isEmpty,
+                  !ClaudeReminders.isFollowUp(text) else { return }
             let id = sent.id.flatMap(UUID.init(uuidString:)) ?? UUID()
             chipTarget = entries.count
-            entries.append(.userMessage(UserMessage(id: id, text: sent.text,
+            entries.append(.userMessage(UserMessage(id: id, text: text,
                                                     attachments: Self.attachments(sent.media, of: id),
                                                     sentAt: head.timestamp)))
         case "attachment":
@@ -236,7 +275,7 @@ struct ClaudeHistoryReader {
     private mutating func mapThroughMapper(_ line: Data, at timestamp: Date?) {
         let events = mapper.map(line: line).filter {
             switch $0 {
-            case .assistantText, .thinking, .toolCall, .toolResult, .permissionDenied: true
+            case .assistantText, .thinking, .toolCall, .toolResult, .sessionLine, .permissionDenied: true
             default: false
             }
         }
@@ -244,6 +283,12 @@ struct ClaudeHistoryReader {
         if openTurn == nil { startTurn(.agent, at: timestamp) }
         releaseCompaction()
         entries += events.map(HistoryEntry.event)
+        chipTarget = nil
+    }
+
+    private mutating func add(_ lines: [SessionLine]) {
+        guard !lines.isEmpty else { return }
+        entries += lines.map { .event(.sessionLine($0)) }
         chipTarget = nil
     }
 
@@ -322,6 +367,11 @@ struct ClaudeHistoryReader {
         chipTarget = nil
     }
 
+    private mutating func noteUndoPoint(_ uuid: String?) {
+        guard let id = uuid.flatMap(UUID.init(uuidString:)) else { return }
+        entries.append(.event(.userMessage(id: id, delivery: .startedForAgent)))
+    }
+
     private mutating func startUserTurn(_ message: UserMessage, at timestamp: Date?) {
         startTurn(.user, at: timestamp)
         chipTarget = entries.count
@@ -364,6 +414,12 @@ struct ClaudeHistoryReader {
         openTurn = turn
     }
 
+    /// A line that begins a turn stands before it, not in the turn that is over.
+    private mutating func closeTurn(before lines: [SessionLine]) {
+        closeTurn()
+        add(lines)
+    }
+
     /// Lines are not always in time order, so a duration is never negative.
     private mutating func closeTurn() {
         guard let turn = openTurn else { return }
@@ -381,27 +437,47 @@ struct ClaudeHistoryReader {
 
     // MARK: - User lines
 
-    private enum UserLine: Equatable {
-        case message(String, isCommand: Bool)
-        case agentTurn
-        case toolResults
-        case interruption
-        /// Stdout or stderr in a user line (`/compact`'s): not shown, as live skips its replay, but it ends the turn.
-        case commandOutput
-        case skipped
+    private struct UserLine {
+        enum Kind {
+            case message(String, isCommand: Bool)
+            case agentTurn
+            /// What another session told this one to do; `from` is nil when the line doesn't say who.
+            case brief(String, from: (id: String, title: String)?)
+            case toolResults
+            case interruption
+            /// Stdout or stderr in a user line (`/compact`'s): not shown, as live skips its replay, but it ends the turn.
+            case commandOutput
+            case skipped
+        }
+
+        let kind: Kind
+        var reminders: [String] = []
     }
 
-    private static let skippedPrefixes = ["<local-command-", "<system-reminder>", "<artifact-"]
+    private static let skippedPrefixes = ["<local-command-", "<artifact-"]
 
     private static func classify(_ line: HistoryLine, acceptsSidechain: Bool = false) -> UserLine {
         guard line.type == "user", acceptsSidechain || !line.isSidechain, !line.isCompactSummary
-        else { return .skipped }
-        if line.isPeerMessage { return .agentTurn }
-        guard !line.isMeta else { return .skipped }
-        if line.hasToolResult { return .toolResults }
-        guard let text = line.userText ?? (line.media.isEmpty ? nil : "") else { return .skipped }
+        else { return UserLine(kind: .skipped) }
+        if line.isPeerMessage { return UserLine(kind: .agentTurn) }
+        guard !line.isMeta else { return UserLine(kind: .skipped) }
+        if line.hasToolResult { return UserLine(kind: .toolResults) }
+        guard let written = line.userText ?? (line.media.isEmpty ? nil : "") else { return UserLine(kind: .skipped) }
+        let (reminders, text) = ClaudeReminders.split(written)
+        return UserLine(kind: kind(of: text, behind: reminders, in: line), reminders: reminders)
+    }
+
+    private static func kind(of text: String, behind reminders: [String], in line: HistoryLine) -> UserLine.Kind {
+        if let parent = reminders.lazy.compactMap(SessionEnvelope.parent).first {
+            return .brief(text, from: (parent.sessionID, parent.title))
+        }
         let start = text.drop { $0.isWhitespace }
-        if start.isEmpty { return line.media.isEmpty ? .skipped : .message(text, isCommand: false) }
+        if let brief = ClaudeReminders.brief(in: text) { return .brief(brief, from: nil) }
+        if line.isFromHost || ClaudeReminders.isFollowUp(text) { return .agentTurn }
+        if start.isEmpty {
+            if !line.media.isEmpty { return .message(text, isCommand: false) }
+            return reminders.contains(where: ClaudeReminders.isAboutSessions) ? .agentTurn : .skipped
+        }
         if start.hasPrefix("<task-notification>") { return .agentTurn }
         if start.hasPrefix("[Request interrupted by user") { return .interruption }
         if start.hasPrefix("<command-name>") || start.hasPrefix("<command-message>") {
@@ -467,13 +543,16 @@ private struct HistoryLine: Decodable {
     let isCompactSummary: Bool
     /// A main-thread message from another session (a subagent's handback), which the CLI answers in its own turn.
     let isPeerMessage: Bool
+    let peer: PeerOrigin?
+    /// Written by the app that runs the CLI, never by the user.
+    let isFromHost: Bool
     let userText: String?
     let media: [Media]
     let hasToolResult: Bool
     let systemContent: String?
     /// The path of an `attachment` line of type `file`.
     let attachedFile: String?
-    /// A message the user sent while a turn ran, which the CLI saves only as an attachment of that turn.
+    /// A message sent while a turn ran, which the CLI saves only as an attachment of that turn.
     let midTurnMessage: MidTurnMessage?
     /// The model an `assistant` line reports, without the CLI's `<synthetic>` stand-in.
     let assistantModel: String?
@@ -491,8 +570,10 @@ private struct HistoryLine: Decodable {
         isSidechain = container.lenient(Bool.self, forKey: .isSidechain) ?? false
         isMeta = container.lenient(Bool.self, forKey: .isMeta) ?? false
         isCompactSummary = container.lenient(Bool.self, forKey: .isCompactSummary) ?? false
-        isPeerMessage = type == "user" && !isSidechain
-            && container.lenient(String.self, forKey: .turnOrigin) == "peer"
+        let turnOrigin = type == "user" ? container.lenient(String.self, forKey: .turnOrigin) : nil
+        isPeerMessage = !isSidechain && turnOrigin == "peer"
+        peer = isPeerMessage ? container.lenient(PeerOrigin.self, forKey: .origin) : nil
+        isFromHost = turnOrigin == "host_synthetic"
         systemContent = type == "system" ? container.lenient(String.self, forKey: .content) : nil
         let message = type == "user" ? container.lenient(Message.self, forKey: .message) : nil
         userText = message?.text
@@ -508,7 +589,7 @@ private struct HistoryLine: Decodable {
         isSyntheticAssistant = assistant?.model == "<synthetic>"
     }
     enum CodingKeys: String, CodingKey {
-        case type, subtype, uuid, timestamp, isSidechain, isMeta, isCompactSummary, turnOrigin, content, message
+        case type, subtype, uuid, timestamp, isSidechain, isMeta, isCompactSummary, turnOrigin, origin, content, message
         case attachment
     }
 
@@ -597,6 +678,8 @@ private struct HistoryLine: Decodable {
         let id: String?
         let text: String
         let media: [Media]
+        /// The session or subagent it is from; nil for the user's.
+        let peer: PeerOrigin?
     }
 
     struct Attached: Decodable {
@@ -610,26 +693,26 @@ private struct HistoryLine: Decodable {
             midTurnMessage = type == "queued_command" ? Self.midTurnMessage(container) : nil
         }
 
-        /// Task notices, relays and other agents' messages are saved the same way.
+        /// Task notices and relays are saved the same way.
         private static func midTurnMessage(_ container: KeyedDecodingContainer<CodingKeys>) -> MidTurnMessage? {
-            guard container.lenient(String.self, forKey: .commandMode) == "prompt",
-                  container.lenient(Bool.self, forKey: .isMeta) != true else { return nil }
-            if container.contains(.origin) {
-                let origin = try? container.nestedContainer(keyedBy: OriginKeys.self, forKey: .origin)
-                guard origin?.lenient(String.self, forKey: .kind) == "human" else { return nil }
+            guard container.lenient(String.self, forKey: .commandMode) == "prompt" else { return nil }
+            let origin = container.lenient(PeerOrigin.self, forKey: .origin)
+            let peer = origin?.kind == "peer" ? origin : nil
+            if peer == nil {
+                guard container.lenient(Bool.self, forKey: .isMeta) != true,
+                      !container.contains(.origin) || origin?.kind == "human" else { return nil }
             }
             let id = container.lenient(String.self, forKey: .source_uuid)
             if let text = container.lenient(String.self, forKey: .prompt) {
-                return MidTurnMessage(id: id, text: text, media: [])
+                return MidTurnMessage(id: id, text: text, media: [], peer: peer)
             }
             guard let blocks = container.lossyArray(of: Block.self, forKey: .prompt)?.elements, !blocks.isEmpty else {
                 return nil
             }
             return MidTurnMessage(id: id, text: blocks.compactMap { $0.type == "text" ? $0.text : nil }
-                                      .joined(separator: "\n\n"), media: blocks.compactMap(\.media))
+                                      .joined(separator: "\n\n"), media: blocks.compactMap(\.media), peer: peer)
         }
 
         enum CodingKeys: String, CodingKey { case type, filename, commandMode, isMeta, origin, source_uuid, prompt }
-        enum OriginKeys: String, CodingKey { case kind }
     }
 }

@@ -56,13 +56,18 @@ public struct EngineCapabilities: Sendable, Equatable {
     public let opensAhead: Bool
     /// A message sent mid-turn can wait behind a running command, and `SessionControl.sendNow` gets it read.
     public let canSendNow: Bool
+    /// Its sessions can start others and message them.
+    public let hasSubSessions: Bool
+    /// The mode ids in which the user is never asked, not even about a sub-session.
+    public let modesWithoutAsking: Set<String>
 
     public init(acceptsInputMidTurn: Bool, canInterrupt: Bool, canStopTasks: Bool, changesModelInPlace: Bool,
                 changesEffortInPlace: Bool, canUndoFiles: Bool, permissionModes: [PermissionModeOption],
+                modesWithoutAsking: Set<String> = [],
                 supportsFastMode: Bool, attachmentKinds: Set<Attachment.Kind>, addsFoldersInPlace: Bool,
                 reportsBackgroundTasks: Bool = true, reportsPlanUsage: Bool = true, assignsSessionIDs: Bool = false,
                 noFolderModes: [String] = [], savesCopiesAtOpen: Bool = false, opensAhead: Bool = false,
-                canSendNow: Bool = false) {
+                canSendNow: Bool = false, hasSubSessions: Bool = false) {
         self.acceptsInputMidTurn = acceptsInputMidTurn
         self.canInterrupt = canInterrupt
         self.canStopTasks = canStopTasks
@@ -80,6 +85,8 @@ public struct EngineCapabilities: Sendable, Equatable {
         self.savesCopiesAtOpen = savesCopiesAtOpen
         self.opensAhead = opensAhead
         self.canSendNow = canSendNow
+        self.hasSubSessions = hasSubSessions
+        self.modesWithoutAsking = modesWithoutAsking
     }
 }
 
@@ -156,12 +163,16 @@ public struct SessionRequest: Sendable, Equatable {
     public var undoneMessageIDs: Set<UUID>
     /// `folder` is then only where the process runs.
     public var hasNoFolder: Bool
+    /// nil gives the session nothing to do with others. Set only while opening.
+    public var familyRole: FamilyRole?
+    /// What other sessions call it; nil leaves that to the agent. Set only while opening.
+    public var name: String?
 
     public init(folder: URL, resumeSessionID: String? = nil, newSessionID: String? = nil, model: String? = nil,
                 effort: String? = nil, permissionMode: String? = nil, previousPermissionMode: String? = nil,
                 fastMode: Bool? = nil, extraFolders: [URL] = [], droppedFolders: [URL] = [],
                 shownPermissionMode: String? = nil, undoneMessageIDs: Set<UUID> = [], hasNoFolder: Bool = false,
-                copiedSessionID: String? = nil) {
+                copiedSessionID: String? = nil, familyRole: FamilyRole? = nil, name: String? = nil) {
         self.folder = folder
         self.resumeSessionID = resumeSessionID
         self.newSessionID = newSessionID
@@ -176,6 +187,8 @@ public struct SessionRequest: Sendable, Equatable {
         self.droppedFolders = droppedFolders
         self.undoneMessageIDs = undoneMessageIDs
         self.hasNoFolder = hasNoFolder
+        self.familyRole = familyRole
+        self.name = name
     }
 }
 
@@ -200,11 +213,16 @@ public struct UserInput: Sendable, Equatable {
     public var id: UUID
     public var text: String
     public var attachments: [Attachment]
+    /// False for what Shuttle sends for another session: the turn it begins is the agent's.
+    public var isFromUser: Bool
+    /// `send` returns only once the agent's process has it, not when it is held for later.
+    public var waitsUntilWritten = false
 
-    public init(id: UUID = UUID(), text: String, attachments: [Attachment] = []) {
+    public init(id: UUID = UUID(), text: String, attachments: [Attachment] = [], isFromUser: Bool = true) {
         self.id = id
         self.text = text
         self.attachments = attachments
+        self.isFromUser = isFromUser
     }
 }
 
@@ -217,6 +235,8 @@ public enum SessionControl: Sendable, Equatable {
     case stopTask(id: String)
     case setFastMode(Bool)
     case setExtraFolders([URL])
+    /// What other sessions call it.
+    case setName(String)
 }
 
 public protocol AgentEngine: Sendable {
@@ -246,6 +266,10 @@ public protocol AgentEngine: Sendable {
     func defaultsInEffect(model: String?) async -> SessionDefaults?
     /// The installed CLI is another version: whatever still runs the old one starts anew for its next call.
     func cliChanged() async
+    /// Read on its own, so a listing never waits for it.
+    func companionRecords() async -> CompanionRecords
+    /// Whether a process has the session open, Shuttle's own or another app's; nil when the engine can't tell.
+    func hasProcess(for sessionID: String) async -> Bool?
 }
 
 extension AgentEngine {
@@ -256,6 +280,8 @@ extension AgentEngine {
     public func modeOption(for id: String) -> PermissionModeOption? { nil }
     public func defaultsInEffect(model: String?) async -> SessionDefaults? { nil }
     public func cliChanged() async {}
+    public func companionRecords() async -> CompanionRecords { CompanionRecords() }
+    public func hasProcess(for sessionID: String) async -> Bool? { nil }
 }
 
 /// Thrown by `LiveSession.perform`: the engine can apply this only in a new process.
@@ -275,6 +301,8 @@ public protocol LiveSession: AnyObject, Sendable {
     func makeTitle(for message: String) async throws -> String?
     /// Answers from the conversation as it is now and leaves it as it was; cancelling gives the answer up.
     func askSideQuestion(_ question: String, after earlier: [SideExchange]) async throws -> String
+    /// Answers a `FamilyRequest`; one that was withdrawn is ignored.
+    func answer(_ requestID: String, with answer: FamilyAnswer) async throws
     // See docs/notes/implementation-notes.md#livesession-close-contract
     func close() async
     // See docs/notes/implementation-notes.md#process-group-on-quit
@@ -283,6 +311,7 @@ public protocol LiveSession: AnyObject, Sendable {
 
 extension LiveSession {
     public func makeTitle(for message: String) async throws -> String? { nil }
+    public func answer(_ requestID: String, with answer: FamilyAnswer) async throws {}
     public func askSideQuestion(_ question: String, after earlier: [SideExchange]) async throws -> String {
         throw SideQuestionRefused("This agent can't answer side questions.")
     }

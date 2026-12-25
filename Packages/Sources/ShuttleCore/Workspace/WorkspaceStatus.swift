@@ -49,6 +49,7 @@ extension Workspace {
     /// Selects the session and counts it as seen, also when it was selected already.
     public func open(_ ref: SessionRef) {
         selection = ref
+        openCount += 1
         see(ref)
     }
 

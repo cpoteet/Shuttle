@@ -121,6 +121,7 @@ import Testing
             case .user(let message): Row(kind: "user", text: message.text)
             case .assistant(_, let text): Row(kind: "assistant", text: text)
             case .commandOutput(_, let text): Row(kind: "commandOutput", text: text)
+            case .session(let line): Row(kind: "session", text: line.text)
             case .thinking, .tool, .notice: nil
             }
         }
@@ -163,6 +164,7 @@ import Testing
                 case .commandOutput: "commandOutput"
                 case .notice(_, let kind, _): "notice \(kind)"
                 case .tool: "tool"
+                case .session(let line): "session \(line.kind)"
                 case .user, .thinking: nil
                 }
             }

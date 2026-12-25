@@ -4,9 +4,12 @@ import ShuttleCore
 // See docs/notes/implementation-notes.md#one-process-per-session
 enum ClaudeArguments {
     /// `newSessionID` is ignored when `request` resumes a session; `extra` goes last (tests and spikes).
-    static func build(_ request: SessionRequest, newSessionID: String?, extra: [String]) -> [String] {
+    static func build(_ request: SessionRequest, purpose: ClaudeLiveSession.Purpose = .session, newSessionID: String?,
+                      extra: [String]) -> [String] {
         var arguments = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
                          "--include-partial-messages", "--thinking-display", "summarized"]
+        // See docs/notes/implementation-notes.md#shuttles-tools
+        if purpose == .session { arguments += ["--replay-user-messages"] }
         if let resume = nonEmpty(request.resumeSessionID) {
             arguments += ["--resume", resume]
         } else if let newSessionID = nonEmpty(newSessionID) {
@@ -24,7 +27,16 @@ enum ClaudeArguments {
         arguments += ["--allow-dangerously-skip-permissions"]
         // See docs/notes/implementation-notes.md#extra-folders
         for folder in request.extraFolders { arguments += ["--add-dir", folder.standardizedFileURL.path] }
+        if familyRole(of: request, purpose: purpose) != nil {
+            arguments += ["--allowedTools", ClaudeFamilyTools.allowRule]
+        }
+        if purpose == .session, let name = nonEmpty(request.name) { arguments += ["--name", name] }
         return arguments + extra
+    }
+
+    /// nil when the session gets none of Shuttle's tools.
+    static func familyRole(of request: SessionRequest, purpose: ClaudeLiveSession.Purpose) -> FamilyRole? {
+        purpose == .session && !request.hasNoFolder ? request.familyRole : nil
     }
 
     private static func mode(of request: SessionRequest) -> String? {

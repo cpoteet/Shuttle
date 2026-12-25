@@ -823,8 +823,9 @@ running turn or gets its own `result` can't be predicted (spike Q3): during a to
 finish under one `result`; during a reply with no tools it waits, and its `started` line after the `result` opens a
 new user turn. So the "queued" state follows `command_lifecycle`, never a count of `result`s.
 
-A user line with `isReplay: true` (the CLI echoing a local command such as `set_model`) is not a user message: it
-produces nothing and opens no turn.
+A user line with `isReplay: true` (the CLI echoing a local command such as `set_model`, or a message Shuttle sent) is
+not a user message: it produces nothing and opens no turn. One from another session gives a line, and the turn opens
+with Claude's answer (see [Lines about other sessions](#lines-about-other-sessions)).
 
 Every `result` line closes the turn, whatever its fields hold, with one outcome:
 
@@ -953,6 +954,43 @@ A server that failed to start, or needs a sign-in, is named once per session (`N
 
 Codex starts its servers before the first message. Notices from before a turn wait for the next one, or they would
 stand above the message, and a new session's empty view would be gone.
+
+## Shuttle's tools
+
+`ClaudeFamilyTools` is a tool server that runs in Shuttle. `initialize` names it in `sdkMcpServers`, and the CLI then
+talks to it in `mcp_message` control requests: one JSON-RPC message each, answered with `{"mcp_response": …}`. Checked
+with CLI 2.1.358:
+
+- The CLI sends the server's `initialize`, `notifications/initialized` and `tools/list` around its own answer to
+  Shuttle's `initialize`, and holds the first turn until they are answered. So these answers, and those to calls, go
+  straight to stdin and never behind held lines.
+- The JSON-RPC id can be 0 and comes back as it was. A notification has none; its answer carries 0.
+- The model reads only the names and the server's `instructions` until it looks a tool up, so the instructions say when
+  to use each and the descriptions hold the rules.
+- **No card of Claude Code's own.** Without a rule, a call brings up `can_use_tool` in Manual. `--allowedTools
+  mcp__shuttle` allows the server's tools in Manual, Auto and Don't ask. The flag adds to the user's rules and can be
+  repeated. In Plan the model puts the call in its plan instead.
+- **A call can wait for hours.** `MCP_TOOL_TIMEOUT` is about 28 hours by default and stays as the user has it. The CLI
+  also gives up on a server inside an app that says nothing for `CLAUDE_CODE_SDK_MCP_TOOL_IDLE_TIMEOUT` ms, checked every
+  30 s. The documentation doesn't name that variable, so sessions with the tools set it to 0, which turns it off. Shuttle
+  has no timer of its own on a call.
+- An interrupt, or a limit, ends a call with `notifications/cancelled`, whose `requestId` is the call's JSON-RPC id. The
+  open request is then never answered. `control_cancel_request` is taken the same way. Closing or losing the process
+  withdraws every open call.
+
+Only sessions opened with a `familyRole` get the tools, the rule and the variable; a session without a folder and the
+short processes that read the catalog or the defaults never do. `--replay-user-messages` goes to every session that takes
+messages, also without a folder: it is the only way to see another session's message live. It also echoes Shuttle's own
+answers to the CLI's requests, whose ids nobody waits for.
+
+The echo of another session's message opens the agent's turn, since that turn can fail before its first reply. It comes
+when the CLI takes the message up (checked with 2.1.358): after a running tool call, inside the turn; or after the
+`result` of a turn that only writes, and then with a `result` of its own.
+
+A message with `isFromUser` false opens an agent turn. When the CLI starts on it the mapper reports
+`startedForAgent`: `started` would tell the controller that the turn answers the user. The CLI saves the files' state
+before such a message as before any other, so the turn keeps its id and an undo can go back to it, live and from
+history.
 
 ## Auto mode without its check
 
@@ -1099,6 +1137,12 @@ which could not be driven. Guesses about the desktop app's cards, for Chris to c
 - "Cancel" on the Submit tab goes back a tab; the terminal's Cancel was never pressed.
 - A bare Deny always ends the turn, also for a subagent's prompt, where the terminal did not end the main turn.
 - File prompts show the path only: the request carries no content or diff, where the terminal shows both.
+
+### The sub-session card
+
+`SubSessionCard` shows the title, the model when the user named one, and the brief as a plan shows. "Start" (1, Return)
+sends `.allow`. "Not now" (2, Esc) sends `.deny(note, interrupt: false)`, with a nil message without a note: the agent
+goes on either way. Tab or the chevron opens the note, and once it is open Return and Esc both send it.
 
 ## Edit cards
 
@@ -1981,6 +2025,39 @@ On the largest real session measured (1,231 items), building the rows takes a me
 update in a release build and parsing the markdown 0.5 ms. That is well inside a frame, so the rows are rebuilt on
 every update with no cache.
 
+### Session lines
+
+A `.session` row (`SessionLineView`) is one quiet line about another session. Its words are in `SessionLineText`, which
+keeps the name apart so that it can be a link: brighter and underlined under the pointer when `Workspace.session(for:near:)`
+finds the session, plain secondary text when it doesn't. It looks by the agent's id first, then by the title within the
+family; two sessions with that title give no link, since a wrong one is worse than none.
+
+The arrow, or the words beside the name, opens the text in place behind a rule, in the secondary color and never in a
+bubble, so it can't pass for the user's own. A failure has a warning sign; why a message wasn't delivered is inside, and
+what to do about one on hold shows at once. A brief starts open when it is the "New" row and at most 600 characters and
+10 lines. The last `.paused` line offers "Continue" until it is pressed or the user writes below it.
+
+### New in the thread
+
+A `.new` row (`NewDivider`) sits above the row of `SessionModel.newItemID`. "New" is in the text color and only the wave
+in the folder's thread color, since gold is faint on the light window. The wave is a shape: nothing here means that an
+agent works.
+
+`WorkspaceNews` counts a **look**: from the moment the selected session is in front of the user (`Workspace.viewed`)
+until it no longer is. The end of a look goes into `seenAt`, unless its thread never showed, as when the user goes on to
+another session while the history still loads. The start remembers what was seen until then: the latest of
+Shuttle's `seenAt`, the companion's, and `newSince`, the first run of a version that knows about it. The first incoming
+line after that and before the look began is new. So a line that arrives in front of the user never is.
+
+- A look can begin before the history is loaded, or before the window is in front, as at launch. The mark is set once
+  both are there: `threadShown`, which the window calls just before it shows a thread, and `noteLook` each try.
+- The mark goes when the user sends (`onSend`, which Shuttle's own messages don't call), and when the session is opened
+  again. It isn't cleared on leaving: the old thread stays on screen while the next one loads, and would jump.
+- Coming back from another app starts a new look, but a mark that still shows stays where it is.
+- A line without a time counts as seen in history. Live ones get their time on arrival, in `SessionController.apply`.
+- The companion's records can arrive after a thread was opened; `companionRecordsChanged` moves the mark down or away.
+  A time later than the start of the look doesn't count.
+
 ### Changes made by commands
 
 `ToolResult.commandChanges` holds what a command changed in the repository. `ChangedFiles.shown` merges it with the
@@ -2220,14 +2297,16 @@ local command's `<local-command-caveat>`, a prompt command's expanded prompt (a 
 skill:`) and the `[Image: source: …]` line after an image (spike Q12 §1, §3). A user line's text is its string content,
 or its text blocks joined (Shuttle sends text blocks, and the CLI may record them that way). Then:
 
-- `isCompactSummary`, and text starting `<local-command-`, `<system-reminder>` or `<artifact-`: skipped. The live
-  thread shows none of them either.
+- `<system-reminder>` blocks in front of the text come off, and the rest is the message: the desktop app puts them
+  before what Chris typed. A line that is only reminders is skipped, unless one is about another session.
+- `isCompactSummary`, and text starting `<local-command-` or `<artifact-`: skipped. The live thread shows none of them
+  either.
 - Text starting `[Request interrupted by user`: not a message; it marks the open turn interrupted, so the turn ends
   with outcome interrupted and the model adds the "Stopped" notice, as live does.
 - `<task-notification>…`: opens an agent turn (the CLI's own follow-up).
 - `turnOrigin` `peer` on a main-thread line, meta or not: a message from another session, such as a background
   subagent's handback (`Another Claude session sent a message: <agent-message …>`, written `isMeta`). It opens an agent
-  turn and shows nothing, since the CLI answers it in a turn of its own; read as meta, the reply would join the turn
+  turn, and shows a line only when a session sent it (`<cross-session-message`), since the CLI answers it in a turn of its own; read as meta, the reply would join the turn
   before and that turn's span would cover the idle wait. The other meta user lines around it (`<system-reminder>` with
   `<tools-used-before-summary>`, `turnOrigin` absent) stay skipped and open nothing.
 - `<command-name>/x</command-name>` with optional `<command-args>`, in either tag order and indented or not (a local
@@ -2250,8 +2329,8 @@ or its text blocks joined (Shuttle sends text blocks, and the CLI may record the
   (`@/abs/note.txt What is…`) stays as written with no chip, as live shows it.
   An `attachment` of type `queued_command` is a message sent while a turn ran, which has no user line: it shows in
   that turn, under its `source_uuid`, and starts none. Only `commandMode: "prompt"` from a person counts (origin kind
-  `human`, or no origin); task notices, relays and other agents' messages are saved the same way. Other `attachment`
-  types are skipped.
+  `human`, or no origin); task notices and relays are saved the same way. Another session's message (origin kind `peer`)
+  gives a line in that turn, a subagent's report nothing. Other `attachment` types are skipped.
   The title drops trailing mention lines too, so a session is never titled `@"…"`.
 - `system/compact_boundary`: `.compacted`, held until it has a place. The CLI writes the boundary before the
   `/compact` command line, so the notice is emitted as soon as the next turn has started (after its user message,
@@ -2308,6 +2387,57 @@ A result line holding more than one tool result changes nothing, since its `tool
 Head reads (`JSONLines.forEachLine`) stay linear in the bytes read: real history files have lines of several MB
 within their first 400 lines. Each chunk is searched only from where the last search stopped, and read lines are
 dropped from the buffer only once they fill half of it.
+
+## Lines about other sessions
+
+`ClaudePeers` and `ClaudeReminders` turn what the CLI and the desktop app write about other sessions into
+`SessionLine`s, for the live mapper and the history reader alike. A line that begins a turn comes before its
+`turnStarted`, one that arrives during a turn joins it.
+
+| Form | Line |
+|---|---|
+| Live: `isReplay` user line with `origin.kind` `peer`; saved: `turnOrigin` `peer`, or a `queued_command` attachment with that origin | received |
+| `origin.members` (several messages the CLI joined) | one received each |
+| `system/peer_message_hold` with `state` `held` | held |
+| `SendMessage` to another session, once its result says `success` true or false | sent, in place of the tool row |
+| `start_session` of Shuttle or the desktop app, once its result begins `Started ` | started, in place of the tool row |
+| Reminder: "The user started your proposal task_…" | started, with the brief of the call that proposed it |
+| Reminder: "The session "…" you started (local_…) finished a turn" | finished |
+| The same with "ended its turn with an error", "was stopped before its turn finished", "did not finish its turn" | failed |
+| Shuttle's own envelopes (`SessionEnvelope`) | finished, failed, brief |
+| Text beginning `Background (from the session that started this one):` or `Task (from …):` | brief |
+
+- **Session or subagent.** Both arrive as "Another Claude session sent a message". The tag that opens the text decides,
+  since a subagent's report can quote the other one. For `SendMessage` the address (`local_…`, `uds:…`) or a
+  `recipient_kind` of `session` decides, then the result: `pin` and `resumedAgentId` are a subagent's. A failed send to
+  a name no subagent of this thread has is taken as meant for a session.
+- **Whose session.** `local_…` is the desktop app's id and goes through the injected lookup; its "finished" notes name
+  the CLI's id themselves. A socket is looked up in the CLI's `sessions/<pid>.json`, live only and only while that
+  record names the same socket, since a process id says nothing about a saved message.
+- **Not the user's.** `turnOrigin: "host_synthetic"`, and text beginning `<side-sessions-event>` (older versions mark it
+  `sdk`), begin an agent turn and show no message. A desktop brief doesn't say who wrote it, so `entries(from:)` takes
+  `startedBy`; without it the line says "another session".
+- The failed forms come from the desktop app's code; no saved session here holds one.
+
+## Session records of the desktop app
+
+`ClaudeDesktopSessions` reads `~/Library/Application Support/Claude/claude-code-sessions/*/*/local_<id>.json`, one file
+for each session, named by the desktop app's own id. `cliSessionId` is the id Shuttle knows, `spawnedFrom.sessionId` the
+parent's own id, `spawnedFrom.btw` a side chat, `lastFocusedAt` (milliseconds) when the user last had it in front. The
+files are private to that app, so anything missing gives no record and no error. A file that isn't whole keeps what it
+said before until its date or size changes again.
+
+A file is 300 KB on average, nearly all of it tool settings, and those use the same field names. `JSONFields` therefore
+walks the whole object, skips what is nested and decodes four fields. Looking only at a file's start and end would be
+faster and depends on the order of the fields.
+
+Measured 2026-12-25, optimized, 1,188 files (354 MB) already in the file cache: 0.20 to 0.23 s for the first reading,
+0.8 s at background priority, against 1.9 s for decoding them whole; 2.1 ms for a repeat with nothing changed, against
+1.8 ms for `FileManager` listing the folder with dates and sizes; 4 MB more memory. `sessionID(forLocal:)` reads only the
+file it is asked for.
+
+`DesktopFilesTests` compares the links with a full decoding of this Mac's files. `scripts/check-clis.sh` prints the result
+as a warning, never as a failure.
 
 ## Stats from history
 
@@ -2548,6 +2678,116 @@ changes, so nothing else would announce it. A typed name that came first still s
 it and shows if the typed one is cleared. `generatedTitles` and `titlesGivenUp` are saved in `workspace.json`, and
 deleting or forgetting a session drops both of its entries.
 
+## Sub-sessions
+
+A session can start others, message them and hear back. The agent's own messaging carries what sessions say to each
+other; Shuttle adds starting, waking and the report of a finished turn. An engine says whether its sessions can
+(`EngineCapabilities.hasSubSessions`). `WorkspaceFamily.swift` answers what an agent asks, `FamilyReports.swift` sends
+the reports and `FamilyBrake.swift` stops loops. What only matters while Shuttle runs is in `FamilyWork`; `links`,
+`waitingReports` and `owedReports` are saved in `workspace.json`.
+
+**Family.** `starter(of:)` follows only Shuttle's own `links`, and only those sessions owe reports. `familyTop(of:)` also
+follows the links of the companion app, for the names, the list, waking and the brake. A side chat ends the chain: it is
+a top of its own.
+
+**Roles.** The controller asks for role and name at each open. A session with a starter or a parent is a `child`, any
+other a `parent`. A session without a folder gets neither, and is refused should it ask.
+
+**Requests.** Each is in `FamilyWork.requests` until it is answered or withdrawn, or its process ends. Every step after a
+wait checks `isOpen` first and only `answer` takes a request out to reply, so none is answered twice, and none after its
+session was opened again (`openCount`). A withdrawn request gets no answer, since the agent has stopped waiting.
+
+**Starting.** The link, the title and the owed report are set before the session opens, because the opening asks for the
+role and the name. `startSubSession` takes the settings a copy would take, leaves the selection alone, and gives a named
+model only the effort and speed it has. The brief goes once the process is up. When the open or the brief fails, or the request was
+withdrawn meanwhile, also while the brief was on its way, the session is forgotten, its row with it, and its own failure notice is swallowed:
+the tool's answer says it. A withdrawn start leaves the session alone once the user has written there. A turn that is
+over before the start has been answered is looked at right after the answer. The answer to a start that worked begins with `Started session "<title>" (session_id: <id>)`,
+since the thread's line about it is made from that text; no refusal may begin with "Started". The limit of four is checked when the agent asks and again when the user clicks "Start".
+
+### Names in a family
+
+A session gets its Shuttle title as the name others use only once it is in a family. Until it has a real title (typed,
+generated or the agent's own) it is not named, because a name the agent keeps would stop Shuttle from asking for a
+generated title. The first words of its first message are used only after Shuttle gave up on a title. `passNamesOn`
+compares each running session's title with the name it was last given, whenever the lists are rebuilt.
+
+### Reports to the parent
+
+**Owed.** A sub-session owes a report from its brief on, and again when a message of its parent arrives, before a turn or
+during one. The end of the next turn settles that:
+
+- Finished: the end of the turn's last text goes to the parent, unless the sub-session messaged it in that turn. With
+  background tasks running it stays owed (`awaitsTasks`), and the turn that ends without any is the one reported.
+- Failed, or the agent went, also before any turn began: the error goes.
+- Stopped by the user: nothing goes. A turn of the user's own that is stopped while the report waits for tasks changes
+  nothing.
+- Stopped by the brake: the parent hears that, or it would wait for an answer that never comes.
+
+**Overdue.** The idle check, once a minute, also looks at what is owed. After 10 minutes without an event the report goes
+with the reply given before the wait (`repliesKept`), and
+names the tasks that still run. What only the
+user or a sibling (`asides`) asked meanwhile neither settles the report nor gets into it. The tasks
+are remembered: they count neither for the limit of four nor for the next
+report. When no task runs any more and no turn answers the last one, a minute is enough. A waiting approval or question
+holds the report back for as long as it takes.
+
+**Handing over.** Reports wait by parent, and all of them go in one message once it can take them: a process is up, no
+turn runs, and no message of the user is on its way. A sleeping parent is woken first. A session
+whose last message failed to go is never woken by itself, since opening it would send that message; its reports wait for
+the user's next one. `delivering` allows one handover
+at a time per parent, so reports that come while it opens join that message. After a turn the user stopped, waiting
+reports don't start the parent again: they go with the next report or the user's next message.
+
+**With the user's message.** Reports that wait when the user writes to an idle parent go in front of that message, in the
+same line to the agent, and their lines are put above it in the thread, as the saved history has them. A text that
+starts with "/" goes alone, since a command must come first. A report leaves `waitingReports` only when the engine's
+`send` has returned, in that same step, so the next message on the chain can't carry it again. Such a message sets
+`waitsUntilWritten`: a new process holds what is sent to it for up to 3 s, and a process or a Shuttle that ends in that
+time would take the report with it. When the send fails the
+report goes again later; its line then shows twice until the thread is loaded from history.
+
+**Notices.** A sub-session's "finished" notice waits (`heldNotices`) until its report is handed over, and is then dropped.
+It is posted when the report can't go now: the parent was stopped, ended, is paused, is deleted or runs in another app.
+Failures, approvals and questions are posted at once. The mark in the sidebar doesn't wait for any of this.
+
+**Quitting.** `terminateAllNow` ends the agents, and from then on no end counts as an error, a finished turn or a report.
+`owedReports` is saved when it changes, so the next launch, also after a crash, turns what is left into "cut off" reports
+that wait for the parent's next message. A launch sends nothing.
+
+A sleeping parent stays awake while a report is owed, except when the user opens it in the companion app.
+
+### The brake
+
+It counts the turns that a report or another session's message began, in all sessions of a family, within 10 minutes.
+The eleventh runs and pauses the family; from then on reports wait and a turn that a message begins is interrupted.
+A brief doesn't count, nor does a message that joins a running turn. Any message of the user in the family, or
+`continueFamily(of:)`, starts the count over and hands over what waited.
+
+The line about it is Shuttle's own and in no history, so each controller of the parent gets it again while the pause
+lasts. A pause is not saved: after a relaunch nothing runs by itself anyway.
+
+### A session that runs elsewhere
+
+Before Shuttle opens a session by itself, for a report or the wake tool, it asks the engine whether a process has it open
+(`AgentEngine.hasProcess(for:)`). It asks only when it has no process for the session itself, because Shuttle's own look
+the same. Then the reports wait, and the wake tool says that the session can be messaged as it is. Claude Code keeps
+`~/.claude/sessions/<pid>.json` for every running process. A file can outlive its process, so the pid must be alive, and
+must not belong to a process that started after the file's `startedAt`. The same question tells the wake tool when a
+session it opened can be reached; it waits up to 10 seconds and then says that it can't be.
+
+### Sub-session envelopes
+
+What Shuttle says to an agent for another session is a `<system-reminder>`, which the companion app hides and Shuttle's
+history reader turns back into lines (`SessionEnvelope`). A report is a `<shuttle-report>` element with the session's id,
+title and outcome. A brief is a `<shuttle-brief/>` element that names the parent, then the brief itself after the
+reminder.
+
+Everything from a session is escaped (`&`, `<`, `>`, `"`), so a reply that contains the tags shows as written and can
+neither close the reminder nor add a second report. The brief is not escaped, since the agent should read it as it is.
+The reader takes off every reminder at the start of a message, so a brief that begins with one has those tags escaped.
+
+
 ## Session lists
 
 `SidebarSessions` gives a section's first rows up to its limit, plus any kept session further down, in date
@@ -2558,12 +2798,45 @@ not saved. While searching, every match shows and neither row does. Each section
 (`SectionRows`), which alone reads the sessions' activity, so a session that starts working redraws one section.
 Neither row can be selected, so the arrow keys pass over them.
 
+**Families.** A session with a `parent` goes under it (`SidebarSessions.lines`). A family stands where its newest session
+would, and only its parent counts toward the section's limit. It is kept past that limit when any session in it is
+selected or active, since a closed parent speaks for them. An open parent shows 5, then its own "Show more" and "Show
+fewer". Which parents are open is in user defaults by session id (`sidebarOpenParents`); their limits are view state.
+Side chats fold like sub-sessions. Searching and the status area's "Finished" are flat (`isSearching`, `isFlat`). The
+rows and the folder drag both take their list from the same initializer, so the drag counts the rows that show.
+
+A closed parent's status is the most urgent in its family (`status(of:hiding:)`): approval, question, error, working,
+else its own. A finished sub-session doesn't show on it. A parent opens when the selected session is in it: at a new
+selection, at `Workspace.open` for one selected already (`openCount`), and when the link arrives after the selection. It
+also opens when `Workspace.links` gains a sub-session, but not for one another app started, since the first reading of
+its records would open them all.
+
+Tests can't click the chevron in the list. In a row that can be selected, the table follows the mouse itself and takes
+the button's release from the event queue, which `NSWindow.sendEvent` passes by; every later click in the test process
+then goes astray. In an app that runs its event loop the chevron, the row and "Show more" each do only their own part
+(checked 2026-12-25 with posted events).
+
 `StatusArea` is the list's first content, so it scrolls with the folders; it is gone while nothing happens and while
 searching. Its rows are buttons that can't be selected: a session shown twice under one selection value would make the
 list pick either row, and the arrow keys would walk through the area. A click goes through `Workspace.open`, which also
 counts a session that was selected already as seen. "Finished" uses `SidebarSessions` for its length. The current step
 is read in `StatusDetail` alone, so a new step redraws one line; a change in a task's row works out the groups again.
 Every folder row keeps room for the status icon, so titles line up.
+
+## Who started a session
+
+`SessionLink` names a session's parent. Shuttle's own are in `Workspace.links`, by Shuttle's session id, saved in
+`workspace.json`; setting them rebuilds the lists, and the caller saves. Another app's are in `Workspace.records`, by the
+agent's ids. Shuttle's win. A link's `parentID` may be either kind of id.
+
+`rebuildSessions` gives each session the top of its chain (`SidebarSession.parent`), for display only. `parent(of:)` and
+`children(of:)` give the direct link, which is who hears from whom. All of them count only sessions of the same agent in the
+same list. A chain that leads back to itself gives nobody a parent, so every session shows once. `parent(of:)` answers
+for a side chat too; `children(of:)` leaves them out. Deleting a session drops its link and those that name it.
+
+Each refresh asks its engines for their records beside the listing and never waits for them. One reading runs at a time
+for an engine; a refresh meanwhile gives one more after it, since the running one may have passed a file before it was
+written. The lists are rebuilt only when the links differ: the times in the records change all the time.
 
 ## Folder order
 
@@ -3507,6 +3780,10 @@ the message is an instruction, so a title that is a line of the reply means it w
 Codex one takes the id of the title's own thread from the wire and looks for it in the home folder's list, where that
 thread runs; the session's folder would never show it. If it is listed it is archived and the test fails.
 
+The sub-session tests work in `p12-live-<name>`. Their sessions carry names with a random end, because `SendMessage`
+reaches every session of the user's on this Mac. The start test answers the call itself, after 35 s, so it starts no
+second session.
+
 The no-folder tests of both agents open their sessions through the engine with `hasNoFolder`, in
 `shuttle-nofolder-<agent>-<test>` in the temporary folder, which stands in for Shuttle's own. The name is fixed, so
 `~/.claude/projects` gets one folder per test and not one per run. A run starts by emptying it, Claude's memory for the
@@ -3718,6 +3995,7 @@ What Shuttle takes for granted about the two CLIs, where it lives, and what noti
 | Every answer to an open or a settings change names who reviews, `user` or `auto_review`, and a reviewer sent with a profile is taken | `CodexSettings.isAutoReviewed`, `CodexModes.overrides` | Free `aProfileSaysWhoReviews` |
 | `tools.update_plan.enabled` in the opening `config` turns on Codex's plan tool | `CodexLiveSession.openParams` | Live `liveChecklistAppears` |
 | `initialize` answers with a `userAgent` that carries the server's version | `CodexWireDrift.version(inUserAgent:)` | Fixture `codex-initialize`; without it drift entries only lose their version |
+| `~/.claude/sessions/<pid>.json` names the `pid`, the `sessionId` and `startedAt` in milliseconds of every running CLI, whichever app started it | `ClaudeRunningSessions` | Free `aRunningSessionIsFound` |
 | `side_question` answers from the thread without adding to it, takes earlier answers as `history`, and marks a text of its own with `synthetic` | `ClaudeSideQuestion` | Free `theSideQuestionRequestIsKnown`; live `aSideQuestionLeavesTheThreadAlone` |
 | `--fork-session` with `--resume` and `--session-id` starts a copy under the new id, also a second time while it has no message | `ClaudeArguments` | Live `aSideQuestionLeavesTheThreadAlone` |
 | An ephemeral `thread/fork` with the thread's own settings keeps the prompt cache under another sandbox | `CodexSideQuestion` | Live `liveASideQuestionLeavesTheThreadAlone` |

@@ -18,6 +18,8 @@ struct ClaudeEventMapper {
 
     private var interruptSent = false
     private var sentMessageIDs: Set<String> = []
+    /// Those of them Shuttle sent for another session.
+    private var agentMessageIDs: Set<String> = []
     private var pendingPrompts: [String: ClaudeApprovals.Pending] = [:]
     private var pendingQuestions: [String: ServerQuestion] = [:]
     /// What each subagent was started for, by its task id.
@@ -55,9 +57,13 @@ struct ClaudeEventMapper {
     // See docs/notes/implementation-notes.md#plan-usage-from-the-cli
     private var planName: String?
 
+    private var peers: ClaudePeers
+
     /// `projectDirectory` is the CLI's projects folder for the session's folder; without it no transcript is named.
-    init(projectDirectory: URL? = nil) {
+    init(projectDirectory: URL? = nil, sessionsRoot: URL? = nil,
+         localSession: @escaping ClaudePeers.LocalLookup = { _ in nil }) {
         self.projectDirectory = projectDirectory
+        peers = ClaudePeers(sessionsRoot: sessionsRoot, localSession: localSession)
     }
 
     /// True once after a line that may have changed the agent's checklist.
@@ -114,8 +120,12 @@ struct ClaudeEventMapper {
     }
 
     /// `id` is the lowercase uuid written with the message.
-    mutating func userMessageSent(id: String) -> [EngineEvent] {
+    mutating func userMessageSent(id: String, isFromUser: Bool = true) -> [EngineEvent] {
         sentMessageIDs.insert(id)
+        guard isFromUser else {
+            agentMessageIDs.insert(id)
+            return openAgentTurn()
+        }
         return openUserTurn()
     }
 
@@ -231,6 +241,7 @@ struct ClaudeEventMapper {
                 case "tool_use":
                     if let id = block.id, let name = block.name {
                         openCalls[id] = (name, block.input)
+                        peers.noteCall(name: name, input: block.input)
                         events.append(.toolCall(ClaudeTools.call(id: id, name: name, input: block.input)))
                     }
                 default:
@@ -244,7 +255,17 @@ struct ClaudeEventMapper {
 
         case let .user(line):
             let blocks = savedBlocks(line)
-            return toolResults(line).map { .toolResult($0) } + blocks + backgroundOutput(line)
+            let lines = sessionLines(line)
+            return toolResults(line).map { lines[$0.toolCallID].map(EngineEvent.sessionLine) ?? .toolResult($0) }
+                + blocks + backgroundOutput(line)
+
+        case let .peerMessage(message):
+            let lines = received(message.origin, text: message.text, id: message.uuid, at: message.timestamp ?? Date())
+            // The CLI echoes it when its turn begins, which can fail before the first reply.
+            return lines.isEmpty ? [] : lines.map(EngineEvent.sessionLine) + openAgentTurn()
+
+        case let .peerMessageHeld(hold):
+            return [.sessionLine(peers.held(hold))]
 
         case let .subagentTools(calls, resultIDs):
             subagentCalls.merge(calls) { _, new in new }
@@ -310,9 +331,30 @@ struct ClaudeEventMapper {
         case .compactBoundary:
             return [.compacted]
 
-        case .controlResponse:
+        case .controlResponse, .serverMessage:
             return []
         }
+    }
+
+    // MARK: - Other sessions
+
+    mutating func received(_ origin: PeerOrigin, text: String, id: String?, at date: Date?) -> [SessionLine] {
+        peers.received(origin, text: text, id: (id ?? UUID().uuidString).lowercased(), at: date)
+    }
+
+    mutating func sessionLines(in reminders: [String], id: String?, at date: Date?) -> [SessionLine] {
+        peers.lines(in: reminders, id: (id ?? UUID().uuidString).lowercased(), at: date)
+    }
+
+    /// By call, the lines that stand in for a tool row.
+    private mutating func sessionLines(_ line: WireToolResults) -> [String: SessionLine] {
+        var lines: [String: SessionLine] = [:]
+        for result in line.results {
+            guard let call = openCalls[result.toolUseID] else { continue }
+            lines[result.toolUseID] = peers.line(forCall: result.toolUseID, name: call.name, input: call.input,
+                                                 result: result, at: line.writtenAt)
+        }
+        return lines
     }
 
     // MARK: - Tasks
@@ -499,10 +541,14 @@ struct ClaudeEventMapper {
         switch state {
         case "queued":
             return [.userMessage(id: id, delivery: .queued)]
+        case "started" where agentMessageIDs.contains(commandID):
+            // `started` would make the turn the user's.
+            return openAgentTurn() + [.userMessage(id: id, delivery: .startedForAgent)]
         case "started":
             return openUserTurn() + [.userMessage(id: id, delivery: .started)]
         case "completed", "cancelled":
             sentMessageIDs.remove(commandID)
+            agentMessageIDs.remove(commandID)
             return [.userMessage(id: id, delivery: .completed)]
         default:
             return []

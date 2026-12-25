@@ -11,7 +11,7 @@ public enum NoFolderApprovals {
         var kind = request.kind
         var place: SavePlace?
         switch request.kind {
-        case .questions:
+        case .questions, .subSession:
             return request
         case .plan(let text, let approvals):
             kind = .plan(text: text, approvals: approvals.filter { modes.contains($0.modeID) })

@@ -120,6 +120,10 @@ import Testing
                 #expect(render(CommandOutputView(text: text)).height > 0)
             case .taskChips(_, let chips):
                 #expect(render(TaskChipsView(chips: chips, onShow: { _ in })).height > 0)
+            case .session(let line):
+                #expect(render(SessionLineView(line: line)).height > 0)
+            case .new:
+                #expect(render(NewDivider(thread: .teal)).height > 0)
             }
         }
     }
@@ -136,6 +140,7 @@ import Testing
         case .notice(_, let kind, let text): NoticeRowView(kind: kind, text: text)
         case .user(let message): UserMessageView(text: message.text, isQueued: false)
         case .commandOutput(_, let text): CommandOutputView(text: text)
+        case .session(let line): SessionLineView(line: line)
         }
     }
 

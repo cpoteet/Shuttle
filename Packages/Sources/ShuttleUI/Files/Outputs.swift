@@ -62,7 +62,9 @@ final class OutputsCollector {
                 all.files += files(of: call, result, folder: folder)
             case .user(let message):
                 nextSent = message.sentAt ?? nextSent
-            case .tool, .thinking, .notice, .commandOutput:
+            case .session(let line) where line.isIncoming:
+                nextSent = line.at ?? nextSent
+            case .tool, .thinking, .notice, .commandOutput, .session:
                 break
             }
         }
@@ -86,6 +88,7 @@ final class OutputsCollector {
             for item in items {
                 switch item {
                 case .user(let message): start = start ?? message.sentAt
+                case .session(let line) where line.isIncoming: start = start ?? line.at
                 case .tool(_, let result): if let path = result?.fileChange?.path { changed.insert(path) }
                 default: break
                 }

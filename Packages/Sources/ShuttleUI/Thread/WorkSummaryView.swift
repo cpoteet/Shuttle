@@ -153,7 +153,7 @@ struct WorkItemView: View {
             NoticeRowView(kind: kind, text: text)
         case .commandOutput(_, let text):
             CommandOutputView(text: text)
-        case .user:
+        case .user, .session:
             EmptyView()
         }
     }

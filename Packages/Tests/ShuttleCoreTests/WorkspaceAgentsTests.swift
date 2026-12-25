@@ -10,6 +10,10 @@ final class AgentsFakeSession: LiveSession {
     private let closes = Mutex(0)
     private let performed = Mutex<[SessionControl]>([])
     private let titles: FakeTitles
+    private let messages = Mutex<[UserInput]>([])
+    private let familyAnswers = Mutex<[(id: String, answer: FamilyAnswer)]>([])
+    private let failsSends = Mutex(false)
+    let sendGate = Gate()
 
     init(titles: FakeTitles = FakeTitles()) {
         (events, continuation) = AsyncStream.makeStream()
@@ -22,7 +26,19 @@ final class AgentsFakeSession: LiveSession {
 
     func emit(_ event: EngineEvent) { continuation.yield(event) }
 
-    func send(_ input: UserInput) async throws { inputs.withLock { $0.append(input.text) } }
+    var messagesSent: [UserInput] { messages.withLock { $0 } }
+    var answers: [(id: String, answer: FamilyAnswer)] { familyAnswers.withLock { $0 } }
+    func failSends(_ fails: Bool = true) { failsSends.withLock { $0 = fails } }
+
+    func send(_ input: UserInput) async throws {
+        await sendGate.pass()
+        if failsSends.withLock({ $0 }) { throw CatalogRefused() }
+        messages.withLock { $0.append(input) }
+        inputs.withLock { $0.append(input.text) }
+    }
+    func answer(_ requestID: String, with answer: FamilyAnswer) async throws {
+        familyAnswers.withLock { $0.append((requestID, answer)) }
+    }
     func perform(_ control: SessionControl) async throws { performed.withLock { $0.append(control) } }
     func respond(to requestID: String, with decision: ApprovalDecision) async throws {}
     func undoFiles(before messageID: UUID, preview: Bool) async throws -> FileUndo {
@@ -34,11 +50,14 @@ final class AgentsFakeSession: LiveSession {
         continuation.yield(.ended(exitCode: 0))
         continuation.finish()
     }
-    func terminateNow() {}
+    private let terminated = Mutex(0)
+    var terminations: Int { terminated.withLock { $0 } }
+    func terminateNow() { terminated.withLock { $0 += 1 } }
 }
 
 struct CatalogRefused: Error {}
 struct ListingRefused: Error {}
+struct AgentMissing: LocalizedError { var errorDescription: String? { "The agent is missing." } }
 
 /// Callers of `pass()` wait while it holds, until they are released.
 final class Gate: Sendable {
@@ -131,6 +150,11 @@ final class AgentsFakeEngine: AgentEngine {
         var failsListingsAfterDelete = false
         var answers: [URL: URL] = [:]
         var directories: [URL] = []
+        var records = CompanionRecords()
+        var recordReadings = 0
+        var failsOpens = false
+        var holdsSends = false
+        var elsewhere: Set<String>?
     }
 
     let descriptor: EngineDescriptor
@@ -140,17 +164,21 @@ final class AgentsFakeEngine: AgentEngine {
     let installationGate = Gate()
     let cliChangeGate = Gate()
     let openGate = Gate()
+    let recordsGate = Gate()
     let titles = FakeTitles()
 
     init(id: EngineID, displayName: String = "Fake", assignsSessionIDs: Bool = true, assignedIDs: [String] = [],
-         bundledCatalog: EngineCatalog = .empty, noFolderModes: [String] = []) {
+         bundledCatalog: EngineCatalog = .empty, noFolderModes: [String] = [], hasSubSessions: Bool = false,
+         modesWithoutAsking: Set<String> = []) {
         descriptor = EngineDescriptor(
             id: id, displayName: displayName, cliName: id.rawValue,
             capabilities: EngineCapabilities(acceptsInputMidTurn: false, canInterrupt: false, canStopTasks: false,
                                              changesModelInPlace: false, changesEffortInPlace: false,
-                                             canUndoFiles: false, permissionModes: [], supportsFastMode: true,
+                                             canUndoFiles: false, permissionModes: [],
+                                             modesWithoutAsking: modesWithoutAsking, supportsFastMode: true,
                                              attachmentKinds: [], addsFoldersInPlace: false,
-                                             assignsSessionIDs: assignsSessionIDs, noFolderModes: noFolderModes),
+                                             assignsSessionIDs: assignsSessionIDs, noFolderModes: noFolderModes,
+                                             hasSubSessions: hasSubSessions),
             bundledCatalog: bundledCatalog)
         state.withLock { $0.assignedIDs = assignedIDs }
     }
@@ -163,14 +191,24 @@ final class AgentsFakeEngine: AgentEngine {
     /// The folders that did not exist when `open` or `catalog(in:)` was asked to start a process in them.
     var missingFolders: [URL] { state.withLock { $0.missingFolders } }
 
-    func list(_ id: String, title: String = "Listed", hasTitle: Bool = false, in folder: URL) {
+    func list(_ id: String, title: String = "Listed", hasTitle: Bool = false, at seconds: TimeInterval = 1000,
+              in folder: URL) {
         let summary = SessionSummary(id: id, engine: descriptor.id, folder: folder, title: title,
-                                     updatedAt: Date(timeIntervalSince1970: 1000), hasTitle: hasTitle)
+                                     updatedAt: Date(timeIntervalSince1970: seconds), hasTitle: hasTitle)
         state.withLock { $0.listed[Self.realPath(folder), default: []].append(summary) }
     }
 
     /// The ids of the next opens; without any, a session keeps the id it is opened with.
     func assignIDs(_ ids: [String]) { state.withLock { $0.assignedIDs = ids } }
+
+    func failOpens(_ fails: Bool = true) { state.withLock { $0.failsOpens = fails } }
+    /// For the sessions opened from now on, until their `sendGate` is released.
+    func holdSends() { state.withLock { $0.holdsSends = true } }
+
+    /// The sessions another app runs; without it, the engine can't tell.
+    func runElsewhere(_ ids: Set<String>?) { state.withLock { $0.elsewhere = ids } }
+
+    func hasProcess(for sessionID: String) async -> Bool? { state.withLock { $0.elsewhere?.contains(sessionID) } }
 
     func unlistAll() { state.withLock { $0.listed = [:] } }
 
@@ -250,6 +288,20 @@ final class AgentsFakeEngine: AgentEngine {
         return answer
     }
 
+    func setRecords(_ records: CompanionRecords) { state.withLock { $0.records = records } }
+
+    var recordReadings: Int { state.withLock { $0.recordReadings } }
+
+    /// Takes its answer, then waits at the gate.
+    func companionRecords() async -> CompanionRecords {
+        let records = state.withLock { state in
+            state.recordReadings += 1
+            return state.records
+        }
+        await recordsGate.pass()
+        return records
+    }
+
     func setAdvisory(_ advisory: String?) { state.withLock { $0.advisory = advisory } }
 
     func setInstallation(_ installation: EngineInstallation?) { state.withLock { $0.installation = installation } }
@@ -270,12 +322,14 @@ final class AgentsFakeEngine: AgentEngine {
     func open(_ request: SessionRequest) async throws -> any LiveSession {
         noteStart(in: request.folder)
         let session = AgentsFakeSession(titles: titles)
+        if state.withLock({ $0.holdsSends }) { session.sendGate.hold() }
         let id = state.withLock { state in
             state.requests.append(request)
             state.opened.append(session)
             return state.assignedIDs.isEmpty ? nil : state.assignedIDs.removeFirst()
         }
         await openGate.pass()
+        if state.withLock({ $0.failsOpens }) { throw AgentMissing() }
         if let id = id ?? request.resumeSessionID ?? request.newSessionID {
             session.emit(.sessionStarted(id: id, model: nil))
         }

@@ -13,6 +13,7 @@ enum ClaudeControl {
         case .setPermissionMode(let mode): ["subtype": "set_permission_mode", "mode": .string(mode)]
         case .stopTask(let id): ["subtype": "stop_task", "task_id": .string(id)]
         case .setFastMode(let isOn): ["subtype": "apply_flag_settings", "settings": ["fastMode": .bool(isOn)]]
+        case .setName(let name): ["subtype": "rename_session", "title": .string(name)]
         case .setExtraFolders(let folders):
             // See docs/notes/implementation-notes.md#extra-folders
             ["subtype": "apply_flag_settings", "settings": ["permissions": [
@@ -71,7 +72,7 @@ enum ClaudeControl {
         case .setEffort(let effort): [.effortChanged(effort)]
         case .setPermissionMode(let mode): [.permissionModeChanged(payload?["mode"]?.stringValue ?? mode)]
         case .setExtraFolders(let folders): [.extraFoldersChanged(folders)]
-        case .interrupt, .sendNow, .stopTask, .setFastMode: []
+        case .interrupt, .sendNow, .stopTask, .setFastMode, .setName: []
         }
     }
 }

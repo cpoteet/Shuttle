@@ -735,7 +735,8 @@ extension MessageBoxSmokeTests {
         try Self.png.write(to: image)
 
         let engine = ClaudeEngine(executableOverride: URL(fileURLWithPath: "/usr/bin/false"), projectsRoot: root,
-                                  tasksRoot: root.appendingPathComponent("no-tasks", isDirectory: true))
+                                  tasksRoot: root.appendingPathComponent("no-tasks", isDirectory: true),
+                                  desktopSessionsRoot: root.appendingPathComponent("no-desktop", isDirectory: true))
         let workspace = Workspace(engines: [engine], storage: storage)
         let project = workspace.addProject(folder)
         let ref = SessionRef(engine: .claude, sessionID: id, projectID: project.id)

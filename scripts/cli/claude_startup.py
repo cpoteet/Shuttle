@@ -20,13 +20,17 @@ import uuid
 FOREIGN = ("CLAUDE", "ANTHROPIC", "MCP_", "CODEX_", "OPENAI_")
 SKILL = "shuttle-check"
 COMMAND = "shuttle-check-command"
+SERVER = "shuttle"
+TOOL = {"name": "family", "description": "Scratch tool.", "inputSchema": {"type": "object", "properties": {}}}
 
 
 def shuttle_arguments():
-    """The arguments ClaudeArguments.build gives a new session with nothing chosen."""
+    """The arguments ClaudeArguments.build gives a new session that may start others."""
     return ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
-            "--include-partial-messages", "--thinking-display", "summarized", "--session-id", str(uuid.uuid4()),
-            "--permission-prompt-tool", "stdio", "--allow-dangerously-skip-permissions"]
+            "--include-partial-messages", "--thinking-display", "summarized", "--replay-user-messages",
+            "--session-id", str(uuid.uuid4()), "--permission-prompt-tool", "stdio",
+            "--allow-dangerously-skip-permissions", "--allowedTools", "mcp__" + SERVER,
+            "--name", "Shuttle startup check"]
 
 
 def make_project():
@@ -44,8 +48,43 @@ def make_project():
     return project
 
 
+def send(process, line):
+    process.stdin.write((json.dumps(line) + "\n").encode())
+    process.stdin.flush()
+
+
+def ask(process, request_id, subtype, **fields):
+    send(process, {"type": "control_request", "request_id": request_id, "request": {"subtype": subtype, **fields}})
+
+
+def serve(process, line):
+    """Answers for a tool server of one tool, which the CLI asks for over the control channel."""
+    request = line.get("request") or {}
+    message = request.get("message") or {}
+    if request.get("subtype") != "mcp_message":
+        return
+    method = message.get("method")
+    result = {}
+    if method == "initialize":
+        result = {"protocolVersion": message["params"]["protocolVersion"], "capabilities": {"tools": {}},
+                  "serverInfo": {"name": SERVER, "version": "1"}}
+    elif method == "tools/list":
+        result = {"tools": [TOOL]}
+    answer = {"mcp_response": {"jsonrpc": "2.0", "id": message.get("id", 0), "result": result}}
+    send(process, {"type": "control_response", "response": {"subtype": "success", "request_id": line.get("request_id"),
+                                                            "response": answer}})
+
+
+def shuttle_server(response):
+    """Shuttle's entry in an mcp_status answer; empty when there is none."""
+    servers = (response.get("response") or {}).get("mcpServers") or []
+    return next((entry for entry in servers if isinstance(entry, dict) and entry.get("name") == SERVER), {})
+
+
 def read_answers(process, wanted, deadline):
     """The `response` of each control_response in `wanted`, by request id, until all arrive or time runs out."""
+    # Shuttle's own server is missing from the first answers.
+    server_deadline = min(deadline, time.time() + 10)
     answers = {}
     buffer = b""
     while time.time() < deadline and len(answers) < len(wanted):
@@ -64,11 +103,19 @@ def read_answers(process, wanted, deadline):
                 message = json.loads(line)
             except ValueError:
                 continue
+            if isinstance(message, dict) and message.get("type") == "control_request":
+                serve(process, message)
+                continue
             if not isinstance(message, dict) or message.get("type") != "control_response":
                 continue
             response = message.get("response") or {}
-            if response.get("request_id") in wanted:
-                answers[response["request_id"]] = response
+            request_id = response.get("request_id")
+            if (request_id == "servers" and time.time() < server_deadline
+                    and shuttle_server(response).get("status") != "connected"):
+                time.sleep(0.1)
+                ask(process, "servers", "mcp_status")
+            elif request_id in wanted:
+                answers[request_id] = response
     return answers
 
 
@@ -107,12 +154,13 @@ def main():
         requests = {"start": "initialize", "context": "get_context_usage", "servers": "mcp_status"}
         try:
             for request_id, subtype in requests.items():
-                line = {"type": "control_request", "request_id": request_id, "request": {"subtype": subtype}}
-                process.stdin.write((json.dumps(line) + "\n").encode())
-            process.stdin.flush()
+                ask(process, request_id, subtype, **({"sdkMcpServers": [SERVER]} if request_id == "start" else {}))
         except OSError:
             pass
-        answers = read_answers(process, set(requests), time.time() + options.timeout)
+        try:
+            answers = read_answers(process, set(requests), time.time() + options.timeout)
+        except OSError:
+            answers = {}
         stop(process)
     finally:
         shutil.rmtree(project, ignore_errors=True)
@@ -154,6 +202,10 @@ def report(start, answers, project):
     servers = (answers.get("servers") or {}).get("response")
     count = len(servers.get("mcpServers") or []) if isinstance(servers, dict) else "not reported"
     fact("MCP servers", count, required=False)
+    own = shuttle_server(answers.get("servers") or {})
+    offered = [tool.get("name") for tool in own.get("tools") or [] if isinstance(tool, dict)]
+    connected = own.get("status") == "connected" and TOOL["name"] in offered
+    fact("Shuttle's own tools connected", "yes" if connected else "no")
 
     for label in failures:
         print(f"FAIL {label}")

@@ -114,6 +114,9 @@ public struct ApprovalView: View {
             case .plan(let text, let approvals):
                 PlanCard(text: text, approvals: approvals, agentName: agentName, keys: keys,
                          respond: respond)
+            case .subSession(let title, let brief, let model):
+                SubSessionCard(title: title, brief: brief, model: model, agentName: agentName, keys: keys,
+                               respond: respond)
             }
         }
         .id(request.id)

@@ -6,7 +6,7 @@ import Testing
 @Suite struct ClaudeArgumentsTests {
     private let folder = URL(fileURLWithPath: "/tmp/project")
     private let base = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
-                         "--include-partial-messages", "--thinking-display", "summarized"]
+                         "--include-partial-messages", "--thinking-display", "summarized", "--replay-user-messages"]
     private let prompt = ["--permission-prompt-tool", "stdio", "--append-system-prompt", AgentInstructions.shownFiles,
                           "--allow-dangerously-skip-permissions"]
 
@@ -61,6 +61,40 @@ import Testing
         #expect(args == base + ["--session-id", "abc", "--permission-mode", "bypassPermissions"] + prompt
             + ["--add-dir", "/tmp/B2", "--add-dir", "/tmp/with space", "--x"])
         #expect(!args.contains { $0.localizedCaseInsensitiveContains("fast") })
+    }
+
+    // MARK: - Families
+
+    @Test(arguments: [FamilyRole.parent, .child])
+    func aFamilyRoleAllowsShuttlesToolsAndOnlyThose(role: FamilyRole) {
+        let request = SessionRequest(folder: folder, extraFolders: [URL(fileURLWithPath: "/tmp/B2")], familyRole: role,
+                                     name: "Fix the login page")
+        #expect(ClaudeArguments.build(request, newSessionID: "abc", extra: ["--x"])
+            == base + ["--session-id", "abc"] + prompt + ["--add-dir", "/tmp/B2", "--allowedTools", "mcp__shuttle",
+                                                          "--name", "Fix the login page", "--x"])
+    }
+
+    @Test func aNameNeedsNoRoleAndAnEmptyOneIsUnset() {
+        let named = SessionRequest(folder: folder, resumeSessionID: "old-id", name: "Named")
+        #expect(ClaudeArguments.build(named, newSessionID: nil, extra: [])
+            == base + ["--resume", "old-id"] + prompt + ["--name", "Named"])
+        let empty = ClaudeArguments.build(SessionRequest(folder: folder, name: ""), newSessionID: "abc", extra: [])
+        #expect(!empty.contains("--name"))
+    }
+
+    @Test(arguments: [ClaudeLiveSession.Purpose.catalog, .defaults])
+    func aReadingGetsNothingOfAFamily(purpose: ClaudeLiveSession.Purpose) {
+        let request = SessionRequest(folder: folder, familyRole: .parent, name: "Named")
+        let args = ClaudeArguments.build(request, purpose: purpose, newSessionID: "abc", extra: [])
+        #expect(args == base.dropLast() + ["--session-id", "abc"] + prompt)
+        #expect(ClaudeArguments.familyRole(of: request, purpose: purpose) == nil)
+    }
+
+    @Test func aSessionWithoutAFolderHasNoFamily() {
+        let request = SessionRequest(folder: folder, hasNoFolder: true, familyRole: .parent, name: "Named")
+        #expect(ClaudeArguments.build(request, newSessionID: "abc", extra: [])
+            == base + ["--session-id", "abc"] + noFolder("manual"))
+        #expect(ClaudeArguments.familyRole(of: request, purpose: .session) == nil)
     }
 
     // MARK: - Without a folder

@@ -21,6 +21,9 @@ enum ClaudeWireEvent {
     case commandOutput(id: String, text: String)
     case streamEvent(WireStreamEvent)
     case user(WireToolResults)
+    /// A message another session or a subagent sent, which the CLI repeats as it hands it to the model.
+    case peerMessage(WirePeerMessage)
+    case peerMessageHeld(WirePeerHold)
     /// A subagent's own tool calls (id to tool name) and tool results; nothing else of its lines is kept.
     case subagentTools(calls: [String: String], resultIDs: [String])
     case result(WireResult)
@@ -28,6 +31,8 @@ enum ClaudeWireEvent {
     case controlResponse(requestID: String, reply: ClaudeControlReply)
     case permissionPrompt(WirePermissionPrompt)
     case elicitation(requestID: String, JSONValue)
+    /// JSON-RPC for a tool server that runs in Shuttle.
+    case serverMessage(requestID: String, server: String, message: JSONValue)
     /// Any other request, or one that can't be read; the CLI waits for an answer to it too.
     case unhandledRequest(requestID: String, subtype: String)
     case promptWithdrawn(requestID: String)
@@ -68,6 +73,10 @@ enum ClaudeWireEvent {
                 // See docs/notes/implementation-notes.md#a-list-with-no-readable-task-is-skipped
                 guard let tasks = (try? decoder.decode(WireBackgroundTasks.self, from: line))?.tasks else { return nil }
                 return .backgroundTasksChanged(tasks)
+            case "peer_message_hold":
+                guard let hold = try? decoder.decode(WirePeerHold.self, from: line),
+                      hold.state == "held" else { return nil }
+                return .peerMessageHeld(hold)
             default: return nil
             }
         case "assistant":
@@ -80,12 +89,16 @@ enum ClaudeWireEvent {
             return WireStreamEvent.decode(line, decoder).map { .streamEvent($0) }
         case "user":
             if head.isSubagentLine { return subagentResults(line, decoder) }
-            guard !head.isReplay else { return nil }
+            guard !head.isReplay else {
+                return (try? decoder.decode(WirePeerMessage.self, from: line)).flatMap {
+                    $0.origin.kind == "peer" ? .peerMessage($0) : nil
+                }
+            }
             guard let wire = try? decoder.decode(WireUserLine.self, from: line) else { return nil }
             return .user(WireToolResults(
                 results: wire.message.content.compactMap { $0.type == "tool_result" ? $0.toolResult : nil },
                 toolUseResult: wire.tool_use_result, meta: wire.tool_result_meta,
-                permissionDecision: wire.permissionDecision))
+                permissionDecision: wire.permissionDecision, writtenAt: wire.timestamp))
         case "result":
             // Every result closes the turn, whatever its fields hold.
             return .result((try? decoder.decode(WireResult.self, from: line)) ?? WireResult())
@@ -110,6 +123,10 @@ enum ClaudeWireEvent {
                 return .permissionPrompt(prompt)
             }
             if subtype == "elicitation" { return .elicitation(requestID: head.request_id, head.request) }
+            if subtype == "mcp_message", let server = head.request["server_name"]?.stringValue,
+               let message = head.request["message"] {
+                return .serverMessage(requestID: head.request_id, server: server, message: message)
+            }
             return .unhandledRequest(requestID: head.request_id, subtype: subtype)
         case "control_cancel_request":
             return (try? decoder.decode(WireCancelRequest.self, from: line)).map {
@@ -477,6 +494,42 @@ struct WireToolResults {
     let toolUseResult: JSONValue?
     let meta: JSONValue?
     let permissionDecision: JSONValue?
+    let writtenAt: Date?
+}
+
+struct WirePeerMessage: Decodable {
+    let origin: PeerOrigin
+    let text: String
+    let uuid: String?
+    let timestamp: Date?
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        origin = try container.decode(PeerOrigin.self, forKey: .origin)
+        let content = container.lenient(JSONValue.self, forKey: .message)?["content"]
+        text = ClaudeTools.resultText(content) ?? ""
+        uuid = container.lenient(String.self, forKey: .uuid)
+        timestamp = container.lenient(String.self, forKey: .timestamp).flatMap(WireTimestamp.parse)
+    }
+    enum CodingKeys: String, CodingKey { case origin, message, uuid, timestamp }
+}
+
+struct WirePeerHold: Decodable {
+    let state: String?
+    let hold_id: String?
+    let message_uuid: String?
+    let from: String?
+    let from_name: String?
+    let timestamp: Date?
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        state = container.lenient(String.self, forKey: .state)
+        hold_id = container.lenient(String.self, forKey: .hold_id)
+        message_uuid = container.lenient(String.self, forKey: .message_uuid)
+        from = container.lenient(String.self, forKey: .from)
+        from_name = container.lenient(String.self, forKey: .from_name)
+        timestamp = container.lenient(String.self, forKey: .timestamp).flatMap(WireTimestamp.parse)
+    }
+    enum CodingKeys: String, CodingKey { case state, hold_id, message_uuid, from, from_name, timestamp }
 }
 
 private struct WireUserBlock: Decodable {
@@ -511,6 +564,7 @@ private struct WireUserLine: Decodable {
     let tool_use_result: JSONValue?
     let tool_result_meta: JSONValue?
     let permissionDecision: JSONValue?
+    let timestamp: Date?
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         message = try container.decode(Message.self, forKey: .message)
@@ -518,10 +572,11 @@ private struct WireUserLine: Decodable {
             ?? container.lenient(JSONValue.self, forKey: .toolUseResult)
         tool_result_meta = container.lenient(JSONValue.self, forKey: .tool_result_meta)
         permissionDecision = container.lenient(JSONValue.self, forKey: .permissionDecision)
+        timestamp = container.lenient(String.self, forKey: .timestamp).flatMap(WireTimestamp.parse)
     }
     /// `toolUseResult` is the history file's name for the field.
     enum CodingKeys: String, CodingKey {
-        case message, tool_use_result, tool_result_meta, toolUseResult, permissionDecision
+        case message, tool_use_result, tool_result_meta, toolUseResult, permissionDecision, timestamp
     }
 }
 

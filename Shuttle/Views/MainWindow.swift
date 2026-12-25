@@ -66,7 +66,7 @@ struct MainWindow: View {
             details.closeAll()
             if let selection { notices.dismiss(selection) }
         }
-        .task(id: LoadKey(ref: workspace.selection, reload: reload)) {
+        .task(id: LoadKey(ref: workspace.selection, reload: reload + workspace.controllerChanges)) {
             await load(workspace.selection)
         }
     }
@@ -130,6 +130,7 @@ struct MainWindow: View {
         guard !Task.isCancelled, workspace.selection == ref else { return }
         let replacesAnother = shown.map { $0.ref != ref } ?? false
         let fadesIn = replacesAnother && !isSwitchSlow
+        workspace.threadShown(controller, of: ref)
         isSwitchSlow = false
         shown = ShownSession(ref: ref, controller: controller, fadesIn: fadesIn)
     }
@@ -202,7 +203,9 @@ private struct SessionDetail: View {
         SessionLayout(content: panelContent, moves: !isLeaving, isStart: isStart, flight: flight) {
             ThreadView(controller: controller, density: density, skillNames: catalog.mentionableNames,
                        flight: flight, onShowTask: showTask,
-                       onOpenFile: { details.show(.file($0, folder: controller.request.folder)) })
+                       onOpenFile: { details.show(.file($0, folder: controller.request.folder)) },
+                       folderThread: workspace.sections.first { $0.id == ref.projectID }?.thread ?? .navy,
+                       otherSessions: otherSessions)
                 .fadesUnderTitle()
                 .overlay {
                     StartSlot(isStart: isStart, isSessionLeaving: isLeaving, hasNoFolder: hasNoFolder,
@@ -233,6 +236,12 @@ private struct SessionDetail: View {
         .allowsHitTesting(!isLeaving)
         .focusedSceneValue(\.composerActions,
                            controller.canSend && !isLeaving ? ComposerActions(addFiles: addFiles) : nil)
+    }
+
+    private var otherSessions: OtherSessions {
+        OtherSessions(isLinked: { workspace.session(for: $0, near: ref) != nil },
+                      onOpen: { if let session = workspace.session(for: $0, near: ref) { workspace.open(session) } },
+                      isPaused: workspace.isFamilyPaused(ref), onContinue: { workspace.continueFamily(of: ref) })
     }
 
     // MARK: - Panel
