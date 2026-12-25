@@ -9,6 +9,7 @@ struct DrawingView: View {
     @State private var showsCode: Bool
     @State private var failed = false
     @Environment(\.rowToggleRelay) private var rowToggles
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(title: String, code: String, showsCode: Bool = false) {
         self.title = title
@@ -33,7 +34,7 @@ struct DrawingView: View {
                 }
                 Button {
                     rowToggles?.onToggle(!showsCode)
-                    withAnimation(.easeInOut(duration: 0.2)) { showsCode.toggle() }
+                    withAnimation(Motion.move.move(reduceMotion: reduceMotion)) { showsCode.toggle() }
                 } label: {
                     Image(systemName: showsCode ? "chevron.up" : "chevron.down")
                         .font(.symbol(9, .semibold))

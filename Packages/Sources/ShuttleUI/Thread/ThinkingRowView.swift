@@ -9,6 +9,7 @@ struct ThinkingRowView: View {
 
     @State private var isExpanded: Bool
     @Environment(\.rowToggleRelay) private var rowToggles
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(text: String, durationMs: Int?, isStreaming: Bool, expanded: Bool = false) {
         self.text = text
@@ -29,7 +30,7 @@ struct ThinkingRowView: View {
     private var header: some View {
         Button {
             rowToggles?.onToggle(!isExpanded)
-            withAnimation(.easeInOut(duration: 0.2)) { isExpanded.toggle() }
+            withAnimation(Motion.move.move(reduceMotion: reduceMotion)) { isExpanded.toggle() }
         } label: {
             HStack(spacing: 6) {
                 Image(systemName: "brain")

@@ -37,7 +37,7 @@ private struct TaskChipLabel: View {
         .font(.system(size: TypeSize.detail))
         .padding(.horizontal, 12)
         .frame(height: 30)
-        .background(ActivityPalette.taskChip.opacity(isHovered ? 0.8 : 1), in: Capsule())
+        .hoverFill(ActivityPalette.taskChip.opacity(isHovered ? 0.8 : 1), in: Capsule(), isHovered: isHovered)
         .contentShape(Capsule())
         .onHover { isHovered = $0 }
         .accessibilityElement(children: .combine)

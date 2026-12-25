@@ -10,6 +10,7 @@ struct ToolRowView: View {
 
     @State private var isExpanded: Bool
     @Environment(\.rowToggleRelay) private var rowToggles
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.programName) private var programName
     @Environment(\.imageRelay) private var imageRelay
 
@@ -31,7 +32,7 @@ struct ToolRowView: View {
             if canExpand {
                 Button {
                     rowToggles?.onToggle(!isExpanded)
-                    withAnimation(.easeInOut(duration: 0.2)) { isExpanded.toggle() }
+                    withAnimation(Motion.move.move(reduceMotion: reduceMotion)) { isExpanded.toggle() }
                 } label: {
                     header.contentShape(Rectangle())
                 }

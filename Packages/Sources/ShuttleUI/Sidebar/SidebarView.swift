@@ -33,6 +33,7 @@ public struct SidebarView: View {
     @State private var failure: String?
     @State private var lastAddedProjectID: UUID?
     @State private var folderDrag = FolderDrag()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public init(workspace: Workspace, notices: InAppNotices = InAppNotices(), advisories: [String] = [],
                 onDeleteFinished: @escaping () -> Void = {}, onSettings: @escaping () -> Void = {}) {
@@ -197,7 +198,7 @@ public struct SidebarView: View {
     }
 
     private func moveFolder(_ id: UUID, to landing: FolderOrder.Landing) {
-        withAnimation(.easeInOut(duration: 0.15)) { workspace.moveSection(id, before: landing.next) }
+        withAnimation(Motion.move.move(reduceMotion: reduceMotion)) { workspace.moveSection(id, before: landing.next) }
     }
 
     // MARK: - Context menus
@@ -365,7 +366,7 @@ public struct SidebarView: View {
     }
 
     private func toggleExpanded(_ id: UUID) {
-        withAnimation(.easeInOut(duration: 0.15)) {
+        withAnimation(Motion.move.move(reduceMotion: reduceMotion)) {
             setExpanded(id, !expandedProjects.contains(id))
         }
     }
@@ -498,6 +499,7 @@ private struct SectionHeader: View {
                         .rotationEffect(.degrees(isExpanded ? 90 : 0))
                         .frame(width: 10)
                         .opacity(isExpanded && !isHovering ? 0 : 1)
+                        .animation(Motion.quick.fade(), value: isHovering)
                         .accessibilityHidden(true)
                     Spacer(minLength: 4)
                     if !isExpanded { ClosedSectionCount(workspace: workspace, projectID: project.id) }
@@ -517,6 +519,7 @@ private struct SectionHeader: View {
             .help(newSession)
             .accessibilityLabel(newSession)
             .opacity(isHovering ? 1 : 0)
+            .animation(Motion.quick.fade(), value: isHovering)
         }
         .frame(height: SidebarMetrics.folderRow)
         .onHover { isHovering = $0 }

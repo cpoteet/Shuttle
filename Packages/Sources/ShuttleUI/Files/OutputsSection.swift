@@ -106,8 +106,7 @@ private struct OutputRow: View {
             }
             .padding(.horizontal, 6)
             .padding(.vertical, 4)
-            .background(Corner.shape(Corner.row)
-                .fill(isHovered ? ActivityPalette.hover : .clear))
+            .hoverFill(isHovered ? ActivityPalette.hover : .clear, in: Corner.shape(Corner.row), isHovered: isHovered)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

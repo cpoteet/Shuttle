@@ -24,6 +24,7 @@ struct MainWindow: View {
     private struct ShownSession {
         let ref: SessionRef
         let controller: SessionController
+        let fadesIn: Bool
     }
 
     private struct LoadKey: Equatable {
@@ -44,7 +45,7 @@ struct MainWindow: View {
                 .background { ShuttleTheme.window.ignoresSafeArea() }
                 .navigationTitle(title)
                 .navigationSubtitle(projectName)
-                .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+                .plainToolbar(hasThread: shown != nil && workspace.selection != nil)
                 .toolbar {
                     ActivityToolbarItem(isActivityOn: $activityPanelShown, details: details,
                                         controller: shownController,
@@ -72,7 +73,7 @@ struct MainWindow: View {
             SessionDetail(workspace: workspace, notices: notices, ref: shown.ref, controller: shown.controller,
                           density: density, drafts: drafts, details: details, intake: intake,
                           engines: workspace.engineDescriptors, isLeaving: shown.ref != workspace.selection,
-                          hidesThread: isSwitchSlow)
+                          hidesThread: isSwitchSlow, fadesIn: shown.fadesIn)
                 .id(shown.ref)
         } else if workspace.selection == nil {
             Text("Choose a session or press ⌘N.")
@@ -123,8 +124,18 @@ struct MainWindow: View {
         let controller = await workspace.controller(for: ref)
         slow.cancel()
         guard !Task.isCancelled, workspace.selection == ref else { return }
+        let replacesAnother = shown.map { $0.ref != ref } ?? false
+        let fadesIn = replacesAnother && !isSwitchSlow
         isSwitchSlow = false
-        shown = ShownSession(ref: ref, controller: controller)
+        shown = ShownSession(ref: ref, controller: controller, fadesIn: fadesIn)
+    }
+}
+
+private extension View {
+    // See docs/notes/implementation-notes.md#title
+    func plainToolbar(hasThread: Bool) -> some View {
+        let threadHidesIt = if #available(macOS 26.0, *) { hasThread } else { false }
+        return toolbarBackgroundVisibility(threadHidesIt ? .automatic : .hidden, for: .windowToolbar)
     }
 }
 
@@ -158,6 +169,7 @@ private struct SessionDetail: View {
     /// Another session is loading: this one still shows, but nothing can reach it.
     let isLeaving: Bool
     let hidesThread: Bool
+    let fadesIn: Bool
 
     @AppStorage(activityPanelKey) private var activityPanelShown = true
     @State private var focusedTaskID: String?
@@ -179,12 +191,13 @@ private struct SessionDetail: View {
     }
 
     var body: some View {
-        SessionLayout(content: panelContent) {
+        SessionLayout(content: panelContent, moves: !isLeaving) {
             ThreadView(controller: controller, density: density, skillNames: catalog.mentionableNames,
                        onShowTask: showTask,
                        onOpenFile: { details.show(.file($0, folder: controller.request.folder)) })
                 .overlay { StartSlot(workspace: workspace, ref: ref, controller: controller) { openMenu = .folder } }
                 .opacity(isLeaving && hidesThread ? 0 : 1)
+                .fadesIn(fadesIn)
                 .fadesUnderTitle()
                 .overlay(alignment: .top) { NoticePill(notices: notices, workspace: workspace) }
         } composer: {

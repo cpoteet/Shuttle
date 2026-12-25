@@ -252,8 +252,8 @@ struct ApprovalChoiceRow<Trailing: View>: View {
             trailing()
         }
         .opacity(isEnabled ? 1 : 0.45)
-        .background(isHovered || isDefault ? (isHovered ? ActivityPalette.menuHover : ActivityPalette.faintFill) : .clear,
-                    in: ApprovalLook.rowShape)
+        .hoverFill(isHovered ? ActivityPalette.menuHover : isDefault ? ActivityPalette.faintFill : .clear,
+                   in: ApprovalLook.rowShape, isHovered: isHovered)
         .onHover { isHovered = $0 }
     }
 }

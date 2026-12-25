@@ -48,17 +48,45 @@ enum AccessibilityText {
         await window.click(at: window.convertPoint(fromScreen: NSPoint(x: found.midX, y: found.midY)))
     }
 
-    private static func press(_ label: String, under element: NSObject) -> Bool {
-        func value(_ name: String) -> Any? {
-            let selector = NSSelectorFromString(name)
-            return element.responds(to: selector) ? element.perform(selector)?.takeUnretainedValue() : nil
+    /// The button VoiceOver reads as `label`, which stays the same object while SwiftUI keeps the view.
+    static func button(_ label: String, in view: NSView) async throws -> NSObject? {
+        readers += 1
+        if readers == 1 { setAssistive(true) }
+        defer {
+            readers -= 1
+            if readers == 0 { setAssistive(false) }
         }
+        for _ in 0..<40 {
+            if let button = button(label, under: view) { return button }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        return nil
+    }
+
+    @discardableResult
+    static func press(_ element: NSObject) -> Bool {
         let action = NSSelectorFromString("accessibilityPerformPress")
-        if value("accessibilityLabel") as? String == label, element.responds(to: action) {
-            typealias Press = @convention(c) (NSObject, Selector) -> Bool
-            if unsafeBitCast(element.method(for: action), to: Press.self)(element, action) { return true }
-        }
-        return ((value("accessibilityChildren") as? [NSObject]) ?? []).contains { press(label, under: $0) }
+        guard element.responds(to: action) else { return false }
+        typealias Press = @convention(c) (NSObject, Selector) -> Bool
+        return unsafeBitCast(element.method(for: action), to: Press.self)(element, action)
+    }
+
+    private static func button(_ label: String, under element: NSObject) -> NSObject? {
+        if value("accessibilityLabel", of: element) as? String == label,
+           element.responds(to: NSSelectorFromString("accessibilityPerformPress")) { return element }
+        return ((value("accessibilityChildren", of: element) as? [NSObject]) ?? []).lazy
+            .compactMap { button(label, under: $0) }.first
+    }
+
+    private static func press(_ label: String, under element: NSObject) -> Bool {
+        if value("accessibilityLabel", of: element) as? String == label, press(element) { return true }
+        return ((value("accessibilityChildren", of: element) as? [NSObject]) ?? [])
+            .contains { press(label, under: $0) }
+    }
+
+    private static func value(_ name: String, of element: NSObject) -> Any? {
+        let selector = NSSelectorFromString(name)
+        return element.responds(to: selector) ? element.perform(selector)?.takeUnretainedValue() : nil
     }
 
     private static var readers = 0
@@ -70,12 +98,9 @@ enum AccessibilityText {
     }
 
     private static func strings(in element: NSObject) -> [(text: String, frame: CGRect)] {
-        func value(_ name: String) -> Any? {
-            let selector = NSSelectorFromString(name)
-            return element.responds(to: selector) ? element.perform(selector)?.takeUnretainedValue() : nil
-        }
-        let own = [value("accessibilityLabel") as? String, value("accessibilityValue") as? String].compactMap { $0 }
+        let own = [value("accessibilityLabel", of: element) as? String,
+                   value("accessibilityValue", of: element) as? String].compactMap { $0 }
         let frame = (element as? any NSAccessibilityElementProtocol)?.accessibilityFrame() ?? .zero
-        return own.map { ($0, frame) } + ((value("accessibilityChildren") as? [NSObject]) ?? []).flatMap(strings)
+        return own.map { ($0, frame) } + ((value("accessibilityChildren", of: element) as? [NSObject]) ?? []).flatMap(strings)
     }
 }

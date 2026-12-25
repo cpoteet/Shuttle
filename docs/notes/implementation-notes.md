@@ -3121,6 +3121,8 @@ across the docking width keeps an open transcript and its scroll position. The o
 never the approval card, the message box or its bar: those must stay reachable, and the panel would hide the model chip.
 A tall card therefore leaves a short panel, which scrolls.
 
+**Panel moves.** See [Panel moves](#panel-moves).
+
 **Layout.** The session detail is a `VStack` of the thread, then the first pending approval card, the message box and
 its bar, in the 680 pt column with 12/24/18 padding and no divider; the right panel, [Activity](#activity-panel) or an
 open [detail](#detail-panel), draws its own hairline. The composer is a sibling below the
@@ -3222,10 +3224,15 @@ versions, rereads the models that are due (see [Catalog](#catalog)) and checks f
 
 ## Title
 
-The toolbar has no background and no line. `fadesUnderTitle()` lays the window's color over the top of the thread,
-solid behind the toolbar and fading out over the 24 pt below it, so no text shows behind the title. It is an overlay
-and not a mask, which would have the thread drawn again on every scroll. From macOS 26 on, the system's own scroll edge
-effect is turned off there. The sidebar and the right panel reach up beside it with their own backgrounds.
+The toolbar shows no background and no line. From macOS 26 on a thread without the scroll edge effect is enough for that,
+so there they are hidden only while no thread shows, and on macOS 15 always (`plainToolbar`). Hiding them makes the title bar transparent, and then AppKit works out
+which part of it drags the window from every view in the window, again on every scroll: 25 to 45% more work to scroll a
+thread of 200 rows and 12% more while a reply streams (`-[NSWindow _resetDragMargins]` in a sample).
+
+`fadesUnderTitle()` lays the window's color over the top of the thread, solid behind the toolbar and fading out over the
+24 pt below it, so no text shows behind the title. It is an overlay and not a mask, which would have the thread drawn
+again on every scroll. From macOS 26 on, the system's own scroll edge effect is turned off there. The sidebar and the
+right panel reach up beside it with their own backgrounds.
 
 ## Switching sessions
 
@@ -3234,6 +3241,44 @@ The session on screen stays until the one picked has loaded, so a switch never b
 disabled, so a send or an answer can't go to it, and the files and paste commands have no target. If loading takes more
 than 150 ms the old thread is hidden, so a conversation doesn't stand under another one's title; the message box and
 the panel stay. At launch there is no old session, and the detail is empty until the first one has loaded.
+
+The new thread fades in with `swap` (`fadesIn`), and only it: the title, the sidebar's row and the message box change at
+once. There is no fade at launch, after a slow load or when the same session is loaded again. The old thread is gone at
+once, since a [still picture](#panel-moves) of it takes too long. A detail that was open closes with the switch without
+sliding (`SessionLayout`'s `moves` is false while a session is leaving).
+
+## Panel moves
+
+`SessionLayout` lays the thread, the composer and the panel out in their final places in one pass and then shifts what is
+drawn: the panel by its width, the thread and the composer so that the left edge of the text starts where it was
+(`PanelMove`). That is half the panel's width while the column keeps its full 680 pt, and less below that; half the width
+there would start the text under the sidebar. Over a narrow thread only the panel moves. The shifts are
+`GeometryEffect`s with `ignoredByLayout()`, so no frame of a move lays out a row again, and text wraps once.
+
+**An interruption goes on from where things are.** `Lag` holds a shift as two sums, one for the thread and one for the
+panel, in points, so a wider panel that comes while another goes starts at the edge that one had. `start` jumps by each
+new distance in the pass that changes the layout, and `end` follows it with the animation; what is drawn is the difference.
+A second change therefore adds to the move that is under way. The body adds the distance itself while a move is due
+(`settled` isn't yet `content`), so no frame shows the new layout without its shift. `onChange` also runs at the first
+layout (`initial: true`): a panel opened before it would otherwise stay out of view. The animations are scoped to the
+effects (`animation(_:body:)`), so text that streams in meanwhile isn't animated. A resize is not a change of content and
+moves nothing.
+
+**What a frame costs.** A move is SwiftUI's own animation, so the main thread makes each frame, and nothing may be drawn
+again on the way. Shifts are rounded to whole pixels. The panel is a `geometryGroup()`: without one its title was drawn
+again in every frame of a close, waiting each time for WindowServer to let go of the layer. Then frames took up to
+28 ms, and `panel_200` showed holds of 300 ms, since the run loop never slept in between. The message box's text view is
+still drawn once a frame: AppKit does that whenever a text view moves in its window.
+
+**What closes is the panel itself**, kept until its move is over with the view it last had (`LastPanel`; `DetailPanel`
+keeps its entries the same way), out of reach for clicks, keys and VoiceOver. A still picture in its place was the first
+plan. Measured in Shuttle Perf with 200 rows at 1240 by 780 on a Retina screen (M5, 2026-12-24, medians of ten),
+`cacheDisplay` took 24 ms for the thread's visible part through its own scroll view, 57 ms through the window's content
+view, and 37 ms for Activity; `CALayer.render` took the same. More than 16 ms is a dropped frame, on top of the layout.
+The window server's own capture is fast, but needs an obsoleted call or the screen recording permission.
+
+Between Activity and a detail nothing slides: the new content fades in with `swap` over the panel's background. With
+Reduce Motion the panel fades in and out in place and the thread is where it belongs at once.
 
 ## New session start
 
@@ -3509,7 +3554,8 @@ cleared at every launch, so a run touches neither app's data nor the plan and st
 favor one, and prints medians. Judge by `minstr` (million instructions): CPU time depends on the clock. `ws_pct` is
 WindowServer's CPU over the scene, everything else on the screen included, so leave the Mac alone meanwhile, and run
 nothing else. Compare only builds that took turns in one run: the same build once took 60% more to scroll in another. `main_max_ms` is the longest the main run loop worked without waiting, and `main_over16` how often that
-was more than 16.7 ms.
+was more than 16.7 ms. Frames of an animation that follow each other without a pause count as one hold, so a long one
+during a move may be slow frames and not a blocked window.
 
 | Scene | What it plays |
 |---|---|
@@ -3775,6 +3821,20 @@ any literal radius or size in the views; the few allowed ones are bars and marks
 (21, 18, 16) are a list in `MarkdownView`. The log in a running task's card is 11.5, not 13: that card is narrow.
 
 A finished work row is a line of quiet text with a chevron, without a box.
+
+## Motion
+
+`Theme/Motion.swift` has the app's only timings: `quick` 0.15 s for hover, press and small fades, `swap` 0.2 s for one
+thing replacing another, `move` 0.32 s for panels, cards and rows, `send` 0.42 s for a sent message. All share one curve
+that starts fast and settles without bouncing. `move(reduceMotion:)` is nil with Reduce Motion, so what would move is
+there at once; `fade()` stays. `MotionTests` reads the sources for timings of their own. Two are named there: the light
+on a status row (0.9 s) and the highlight on a task (0.4 s) go out slowly so they are seen. Loops that run while an
+agent works keep theirs (see [Animations that run while an agent works](#animations-that-run-while-an-agent-works)).
+
+`hoverFill` fades only when the pointer comes or goes: a selected row, an open menu's chip or the keyboard's row in a
+menu changes at once. `SendStopButton` is one button in both states, for the message box and the side chat, so its
+symbols cross-fade. Its action asks which state holds at the click, not at the last redraw. ⌘. has an unseen button of
+its own that can only stop: a shortcut fires for a moment longer than its state holds, and would send what was typed.
 
 ## Codex connection
 

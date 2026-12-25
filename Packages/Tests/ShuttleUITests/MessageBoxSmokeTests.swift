@@ -171,6 +171,67 @@ struct MessageBoxSmokeTests {
         window.close()
     }
 
+    // MARK: - Send and Stop
+
+    private static func commandPeriod(in window: NSWindow) -> Bool {
+        window.performKeyEquivalent(with: NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: .command, timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: window.windowNumber, context: nil, characters: ".", charactersIgnoringModifiers: ".",
+            isARepeat: false, keyCode: 47)!)
+    }
+
+    @Test func sendAndStopAreOneButton() async throws {
+        let drafts = ComposerDrafts()
+        let controller = Self.controller()
+        let (window, _) = await Self.show(Self.box(drafts, controller: controller))
+        defer { window.close() }
+        let content = try #require(window.contentView)
+        drafts.draft(for: "a").text = "hello"
+        await Self.settle(content)
+        let send = try #require(try await AccessibilityText.button("Send", in: content))
+        controller.model.apply(.turnStarted(.agent))
+        await Self.settle(content)
+        #expect(!Self.commandPeriod(in: window))
+        #expect(drafts.draft(for: "a").text == "hello")
+
+        drafts.draft(for: "a").text = ""
+        await Self.settle(content)
+        let stop = try #require(try await AccessibilityText.button("Stop", in: content))
+        #expect(stop === send)
+        #expect(Self.commandPeriod(in: window))
+    }
+
+    @Test func commandPeriodNeverSendsADraftTypedJustBefore() async throws {
+        let drafts = ComposerDrafts()
+        let log = Log()
+        let controller = Self.controller()
+        let (window, _) = await Self.show(Self.box(drafts, controller: controller) { log.routes.append($0) })
+        defer { window.close() }
+        controller.model.apply(.turnStarted(.agent))
+        await Self.settle(try #require(window.contentView))
+        drafts.draft(for: "a").text = "half a thought"
+        _ = Self.commandPeriod(in: window)
+        #expect(log.routes.isEmpty)
+        #expect(drafts.draft(for: "a").text == "half a thought")
+        await controller.close()
+    }
+
+    @Test func aClickDoesWhatTheButtonSaysByThen() async throws {
+        let drafts = ComposerDrafts()
+        let log = Log()
+        let controller = Self.controller()
+        let (window, _) = await Self.show(Self.box(drafts, controller: controller) { log.routes.append($0) })
+        defer { window.close() }
+        let content = try #require(window.contentView)
+        controller.model.apply(.turnStarted(.agent))
+        await Self.settle(content)
+        let stop = try #require(try await AccessibilityText.button("Stop", in: content))
+        drafts.draft(for: "a").text = "typed a moment before the click"
+        AccessibilityText.press(stop)
+        #expect(log.routes == [.send])
+        await controller.close()
+    }
+
     @Test func aHeldReturnSendsNothing() async {
         let drafts = ComposerDrafts()
         let draft = drafts.draft(for: "a")

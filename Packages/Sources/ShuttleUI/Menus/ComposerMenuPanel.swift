@@ -68,7 +68,7 @@ struct MenuRowStyle: ButtonStyle {
                 .padding(.horizontal, 10)
                 .padding(.vertical, verticalPadding)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(fill, in: ComposerLook.rowShape)
+                .hoverFill(fill, in: ComposerLook.rowShape, isHovered: isHovered)
                 .contentShape(ComposerLook.rowShape)
                 .onHover { isHovered = $0 }
         }

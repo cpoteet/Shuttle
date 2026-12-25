@@ -125,7 +125,7 @@ struct SidebarRowStyle: ButtonStyle {
 
         var body: some View {
             configuration.label
-                .background(fill, in: shape)
+                .hoverFill(fill, in: shape, isHovered: isHovered)
                 .contentShape(shape)
                 .onHover { isHovered = $0 }
         }

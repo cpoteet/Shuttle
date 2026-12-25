@@ -22,6 +22,7 @@ struct ChangedFilesCard: View {
 
     @State private var showsAll = false
     @Environment(\.rowToggleRelay) private var rowToggles
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -54,7 +55,7 @@ struct ChangedFilesCard: View {
     private var showMoreRow: some View {
         Button {
             rowToggles?.onToggle(!showsAll)
-            withAnimation(.easeInOut(duration: 0.2)) { showsAll.toggle() }
+            withAnimation(Motion.move.move(reduceMotion: reduceMotion)) { showsAll.toggle() }
         } label: {
             Text(verbatim: showsAll ? "Show less" : "Show \(files.count - Self.filesShownFolded) more")
                 .font(.system(size: TypeSize.body))

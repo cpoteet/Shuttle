@@ -309,6 +309,7 @@ private struct FastModeRow: View {
 
 private struct SwitchTrack: View {
     let isOn: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Capsule()
@@ -321,7 +322,7 @@ private struct SwitchTrack: View {
                     .frame(width: 14, height: 14)
                     .padding(2)
             }
-            .animation(.easeOut(duration: 0.15), value: isOn)
+            .animation(Motion.quick.move(reduceMotion: reduceMotion), value: isOn)
             .accessibilityHidden(true)
     }
 }

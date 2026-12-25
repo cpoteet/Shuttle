@@ -47,8 +47,9 @@ The spec left these open. Say so if one is wrong.
 
 ## Status
 
-Tasks 1 to 5 are done and in one commit (2026-12-24). Chris tried the still look and chose it. Tasks 6 to 13 get
-sessions of their own, each starting from the commit before it. The stops for Chris stay where they are.
+Tasks 1 to 5 are done and in one commit (`5edbd89`, 2026-12-24). Chris tried the still look and chose it. Tasks 6 and 7
+are done too: one set of timings, Send and Stop as one button, panels that slide, sessions that fade in. Tasks 8 to 13
+get sessions of their own, each starting from the commit before it. The stops for Chris stay where they are.
 
 ## Built differently
 
@@ -69,16 +70,34 @@ Where the code differs from the text below, and why.
   internal.
 - **Task 5.** `workspace.json` is saved at launch when a folder had no thread. `FolderThread`'s order isn't the
   palette's: `ThreadMark` maps it with `paletteIndex`.
+- **Task 6.** The side chat's Ask and Stop are the same button (`SendStopButton`). Hover fades only on fills
+  (`hoverFill`), keyed on the pointer, so a selected row and the keyboard's row in a menu light at once. With Reduce
+  Motion a row opens at once, without a fade.
+- **Task 7, no pictures.** A still picture took 24 to 57 ms of a thread and 37 ms of Activity, over the 16 ms allowed, so
+  there is no `StillPicture` and no `StillPictureTests`. A new thread fades in with nothing leaving. A closing panel is
+  the panel itself, kept until its move is over with what it last showed: one panel, and an interruption goes on from
+  where it is.
+- **Task 7, the shift.** The thread moves so that the left edge of its text starts where it was. In a wide window that is
+  the 156 pt below; in a narrower one half the panel's width started the text under the sidebar. `PanelMove` therefore
+  also takes `oldWidth` and `available`. The tests of the moves are in `PanelMoveTests.swift`.
+- **Task 7, the title.** Part 1 hid the toolbar's background, which cost 44% more work to scroll. From
+  macOS 26 on it is hidden only while no thread shows; with one it looks the same without.
 
 ## What later tasks should know
 
 - **Measuring.** The baseline build is in `build/perf/baseline/`, which git ignores. If it is gone, check out `9e5708e`
   elsewhere, add `Shuttle/Perf`, `scripts/perf.sh` and the changes to `Shuttle.xcconfig` and `Shuttle/ShuttleApp.swift`,
-  and build it there. The still look has not been measured against it: Task 7 is the first to do so, so a miss there
-  may come from Tasks 2 to 5. Compare only within one `run baseline <name>`: the same build once took 60% more to scroll while
+  and build it there. `build/perf/still` is `5edbd89` and `build/perf/motion` is Tasks 1 to 7, to tell where a miss
+  comes from. `switch` holds the main thread 7 to 10 ms (2 to 3%) longer than the baseline since part 1; the cause
+  wasn't found. Compare only within one `run baseline <name>`: the same build once took 60% more to scroll while
   the Mac was in use. Leave the Mac alone meanwhile; one full run of two builds takes about 13 minutes.
-- **Task 6.** Literal durations left: `SidebarView` (2), `ActivityPanel` (3), `ChangedFilesCard`, `WorkSummaryView`,
-  `MessageBox`, `ModelPicker`, and others `grep` finds.
+- **Moving things.** Shift what is drawn with a `GeometryEffect` and `ignoredByLayout()`, in whole pixels, and scope the
+  animation with `animation(_:body:)`; `SessionLayout`'s `Lag` lets a second move add to the first. What moves as one
+  piece needs `geometryGroup()`, or its loose texts are drawn again in every frame. Look for that with `sample` before
+  anything else when `main_max_ms` jumps. `onChange` needs `initial: true` where a change can come before the first
+  layout. See the notes' "Panel moves".
+- **Pictures are too slow** for Task 10's cards as well: move the card itself.
+- **Trying a move.** Screenshots right after a click land in the middle of it and show what no test does.
 - **Task 8.** `StatusIcon(color:)` and the spinner's `tint` have no user in the app any more, only a test: a selected row
   keeps its icon's own color.
 - **Task 9.** A running work row still has its box (`Corner.row`) and `PulseRingView`.
@@ -90,7 +109,7 @@ Where the code differs from the text below, and why.
 - **Trying it.** Light mode without changing the Mac's:
   `open -g "build/Shuttle Dev.app" --args -NSRequiresAquaSystemAppearance YES`. Background control can't finish a drag or
   open a context menu.
-- **Not tried yet:** full screen, and VoiceOver by ear.
+- **Not tried yet:** full screen, VoiceOver by ear, and macOS 15.
 
 ## File Structure
 
@@ -235,11 +254,11 @@ Paths without a package below are under `Packages/Sources/ShuttleUI/`, tests und
 **Interfaces:**
 - Produces: `enum Motion: Double { case quick = 0.15, swap = 0.2, move = 0.32, send = 0.42 }` with `var curve: Animation`, `func fade() -> Animation` and `func move(reduceMotion: Bool) -> Animation?` (nil when true); `CAMediaTimingFunction.shuttle`
 
-- [ ] **Step 1: Write the failing tests.** `movesStopWithReduceMotionAndFadesStay`. `timingsComeFromMotion`: no literal `duration:` in the sources outside `Theme/Motion.swift` and the looping layers; the 0.9 s light on a status row and the 0.4 s highlight in Activity are the named exceptions. `sendAndStopAreOneButton`: when a turn starts, the button keeps its identity, its label goes from "Send" to "Stop", and ⌘. works only as Stop.
-- [ ] **Step 2: Run** `swift test --filter "MotionTests|MessageBoxSmokeTests"`. Expected: FAIL.
-- [ ] **Step 3: Replace the literals.** Rows opening and closing use `move`. Hover fills use `quick`.
-- [ ] **Step 4: Send and Stop** become one button with both symbols on it, cross-fading with `swap`. What a click does follows `showsStop` at the time of the click.
-- [ ] **Step 5: Run all tests.** Expected: PASS, `ThreadFollowingTests` included.
+- [x] **Step 1: Write the failing tests.** `movesStopWithReduceMotionAndFadesStay`. `timingsComeFromMotion`: no literal `duration:` in the sources outside `Theme/Motion.swift` and the looping layers; the 0.9 s light on a status row and the 0.4 s highlight in Activity are the named exceptions. `sendAndStopAreOneButton`: when a turn starts, the button keeps its identity, its label goes from "Send" to "Stop", and ⌘. works only as Stop.
+- [x] **Step 2: Run** `swift test --filter "MotionTests|MessageBoxSmokeTests"`. Expected: FAIL.
+- [x] **Step 3: Replace the literals.** Rows opening and closing use `move`. Hover fills use `quick`.
+- [x] **Step 4: Send and Stop** become one button with both symbols on it, cross-fading with `swap`. What a click does follows `showsStop` at the time of the click.
+- [x] **Step 5: Run all tests.** Expected: PASS, `ThreadFollowingTests` included.
 
 ---
 
@@ -254,17 +273,17 @@ Paths without a package below are under `Packages/Sources/ShuttleUI/`, tests und
 - Consumes: `Motion`
 - Produces: `@MainActor enum StillPicture { static func take(of view: NSView, in rect: CGRect) -> NSImage? }`; `struct PanelMove: Equatable { init(from: PanelPlacement, to: PanelPlacement, panelWidth: CGFloat); let panelOffset: CGFloat; let threadShift: CGFloat }`
 
-- [ ] **Step 1: Measure first.** Time `StillPicture.take` on the visible part of the 200-row thread and of the Activity panel, in the Task 1 build. Write the numbers in the notes. Over 16 ms, or a picture that differs from the screen: use the fallback from "Decisions" for that move and go on.
-- [ ] **Step 2: Write the failing tests:**
+- [x] **Step 1: Measure first.** Time `StillPicture.take` on the visible part of the 200-row thread and of the Activity panel, in the Task 1 build. Write the numbers in the notes. Over 16 ms, or a picture that differs from the screen: use the fallback from "Decisions" for that move and go on.
+- [x] **Step 2: Write the failing tests:**
   - `aMoveStartsWhereThingsWere`: hidden to docked with a 312 panel: `panelOffset` 312, `threadShift` 156. Docked to hidden: `threadShift` -156. Anything to over the thread: `threadShift` 0. Docked to docked at another width: `panelOffset` 0.
   - `layoutIsFinalAtOnce`: 50 ms after `content` changes, the frames equal those of the existing tests, so nothing is laid out again during the slide.
   - `aCloseDuringTheSlideEndsClosed`: open, then close after 100 ms; after 600 ms there is no panel and no picture, and the thread is at its full width with no shift.
   - `aResizeMovesNothing`: a new width without new content starts no move.
-- [ ] **Step 3: Run** `swift test --filter "SessionLayoutTests|StillPictureTests"`. Expected: FAIL.
-- [ ] **Step 4: Implement the panel.** The layout takes its final widths in one pass. The panel and the thread column get an `offset` from `PanelMove` that goes to 0 with `move`. On closing, a picture of the panel slides out in its place. Going between Activity and a detail is a `swap` fade. A toggle during a move starts from the offset on screen.
-- [ ] **Step 5: Implement switching** in `MainWindow`. When `shown` changes to another session, a picture of the old thread lies over the new one and fades out with `swap`, taking no clicks. After a slow load (`isSwitchSlow`) and at launch there is none. Title, sidebar row and message box change at once.
-- [ ] **Step 6: Run all tests**, then `scripts/perf.sh build motion && scripts/perf.sh run baseline motion`. Expected, against the baseline: `scroll_200`, `stream_200` and `idle` at most 5% more `minstr`; `main_max_ms` of `panel_200` and `switch` no higher. Add the numbers to `performance-warm-look.md`. A miss is fixed or simplified before Task 8.
-- [ ] **Step 7:** Update the notes' "Main window" and "Switching sessions".
+- [x] **Step 3: Run** `swift test --filter "SessionLayoutTests|StillPictureTests"`. Expected: FAIL.
+- [x] **Step 4: Implement the panel.** The layout takes its final widths in one pass. The panel and the thread column get an `offset` from `PanelMove` that goes to 0 with `move`. On closing, a picture of the panel slides out in its place. Going between Activity and a detail is a `swap` fade. A toggle during a move starts from the offset on screen.
+- [x] **Step 5: Implement switching** in `MainWindow`. When `shown` changes to another session, a picture of the old thread lies over the new one and fades out with `swap`, taking no clicks. After a slow load (`isSwitchSlow`) and at launch there is none. Title, sidebar row and message box change at once.
+- [x] **Step 6: Run all tests**, then `scripts/perf.sh build motion && scripts/perf.sh run baseline motion`. Expected, against the baseline: `scroll_200`, `stream_200` and `idle` at most 5% more `minstr`; `main_max_ms` of `panel_200` and `switch` no higher. Add the numbers to `performance-warm-look.md`. A miss is fixed or simplified before Task 8.
+- [x] **Step 7:** Update the notes' "Main window" and "Switching sessions".
 
 **Stop here: Chris tries the panels and switching.**
 

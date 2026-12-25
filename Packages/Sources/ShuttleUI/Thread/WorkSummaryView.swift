@@ -13,6 +13,7 @@ struct WorkSummaryView: View {
 
     @State private var isExpanded: Bool
     @Environment(\.rowToggleRelay) private var rowToggles
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(summary: WorkSummary, items: [ThreadItem], isRunning: Bool, streamingItemID: String?, startedAt: Date?,
          folder: URL, expanded: Bool = false) {
@@ -29,7 +30,7 @@ struct WorkSummaryView: View {
         VStack(alignment: .leading, spacing: 10) {
             Button {
                 rowToggles?.onToggle(!isExpanded)
-                withAnimation(.easeInOut(duration: 0.2)) { isExpanded.toggle() }
+                withAnimation(Motion.move.move(reduceMotion: reduceMotion)) { isExpanded.toggle() }
             } label: {
                 HStack(spacing: 7) {
                     if isRunning { PulseRingView() }

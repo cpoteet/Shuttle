@@ -129,6 +129,7 @@ private struct StatusAreaRow: View {
                 Corner.shape(Corner.row)
                     .fill(isLit ? ActivityPalette.link.opacity(0.2) : isOpen ? ActivityPalette.selected
                         : isHovering ? ActivityPalette.sidebarHover : .clear)
+                    .animation(Motion.quick.fade(), value: isHovering)
                     .padding(.horizontal, -SidebarRowModifier.highlightInset)
                     .animation(reduceMotion ? nil : .easeOut(duration: 0.9), value: isLit)
             }

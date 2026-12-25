@@ -9,6 +9,7 @@ public struct DetailPanel: View {
     private let sideChat: SideChatPanel?
     private let onClose: () -> Void
     @State private var loaders = Loaders()
+    @State private var last = LastEntries()
 
     /// `currentTask` reads a task's row as it stands, nil once it is gone.
     public init(details: PanelDetails, currentTask: @escaping (String) -> TaskItem?,
@@ -22,7 +23,7 @@ public struct DetailPanel: View {
     }
 
     public var body: some View {
-        let entries = details.entries
+        let entries = last.shown(details.entries)
         VStack(spacing: 0) {
             if let shown = entries.last { header(shown) }
             ZStack {
@@ -152,6 +153,16 @@ public struct DetailPanel: View {
             }
         case .sideChat:
             Text("Beside the main conversation")
+        }
+    }
+
+    /// A panel that slides out still shows what it had, though nothing is open any more.
+    private final class LastEntries {
+        private var entries: [PanelDetails.Entry] = []
+
+        func shown(_ open: [PanelDetails.Entry]) -> [PanelDetails.Entry] {
+            if !open.isEmpty { entries = open }
+            return entries
         }
     }
 

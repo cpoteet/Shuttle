@@ -25,10 +25,26 @@ import Testing
         }
     }
 
-    private static func frames(width: CGFloat, height: CGFloat = 520,
-                               content: PanelContent = .activity) async -> [String: CGRect] {
+    /// 50 ms after the layout first showed or, with `next`, after its content changed.
+    private static func frames(width: CGFloat, height: CGFloat = 520, content: PanelContent = .activity,
+                               then next: PanelContent? = nil) async -> [String: CGRect] {
         let seen = Seen()
-        let layout = SessionLayout(content: content) {
+        let host = NSHostingView(rootView: layout(content, seen))
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: width, height: height), styleMask: [.borderless],
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        try? await Task.sleep(for: .milliseconds(50))
+        guard let next else { return seen.frames }
+        host.rootView = layout(next, seen)
+        host.layoutSubtreeIfNeeded()
+        try? await Task.sleep(for: .milliseconds(50))
+        return seen.frames
+    }
+
+    private static func layout(_ content: PanelContent, _ seen: Seen) -> some View {
+        SessionLayout(content: content) {
             Part(name: "thread")
         } composer: {
             Part(name: "composer").frame(height: 130)
@@ -37,14 +53,6 @@ import Testing
         }
         .coordinateSpace(.named("window"))
         .onPreferenceChange(Frames.self) { frames in MainActor.assumeIsolated { seen.frames = frames } }
-        let host = NSHostingView(rootView: layout)
-        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: width, height: height), styleMask: [.borderless],
-                              backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = host
-        host.layoutSubtreeIfNeeded()
-        try? await Task.sleep(for: .milliseconds(50))
-        return seen.frames
     }
 
     @Test func aDetailTakesHalfWithinItsLimits() {
@@ -86,6 +94,19 @@ import Testing
         #expect(!panel.intersects(composer))
         #expect(thread.width == width && composer.width == width)
         #expect(composer.maxY == 520)
+    }
+
+    private nonisolated static let changes: [(CGFloat, PanelContent, PanelContent)] = [
+        (1000, .none, .activity), (1000, .none, .detail), (1000, .activity, .detail), (1000, .detail, .activity),
+        (500, .none, .activity), (1000, .activity, .none), (500, .detail, .none),
+    ]
+
+    /// The move that follows shifts what is drawn, never these frames.
+    @Test(arguments: changes) func layoutIsFinalAtOnce(width: CGFloat, from: PanelContent, to: PanelContent) async {
+        var expected = await Self.frames(width: width, content: to)
+        var frames = await Self.frames(width: width, content: from, then: to)
+        if to == .none { frames["panel"] = nil; expected["panel"] = nil }
+        #expect(frames == expected)
     }
 
     @Test func aHiddenPanelLeavesTheWholeWidth() async throws {

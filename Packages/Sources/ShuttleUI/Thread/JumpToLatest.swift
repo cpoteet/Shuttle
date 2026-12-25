@@ -23,7 +23,6 @@ struct JumpToLatest: View {
     let onJump: () -> Void
 
     @Environment(\.widthUnderPanel) private var widthUnderPanel
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ZStack {
@@ -40,7 +39,7 @@ struct JumpToLatest: View {
         }
         .padding(.bottom, 10)
         .padding(.trailing, widthUnderPanel)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: end.isAway)
+        .animation(Motion.quick.fade(), value: end.isAway)
     }
 }
 
@@ -60,7 +59,8 @@ private struct JumpButtonStyle: ButtonStyle {
             configuration.label
                 .foregroundStyle(ActivityPalette.chipText)
                 .frame(width: 34, height: 34)
-                .background(isHovered || configuration.isPressed ? ActivityPalette.hover : .clear, in: Circle())
+                .hoverFill(isHovered || configuration.isPressed ? ActivityPalette.hover : .clear, in: Circle(),
+                           isHovered: isHovered)
                 .background(ActivityPalette.card, in: Circle())
                 .overlay(Circle().strokeBorder(ActivityPalette.outline))
                 .overlay(alignment: .topTrailing) {

@@ -127,7 +127,7 @@ public struct ComposerChipButtonStyle: ButtonStyle {
 
         var body: some View {
             configuration.label
-                .modifier(ComposerChipFrame(background: background))
+                .modifier(ComposerChipFrame(background: background, isHovered: isHovered))
                 .onHover { isHovered = $0 }
         }
 
@@ -140,12 +140,13 @@ public struct ComposerChipButtonStyle: ButtonStyle {
 
 struct ComposerChipFrame: ViewModifier {
     let background: Color
+    var isHovered = false
 
     func body(content: Content) -> some View {
         content
             .padding(.horizontal, 10)
             .frame(height: 28)
-            .background(background, in: Capsule())
+            .hoverFill(background, in: Capsule(), isHovered: isHovered)
             .contentShape(Capsule())
     }
 }

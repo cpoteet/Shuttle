@@ -38,6 +38,7 @@ public struct ActivityPanel: View {
     @AppStorage("activity.tasks.collapsed") private var tasksCollapsed = false
     @AppStorage("activity.usage.collapsed") private var usageCollapsed = false
     @State private var highlightedTaskID: String?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public init(model: SessionModel, usage: [AgentUsage], reportsBackgroundTasks: Bool, canStop: Bool,
                 focusedTaskID: Binding<String?>, onStop: @escaping (String) -> Void,
@@ -117,7 +118,9 @@ public struct ActivityPanel: View {
         try? await Task.sleep(for: .milliseconds(60))
         guard !Task.isCancelled else { return }
         if model.tasks.contains(where: { $0.id == id }) {
-            withAnimation(.easeInOut(duration: 0.25)) { proxy.scrollTo(TaskSections.scrollID(id), anchor: .center) }
+            withAnimation(Motion.move.move(reduceMotion: reduceMotion)) {
+                proxy.scrollTo(TaskSections.scrollID(id), anchor: .center)
+            }
             highlightedTaskID = id
         }
         focusedTaskID = nil
@@ -130,11 +133,12 @@ struct ActivitySectionHeader<Trailing: View>: View {
     let title: String
     @Binding var isCollapsed: Bool
     @ViewBuilder var trailing: Trailing
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         HStack(alignment: .firstTextBaseline) {
             Button {
-                withAnimation(.easeInOut(duration: 0.2)) { isCollapsed.toggle() }
+                withAnimation(Motion.move.move(reduceMotion: reduceMotion)) { isCollapsed.toggle() }
             } label: {
                 HStack(spacing: 6) {
                     Text(verbatim: title)
@@ -199,8 +203,8 @@ struct ActivityChipButtonStyle: ButtonStyle {
         var body: some View {
             configuration.label
                 .foregroundStyle(ActivityPalette.chipText)
-                .background(Corner.shape(Corner.row)
-                    .fill(isHovered || configuration.isPressed ? ActivityPalette.hover : .clear))
+                .hoverFill(isHovered || configuration.isPressed ? ActivityPalette.hover : .clear,
+                           in: Corner.shape(Corner.row), isHovered: isHovered)
                 .opacity(isEnabled ? 1 : 0.4)
                 .contentShape(Rectangle())
                 .onHover { isHovered = $0 && isEnabled }

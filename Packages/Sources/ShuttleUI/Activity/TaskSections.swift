@@ -258,7 +258,7 @@ struct FinishedTaskRow: View {
         }
         .padding(.vertical, 6)
         .padding(.horizontal, 10)
-        .background(Corner.shape(Corner.row).fill(background))
+        .hoverFill(background, in: Corner.shape(Corner.row), isHovered: isHovered)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
     }

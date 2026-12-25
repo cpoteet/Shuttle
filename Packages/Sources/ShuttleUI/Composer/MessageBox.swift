@@ -61,7 +61,7 @@ public struct MessageBox<Plus: View, Bar: View>: View {
             bar
         }
         .frame(maxWidth: ComposerLook.maxWidth)
-        .animation(.easeOut(duration: 0.15), value: draft.notice)
+        .animation(Motion.quick.fade(), value: draft.notice)
         .onAppear { focusRequest += 1 }
         .onChange(of: draftKey) {
             show(.all)
@@ -126,26 +126,22 @@ public struct MessageBox<Plus: View, Bar: View>: View {
         controller.canSend && !draft.isEmpty && !draft.isSending && draft.pendingIntakes == 0
     }
 
-    @ViewBuilder private var sendButton: some View {
-        if showsStop {
-            Button(action: stop) {
-                Image(systemName: "stop.fill")
-                    .font(.symbol(10))
-            }
-            .buttonStyle(ComposerSendButtonStyle())
-            .keyboardShortcut(".", modifiers: .command)
-            .help("Stop (⌘.)")
-            .accessibilityLabel("Stop")
-        } else {
-            Button(action: submit) {
-                Image(systemName: "arrow.up")
-                    .font(.symbol(13, .semibold))
-            }
-            .buttonStyle(ComposerSendButtonStyle())
-            .disabled(!canSubmit)
-            .help("Send")
-            .accessibilityLabel("Send")
+    private var sendButton: some View {
+        SendStopButton(showsStop: showsStop, isEnabled: showsStop || canSubmit, label: showsStop ? "Stop" : "Send",
+                       help: showsStop ? "Stop (⌘.)" : nil) {
+            if showsStop { stop() } else { submit() }
         }
+        .background { if showsStop { stopShortcut } }
+    }
+
+    /// Its own button: the shortcut may outlast `showsStop` for a moment, and must never send.
+    private var stopShortcut: some View {
+        Button("Stop", action: stop)
+            .keyboardShortcut(".", modifiers: .command)
+            .focusable(false)
+            .opacity(0)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 
     private func stop() {
@@ -418,26 +414,6 @@ public struct ComposerAttachButton: View {
             guard response == .OK else { return }
             let urls = panel.urls
             Task { await draft.add(fileURLs: urls, intake: intake, onExtraFolder: onExtraFolder) }
-        }
-    }
-}
-
-struct ComposerSendButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        SendLook(configuration: configuration)
-    }
-
-    private struct SendLook: View {
-        let configuration: Configuration
-        @Environment(\.isEnabled) private var isEnabled
-
-        var body: some View {
-            configuration.label
-                .foregroundStyle(isEnabled ? ActivityPalette.onAccent : ActivityPalette.secondary)
-                .frame(width: ComposerLook.buttonSize, height: ComposerLook.buttonSize)
-                .background(Circle().fill(isEnabled ? ActivityPalette.accent : ActivityPalette.track))
-                .opacity(configuration.isPressed ? 0.8 : 1)
-                .contentShape(Circle())
         }
     }
 }

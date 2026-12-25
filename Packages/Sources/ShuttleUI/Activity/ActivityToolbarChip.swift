@@ -81,8 +81,8 @@ private struct ActivityChipStyle: ButtonStyle {
             configuration.label
                 .padding(.horizontal, 10)
                 .frame(height: 28)
-                .background(isOn || isHovered || configuration.isPressed ? ActivityPalette.hover : .clear,
-                            in: Capsule())
+                .hoverFill(isOn || isHovered || configuration.isPressed ? ActivityPalette.hover : .clear,
+                           in: Capsule(), isHovered: isHovered)
                 .contentShape(Capsule())
                 .onHover { isHovered = $0 }
         }

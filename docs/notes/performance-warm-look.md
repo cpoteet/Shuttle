@@ -30,3 +30,38 @@ Commit `9e5708e` with only the measuring build added.
 114,000 to 117,000 and 17,500 to 17,700, and the same build was back at the numbers above minutes later. What on the
 Mac caused it wasn't found; it was in use at the time. So a version is judged against the baseline of its own
 `perf.sh run baseline <name>`, not against this table, with the Mac left alone.
+
+## Panels and switching (Task 7)
+
+Tasks 1 to 7 together, against the baseline in one run on 2026-12-24.
+
+| Scene | minstr | against the baseline | cpu_pct | ws_pct | main_max_ms (baseline) | main_over16 (baseline) |
+|---|---|---|---|---|---|---|
+| idle | 3 | same | 0.03 | 2.0 | 1.2 (0.6) | 0 (0) |
+| working | 74 | same | 0.79 | 11.2 | 6.9 (7.3) | 0 (0) |
+| scroll_200 | 69,189 | -4% | 50.32 | 36.5 | 59.2 (60.4) | 1 (1) |
+| stream_200 | 12,828 | same | 26.43 | 18.1 | 58.4 (59.3) | 37 (35) |
+| panel_200 | 27,763 | +49% | 24.99 | 21.8 | 124.1 (118.1) | 31 (22) |
+| send_200 | 6,949 | -1% | 14.20 | 17.7 | 68.2 (67.9) | 15 (16) |
+| switch | 39,113 | +4% | 30.86 | 11.4 | 358.7 (348.8) | 22 (22) |
+| start_send | 421 | +28% | 5.90 | 9.3 | 31.3 (29.8) | 3 (3) |
+
+- **Within the limits:** `idle`, `working`, `scroll_200`, `stream_200`, and `send_200` to within chance.
+- **`panel_200`**: the runs overlap (112 to 132 ms, the baseline 105 to 125). The hold is the one new layout, as before.
+  The extra work is the frames of the move, which have no limit.
+- **`switch` is over its limit**, by 7 to 10 ms (2 to 3%), and the runs don't overlap. It comes from the still look,
+  not the fade: see the second table. What in it costs that wasn't found; two profiles show no one cause.
+- **`start_send`** overlaps too (28 to 33 ms, the baseline 30).
+
+A run before this one had `scroll_200` 44% and `stream_200` 12% over. That was the still look's hidden toolbar
+background, not the motion: see `implementation-notes.md`, "Title".
+
+After that run the toolbar's background was hidden again while no thread shows. Two small fixes from the code review
+(⌘., and a panel interrupted by a wider one) came later still and aren't measured. The code before those two, in one run
+with the baseline and with the still look alone (`5edbd89`):
+
+| Scene | minstr: baseline, still, final | main_max_ms: baseline, still, final |
+|---|---|---|
+| scroll_200 | 71,147, 88,389, 70,428 | 62.0, 63.3, 66.1 |
+| stream_200 | 12,813, 14,984, 12,706 | 55.1, 64.0, 59.8 |
+| switch | 38,175, 39,257, 38,493 | 349.4, 356.1, 357.0 |

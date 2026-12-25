@@ -6,8 +6,6 @@ public struct NoticePill: View {
     private let notices: InAppNotices
     private let workspace: Workspace
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
     public init(notices: InAppNotices, workspace: Workspace) {
         self.notices = notices
         self.workspace = workspace
@@ -33,7 +31,7 @@ public struct NoticePill: View {
         }
         .padding(.top, 12)
         .padding(.horizontal, 16)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: shown)
+        .animation(Motion.swap.fade(), value: shown)
         .onChange(of: shown, initial: true) { _, shown in
             guard let shown else { return }
             let text = Self.text(for: workspace.status(of: shown.ref))

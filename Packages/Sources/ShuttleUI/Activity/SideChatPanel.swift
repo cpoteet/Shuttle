@@ -84,22 +84,10 @@ public struct SideChatPanel: View {
         .padding(EdgeInsets(top: 10, leading: 14, bottom: 14, trailing: 14))
     }
 
-    @ViewBuilder private var sendButton: some View {
-        if chat.isWaiting {
-            Button { chat.stop() } label: {
-                Image(systemName: "stop.fill").font(.symbol(10))
-            }
-            .buttonStyle(ComposerSendButtonStyle())
-            .help("Stop the answer")
-            .accessibilityLabel("Stop the answer")
-        } else {
-            Button(action: send) {
-                Image(systemName: "arrow.up").font(.symbol(13, .semibold))
-            }
-            .buttonStyle(ComposerSendButtonStyle())
-            .disabled(chat.draft.allSatisfy(\.isWhitespace))
-            .help("Ask")
-            .accessibilityLabel("Ask")
+    private var sendButton: some View {
+        SendStopButton(showsStop: chat.isWaiting, isEnabled: chat.isWaiting || !chat.draft.allSatisfy(\.isWhitespace),
+                       label: chat.isWaiting ? "Stop the answer" : "Ask") {
+            if chat.isWaiting { chat.stop() } else { send() }
         }
     }
 
