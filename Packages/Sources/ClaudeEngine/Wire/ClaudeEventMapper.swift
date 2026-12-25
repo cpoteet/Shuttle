@@ -454,15 +454,15 @@ struct ClaudeEventMapper {
         let models = (old.map { "from \($0) " } ?? "") + "to \(new ?? "another model")"
         return switch reason {
         case "model_refusal_fallback":
-            "Claude switched \(models) for this reply, because the first model declined the request."
-        case "model_fallback": "Claude switched \(models) for this reply, because the first model wasn’t available."
-        default: "Claude switched this session \(models)."
+            "Claude Code switched \(models) for this reply, because the first model declined the request."
+        case "model_fallback": "Claude Code switched \(models) for this reply, because the first model wasn’t available."
+        default: "Claude Code switched this session \(models)."
         }
     }
 
     private static func refusal(of what: String) -> EngineEvent {
         .notice(id: "refused-" + UUID().uuidString, kind: .refused,
-                text: "Shuttle refused a request from Claude: \(what)")
+                text: "Shuttle refused a request from Claude Code: \(what)")
     }
 
     private mutating func replaceCommands(_ commands: [SlashCommand]) -> [EngineEvent] {

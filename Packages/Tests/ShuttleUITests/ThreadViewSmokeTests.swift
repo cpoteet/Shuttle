@@ -280,7 +280,7 @@ import Testing
     }
 
     @Test func aRefusedCallSaysWhoRefusedIt() {
-        func label(_ refuser: Refuser) -> String { ToolRowView.refusal(by: refuser, programName: "Codex") }
+        func label(_ refuser: Refuser) -> String { ToolRowView.refusal(by: refuser, agentName: "Codex") }
         #expect([Refuser.user, .agent, .hook, .unknown].map(label) == [
             "You denied this", "Refused by Codex", "Refused by a hook", "Declined",
         ])
@@ -740,7 +740,8 @@ import Testing
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 500), styleMask: [.borderless],
                               backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        window.contentView = NSHostingView(rootView: ThreadView(controller: controller, density: density))
+        window.contentView = NSHostingView(rootView: ThreadView(controller: controller, density: density)
+            .environment(\._accessibilityReduceMotion, false))
         window.orderFront(nil)
         window.contentView?.layoutSubtreeIfNeeded()
         return (controller.model, window)

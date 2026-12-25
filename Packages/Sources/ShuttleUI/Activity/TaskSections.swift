@@ -63,18 +63,11 @@ struct TaskSections: View {
             ActivitySectionHeader(title: "Background tasks", isCollapsed: $isCollapsed)
             if !isCollapsed {
                 if let message = Self.emptyMessage(groups, reportsTasks: reportsTasks) {
-                    if reportsTasks {
-                        RestingThreads()
-                            .padding(RunOut.around)
-                            .transition(RunOut())
-                    }
                     Text(verbatim: message)
                         .font(.system(size: TypeSize.detail))
                         .foregroundStyle(ActivityPalette.secondary)
                         .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: reportsTasks ? .center : .leading)
                         .padding(.horizontal, 4)
-                        .padding(.vertical, reportsTasks ? 4 : 0)
                         .transition(.opacity)
                 }
                 if !groups.running.isEmpty {
@@ -99,60 +92,6 @@ struct TaskSections: View {
             }
         }
         .animation(Motion.move.move(reduceMotion: reduceMotion), value: groups.running.map(\.id) + ["|"] + groups.finished.map(\.id))
-    }
-}
-
-struct RestingThreads: View {
-    nonisolated static let line: CGFloat = 3
-    nonisolated static let gap: CGFloat = 5
-    nonisolated static let height = 5 * line + 4 * gap
-
-    var body: some View {
-        VStack(spacing: Self.gap) {
-            ForEach(0..<5) { Capsule().fill(ActivityPalette.thread($0)).frame(height: Self.line) }
-        }
-        .accessibilityHidden(true)
-    }
-}
-
-/// The threads run out to the right, one after another, and in from the left.
-private struct RunOut: Transition {
-    static let around = EdgeInsets(top: 8, leading: 4, bottom: 0, trailing: 4)
-
-    func body(content: Content, phase: TransitionPhase) -> some View {
-        content.mask {
-            ThreadsLeft(out: phase == .didDisappear ? 1 : 0, awaited: phase == .willAppear ? 1 : 0)
-                .padding(Self.around)
-        }
-    }
-}
-
-nonisolated struct ThreadsLeft: Shape {
-    private static let threads = 5
-    private static let delay = 0.12
-
-    var out: Double
-    var awaited: Double
-
-    var animatableData: AnimatablePair<Double, Double> {
-        get { AnimatablePair(out, awaited) }
-        set { (out, awaited) = (newValue.first, newValue.second) }
-    }
-
-    func path(in rect: CGRect) -> Path {
-        func share(_ time: Double, of thread: Int) -> CGFloat {
-            let late = Double(thread) * Self.delay
-            return min(max((time - late) / (1 - Double(Self.threads - 1) * Self.delay), 0), 1)
-        }
-        let height = RestingThreads.line + RestingThreads.gap
-        var path = Path()
-        for thread in 0..<Self.threads {
-            let start = share(out, of: thread) * rect.width
-            let end = (1 - share(awaited, of: Self.threads - 1 - thread)) * rect.width
-            path.addRect(CGRect(x: rect.minX + start, y: rect.minY + CGFloat(thread) * height - RestingThreads.gap / 2,
-                                width: max(end - start, 0), height: height))
-        }
-        return path
     }
 }
 

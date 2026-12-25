@@ -10,19 +10,25 @@ public struct SessionStart: View {
     private let agentName: String
     private let ribbon: RibbonOnce
     private let isLeaving: Bool
+    private let counts: Bool
     private let onChangeFolder: () -> Void
 
+    private enum Play { case once, asked, drawn }
+
+    @State private var play = Play.once
     @State private var last = LastPlacement()
     @Environment(\.widthUnderPanel) private var widthUnderPanel
     @Environment(\.startPlacement) private var placement
 
+    /// Without `counts`, a ribbon that draws to its end plays again in the next new session.
     public init(place: FolderMenuItems.Place, folder: URL, agentName: String, ribbon: RibbonOnce,
-                isLeaving: Bool = false, onChangeFolder: @escaping () -> Void) {
+                isLeaving: Bool = false, counts: Bool = true, onChangeFolder: @escaping () -> Void) {
         self.place = place
         self.folder = folder
         self.agentName = agentName
         self.ribbon = ribbon
         self.isLeaving = isLeaving
+        self.counts = counts
         self.onChangeFolder = onChangeFolder
     }
 
@@ -32,7 +38,7 @@ public struct SessionStart: View {
         GeometryReader { proxy in
             if proxy.size.width - widthUnderPanel >= Self.minimumWidth {
                 VStack(spacing: 0) {
-                    art(ribbon.art(for: placement.art))
+                    art(placement.art)
                     greeting
                         .layoutPriority(1)
                         .opacity(isLeaving ? 0 : 1)
@@ -52,18 +58,31 @@ public struct SessionStart: View {
     private static let minimumWidth: CGFloat = 260
 
     @ViewBuilder
-    private func art(_ art: StartPlacement.Art) -> some View {
-        switch art {
+    private func art(_ room: StartPlacement.Art) -> some View {
+        switch room == .ribbon && play != .once ? .ribbon : ribbon.art(for: room) {
         case .none: EmptyView()
         case .mark:
-            RibbonView(isMark: true, isLeaving: isLeaving)
-                .padding(.bottom, 14)
+            Group {
+                if room == .ribbon {
+                    Button { play = .asked } label: { mark.contentShape(Rectangle()) }
+                        .buttonStyle(.plain)
+                        .help("Play the ribbon")
+                        .accessibilityLabel("Play the ribbon")
+                } else {
+                    mark
+                }
+            }
+            .padding(.bottom, 14)
         case .ribbon:
-            RibbonView(isLeaving: isLeaving)
-                .padding(.bottom, 24)
-                .onDisappear { ribbon.shown() }
+            RibbonView(isDrawn: play == .drawn, isLeaving: isLeaving) {
+                play = .drawn
+                if counts { ribbon.shown() }
+            }
+            .padding(.bottom, 24)
         }
     }
+
+    private var mark: some View { RibbonView(isMark: true, isLeaving: isLeaving) }
 
     private var greeting: some View {
         VStack(spacing: 8) {

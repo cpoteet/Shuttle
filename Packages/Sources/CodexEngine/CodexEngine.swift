@@ -8,7 +8,7 @@ extension EngineID {
 // See docs/notes/implementation-notes.md#codex-engine
 public struct CodexEngine: AgentEngine {
     public let descriptor = EngineDescriptor(
-        id: .codex, displayName: "OpenAI", programName: "Codex", cliName: "codex",
+        id: .codex, displayName: "Codex", cliName: "codex",
         capabilities: EngineCapabilities(
             acceptsInputMidTurn: true, canInterrupt: true, canStopTasks: true, changesModelInPlace: true,
             changesEffortInPlace: true, canUndoFiles: true,

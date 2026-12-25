@@ -58,11 +58,9 @@ longest hold (Task 12, Step 6): see `docs/notes/performance-warm-look.md`, "The 
 the whole change, and Codex once more at the end; what held up is fixed. One finding stays: when the panel opens over a
 new session in a small window, it covers the right end of the message box for a moment while both move.
 
-**Open for Chris:** whether Return's choice in a card stays a filled navy row (cream in dark) or becomes a pale row with a
-navy badge; and whether the five bare threads in Activity stay when nothing runs, which he found "kinda weird".
+After Task 13 came Chris's changes from trying it (2026-12-25): see "After Task 13" below.
 
-**Next in line:** the extra short waits at a send in a long thread; the gray strip over the sidebar in full
-screen.
+**Next in line:** the extra short waits at a send in a long thread.
 
 ## Built differently
 
@@ -119,6 +117,14 @@ Where the code differs from the text below, and why.
 - **Task 12.** The text's copy stands in the box's place from the moment of the send, and the box shows its placeholder
   again after the flight. A reader more than a window's height from the end jumps there.
 
+- **After Task 13, the ribbon.** It stood there finished instead of drawing itself, until the layout changed: the first
+  layout comes before the window. It now counts as played only when Chris could see it to its end, and a click on the
+  small S plays it.
+- **After Task 13, Chris's choices.** Return's choice on a card is a pale row with a filled key badge, no longer a navy
+  row. The five still threads in Activity are gone, with their way out.
+- **After Task 13, full screen.** The strip above the sidebar was the system's gray, and now and then the rest of it white.
+  `FullScreenTitle` hides both backgrounds, so the window's own colors show; see the notes' "Title".
+
 ## What later tasks should know
 
 - **`scripts/check-clis.sh` runs the whole suite on this Mac**, windows and all. Ask first when Chris wants his screen.
@@ -145,8 +151,7 @@ Where the code differs from the text below, and why.
 - **Trying it.** Light mode without changing the Mac's:
   `open -g "build/Shuttle Dev.app" --args -NSRequiresAquaSystemAppearance YES`. Background control can't finish a drag or
   open a context menu.
-- **Not tried yet:** VoiceOver by ear, and macOS 15. In full screen the strip over the sidebar is the system's gray, since
-  part 1.
+- **Not tried yet:** VoiceOver by ear, and macOS 15.
 
 ## File Structure
 

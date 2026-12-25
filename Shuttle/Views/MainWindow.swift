@@ -21,6 +21,7 @@ struct MainWindow: View {
     @State private var drafts = ComposerDrafts()
     @State private var details = PanelDetails()
     @State private var ribbon = RibbonOnce()
+    @State private var fullScreenTitle = FullScreenTitle()
 
     private struct ShownSession {
         let ref: SessionRef
@@ -53,10 +54,12 @@ struct MainWindow: View {
                                         isSwitching: shown?.ref != workspace.selection)
                 }
         }
+        .environment(\.fullScreenTitle, fullScreenTitle)
         .frame(minWidth: 900, minHeight: 520)
         .background(WindowReader { window in
             pasteFallback.install(in: window)
             pasteFallback.target = pasteTarget
+            fullScreenTitle.install(in: window)
         })
         .task { await workspace.refresh() }
         .onChange(of: workspace.selection) { _, selection in
@@ -202,7 +205,8 @@ private struct SessionDetail: View {
                        onOpenFile: { details.show(.file($0, folder: controller.request.folder)) })
                 .fadesUnderTitle()
                 .overlay {
-                    StartSlot(isStart: isStart, hasNoFolder: hasNoFolder, controller: controller, ribbon: ribbon) {
+                    StartSlot(isStart: isStart, isSessionLeaving: isLeaving, hasNoFolder: hasNoFolder,
+                              controller: controller, ribbon: ribbon) {
                         openMenu = .folder
                     }
                 }
@@ -437,6 +441,7 @@ private struct ApprovalSlot: View {
 /// The start, which stays a moment after the first message to leave.
 private struct StartSlot: View {
     let isStart: Bool
+    let isSessionLeaving: Bool
     let hasNoFolder: Bool
     let controller: SessionController
     let ribbon: RibbonOnce
@@ -444,9 +449,10 @@ private struct StartSlot: View {
 
     @State private var isHere: Bool
 
-    init(isStart: Bool, hasNoFolder: Bool, controller: SessionController, ribbon: RibbonOnce,
+    init(isStart: Bool, isSessionLeaving: Bool, hasNoFolder: Bool, controller: SessionController, ribbon: RibbonOnce,
          onChangeFolder: @escaping () -> Void) {
         self.isStart = isStart
+        self.isSessionLeaving = isSessionLeaving
         self.hasNoFolder = hasNoFolder
         self.controller = controller
         self.ribbon = ribbon
@@ -459,7 +465,7 @@ private struct StartSlot: View {
             if isStart || isHere {
                 SessionStart(place: hasNoFolder ? .noFolder : .folder, folder: controller.request.folder,
                              agentName: controller.agentName, ribbon: ribbon, isLeaving: !isStart,
-                             onChangeFolder: onChangeFolder)
+                             counts: !isSessionLeaving, onChangeFolder: onChangeFolder)
             }
         }
         .task(id: isStart) {

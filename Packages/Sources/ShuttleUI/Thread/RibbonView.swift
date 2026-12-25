@@ -7,14 +7,20 @@ struct RibbonView: View {
     private static let markSize = CGSize(width: 84, height: 44)
 
     var isMark = false
+    /// It has drawn itself here before, so it is there at once.
+    var isDrawn = false
     let isLeaving: Bool
+    /// Once it has drawn to its end where the user could see it.
+    var onDrawn: () -> Void = {}
 
     @State private var hasShown = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        LoopingLayers(make: { RibbonLayerView(drawsItself: !isMark) }, isStill: reduceMotion) {
+        LoopingLayers(make: { RibbonLayerView(drawsItself: !isMark && !isDrawn, runsOut: !isMark) },
+                      isStill: reduceMotion) {
             $0.isLeaving = isLeaving
+            $0.onDrawn = onDrawn
         }
         .frame(width: isMark ? Self.markSize.width : nil, height: isMark ? Self.markSize.height : nil)
         .frame(maxHeight: isMark ? nil : Self.height)
@@ -36,15 +42,19 @@ final class RibbonLayerView: LoopingLayerView {
     private static let leaveGap = 0.025
 
     private let drawsItself: Bool
+    private let runsOut: Bool
     private let stripes = (0..<5).map { _ in CAShapeLayer() }
-    private var hasDrawn = false
+    private var hasBegun = false
+    private var end: Task<Void, Never>?
 
+    var onDrawn: () -> Void = {}
     var isLeaving = false {
-        didSet { if isLeaving, !oldValue, drawsItself { runOut() } }
+        didSet { if isLeaving, !oldValue, runsOut { runOut() } }
     }
 
-    init(drawsItself: Bool) {
+    init(drawsItself: Bool, runsOut: Bool = true) {
         self.drawsItself = drawsItself
+        self.runsOut = runsOut
         super.init(frame: .zero)
         clipsToBounds = true
     }
@@ -70,9 +80,25 @@ final class RibbonLayerView: LoopingLayerView {
             stripe.path = Self.curve(in: bounds, radius: tile * 0.125, turn: tile * 0.09, offset: start + width / 2,
                                      isFlipped: layer?.contentsAreFlipped() == true)
         }
-        if drawsItself, !hasDrawn, window != nil, !bounds.isEmpty {
-            hasDrawn = true
-            drawIn()
+        beginIfReady()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil { end?.cancel() } else { beginIfReady() }
+    }
+
+    /// The first layout can come before the window or after it.
+    private func beginIfReady() {
+        guard drawsItself, !hasBegun, window != nil, !bounds.isEmpty else { return }
+        hasBegun = true
+        drawIn()
+        let time = isStill ? Motion.swap.rawValue : Self.drawTime + Double(stripes.count - 1) * Self.drawGap
+        end = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(time))
+            guard !Task.isCancelled, let self, !isLeaving,
+                  window?.occlusionState.contains(.visible) == true else { return }
+            onDrawn()
         }
     }
 

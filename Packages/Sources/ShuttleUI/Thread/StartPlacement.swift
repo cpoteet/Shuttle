@@ -46,7 +46,7 @@ extension EnvironmentValues {
     @Entry var startPlacement = StartPlacement.atTheBottom
 }
 
-/// The ribbon draws itself once after Shuttle opens; later new sessions show the small S.
+/// The ribbon draws itself once after Shuttle opens; later new sessions show the small S, which plays it on a click.
 @MainActor @Observable public final class RibbonOnce {
     private var hasShown = false
 

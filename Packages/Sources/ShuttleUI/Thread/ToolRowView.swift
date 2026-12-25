@@ -11,7 +11,7 @@ struct ToolRowView: View {
     @State private var isExpanded: Bool
     @Environment(\.rowToggleRelay) private var rowToggles
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.programName) private var programName
+    @Environment(\.agentName) private var agentName
     @Environment(\.imageRelay) private var imageRelay
 
     init(call: ToolCall, result: ToolResult?, isRunning: Bool, expanded: Bool = false) {
@@ -42,7 +42,7 @@ struct ToolRowView: View {
             }
 
             if let refuser = result?.refusedBy {
-                Text(verbatim: Self.refusal(by: refuser, programName: programName))
+                Text(verbatim: Self.refusal(by: refuser, agentName: agentName))
                     .font(.system(size: TypeSize.small))
                     .foregroundStyle(ShuttleTheme.warning)
             }
@@ -119,10 +119,10 @@ struct ToolRowView: View {
         images.first { $0.id == image.id }?.data
     }
 
-    static func refusal(by refuser: Refuser, programName: String) -> String {
+    static func refusal(by refuser: Refuser, agentName: String) -> String {
         switch refuser {
         case .user: "You denied this"
-        case .agent: "Refused by \(programName.isEmpty ? "the agent" : programName)"
+        case .agent: "Refused by \(agentName.isEmpty ? "the agent" : agentName)"
         case .hook: "Refused by a hook"
         case .unknown: "Declined"
         }
@@ -158,7 +158,7 @@ struct ToolRowView: View {
 
 extension EnvironmentValues {
     /// The program behind the agent of the thread a row is in.
-    @Entry var programName = ""
+    @Entry var agentName = ""
 }
 
 struct CappedScrollText: View {

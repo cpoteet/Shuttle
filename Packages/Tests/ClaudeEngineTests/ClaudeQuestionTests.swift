@@ -111,9 +111,9 @@ import Testing
             }
             #expect(await log.wait { Self.notices($0).count == 3 })
             #expect(Self.notices(log.events) == [
-                "Shuttle refused a request from Claude: it asked for something Shuttle can’t show yet (brand_new).",
-                "Shuttle refused a request from Claude: it asked to use a tool in a way Shuttle can’t read.",
-                "Shuttle refused a request from Claude: a tool server asked for something Shuttle can’t show yet.",
+                "Shuttle refused a request from Claude Code: it asked for something Shuttle can’t show yet (brand_new).",
+                "Shuttle refused a request from Claude Code: it asked to use a tool in a way Shuttle can’t read.",
+                "Shuttle refused a request from Claude Code: a tool server asked for something Shuttle can’t show yet.",
             ])
         }
         #expect(drift.entries().map(\.name) == ["control_request:brand_new", "control_request:can_use_tool",
@@ -195,9 +195,9 @@ import Testing
     }
 
     @Test(arguments: [
-        ("model_refusal_fallback", "Claude switched from a to b for this reply, because the first model declined the request."),
-        ("model_fallback", "Claude switched from a to b for this reply, because the first model wasn’t available."),
-        ("model_consent_fallback", "Claude switched this session from a to b."),
+        ("model_refusal_fallback", "Claude Code switched from a to b for this reply, because the first model declined the request."),
+        ("model_fallback", "Claude Code switched from a to b for this reply, because the first model wasn’t available."),
+        ("model_consent_fallback", "Claude Code switched this session from a to b."),
     ])
     func aSwitchToAnotherModelIsShown(subtype: String, text: String) {
         #expect(Self.notices(Self.map(

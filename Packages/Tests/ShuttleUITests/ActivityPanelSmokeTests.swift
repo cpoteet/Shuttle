@@ -120,26 +120,6 @@ import Testing
         _ = Self.host(model, usage: [])
     }
 
-    @Test func theRestingThreadsRunOutOneAfterAnother() {
-        let rect = CGRect(x: 0, y: 0, width: 200, height: RestingThreads.height)
-        func widths(out: Double, awaited: Double) -> [CGFloat] {
-            let path = ThreadsLeft(out: out, awaited: awaited).path(in: rect)
-            return (0..<5).map { thread in
-                let top = CGFloat(thread) * (RestingThreads.line + RestingThreads.gap)
-                let edges = [top + 0.1, top + RestingThreads.line - 0.1].map { y in
-                    stride(from: 0.5, to: 200, by: 1).filter { path.contains(CGPoint(x: $0, y: y)) }.count
-                }
-                #expect(edges[0] == edges[1], "a thread is never cut lengthwise")
-                return CGFloat(edges[0])
-            }
-        }
-        #expect(widths(out: 0, awaited: 0) == [200, 200, 200, 200, 200])
-        #expect(widths(out: 1, awaited: 0) == [0, 0, 0, 0, 0])
-        #expect(widths(out: 0, awaited: 1) == [0, 0, 0, 0, 0])
-        let leaving = widths(out: 0.4, awaited: 0)
-        #expect(leaving == leaving.sorted() && leaving[0] < leaving[4], "\(leaving)")
-    }
-
     @Test func fullModelShowsItsChecklistAndTasks() {
         let model = Self.fullModel()
         #expect(ChecklistSection.isShown(model.checklist))

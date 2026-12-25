@@ -693,7 +693,7 @@ func withTempFolder<T>(_ body: (URL) async throws -> T) async throws -> T {
                                               canUndoFiles: true, permissionModes: modes, supportsFastMode: true,
                                               attachmentKinds: [.image, .document, .file], addsFoldersInPlace: true,
                                               noFolderModes: ["default", "plan"], opensAhead: true, canSendNow: true)
-        #expect(ClaudeEngine().descriptor == EngineDescriptor(id: .claude, displayName: "Claude", cliName: "claude",
+        #expect(ClaudeEngine().descriptor == EngineDescriptor(id: .claude, displayName: "Claude Code", cliName: "claude",
                                                               capabilities: capabilities,
                                                               bundledCatalog: ClaudeBundledCatalog.catalog,
                                                               usagePageURL: URL(string: "https://claude.ai/settings/usage"),

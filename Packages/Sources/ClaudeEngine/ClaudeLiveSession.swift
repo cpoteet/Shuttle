@@ -764,7 +764,7 @@ actor ClaudeLiveSession: LiveSession {
         let code = exitCode ?? -1
         let stderrText = String(decoding: stderrTail, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
         if endedWithoutExit {
-            continuation.yield(.failure(message: "Claude did not exit after being stopped."))
+            continuation.yield(.failure(message: "Claude Code did not exit after being stopped."))
         } else if !stoppedBySignal, !group.wasTerminated, code != 0, !stderrText.isEmpty {
             continuation.yield(.failure(message: stderrText))
         }

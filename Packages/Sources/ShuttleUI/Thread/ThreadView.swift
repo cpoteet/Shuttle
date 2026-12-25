@@ -93,7 +93,7 @@ public struct ThreadView: View {
         .overlay(alignment: .bottom) { JumpToLatest(end: end, onJump: goToTheEnd) }
         .environment(\.rowToggleRelay, rowToggles)
         .environment(\.imageRelay, imageRelay)
-        .environment(\.programName, controller.programName)
+        .environment(\.agentName, controller.agentName)
         .onAppear {
             rowToggles.onToggle = readerToggledRow
             rowToggles.onTogglePill = readerToggledPill
@@ -243,7 +243,8 @@ public struct ThreadView: View {
         if follow.isFollowing {
             rideToTheEnd()
         } else {
-            ride.start(reduceMotion ? .quick : .move, holdsPlace: true, while: { true }, onEnd: {})
+            ride.start(reduceMotion ? .quick : .move, holdsPlace: true, glides: !reduceMotion, while: { true },
+                       onEnd: {})
         }
     }
 

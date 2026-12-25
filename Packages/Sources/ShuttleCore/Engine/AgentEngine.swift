@@ -100,8 +100,6 @@ public struct CompanionApp: Sendable, Equatable {
 public struct EngineDescriptor: Sendable, Equatable {
     public let id: EngineID
     public let displayName: String
-    /// The program behind the agent, named where it acts by itself, such as refusing a call.
-    public let programName: String
     public let cliName: String
     public let capabilities: EngineCapabilities
     /// Models and commands to offer before a live session reports its own.
@@ -114,14 +112,12 @@ public struct EngineDescriptor: Sendable, Equatable {
     /// What a side chat knows and can do.
     public let sideChatNote: String
 
-    public init(id: EngineID, displayName: String, programName: String? = nil, cliName: String,
-                capabilities: EngineCapabilities,
+    public init(id: EngineID, displayName: String, cliName: String, capabilities: EngineCapabilities,
                 bundledCatalog: EngineCatalog, usagePageURL: URL? = nil,
                 deletedHistoryNote: String = "Its history moves to the Trash.", companionApp: CompanionApp? = nil,
                 sideChatNote: String = "") {
         self.id = id
         self.displayName = displayName
-        self.programName = programName ?? displayName
         self.cliName = cliName
         self.capabilities = capabilities
         self.bundledCatalog = bundledCatalog

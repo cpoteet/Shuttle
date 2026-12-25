@@ -91,8 +91,8 @@ import Testing
     static let pickedAnswer = box.with("picked answer", ActivityPalette.selected)
     static let goldBadge = pickedAnswer.with("key badge on a picked answer", ActivityPalette.menuHover)
     static let accent = Surface(name: "accent", layers: [ShuttleTheme.accent])
-    static let hoveredAccent = box.with("Return's choice under the pointer", ShuttleTheme.accent.opacity(0.88))
-    static let accentBadge = accent.with("key badge on the accent", KeyBadge.accentFill)
+    static let returnChoice = box.with("Return's choice", ActivityPalette.returnChoice)
+    static let hoveredReturnChoice = box.with("Return's choice under the pointer", ActivityPalette.returnChoiceHover)
     static let litRow = panel.with("a row that just changed", ActivityPalette.lit)
     static let sidebarRow = panel.with("sidebar row under the pointer", ComposerLook.hoverFill)
     static let searchField = window.with("sidebar search field", ActivityPalette.searchField)
@@ -156,7 +156,10 @@ import Testing
 
         Pair("text", ActivityPalette.text, on: thread + codeLines + [openChip, inlineCode, bubble, panelBubble], text),
         Pair("text on gold", ActivityPalette.text, on: [selectedRow, pickedAnswer, goldBadge], text),
-        Pair("on the accent", ActivityPalette.onAccent, on: [accent, hoveredAccent, accentBadge], text),
+        Pair("on the accent", ActivityPalette.onAccent, on: [accent], text),
+        Pair("text on Return's choice", ActivityPalette.text, on: [returnChoice, hoveredReturnChoice], text),
+        Pair("secondary on Return's choice", ActivityPalette.secondary, on: [returnChoice], text),
+        Pair("Return's key badge", ShuttleTheme.accent, on: [returnChoice, hoveredReturnChoice], muted),
         Pair("white glyph", .white, on: [ActivityPalette.completed, ActivityPalette.failed, ActivityPalette.muted]
             .map { Surface(name: "status dot", layers: [$0]) }, muted),
 

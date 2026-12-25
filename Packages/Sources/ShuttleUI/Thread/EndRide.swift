@@ -13,17 +13,20 @@ final class EndRide: NSObject {
     private var startedAt: CFTimeInterval = 0
     private var from: CGFloat = 0
     private var time = Motion.move.rawValue
+    private var glides = true
     /// The document's height at the start, to keep what is below the growth in its place; nil to go to the end.
     private var heldHeight: CGFloat?
     private var goesOn: () -> Bool = { false }
     private var onEnd: () -> Void = {}
 
-    /// `onEnd` runs unless `goesOn` stopped it.
-    func start(_ motion: Motion = .move, holdsPlace: Bool = false, while goesOn: @escaping () -> Bool, onEnd: @escaping () -> Void) {
+    /// `onEnd` runs unless `goesOn` stopped it. Without `glides` the thread is in its place at every step.
+    func start(_ motion: Motion = .move, holdsPlace: Bool = false, glides: Bool = true,
+               while goesOn: @escaping () -> Bool, onEnd: @escaping () -> Void) {
         guard let scrollView else { return onEnd() }
         self.goesOn = goesOn
         self.onEnd = onEnd
         time = motion.rawValue
+        self.glides = glides
         heldHeight = holdsPlace ? scrollView.documentView?.frame.height : nil
         from = scrollView.contentView.bounds.minY
         startedAt = CACurrentMediaTime()
@@ -42,7 +45,7 @@ final class EndRide: NSObject {
         let bottom = document.frame.height + scrollView.contentInsets.bottom - clip.bounds.height
         let end = heldHeight.map { min(from + document.frame.height - $0, max(bottom, 0)) } ?? max(bottom, from)
         let scale = scrollView.window?.backingScaleFactor ?? 2
-        let y = scale.wholePixels(from + (end - from) * Motion.path.value(at: share))
+        let y = scale.wholePixels(from + (end - from) * (glides ? Motion.path.value(at: share) : 1))
         clip.scroll(to: NSPoint(x: clip.bounds.minX, y: y))
         scrollView.reflectScrolledClipView(clip)
         guard share == 1 else { return }

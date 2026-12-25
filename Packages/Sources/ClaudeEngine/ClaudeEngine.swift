@@ -16,14 +16,14 @@ public enum ClaudeEngineError: Error, Equatable, LocalizedError {
         switch self {
         case .cliMissing:
             "Claude Code was not found in Homebrew. Run “brew install --cask claude-code@latest”, then try again."
-        case .sessionNotRunning: "Claude is no longer running in this session."
-        case .writeFailed(let detail): "The message could not be sent to Claude: \(detail)"
-        case .controlRejected(let detail): "Claude did not accept the request: \(detail)"
-        case .controlTimedOut: "Claude did not answer the request in time."
+        case .sessionNotRunning: "Claude Code is no longer running in this session."
+        case .writeFailed(let detail): "The message could not be sent to Claude Code: \(detail)"
+        case .controlRejected(let detail): "Claude Code did not accept the request: \(detail)"
+        case .controlTimedOut: "Claude Code did not answer the request in time."
         case .sessionNotFound: "This session's history was not found."
         case .noTranscript: "This task's output is a log, not a transcript."
         case .transcriptUnreadable(let name): "This task's transcript could not be read (\(name))."
-        case .catalogUnavailable: "Claude did not list its models and commands."
+        case .catalogUnavailable: "Claude Code did not list its models and commands."
         }
     }
 }
@@ -35,7 +35,7 @@ extension EngineID {
 // See docs/notes/implementation-notes.md#one-process-per-session
 public struct ClaudeEngine: AgentEngine {
     public let descriptor = EngineDescriptor(
-        id: .claude, displayName: "Claude", cliName: "claude",
+        id: .claude, displayName: "Claude Code", cliName: "claude",
         capabilities: EngineCapabilities(
             acceptsInputMidTurn: true, canInterrupt: true, canStopTasks: true,
             changesModelInPlace: true, changesEffortInPlace: true, canUndoFiles: true,

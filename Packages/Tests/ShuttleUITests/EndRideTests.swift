@@ -50,6 +50,27 @@ import Testing
         #expect(hasEnded && abs(clip.bounds.minY - 420) < 1, "\(clip.bounds.minY)")
     }
 
+    /// With Reduce Motion the thread is where it belongs as soon as the row has grown.
+    @Test func aRideThatDoesNotGlideHoldsThePlaceAtOnce() async throws {
+        let (window, scrollView) = Self.thread()
+        defer { window.close() }
+        let ride = EndRide()
+        ride.scrollView = scrollView
+        let clip = scrollView.contentView
+        clip.scroll(to: NSPoint(x: 0, y: 300))
+        var places: Set<CGFloat> = []
+        let watch = NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: clip,
+                                                           queue: nil) { _ in
+            MainActor.assumeIsolated { _ = places.insert(clip.bounds.minY) }
+        }
+        defer { NotificationCenter.default.removeObserver(watch) }
+        var hasEnded = false
+        ride.start(.quick, holdsPlace: true, glides: false, while: { true }, onEnd: { hasEnded = true })
+        scrollView.documentView!.setFrameSize(NSSize(width: 300, height: 1_120))
+        for _ in 0..<200 where !hasEnded { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(hasEnded && places.subtracting([300, 420]).isEmpty && clip.bounds.minY == 420, "\(places)")
+    }
+
     @Test func aThreadThatGoesEndsItsRide() {
         let (window, scrollView) = Self.thread()
         defer { window.close() }

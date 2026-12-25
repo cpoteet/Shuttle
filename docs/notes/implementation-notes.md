@@ -98,7 +98,7 @@ only happens when the session was ended without one (see Closing a session); it 
 2. Send SIGTERM and wait `killGrace` (2 s).
 3. Send SIGKILL and wait for the exit plus `drainAfterExit` for the pipes, with 5 s to spare.
 4. If it still has not ended (which should not happen), end the session anyway, as the `LiveSession` contract
-   requires, with the failure "Claude did not exit after being stopped."
+   requires, with the failure "Claude Code did not exit after being stopped."
 
 An exit caused by the SIGTERM or SIGKILL from `close()` is not a failure. An exit that the CLI makes on its own,
 including one after a plain stdin close or one seen before `close()` began, is reported as usual. A second `close()`
@@ -908,8 +908,8 @@ After a plain plan approval, the CLI reports the new mode in a `system/status` l
 
 `ToolResult.refusedBy` says who said no to a call, and the row names them: "You denied this" (`user`), "Refused by
 <agent>" (`agent`), "Refused by a hook" (`hook`) or just "Declined" (`unknown`). It is on the result, so it survives a
-reopen when the agent's records hold it. `<agent>` is the engine's `programName`: the agent is "OpenAI" elsewhere, but
-it is Codex that refuses. Shuttle refuses no tool call by itself, only requests it has no card for.
+reopen when the agent's records hold it. `<agent>` is the engine's `displayName`, "Claude Code" or "Codex", as
+everywhere the user reads it (`AgentNameTests`). Shuttle refuses no tool call by itself, only requests it has no card for.
 
 - **Claude** writes it on the result: `user_reject` is the user, `config` the CLI's own rules, checks and Auto mode,
   `hook` a hook, anything else unknown. Live, a blocked call also gets a line from `system/permission_denied`; a saved
@@ -972,7 +972,9 @@ check unavailable. The name is the one in the Agent SDK's documentation (0.3.339
 of the choices that switch modes come from the request (`ModeSwitch`), so ShuttleUI holds no mode id.
 
 Every card starts with a small symbol in a thread color and its title in SF Rounded (`CardHeader`): the tool's kind in
-orange, a question in teal, a plan in red. Return's choice is a row filled with the accent, a picked answer is gold.
+orange, a question in teal, a plan in red. Return's choice is a pale row (`returnChoice`) with its key badge filled with
+the accent, and a picked answer is gold. The two fills are close in lightness, so nothing but Return's choice gets a
+filled badge.
 
 Tool card, numbered in this order (a row is left out when it doesn't apply):
 
@@ -2044,7 +2046,8 @@ that. `ScrollFollow` (a pure type) decides from intent, not from geometry alone:
   jumping. SwiftUI didn't animate `scrollTo` here, whether asked in the geometry callback or a turn later, so a display
   link steps the clip view, the way a wheel does, 60 times a second. Requests to scroll wait until it is over, then one goes
   for what came meanwhile. Whatever the reader scrolls with ends it, also downward, or its next step would pull them back.
-  For one who scrolled up, a pill that opens holds its place instead (`holdsPlace`). The pill reports its
+  For one who scrolled up, a pill that opens holds its place instead (`holdsPlace`), with Reduce Motion at once and
+  without a glide. The pill reports its
   toggle on its own (`onTogglePill`): its steps open above the label, so the label stays under the pointer, where an
   expand of any other row stops following.
 
@@ -2142,7 +2145,6 @@ flat and the sidebar shows a shield or a question mark instead of threads.
 - **The pill's ends** fade through a gradient mask on the view's own layer.
 - **With Reduce Motion** the threads stand still, woven while the agent works and flat while it waits. They change at
   once.
-- **The five threads in Activity** when nothing runs are plain shapes that never move.
 
 ## The working pill
 
@@ -3301,6 +3303,16 @@ thread of 200 rows and 12% more while a reply streams (`-[NSWindow _resetDragMar
 again on every scroll. From macOS 26 on, the system's own scroll edge effect is turned off there. The sidebar and the
 right panel reach up beside it with their own backgrounds.
 
+**In full screen** macOS moves the title bar and the toolbar to a window of their own over ours, with backgrounds of its
+own: gray glass over the sidebar and, not every time, white over the rest. `FullScreenTitle` hides them, so our window's
+columns show through up to the top. It finds them by their place, under the view that holds the close button, since
+that button moves along; no private name is used. macOS makes new ones, such as for a sidebar that comes back, so it
+looks again each time a window updates, which costs nothing out of full screen.
+
+When the menu bar slides down it pushes that window down over the first rows. `TitleBackdrop` then draws the same
+columns behind the title: the sidebar's width is that of its hidden background, and `PanelBackground` reports the right
+panel's. In a normal window nothing is touched. SwiftUI's `toolbarBackground` with a color changes nothing there.
+
 ## Switching sessions
 
 The session on screen stays until the one picked has loaded, so a switch never blanks the window. Meanwhile
@@ -3365,8 +3377,17 @@ over the thread puts the box at the bottom, since it would cover it, and the gre
 **The ribbon** is the S of `scripts/make-icon.swift` with its ends at the edges, up to 216 pt high, from 640 by 560 pt;
 the small S from 360 by 440. Five shape layers lie on each other, so no gap shows between them. It draws itself with
 `strokeEnd` and runs out with `strokeStart` when a message is sent; the start stays that long (`leavingTime`) with the
-placement it last had. `RibbonOnce` is the window's: the ribbon counts as shown once it goes, so a start too small for
-it doesn't use it up. With Reduce Motion it fades. Neither takes clicks and VoiceOver skips both.
+placement it last had. With Reduce Motion it fades.
+
+The first layout comes before the view is in the window: when SwiftUI adds it to a container that isn't in there yet,
+AppKit works out the order of the Tab key and lays it out for that. So the drawing starts from whichever comes last, the
+layout or the window (`beginIfReady`). Started by the layout alone, it waited for the next change of size.
+
+`RibbonOnce` is the window's: the ribbon plays once after Shuttle opens. That counts only when it drew to its end in a
+window the user could see (`occlusionState`), so one cut short, behind another window or in a session that is leaving
+plays again in the next new session. Its own session keeps it. The small S that later ones show is a button ("Play the ribbon") that puts the ribbon
+in its place for that session; in a window without room for it, the S is only a picture. The ribbon takes no clicks and
+VoiceOver skips it.
 
 ## The message flies
 
@@ -3730,9 +3751,8 @@ titled by its kind ("Command", "Subagent", "Task"), which also names its stop bu
 only when the panel's `canStop` (the engine's `canStopTasks`) and the row's own `canStop` are both true, so an engine
 that can't stop its tasks, or only some of them, needs no change here.
 
-With no rows the tasks section shows five still threads and "Nothing running right now." The threads run out to the
-right, one after another, as the first task fades in; tasks move to their places when one starts or ends. The section
-says "This agent doesn't report background tasks." when the engine's `reportsBackgroundTasks` is false; rows the model
+With no rows the tasks section says "Nothing running right now." Tasks fade in and move to their places when one starts
+or ends. The section says "This agent doesn't report background tasks." when the engine's `reportsBackgroundTasks` is false; rows the model
 does hold always show. `AgentUsage.groups(for:planUsage:)` makes the usage groups from the engine descriptors, leaving
 out an engine whose `reportsPlanUsage` is false.
 

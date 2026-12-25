@@ -22,7 +22,7 @@ enum ClaudeSideQuestion {
     /// `synthetic` marks a text the CLI wrote in place of an answer.
     static func answer(from payload: JSONValue?) throws -> String {
         let text = payload?["response"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        guard !text.isEmpty else { throw SideQuestionRefused("Claude gave no answer. Try again.") }
+        guard !text.isEmpty else { throw SideQuestionRefused("Claude Code gave no answer. Try again.") }
         guard payload?["synthetic"]?.boolValue != true else { throw SideQuestionRefused(text) }
         return text
     }

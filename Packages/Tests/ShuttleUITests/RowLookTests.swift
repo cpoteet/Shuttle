@@ -75,6 +75,35 @@ import Testing
         }
     }
 
+    /// The color most of a row has, and whether anything in it is as dark as the accent's badge.
+    private static func look(isDefault: Bool = false, isPicked: Bool = false) throws -> (fill: [Int], accents: Int) {
+        func parts(_ color: NSColor) -> [Int] {
+            [color.redComponent, color.greenComponent, color.blueComponent].map { Int(($0 * 255).rounded()) }
+        }
+        let row = ApprovalChoiceRow(key: "1", title: AttributedString("Allow"), isDefault: isDefault,
+                                    isPicked: isPicked, action: {}, trailing: { EmptyView() })
+        let pixels = try pixels(of: row).map(parts)
+        let counts = Dictionary(grouping: pixels) { $0 }.mapValues(\.count)
+        let accent = PaletteTests.RGBA(ActivityPalette.accent, .aqua)
+        let wanted = [accent.red, accent.green, accent.blue].map { Int(($0 * 255).rounded()) }
+        let accents = pixels.count { zip($0, wanted).allSatisfy { abs($0 - $1) < 12 } }
+        return (try #require(counts.max { $0.value < $1.value }?.key), accents)
+    }
+
+    /// Their fills are close in lightness, so the filled badge is Return's alone.
+    @Test func onlyReturnsChoiceHasAFilledBadge() throws {
+        func isClose(_ pixel: [Int], _ color: Color) -> Bool {
+            let color = PaletteTests.RGBA(color, .aqua)
+            return zip(pixel, [color.red, color.green, color.blue]).allSatisfy { abs(Double($0) - $1 * 255) < 8 }
+        }
+        let (standard, picked, plain) = (try Self.look(isDefault: true), try Self.look(isPicked: true), try Self.look())
+        #expect(isClose(standard.fill, ActivityPalette.returnChoice), "\(standard.fill)")
+        #expect(isClose(picked.fill, ActivityPalette.selected), "\(picked.fill)")
+        #expect(plain.fill == [255, 255, 255])
+        #expect(standard.accents > 600, "an 18 pt badge: \(standard.accents)")
+        #expect(picked.accents < 100 && plain.accents < 100, "\(picked.accents), \(plain.accents)")
+    }
+
     @Test func anExtraFolderShowsItsRemoveButtonWithoutThePointer() throws {
         let row = ExtraFolderRow(folder: ExtraFolder(url: URL(fileURLWithPath: "/w"), path: ""), onRemove: {})
         let darkest = try Self.darkest(row, width: 40)

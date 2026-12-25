@@ -59,7 +59,7 @@ enum ClaudeControl {
         let canUndo = payload?["canRewind"]?.boolValue ?? (payload != nil && !preview)
         guard canUndo else {
             return FileUndo(canUndo: false, files: [],
-                            error: payload?["error"]?.stringValue ?? "Claude can't undo these changes.")
+                            error: payload?["error"]?.stringValue ?? "Claude Code can't undo these changes.")
         }
         let files = preview ? (payload?["filesChanged"]?.arrayValue ?? []).compactMap(\.stringValue) : []
         return FileUndo(canUndo: true, files: files, error: nil)

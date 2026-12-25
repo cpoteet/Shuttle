@@ -282,7 +282,7 @@ struct ApprovalChoiceRow<Trailing: View>: View {
         HStack(spacing: 0) {
             Button(action: action) {
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    KeyBadge(key: key, isOnAccent: isDefault, isOnGold: isPicked)
+                    KeyBadge(key: key, isFilled: isDefault, isOnGold: isPicked)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(title)
                             .font(ApprovalLook.bodyFont)
@@ -291,7 +291,7 @@ struct ApprovalChoiceRow<Trailing: View>: View {
                         if let subtitle, !subtitle.isEmpty {
                             Text(verbatim: subtitle)
                                 .font(ApprovalLook.detailFont)
-                                .foregroundStyle(isDefault || isPicked ? foreground : ShuttleTheme.secondaryText)
+                                .foregroundStyle(isPicked ? ActivityPalette.text : ShuttleTheme.secondaryText)
                                 .multilineTextAlignment(.leading)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
@@ -306,16 +306,14 @@ struct ApprovalChoiceRow<Trailing: View>: View {
             .disabled(!isEnabled)
             trailing()
         }
-        .foregroundStyle(foreground)
+        .foregroundStyle(ActivityPalette.text)
         .opacity(isEnabled ? 1 : 0.45)
         .hoverFill(fill, in: ApprovalLook.rowShape, isHovered: isHovered)
         .onHover { isHovered = $0 }
     }
 
-    private var foreground: Color { isDefault ? ActivityPalette.onAccent : ActivityPalette.text }
-
     private var fill: Color {
-        if isDefault { return ShuttleTheme.accent.opacity(isHovered ? 0.88 : 1) }
+        if isDefault { return isHovered ? ActivityPalette.returnChoiceHover : ActivityPalette.returnChoice }
         if isPicked { return ActivityPalette.selected }
         return isHovered ? ActivityPalette.menuHover : .clear
     }
@@ -330,20 +328,18 @@ extension ApprovalChoiceRow where Trailing == EmptyView {
 }
 
 struct KeyBadge: View {
-    /// On the accent, whose own text color it takes.
-    static let accentFill = ActivityPalette.onAccent.opacity(0.18)
-
     let key: Character?
-    var isOnAccent = false
+    /// Return's choice, and nothing else.
+    var isFilled = false
     var isOnGold = false
 
     var body: some View {
         Text(verbatim: key.map(String.init) ?? "")
             .font(.system(size: TypeSize.small, weight: .medium, design: .rounded).monospacedDigit())
-            .foregroundStyle(isOnAccent ? ActivityPalette.onAccent : isOnGold ? ActivityPalette.text
+            .foregroundStyle(isFilled ? ActivityPalette.onAccent : isOnGold ? ActivityPalette.text
                 : ShuttleTheme.secondaryText)
             .frame(width: 18, height: 18)
-            .background(key == nil ? .clear : isOnAccent ? Self.accentFill : ActivityPalette.menuHover,
+            .background(key == nil ? .clear : isFilled ? ShuttleTheme.accent : ActivityPalette.menuHover,
                         in: Corner.shape(Corner.small))
     }
 }

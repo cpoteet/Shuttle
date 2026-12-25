@@ -8,7 +8,6 @@ public final class SessionController {
     /// What a launch or resume uses; see docs/notes/implementation-notes.md#controls-before-the-first-message
     public private(set) var request: SessionRequest
     public let agentName: String
-    public var programName: String { engine.descriptor.programName }
     private let drainTimeout: Duration
     private let flushInterval: Duration
     // See docs/notes/implementation-notes.md#stream-coalescing

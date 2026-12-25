@@ -43,6 +43,7 @@ The warmth comes from Shuttle's own icon, five retro threads (red, orange, gold,
 | Secondary text | `#686155` | `#B0AB9F` |
 | Lines | `#E8DCC5` | `#343E51` |
 | Selected row, picked answer | `#F9DFA3` | `#54461F` |
+| Return's choice on a card | `#F3EBDA` | `#323D52` |
 | Chris's messages | `#FCEDC9` | `#43391F` |
 | Accent (Send, main button, usage bars) | `#1B3A57` navy | `#F5E6C8` cream |
 | On the accent | `#FFFFFF` | `#1B2436` |
@@ -120,14 +121,14 @@ The pill is a new look for what the thread already shows, not a new kind of row.
 - Clicking a work row's pill opens its steps, as today.
 - When the agent waits for Chris, the threads lie flat and the pill says "Waiting for you". When a work row ends, its pill becomes the quiet finished line.
 - In the sidebar, a working session shows two woven threads in place of the spinner. A session that waits keeps today's shield or question mark, since those say what it needs.
-- The Activity panel keeps its ring for tasks and steps, in the new colors. With nothing running it shows five still threads and "Nothing running right now."
+- The Activity panel keeps its ring for tasks and steps, in the new colors. With nothing running it says "Nothing running right now." (Five still threads stood there at first; Chris on 2026-12-25: "I don't understand why we just have the threads there when it doesn't do anything".)
 - They run as Core Animation layers through `LoopingLayerView`, like the pulse and the spinner now. With Reduce Motion they are drawn woven but still, so working and waiting still look different.
 
 ## Cards
 
 Approvals, questions and plans rise out of the message box and sink back when answered, for both agents.
 
-- Same choices, keys, tabs, notes and "Other" field as today. Only the look and the entrance change: larger corners, a small colored symbol by the title, the picked answer in gold, a filled main button where there is one.
+- Same choices, keys, tabs, notes and "Other" field as today. Only the look and the entrance change: larger corners, a small colored symbol by the title, the picked answer in gold, Return's choice in a pale row with a filled key badge. (It was a filled navy row at first; Chris on 2026-12-25: "I definitely want paler not the navy".)
 - A question with several parts slides sideways between them, with "1 of 2" beside the title.
 - A plan starts open at today's height limit, so Chris sees what he approves, and can be folded to its title. (The mockup starts it folded.)
 - A card can be clicked from the moment it appears; the animation never delays it. Keys keep today's guard: for the first 300 ms they don't reach a new card, so a Return meant for the message box can't approve something.
@@ -137,7 +138,7 @@ Approvals, questions and plans rise out of the message box and sink back when an
 
 - The greeting stays "What should we do in Shuttle?" ("What do you want to work on?" without a folder), larger and rounded, with the folder's path and "Change folder" under it.
 - The message box sits in the middle of the window, under the greeting. On send it glides to the bottom while the message flies up. Menus and the slash list work the same in both places.
-- **The ribbon:** the icon's S crosses the window above the greeting. It draws itself on the first new session after Shuttle opens and runs out when a message is sent. Later new sessions show a small, still S instead.
+- **The ribbon:** the icon's S crosses the window above the greeting. It draws itself on the first new session after Shuttle opens and runs out when a message is sent. Later new sessions show a small, still S instead, and a click on it plays the ribbon. It counts as played only when it drew to its end where Chris could see it.
 - When the space is too low or narrow for all of it, the ribbon goes first, then the S.
 - **When the right panel lies over the thread**, as it always does in a 900-wide window, the message box sits at the bottom, where it is today, and the panel never covers it. The greeting takes the space left free and goes below 260 pt, as now. Opening or closing the panel, or resizing past that point, glides the box between the two places.
 - If a message fails to send, the box stays at the bottom with the error, as now.
