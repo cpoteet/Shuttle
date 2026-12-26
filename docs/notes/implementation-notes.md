@@ -3175,6 +3175,17 @@ That is the point: decide whether Shuttle should use the new message or skip it,
 
 A `control_request:<something>` or `request:<something>` in the record is the cue to give that request a card.
 
+**Skipped on purpose, first seen on 2.1.357 and 2.1.358.** None is in Claude's documentation except `ping`.
+
+- `system:ui_log`, `ui_status`, `ui_toast` and `ui_panes`: a plugin's code called `$.ui.log`, `$.ui.status`,
+  `$.ui.toast` or opened a pane. The first three carry the plugin's name and its text, `ui_panes` the list of open
+  panes. Shuttle draws no plugin interface, so that text isn't shown; Claude's documentation says the same of `-p`.
+- `system:ui_invalidate`: what plugins drew may be out of date, also after a plugin was loaded or reloaded.
+- `system:vcs_state_changed`: sent as a git command of Claude's commits, merges or pushes (`kind`, `cwd`, and
+  sometimes `branch`). A branch switch, a reset, and git commands run outside Claude sent none. Shuttle finds these
+  itself, see [Git in the work line](#git-in-the-work-line).
+- `stream:ping`: a sign of life while a reply is slow. Shuttle has no timeout on a silent reply for it to hold off.
+
 ## A list with no readable task is skipped
 
 A `background_tasks_changed` list that cannot be read (its `tasks` is not an array, or none of its elements decode)

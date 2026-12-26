@@ -49,6 +49,26 @@ import Testing
         }
     }
 
+    /// The shapes 2.1.358 sent; no fixture holds them. See docs/notes/implementation-notes.md#drift-record
+    @Test func pluginInterfaceAndGitLinesAreIgnored() throws {
+        let lines: [[String: Any]] = [
+            ["subtype": "ui_invalidate"],
+            ["subtype": "ui_log", "plugin": "probe", "text": "hi"],
+            ["subtype": "ui_status", "plugin": "probe", "text": "hi"],
+            ["subtype": "ui_toast", "plugin": "probe", "text": "hi", "timeout_ms": 4000],
+            ["subtype": "ui_panes", "panes": [["id": "probe", "title": "Probe", "plugin": "probe"]],
+             "shown_id": "probe"],
+            ["subtype": "vcs_state_changed", "kind": "commit", "branch": "main", "cwd": "/tmp/project"],
+        ]
+        for line in lines {
+            #expect(try Self.findings(line.merging(["type": "system"]) { $1 }).isEmpty)
+        }
+    }
+
+    @Test func pingIsIgnored() throws {
+        #expect(try Self.findings(["type": "stream_event", "event": ["type": "ping"]]).isEmpty)
+    }
+
     @Test func newTopLevelTypeIsReported() throws {
         var object = try FixtureLine.object(type: "result")
         object["type"] = "brand_new"

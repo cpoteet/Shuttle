@@ -25,9 +25,11 @@ enum ClaudeWireDrift {
         "system:informational",
         "system:model_refusal_no_fallback", "system:permission_check_status", "system:post_turn_summary",
         "system:session_title_changed", "system:task_summary", "system:thinking_tokens",
+        "system:ui_invalidate", "system:ui_log", "system:ui_panes", "system:ui_status", "system:ui_toast",
+        "system:vcs_state_changed",
         "block:advisor_tool_result", "block:document", "block:image", "block:server_tool_use",
         "result:document", "result:tool_reference",
-        "stream:content_block_stop", "stream:message_delta", "stream:message_stop",
+        "stream:content_block_stop", "stream:message_delta", "stream:message_stop", "stream:ping",
         "delta:input_json_delta", "delta:signature_delta",
     ]
 
