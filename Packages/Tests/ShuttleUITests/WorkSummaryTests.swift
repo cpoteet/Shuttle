@@ -92,6 +92,23 @@ struct WorkSummaryTests {
         #expect(Self.headline(Self.git(.merged(nil), .pushed(to: nil))) == "1 command · Merged · Pushed")
     }
 
+    @Test func aSubagentsGitActionsCount() {
+        var call = ToolCall(id: "a", name: "Agent", kind: .subagent, summary: "x")
+        call.subagentGitActions = [.committed, .pushed(to: "main")]
+        #expect(Self.headline(Self.git(.committed), .tool(call: call, result: nil))
+            == "1 command · 1 subagent · 2 commits · Pushed to main")
+    }
+
+    @Test func aRowSaysWhatItsCommandOrSubagentDid() {
+        var agent = ToolCall(id: "a", name: "Agent", kind: .subagent, summary: "x")
+        #expect(ToolRowView.gitText(of: agent, result: nil) == nil)
+        agent.subagentGitActions = [.committed]
+        #expect(ToolRowView.gitText(of: agent, result: ToolResult(toolCallID: "a", isError: true)) == "Committed")
+        let command = ToolCall(id: "c", name: "Bash", kind: .command, summary: "git")
+        let result = ToolResult(toolCallID: "c", isError: true, gitActions: [.committed, .pushed(to: "main")])
+        #expect(ToolRowView.gitText(of: command, result: result) == "Committed · Pushed to main")
+    }
+
     @Test func eachBranchIsNamedOnce() {
         #expect(Self.headline(Self.git(.pushed(to: "main"), .pushed(to: nil), .pushed(to: "main"), .pushed(to: "dev")))
             == "1 command · Pushed to main, dev")

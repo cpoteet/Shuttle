@@ -175,6 +175,8 @@ public struct ClaudeEngine: AgentEngine {
                                                                                       root: tasksRoot),
                                            startedBy: desktopSessions.parent(ofSession: sessionID),
                                            localSession: desktopSessions.sessionID(forLocal:))
+            + ClaudeSubagentGit.events(in: newest.deletingPathExtension().appendingPathComponent("subagents"))
+                .map(HistoryEntry.event)
     }
 
     // See docs/notes/implementation-notes.md#deleting-a-session

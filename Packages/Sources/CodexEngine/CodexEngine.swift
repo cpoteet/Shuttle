@@ -193,7 +193,14 @@ public struct CodexEngine: AgentEngine {
     }
 
     public func history(of sessionID: String, in folder: URL) async throws -> [HistoryEntry] {
-        CodexEventMapper.historyEntries(turns: try await utility.turns(of: sessionID))
+        let turns = try await utility.turns(of: sessionID)
+        let subagents = await withTaskGroup(of: (String, [JSONValue]?).self) { group in
+            for thread in CodexEventMapper.subagentThreads(in: turns) {
+                group.addTask { [utility] in (thread, try? await utility.turns(of: thread)) }
+            }
+            return await group.reduce(into: [String: [JSONValue]]()) { $0[$1.0] = $1.1 }
+        }
+        return CodexEventMapper.historyEntries(turns: turns, subagents: subagents)
     }
 
     public func deleteSession(_ sessionID: String, in folder: URL) async throws {

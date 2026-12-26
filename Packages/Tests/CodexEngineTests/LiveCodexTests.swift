@@ -414,24 +414,37 @@ import UniformTypeIdentifiers
         }
     }
 
-    /// The sandbox keeps Codex out of `.git`, so it asks first.
+    /// Codex may ask before it writes to `.git`: only `command` is allowed.
+    private static func runTurn(_ live: LiveCodex.Live, allowing command: String, _ text: String) async throws
+        -> [EngineEvent] {
+        try await live.session.send(UserInput(text: text))
+        var answered: Set<String> = []
+        let deadline = ContinuousClock.now + .seconds(90)
+        while ContinuousClock.now < deadline {
+            let events = await live.log.events
+            for request in events.compactMap(\.approval) where answered.insert(request.id).inserted {
+                if case .tool(_, command, _, _, _) = request.kind {
+                    try await live.session.respond(to: request.id, with: .allow)
+                } else {
+                    Issue.record("another request: \(request.kind)")
+                    try await live.session.respond(to: request.id, with: .deny(message: nil, interrupt: true))
+                }
+            }
+            if events.contains(where: { $0.turnFinished != nil }) { return events }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        throw LiveTestFailure(description: "the turn did not finish")
+    }
+
     @Test(.enabled(if: LiveCodex.enabled), .timeLimit(.minutes(3)))
     func liveCommitAndPushAreReported() async throws {
         try await LiveCodex.withSession("git-actions", mode: CodexModes.workspace) { live in
             try Self.makeRepository(in: live.folder)
             let command = "git commit --allow-empty -m second && git push origin main"
-            try await live.session.send(UserInput(text: "Run exactly this one shell command, requesting escalated "
-                + "permissions on the first attempt because it writes to .git: \(command)\n"
-                + "Then reply with the single word done."))
-            let request = try await LiveCodex.first(live.log, within: .seconds(60), "approval") { $0.approval }
-            guard case .tool(_, command, _, _, _) = request.kind else {
-                try await live.session.respond(to: request.id, with: .deny(message: nil, interrupt: true))
-                throw LiveTestFailure(description: "another request: \(request.kind)")
-            }
-            try await live.session.respond(to: request.id, with: .allow)
-            let result = try await LiveCodex.first(live.log, within: .seconds(60), "result") { $0.toolResult }
-            #expect(result.gitActions == [.committed, .pushed(to: "main")])
-            _ = try await LiveCodex.first(live.log, within: .seconds(60), "turnFinished") { $0.turnFinished }
+            let events = try await Self.runTurn(live, allowing: command, "Run exactly this one shell command, "
+                + "requesting escalated permissions on the first attempt because it writes to .git: \(command)\n"
+                + "Then reply with the single word done.")
+            #expect(events.compactMap(\.toolResult).map(\.gitActions) == [[.committed, .pushed(to: "main")]])
 
             let saved = try await live.engine.history(of: live.threadID, in: live.folder)
             let savedActions = saved.compactMap { entry -> [GitAction]? in
@@ -509,6 +522,35 @@ import UniformTypeIdentifiers
 
     private struct NotDelegated: Error, CustomStringConvertible {
         let description: String
+    }
+
+    // The small model sometimes does the task itself; see docs/notes/implementation-notes.md#codex-checklist
+    @Test(.enabled(if: LiveCodex.enabled), .timeLimit(.minutes(8)))
+    func liveSubagentCommitIsReported() async throws {
+        for attempt in 1...3 {
+            do {
+                return try await Self.subagentCommit()
+            } catch let miss as NotDelegated where attempt < 3 {
+                print("LIVE[git-child]| attempt \(attempt): \(miss.description.prefix(120)); asking again")
+            }
+        }
+    }
+
+    private static func subagentCommit() async throws {
+        try await LiveCodex.withSession("git-child", mode: CodexModes.workspace) { live in
+            try makeRepository(in: live.folder)
+            let command = "git commit --allow-empty -m second"
+            let events = try await runTurn(live, allowing: command, "Spawn exactly one sub-agent and give it this task, "
+                + "word for word: \"run the shell command `\(command)`, requesting escalated permissions on the first "
+                + "attempt because it writes to .git. Then reply with one short sentence saying what happened.\" Do not do the task yourself and do not run any command. Wait for the sub-agent, then "
+                + "repeat its sentence.")
+            guard let row = events.compactMap(\.toolCall).first(where: { $0.kind == .subagent }) else {
+                throw NotDelegated(description: "no subagent was started")
+            }
+            let expected = EngineEvent.gitActions(toolCallID: row.id, [.committed])
+            #expect(events.contains(expected))
+            #expect(try await live.engine.history(of: live.threadID, in: live.folder).contains(.event(expected)))
+        }
     }
 
     // The small model sometimes does the task itself; see docs/notes/implementation-notes.md#codex-checklist

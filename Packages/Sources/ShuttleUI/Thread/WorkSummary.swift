@@ -42,7 +42,7 @@ public nonisolated struct WorkSummary: Equatable, Sendable {
                 if let path = call.filePath { readPaths.insert(path) } else { unnamedReads += 1 }
             }
             if let result, result.isError || result.refusedBy != nil { failures += 1 }
-            gitActions += result?.gitActions ?? []
+            gitActions += (result?.gitActions ?? []) + call.subagentGitActions
         }
         self.init(durationMs: durationMs, edited: ChangedFiles.collect(items), reads: readPaths.count + unnamedReads,
                   commands: counts[.command] ?? 0, searches: counts[.search] ?? 0, fetches: counts[.fetch] ?? 0,
@@ -64,10 +64,11 @@ public nonisolated struct WorkSummary: Equatable, Sendable {
         if fetches > 0 { parts.append(Self.count(fetches, "fetch", plural: "fetches")) }
         if subagents > 0 { parts.append(Self.count(subagents, "subagent")) }
         if other > 0 { parts.append(Self.count(other, "other tool")) }
-        return (parts + gitParts).joined(separator: " · ")
+        return (parts + Self.parts(of: gitActions)).joined(separator: " · ")
     }
 
-    private var gitParts: [String] {
+    /// "Committed", "Merged side" and "Pushed to main", for whichever happened.
+    static func parts(of gitActions: [GitAction]) -> [String] {
         let commits = gitActions.count(where: { $0 == .committed })
         let merged = gitActions.compactMap { if case .merged(let branch) = $0 { branch ?? "" } else { nil } }
         let pushed = gitActions.compactMap { if case .pushed(let branch) = $0 { branch ?? "" } else { nil } }

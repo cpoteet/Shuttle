@@ -541,6 +541,37 @@ import UniformTypeIdentifiers
         }
     }
 
+    @Test(.enabled(if: enabled), .timeLimit(.minutes(4)))
+    func aSubagentsCommitIsReported() async throws {
+        var sessionID: String?
+        try await withLiveSession("git-subagent", run: "p8-live", mode: "auto",
+                                  extraArguments: ["--allowedTools", "Bash,Agent"]) { session, log, folder in
+            try Self.makeRepository(in: folder)
+            let turn = try await Self.runTurn(session, log, "Start exactly one subagent with the Agent tool and give "
+                + "it this prompt: Use the Bash tool to run exactly this one command: git commit --allow-empty -m second "
+                + "Then stop. Wait for it, run nothing yourself, then reply with the single word done.",
+                                              timeout: .seconds(150), decide: Self.unexpected)
+            #expect(turn.outcome == .completed)
+            #expect(await log.wait(timeout: .seconds(30)) { !Self.subagentActions($0).isEmpty })
+            #expect(Self.subagentActions(log.events) == [.committed])
+            sessionID = log.events.lazy.compactMap { if case .sessionStarted(let id, _) = $0 { id } else { nil } }.first
+        }
+        let saved = try await ClaudeEngine(executableOverride: Self.executable)
+            .history(of: try #require(sessionID), in: Self.scratchFolder(run: "p8-live", "git-subagent"))
+        #expect(Self.subagentActions(saved.compactMap { if case .event(let event) = $0 { event } else { nil } })
+            == [.committed])
+    }
+
+    /// Only those under a call the session itself made.
+    private static func subagentActions(_ events: [EngineEvent]) -> [GitAction] {
+        let calls = events.compactMap { event -> String? in
+            if case .toolCall(let call) = event, call.kind == .subagent { call.id } else { nil }
+        }
+        return events.flatMap { event -> [GitAction] in
+            if case .gitActions(let id, let actions) = event, calls.contains(id) { actions } else { [] }
+        }
+    }
+
     @Test(.enabled(if: enabled), .timeLimit(.minutes(3)))
     func stopTaskEndsABackgroundCommand() async throws {
         try await withLiveSession("stoptask", mode: "auto", extraArguments: ["--allowedTools", "Bash"]) { session, log, _ in

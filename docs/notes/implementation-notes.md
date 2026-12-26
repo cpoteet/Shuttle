@@ -2083,7 +2083,8 @@ file without a diff shows its counts, or none when they are unknown, and says "N
 ### Git in the work line
 
 The line under a stretch of work ends with what its commands did to the repository's history: "Committed" or "2
-commits", "Merged side", "Pushed to main". `ToolResult.gitActions` holds it. Both engines get it from
+commits", "Merged side", "Pushed to main". A tool's own row says it too, since a failed call has no such line: a
+subagent can commit and then be stopped. `ToolResult.gitActions` holds it. Both engines get it from
 `GitActions.find`, which reads the command and what it printed, so it also works for saved sessions.
 
 Claude has two reports of its own, and neither is enough (2.1.358): `toolUseResult.gitOperation` is read from what git
@@ -2098,8 +2099,14 @@ nothing to push. Codex reports nothing.
 - **It may not have run**: after `||`, or inside an `if`, a loop or a `case`, only git's own words count.
 - `ShellCommand` splits the line, so words in quotes, heredocs, comments and `$(…)` are no commands. A branch given as
   a variable isn't named.
-- **Not seen**: git run by a script or an alias, `gh pr merge`, a rebase, a command in the background, and what a
-  subagent runs, whose lines Shuttle skips.
+- **Subagents** count under the call that started them (`.gitActions`, kept in `ToolCall.subagentGitActions`), also
+  when they finish after the turn. Claude's lines name that call in `parent_tool_use_id`; a saved session keeps each
+  subagent's transcript in `<session>/subagents`, with the call in its `.meta.json`. Only lines that can matter are
+  decoded, so the largest of Chris's sessions (118 MB of transcripts) takes under 0.1 s. A subagent's own subagent
+  counts for the first one. Codex reports a subagent's commands under its thread, and a saved thread's subagents are
+  read with one more request each; what Codex doesn't hand out is left out. A Codex subagent's own subagent isn't seen,
+  since nothing says who started it.
+- **Not seen**: git run by a script or an alias, `gh pr merge`, a rebase, and a command in the background.
 
 Checked in December 2026 on Chris's saved Claude sessions, by time, against the repositories' own logs: 883 commits
 matched, and 26 were missed for a step before `&&` that can fail. Another 56 had no commit at that time in a log; those
@@ -3197,8 +3204,9 @@ Elements need only `task_id` for the same reason: a task dropped from the list w
 A subagent's own `assistant`, `user` and `stream_event` lines come through the main stream, marked by a non-null
 `parent_tool_use_id`. Shuttle skips them: they are not Claude's reply, and one arriving after `result` would open a
 turn the CLI never started. A subagent's `message_start` would also take over the open streamed message, so its
-`stream_event`s are dropped at decoding, before the mapper sees them. A later plan may show them nested. Only the tool
-names and result ids of their tool calls are kept, for the checklist (see [Checklist store](#checklist-store)).
+`stream_event`s are dropped at decoding, before the mapper sees them. A later plan may show them nested. Only their
+tool calls and results are read, for the checklist (see [Checklist store](#checklist-store)) and for commits and pushes
+(see [Git in the work line](#git-in-the-work-line)).
 
 ## Foreground agent start time
 
@@ -3248,8 +3256,8 @@ high-water mark); `.lock` keeps its creation time, so it never counts. A missing
 task file an empty list, and a session id that is not a UUID nil, so it can't name another path.
 
 The live session reads the store after any tool result for a `TaskCreate` or `TaskUpdate` call and after every
-`result`. A subagent's calls change the same list (§10), so the decoder keeps the tool names and result ids of a
-subagent's lines (nothing else; those lines still yield no event), and the mapper reports the change out of band
+`result`. A subagent's calls change the same list (§10), so the decoder keeps the tool calls and results of a
+subagent's lines (nothing else), and the mapper reports the change out of band
 (`takeChecklistChange()`). Reads run detached, off the pump. Each is numbered: a read finishing after a newer one was
 applied is dropped, and so is one finishing once the session is closing or has ended. `.checklist` goes out only when
 a read differs from the last one sent; a missing store sends nothing. Sessions built without a tasks root never read.

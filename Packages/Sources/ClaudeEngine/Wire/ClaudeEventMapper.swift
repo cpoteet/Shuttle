@@ -51,7 +51,9 @@ struct ClaudeEventMapper {
     private var heldProgress: [String: (activity: String?, output: TaskOutput?)] = [:]
 
     // See docs/notes/implementation-notes.md#checklist-store
-    private var subagentCalls: [String: String] = [:]
+    private var subagentCalls: [String: WireContentBlock] = [:]
+    /// A subagent's own subagents: the call that started each, to the call that started its parent.
+    private var subagentParents: [String: String] = [:]
     private var checklistChanged = false
 
     // See docs/notes/implementation-notes.md#plan-usage-from-the-cli
@@ -267,14 +269,20 @@ struct ClaudeEventMapper {
         case let .peerMessageHeld(hold):
             return [.sessionLine(peers.held(hold))]
 
-        case let .subagentTools(calls, resultIDs):
-            subagentCalls.merge(calls) { _, new in new }
-            for id in resultIDs {
-                if let name = subagentCalls.removeValue(forKey: id), ClaudeTools.checklistChangingTools.contains(name) {
-                    checklistChanged = true
-                }
+        case let .subagentTools(parent, calls, results):
+            for call in calls {
+                guard let id = call.id, let name = call.name else { continue }
+                subagentCalls[id] = call
+                if ClaudeTools.agentTools.contains(name) { subagentParents[id] = parent }
             }
-            return []
+            return (results?.results ?? []).compactMap { wire in
+                guard let call = subagentCalls.removeValue(forKey: wire.toolUseID), let name = call.name else { return nil }
+                if ClaudeTools.checklistChangingTools.contains(name) { checklistChanged = true }
+                let actions = ClaudeTools.gitActions(toolName: name, input: call.input, wire: wire,
+                                                     result: results?.toolUseResult)
+                guard let parent, !actions.isEmpty else { return nil }
+                return .gitActions(toolCallID: ClaudeTools.root(of: parent, in: subagentParents), actions)
+            }
 
         case let .result(result):
             let outcome = Self.outcome(result, interruptSent: interruptSent)

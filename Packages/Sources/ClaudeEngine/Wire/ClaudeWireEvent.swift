@@ -24,8 +24,8 @@ enum ClaudeWireEvent {
     /// A message another session or a subagent sent, which the CLI repeats as it hands it to the model.
     case peerMessage(WirePeerMessage)
     case peerMessageHeld(WirePeerHold)
-    /// A subagent's own tool calls (id to tool name) and tool results; nothing else of its lines is kept.
-    case subagentTools(calls: [String: String], resultIDs: [String])
+    /// A subagent's own tool calls and their results; nothing else of its lines is kept.
+    case subagentTools(parent: String?, calls: [WireContentBlock], results: WireToolResults?)
     case result(WireResult)
     case rateLimit([WireRateLimitWindow], writtenAt: Date?)
     case controlResponse(requestID: String, reply: ClaudeControlReply)
@@ -80,7 +80,7 @@ enum ClaudeWireEvent {
             default: return nil
             }
         case "assistant":
-            if head.isSubagentLine { return subagentCalls(line, decoder) }
+            if head.isSubagentLine { return subagentCalls(line, of: head.parent, decoder) }
             guard let wire = try? decoder.decode(WireAssistantLine.self, from: line) else { return nil }
             if let output = wire.commandOutput { return .commandOutput(id: output.id, text: output.text) }
             return .assistant(wire.message, thinkingDurationMs: wire.thinking_duration_ms, updates: wire.updates)
@@ -88,17 +88,13 @@ enum ClaudeWireEvent {
             guard !head.isSubagentLine else { return nil }
             return WireStreamEvent.decode(line, decoder).map { .streamEvent($0) }
         case "user":
-            if head.isSubagentLine { return subagentResults(line, decoder) }
+            if head.isSubagentLine { return subagentResults(line, of: head.parent, decoder) }
             guard !head.isReplay else {
                 return (try? decoder.decode(WirePeerMessage.self, from: line)).flatMap {
                     $0.origin.kind == "peer" ? .peerMessage($0) : nil
                 }
             }
-            guard let wire = try? decoder.decode(WireUserLine.self, from: line) else { return nil }
-            return .user(WireToolResults(
-                results: wire.message.content.compactMap { $0.type == "tool_result" ? $0.toolResult : nil },
-                toolUseResult: wire.tool_use_result, meta: wire.tool_result_meta,
-                permissionDecision: wire.permissionDecision, writtenAt: wire.timestamp))
+            return (try? decoder.decode(WireUserLine.self, from: line)).map { .user($0.toolResults) }
         case "result":
             // Every result closes the turn, whatever its fields hold.
             return .result((try? decoder.decode(WireResult.self, from: line)) ?? WireResult())
@@ -140,19 +136,16 @@ enum ClaudeWireEvent {
         }
     }
 
-    private static func subagentCalls(_ line: Data, _ decoder: JSONDecoder) -> ClaudeWireEvent? {
+    private static func subagentCalls(_ line: Data, of parent: String?, _ decoder: JSONDecoder) -> ClaudeWireEvent? {
         guard let wire = try? decoder.decode(WireAssistantLine.self, from: line) else { return nil }
-        var calls: [String: String] = [:]
-        for block in wire.message.content where block.type == "tool_use" {
-            if let id = block.id, let name = block.name { calls[id] = name }
-        }
-        return calls.isEmpty ? nil : .subagentTools(calls: calls, resultIDs: [])
+        let calls = wire.message.content.filter { $0.type == "tool_use" }
+        return calls.isEmpty ? nil : .subagentTools(parent: parent, calls: calls, results: nil)
     }
 
-    private static func subagentResults(_ line: Data, _ decoder: JSONDecoder) -> ClaudeWireEvent? {
+    private static func subagentResults(_ line: Data, of parent: String?, _ decoder: JSONDecoder) -> ClaudeWireEvent? {
         guard let wire = try? decoder.decode(WireUserLine.self, from: line) else { return nil }
-        let ids = wire.message.content.compactMap { $0.type == "tool_result" ? $0.tool_use_id : nil }
-        return ids.isEmpty ? nil : .subagentTools(calls: [:], resultIDs: ids)
+        let results = wire.toolResults
+        return results.results.isEmpty ? nil : .subagentTools(parent: parent, calls: [], results: results)
     }
 }
 
@@ -189,6 +182,8 @@ private struct Head: Decodable {
     let subtype: String?
     // See docs/notes/implementation-notes.md#subagent-lines-are-skipped
     let isSubagentLine: Bool
+    /// The call that started the subagent.
+    let parent: String?
     /// The CLI's replay of a local command's output (`isReplay: true`) is not a user message.
     let isReplay: Bool
 
@@ -198,6 +193,7 @@ private struct Head: Decodable {
         subtype = container.lenient(String.self, forKey: .subtype)
         isSubagentLine = container.contains(.parent_tool_use_id)
             && !((try? container.decodeNil(forKey: .parent_tool_use_id)) ?? true)
+        parent = container.lenient(String.self, forKey: .parent_tool_use_id)
         isReplay = container.lenient(Bool.self, forKey: .isReplay) ?? false
     }
     enum CodingKeys: String, CodingKey { case type, subtype, parent_tool_use_id, isReplay }
@@ -551,6 +547,12 @@ private struct WireUserBlock: Decodable {
 }
 
 private struct WireUserLine: Decodable {
+    var toolResults: WireToolResults {
+        WireToolResults(results: message.content.compactMap { $0.type == "tool_result" ? $0.toolResult : nil },
+                        toolUseResult: tool_use_result, meta: tool_result_meta,
+                        permissionDecision: permissionDecision, writtenAt: timestamp)
+    }
+
     struct Message: Decodable {
         let content: [WireUserBlock]
         init(from decoder: Decoder) throws {

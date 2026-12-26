@@ -767,6 +767,22 @@ struct SessionModelTests {
         #expect(model.stats.linesAdded == 10 && model.stats.linesRemoved == 4)
     }
 
+    @Test func aSubagentsGitActionsJoinTheCallThatStartedIt() {
+        let model = SessionModel()
+        let call = ToolCall(id: "a", name: "Agent", kind: .subagent, summary: "x")
+        model.apply(.turnStarted(.user))
+        model.apply(.toolCall(call))
+        model.apply(.gitActions(toolCallID: "a", [.committed]))
+        model.apply(.toolCall(call))
+        model.apply(.toolResult(ToolResult(toolCallID: "a", isError: false)))
+        model.apply(.turnFinished(usage()))
+        model.apply(.gitActions(toolCallID: "a", [.pushed(to: "main")]))
+        model.apply(.gitActions(toolCallID: "unknown", [.committed]))
+        guard case .tool(let shown, _?) = model.items.last else { Issue.record("no result"); return }
+        #expect(shown.subagentGitActions == [.committed, .pushed(to: "main")])
+        #expect(!model.isTurnRunning && model.items.count == 1)
+    }
+
     @Test func toolResultCarriesFileChange() throws {
         let model = SessionModel()
         let change = edit("/p/a.swift", added: 2, removed: 1)

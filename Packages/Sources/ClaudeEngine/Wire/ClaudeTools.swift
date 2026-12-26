@@ -13,6 +13,16 @@ enum ClaudeTools {
     /// The checklist tools that can change the list.
     static let checklistChangingTools: Set<String> = ["TaskCreate", "TaskUpdate"]
 
+    static let agentTools: Set<String> = ["Agent", "Task"]
+
+    /// The session's own call above a subagent's; `parents` maps a subagent's call to the one that started it.
+    static func root(of call: String, in parents: [String: String]) -> String {
+        var call = call
+        var seen: Set<String> = []
+        while seen.insert(call).inserted, let parent = parents[call] { call = parent }
+        return call
+    }
+
     static func call(id: String, name: String, input: JSONValue?) -> ToolCall {
         func string(_ key: String) -> String? {
             input?[key]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
@@ -35,7 +45,7 @@ enum ClaudeTools {
             return ToolCall(id: id, name: name, kind: .search, summary: string("pattern") ?? name)
         case "WebFetch", "WebSearch":
             return ToolCall(id: id, name: name, kind: .fetch, summary: string("url") ?? string("query") ?? name)
-        case "Agent", "Task":
+        case _ where agentTools.contains(name):
             return ToolCall(id: id, name: name, kind: .subagent, summary: string("description") ?? name,
                             input: input?["prompt"]?.stringValue)
         case "SendUserFile":

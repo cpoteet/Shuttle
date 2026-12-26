@@ -313,7 +313,9 @@ public final class SessionModel {
         case .toolCall(let call):
             if isTurnRunning { setCurrentStep(call.summary.isEmpty ? call.name : call.summary) }
             let item = ThreadItem.tool(call: call, result: nil)
-            if let index = itemIndexes[item.id], case .tool(_, let result) = items[index] {
+            if let index = itemIndexes[item.id], case .tool(let earlier, let result) = items[index] {
+                var call = call
+                call.subagentGitActions = earlier.subagentGitActions
                 items[index] = .tool(call: call, result: result)
             } else {
                 appendToOpenTurn(item)
@@ -330,6 +332,12 @@ public final class SessionModel {
             if let index = itemIndexes["tool-" + toolCallID], case .tool(let call, var result?) = items[index] {
                 countLines(of: files, replacing: result.commandChanges)
                 result.commandChanges = files
+                items[index] = .tool(call: call, result: result)
+            }
+
+        case .gitActions(let toolCallID, let actions):
+            if let index = itemIndexes["tool-" + toolCallID], case .tool(var call, let result) = items[index] {
+                call.subagentGitActions += actions
                 items[index] = .tool(call: call, result: result)
             }
 

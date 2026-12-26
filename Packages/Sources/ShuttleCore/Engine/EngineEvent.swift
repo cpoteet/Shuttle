@@ -255,6 +255,8 @@ public enum EngineEvent: Sendable, Equatable {
     case toolResult(ToolResult)
     /// After the command's result, when the engine finds its changes on its own.
     case commandChanges(toolCallID: String, files: [FileChange])
+    /// What a subagent's command did, under the call that started the subagent; it can come after the turn.
+    case gitActions(toolCallID: String, [GitAction])
     case turnFinished(TurnUsage)
     case taskStarted(TaskSnapshot)
     case taskUpdated(id: String, status: TaskStatus, endedAt: Date?)

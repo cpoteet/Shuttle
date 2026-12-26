@@ -82,6 +82,13 @@ struct ToolRowView: View {
                     .truncationMode(.middle)
             }
             Spacer(minLength: 4)
+            if let git = Self.gitText(of: call, result: result) {
+                Text(verbatim: git)
+                    .font(.system(size: TypeSize.detail))
+                    .foregroundStyle(ShuttleTheme.secondaryText)
+                    .lineLimit(1)
+                    .layoutPriority(1)
+            }
             status
             if canExpand {
                 Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
@@ -131,6 +138,10 @@ struct ToolRowView: View {
     private static func nonEmpty(_ text: String?) -> String? {
         guard let text, !text.allSatisfy(\.isWhitespace) else { return nil }
         return text
+    }
+
+    static func gitText(of call: ToolCall, result: ToolResult?) -> String? {
+        nonEmpty(WorkSummary.parts(of: (result?.gitActions ?? []) + call.subagentGitActions).joined(separator: " · "))
     }
 
     static func shownSummary(of call: ToolCall) -> String? {

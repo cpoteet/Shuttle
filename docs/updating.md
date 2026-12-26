@@ -97,7 +97,7 @@ feature is tested on sessions recorded from older versions and nothing looks at 
 | Interrupting, and sending while it works | | `interruptStopsAForegroundCommand`, `sendWhileWorkingQueues` |
 | Send now (`background_tasks`): a waiting message is read and the command goes on | `aNewSessionTakesEveryControlBeforeAMessage` (that the request is known) | `sendNowGetsAMessageReadDuringACommand` |
 | Changed files card: what a command changed (`CLAUDE_CODE_BASH_EDIT_DIFF`, `bashEditDiff`) | | `aCommandsChangesAreReported` |
-| Work line: commits, merges and pushes | | `aCommitAndPushAreReported` |
+| Work line: commits, merges and pushes | | `aCommitAndPushAreReported`, a subagent's: `aSubagentsCommitIsReported` |
 | Background tasks: start, finish, stop, quit | | `backgroundTaskEndToEnd`, `stopTaskEndsABackgroundCommand`, `terminateNowStopsClaudeAndItsBackgroundCommand` |
 | Subagents | | `subagentRunsAsATask` |
 | Checklist | | `checklistAppears` |
@@ -151,7 +151,7 @@ notice for servers that failed or need a sign-in, and a switch to another model 
 | Compact and review | | `liveCompactAndReviewWaitForTheRunningTurn` |
 | Steering a running turn, also during a command | | `liveAnswerReachesTheRunningTurn`, `liveSteeringIsReadDuringACommand` |
 | Changed files card: what a command changed | | `liveCommandChangesAreFound` |
-| Work line: commits, merges and pushes, also from history | | `liveCommitAndPushAreReported` |
+| Work line: commits, merges and pushes, also from history | | `liveCommitAndPushAreReported`, a subagent's: `liveSubagentCommitIsReported` |
 | Command approvals: allow, and decline with a note | | `noFolderAsksThenSaves`, `noFolderSaveElsewhere` |
 | Approvals from a subagent | | `liveSubagentApproval` |
 | Command approvals: the exact command, and why it asks | Codex schema (`everyFieldOfACommandApprovalIsInTheSchema`) | `liveForcedDeleteSaysWhyItAsks` |

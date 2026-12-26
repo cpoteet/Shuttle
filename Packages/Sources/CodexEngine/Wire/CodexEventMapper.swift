@@ -141,7 +141,8 @@ struct CodexEventMapper {
 
     // MARK: - History
 
-    static func historyEntries(turns: [JSONValue]) -> [HistoryEntry] {
+    /// `subagents`: the turns of the threads `subagentThreads(in:)` names, as far as they could be read.
+    static func historyEntries(turns: [JSONValue], subagents: [String: [JSONValue]] = [:]) -> [HistoryEntry] {
         var entries: [HistoryEntry] = []
         var mapper = CodexEventMapper(threadID: "")
         for turn in turns {
@@ -162,7 +163,26 @@ struct CodexEventMapper {
                                   tokensKnown: false)
             entries.append(.event(.turnFinished(usage)))
         }
+        for thread in subagentThreads(in: turns) {
+            let items = (subagents[thread] ?? []).flatMap { $0["items"]?.arrayValue ?? [] }
+            let actions = items.flatMap(gitActions)
+            guard let row = mapper.children[thread]?.callID, !actions.isEmpty else { continue }
+            entries.append(.event(.gitActions(toolCallID: row, actions)))
+        }
         return entries
+    }
+
+    static func subagentThreads(in turns: [JSONValue]) -> [String] {
+        let items = turns.flatMap { $0["items"]?.arrayValue ?? [] }
+        return items.compactMap { item in
+            guard item["type"]?.stringValue == "subAgentActivity", item["kind"]?.stringValue == "started" else { return nil }
+            return item["agentThreadId"]?.stringValue
+        }
+    }
+
+    private static func gitActions(of item: JSONValue) -> [GitAction] {
+        guard item["type"]?.stringValue == "commandExecution" else { return [] }
+        return CodexItems.results(item).flatMap(\.gitActions)
     }
 
     // MARK: - Notifications
@@ -551,7 +571,12 @@ struct CodexEventMapper {
                let id = item["id"]?.stringValue {
                 children[child]?.fileChangeItems[id] = item
             }
-            return childActivity(of: child, method: method, params: params)
+            let activity = childActivity(of: child, method: method, params: params)
+            guard method == "item/completed", let item = params["item"], let row = children[child]?.callID else {
+                return activity
+            }
+            let actions = Self.gitActions(of: item)
+            return actions.isEmpty ? activity : activity + [.gitActions(toolCallID: row, actions)]
         default:
             return []
         }
