@@ -511,6 +511,36 @@ import UniformTypeIdentifiers
         }
     }
 
+    /// A repository with one commit and a remote of its own beside it, both in the scratch folder.
+    private static func makeRepository(in folder: URL) throws {
+        for arguments in [["init", "--quiet", "--bare", "remote.git"], ["init", "--quiet", "-b", "main"],
+                          ["config", "user.name", "Shuttle test"], ["config", "user.email", "test@example.invalid"],
+                          ["config", "commit.gpgsign", "false"], ["remote", "add", "origin", "remote.git"],
+                          ["commit", "--quiet", "--allow-empty", "-m", "start"]] {
+            let git = Process()
+            git.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+            git.arguments = ["-C", folder.path] + arguments
+            try git.run()
+            git.waitUntilExit()
+            try #require(git.terminationStatus == 0)
+        }
+    }
+
+    @Test(.enabled(if: enabled), .timeLimit(.minutes(2)))
+    func aCommitAndPushAreReported() async throws {
+        try await withLiveSession("git-actions", mode: "auto", extraArguments: ["--allowedTools", "Bash"]) {
+            session, log, folder in
+            try Self.makeRepository(in: folder)
+            try await session.send(UserInput(text: "Use the Bash tool to run exactly this one command: "
+                + "git commit -q --allow-empty -m second && git push -q origin main\n"
+                + "Then reply with the single word done."))
+            let actions = try await Self.first(log, after: 0, within: .seconds(60), "the command's result") {
+                if case .toolResult(let result) = $0 { result.gitActions } else { nil }
+            }
+            #expect(actions == [.committed, .pushed(to: "main")])
+        }
+    }
+
     @Test(.enabled(if: enabled), .timeLimit(.minutes(3)))
     func stopTaskEndsABackgroundCommand() async throws {
         try await withLiveSession("stoptask", mode: "auto", extraArguments: ["--allowedTools", "Bash"]) { session, log, _ in

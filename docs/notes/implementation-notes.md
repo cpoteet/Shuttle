@@ -2080,6 +2080,32 @@ five files, `changedFiles` every path, and `changedLines` (when it is there, par
 file without a diff shows its counts, or none when they are unknown, and says "No preview of this change". For Codex see
 [Codex command changes](#codex-command-changes).
 
+### Git in the work line
+
+The line under a stretch of work ends with what its commands did to the repository's history: "Committed" or "2
+commits", "Merged side", "Pushed to main". `ToolResult.gitActions` holds it. Both engines get it from
+`GitActions.find`, which reads the command and what it printed, so it also works for saved sessions.
+
+Claude has two reports of its own, and neither is enough (2.1.358): `toolUseResult.gitOperation` is read from what git
+printed, so a `-q` command has none, and `system:vcs_state_changed` comes for no quiet commit but for a push that found
+nothing to push. Codex reports nothing.
+
+- **What git printed decides**: `[main 3bc99e8] …`, `Fast-forward`, `a..b  main -> main`. A command that isn't quiet and
+  shows none of these did nothing.
+- **A quiet command** (`-q`, or piped, where `tail` may cut the line off) counts when the whole line succeeded and a
+  failure of the command would have failed it. Otherwise (`git commit -q …; git log`) it counts when git printed no
+  failure, since git says why even with `-q`, and when what stands before its `&&` seldom fails (`steady`).
+- **It may not have run**: after `||`, or inside an `if`, a loop or a `case`, only git's own words count.
+- `ShellCommand` splits the line, so words in quotes, heredocs, comments and `$(…)` are no commands. A branch given as
+  a variable isn't named.
+- **Not seen**: git run by a script or an alias, `gh pr merge`, a rebase, a command in the background, and what a
+  subagent runs, whose lines Shuttle skips.
+
+Checked in December 2026 on Chris's saved Claude sessions, by time, against the repositories' own logs: 883 commits
+matched, and 26 were missed for a step before `&&` that can fail. Another 56 had no commit at that time in a log; those
+looked at were in scratch or deleted repositories, or rewritten since. For pushes, all 404 that Claude's own report
+named were found, and 165 more, which had nothing to be compared with.
+
 ## Following the thread
 
 `ThreadView` follows the end of the thread while the reader is there, and only the reader's own actions change

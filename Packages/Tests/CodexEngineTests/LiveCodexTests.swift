@@ -399,6 +399,48 @@ import UniformTypeIdentifiers
         }
     }
 
+    /// A repository with one commit and a remote of its own beside it, both in the scratch folder.
+    private static func makeRepository(in folder: URL) throws {
+        for arguments in [["init", "--quiet", "--bare", "remote.git"], ["init", "--quiet", "-b", "main"],
+                          ["config", "user.name", "Shuttle test"], ["config", "user.email", "test@example.invalid"],
+                          ["config", "commit.gpgsign", "false"], ["remote", "add", "origin", "remote.git"],
+                          ["commit", "--quiet", "--allow-empty", "-m", "start"]] {
+            let git = Process()
+            git.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+            git.arguments = ["-C", folder.path] + arguments
+            try git.run()
+            git.waitUntilExit()
+            try #require(git.terminationStatus == 0)
+        }
+    }
+
+    /// The sandbox keeps Codex out of `.git`, so it asks first.
+    @Test(.enabled(if: LiveCodex.enabled), .timeLimit(.minutes(3)))
+    func liveCommitAndPushAreReported() async throws {
+        try await LiveCodex.withSession("git-actions", mode: CodexModes.workspace) { live in
+            try Self.makeRepository(in: live.folder)
+            let command = "git commit --allow-empty -m second && git push origin main"
+            try await live.session.send(UserInput(text: "Run exactly this one shell command, requesting escalated "
+                + "permissions on the first attempt because it writes to .git: \(command)\n"
+                + "Then reply with the single word done."))
+            let request = try await LiveCodex.first(live.log, within: .seconds(60), "approval") { $0.approval }
+            guard case .tool(_, command, _, _, _) = request.kind else {
+                try await live.session.respond(to: request.id, with: .deny(message: nil, interrupt: true))
+                throw LiveTestFailure(description: "another request: \(request.kind)")
+            }
+            try await live.session.respond(to: request.id, with: .allow)
+            let result = try await LiveCodex.first(live.log, within: .seconds(60), "result") { $0.toolResult }
+            #expect(result.gitActions == [.committed, .pushed(to: "main")])
+            _ = try await LiveCodex.first(live.log, within: .seconds(60), "turnFinished") { $0.turnFinished }
+
+            let saved = try await live.engine.history(of: live.threadID, in: live.folder)
+            let savedActions = saved.compactMap { entry -> [GitAction]? in
+                if case .event(.toolResult(let result)) = entry { result.gitActions } else { nil }
+            }
+            #expect(savedActions == [[.committed, .pushed(to: "main")]])
+        }
+    }
+
     /// Nothing is sent after the reopen: were the mode wrong, a turn would run in the config's full access.
     @Test(.enabled(if: LiveCodex.enabled), .timeLimit(.minutes(3)))
     func liveResumeKeepsTheStricterMode() async throws {

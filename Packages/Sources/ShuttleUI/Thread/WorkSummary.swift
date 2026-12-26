@@ -1,4 +1,4 @@
-// Copied from Clarc (https://github.com/ttnear/Clarc), Packages/Sources/ClarcChatKit/TurnWorkSummary.swift, Apache License 2.0. Changed: counts by ToolKind, edits from FileChange, Shuttle headline.
+// Copied from Clarc (https://github.com/ttnear/Clarc), Packages/Sources/ClarcChatKit/TurnWorkSummary.swift, Apache License 2.0. Changed: counts by ToolKind, edits from FileChange, git actions, Shuttle headline.
 
 import ShuttleCore
 
@@ -13,9 +13,10 @@ public nonisolated struct WorkSummary: Equatable, Sendable {
     public let other: Int
     /// Failed or denied tools, counted in their kind as well.
     public let failures: Int
+    public let gitActions: [GitAction]
 
     public init(durationMs: Int?, edited: [FileChange], reads: Int, commands: Int, searches: Int, fetches: Int,
-                subagents: Int, other: Int, failures: Int) {
+                subagents: Int, other: Int, failures: Int, gitActions: [GitAction] = []) {
         self.durationMs = durationMs
         self.edited = edited
         self.reads = reads
@@ -25,6 +26,7 @@ public nonisolated struct WorkSummary: Equatable, Sendable {
         self.subagents = subagents
         self.other = other
         self.failures = failures
+        self.gitActions = gitActions
     }
 
     /// Edit, question and plan calls add no count of their own; edits count through their `FileChange`.
@@ -33,16 +35,19 @@ public nonisolated struct WorkSummary: Equatable, Sendable {
         var unnamedReads = 0
         var counts: [ToolKind: Int] = [:]
         var failures = 0
+        var gitActions: [GitAction] = []
         for case .tool(let call, let result) in items where call.kind != .checklist {
             counts[call.kind, default: 0] += 1
             if call.kind == .read {
                 if let path = call.filePath { readPaths.insert(path) } else { unnamedReads += 1 }
             }
             if let result, result.isError || result.refusedBy != nil { failures += 1 }
+            gitActions += result?.gitActions ?? []
         }
         self.init(durationMs: durationMs, edited: ChangedFiles.collect(items), reads: readPaths.count + unnamedReads,
                   commands: counts[.command] ?? 0, searches: counts[.search] ?? 0, fetches: counts[.fetch] ?? 0,
-                  subagents: counts[.subagent] ?? 0, other: counts[.other] ?? 0, failures: failures)
+                  subagents: counts[.subagent] ?? 0, other: counts[.other] ?? 0, failures: failures,
+                  gitActions: gitActions)
     }
 
     public var headline: String {
@@ -59,7 +64,20 @@ public nonisolated struct WorkSummary: Equatable, Sendable {
         if fetches > 0 { parts.append(Self.count(fetches, "fetch", plural: "fetches")) }
         if subagents > 0 { parts.append(Self.count(subagents, "subagent")) }
         if other > 0 { parts.append(Self.count(other, "other tool")) }
-        return parts.joined(separator: " · ")
+        return (parts + gitParts).joined(separator: " · ")
+    }
+
+    private var gitParts: [String] {
+        let commits = gitActions.count(where: { $0 == .committed })
+        let merged = gitActions.compactMap { if case .merged(let branch) = $0 { branch ?? "" } else { nil } }
+        let pushed = gitActions.compactMap { if case .pushed(let branch) = $0 { branch ?? "" } else { nil } }
+        func part(_ verb: String, _ link: String, _ branches: [String]) -> String? {
+            var seen: Set<String> = [""]
+            let names = branches.filter { seen.insert($0).inserted }.joined(separator: ", ")
+            return branches.isEmpty ? nil : names.isEmpty ? verb : verb + link + names
+        }
+        return [commits == 0 ? nil : commits == 1 ? "Committed" : "\(commits) commits",
+                part("Merged", " ", merged), part("Pushed", " to ", pushed)].compactMap { $0 }
     }
 
     private static func count(_ n: Int, _ noun: String, plural: String? = nil) -> String {

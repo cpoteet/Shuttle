@@ -120,20 +120,23 @@ public struct ToolResult: Sendable, Equatable {
     public let fileChange: FileChange?
     /// What a command changed in the repository.
     public var commandChanges: [FileChange]
+    /// What a command did to the repository's history.
+    public let gitActions: [GitAction]
     public let images: [Attachment]
     public let outputs: [ToolOutput]
     /// What a web search says the pages it found are called.
     public let pageTitles: [URL: String]
 
     public init(toolCallID: String, isError: Bool, text: String? = nil, refusedBy: Refuser? = nil,
-                fileChange: FileChange? = nil, commandChanges: [FileChange] = [], images: [Attachment] = [],
-                outputs: [ToolOutput] = [], pageTitles: [URL: String] = [:]) {
+                fileChange: FileChange? = nil, commandChanges: [FileChange] = [], gitActions: [GitAction] = [],
+                images: [Attachment] = [], outputs: [ToolOutput] = [], pageTitles: [URL: String] = [:]) {
         self.toolCallID = toolCallID
         self.isError = isError
         self.text = text
         self.refusedBy = refusedBy
         self.fileChange = fileChange
         self.commandChanges = commandChanges
+        self.gitActions = gitActions
         self.images = images
         self.outputs = outputs
         self.pageTitles = pageTitles

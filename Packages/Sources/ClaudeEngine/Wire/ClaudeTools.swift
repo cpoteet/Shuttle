@@ -91,6 +91,14 @@ enum ClaudeTools {
         }
     }
 
+    // See docs/notes/implementation-notes.md#git-in-the-work-line
+    static func gitActions(toolName: String, input: JSONValue?, wire: WireToolResult,
+                           result: JSONValue?) -> [GitAction] {
+        let isInBackground = input?["run_in_background"]?.boolValue == true || result?["backgroundTaskId"] != nil
+        guard toolName == "Bash", !isInBackground, let command = input?["command"]?.stringValue else { return [] }
+        return GitActions.find(in: command, output: resultText(wire.content), succeeded: !wire.isError)
+    }
+
     static func outputs(toolName: String, input: JSONValue?, content: JSONValue?, result: JSONValue?,
                         looks: [String: PictureLook] = [:]) -> [ToolOutput] {
         if let drawing = drawing(tool: toolName, input: input) {

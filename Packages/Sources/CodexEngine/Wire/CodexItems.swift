@@ -92,8 +92,11 @@ enum CodexItems {
         switch item["type"]?.stringValue {
         case "commandExecution":
             let exitCode = CodexUsage.int(item["exitCode"])
+            let output = item["aggregatedOutput"]?.stringValue
             return [ToolResult(toolCallID: id, isError: !isStopped && (failed || (exitCode.map { $0 != 0 } ?? false)),
-                               text: capped(item["aggregatedOutput"]?.stringValue), refusedBy: refusedBy)]
+                               text: capped(output), refusedBy: refusedBy,
+                               gitActions: GitActions.find(in: displayCommand(item["command"]?.stringValue ?? ""),
+                                                           output: output, succeeded: !failed && exitCode == 0))]
         case "fileChange":
             return changes(item).enumerated().map { index, change in
                 ToolResult(toolCallID: rowID(id, index), isError: failed, refusedBy: refusedBy,

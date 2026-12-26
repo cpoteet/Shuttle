@@ -639,7 +639,11 @@ struct ClaudeEventMapper {
                               fileChange: fileChange,
                               commandChanges: single ? call.map {
                                   ClaudeTools.commandChanges(toolName: $0.name, result: line.toolUseResult)
-                              } ?? [] : [], images: images,
+                              } ?? [] : [],
+                              gitActions: call.map {
+                                  ClaudeTools.gitActions(toolName: $0.name, input: $0.input, wire: wire,
+                                                         result: line.toolUseResult)
+                              } ?? [], images: images,
                               outputs: wire.isError ? [] : call.map {
                                   ClaudeTools.outputs(toolName: $0.name, input: $0.input, content: wire.content,
                                                       result: single ? line.toolUseResult : nil, looks: looks)

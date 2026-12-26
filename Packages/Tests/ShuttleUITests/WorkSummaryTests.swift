@@ -78,6 +78,26 @@ struct WorkSummaryTests {
             + " · 1 fetch · 1 subagent · 1 other tool")
     }
 
+    private static func git(_ actions: GitAction...) -> ThreadItem {
+        .tool(call: ToolCall(id: "g", name: "Bash", kind: .command, summary: "git"),
+              result: ToolResult(toolCallID: "g", isError: false, gitActions: actions))
+    }
+
+    private static func headline(_ items: ThreadItem...) -> String { WorkSummary(items: items, durationMs: nil).headline }
+
+    @Test func gitActionsEndTheHeadline() {
+        #expect(Self.headline(Self.git(.committed)) == "1 command · Committed")
+        #expect(Self.headline(Self.git(.merged("side"), .committed), Self.git(.committed, .pushed(to: "main")))
+            == "2 commands · 2 commits · Merged side · Pushed to main")
+        #expect(Self.headline(Self.git(.merged(nil), .pushed(to: nil))) == "1 command · Merged · Pushed")
+    }
+
+    @Test func eachBranchIsNamedOnce() {
+        #expect(Self.headline(Self.git(.pushed(to: "main"), .pushed(to: nil), .pushed(to: "main"), .pushed(to: "dev")))
+            == "1 command · Pushed to main, dev")
+        #expect(Self.headline(Self.git(.merged("a"), .merged("b"))) == "1 command · Merged a, b")
+    }
+
     @Test func failedEditIsNotCounted() {
         let change = Self.change("/a/X.swift", added: 1, removed: 1)
         let summary = WorkSummary(items: [Self.tool("e1", .edit, path: "/a/X.swift", isError: true),
