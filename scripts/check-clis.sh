@@ -195,6 +195,7 @@ REAL CLI claude running session|RealClaudeTests/aRunningSessionIsFound
 REAL CLI claude no folder|RealClaudeTests/aNoFolderSessionAsksAndAllowsTheWeb
 REAL CLI claude tool questions|RealClaudeTests/toolServerQuestionsAreAnswered
 REAL CLI claude family tools|RealClaudeTests/shuttlesToolsAreConnected
+REAL CLI claude mods|RealClaudeTests/modsAreBlockedAndTheRestOfTheirPluginIsNot
 REAL CLI codex catalog|RealCodexTests/catalogListsModelsModesAndCommands
 REAL CLI codex thread|RealCodexTests/aNewThreadReportsUsageAndTakesSettings
 REAL CLI codex defaults|RealCodexTests/defaultsInEffectAreReadable

@@ -23,6 +23,7 @@ enum ClaudeArguments {
         arguments += ["--permission-prompt-tool", "stdio"]
         arguments += ["--append-system-prompt", AgentInstructions.joined(
             [request.hasNoFolder ? ClaudeNoFolder.instruction : nil, AgentInstructions.shownFiles])]
+        arguments += noMods
         guard !request.hasNoFolder else { return arguments + ClaudeNoFolder.launchArguments + extra }
         arguments += ["--allow-dangerously-skip-permissions"]
         // See docs/notes/implementation-notes.md#extra-folders
@@ -34,6 +35,10 @@ enum ClaudeArguments {
         if purpose == .session, let name = nonEmpty(request.name) { arguments += ["--name", name] }
         return arguments + extra
     }
+
+    // See docs/notes/implementation-notes.md#mods-are-blocked
+    private static let noMods = ["--managed-settings", #"{"pluginConfigs":{"cc-plugin-sec-default@builtin":"#
+        + #"{"options":{"allowManagedModsOnly":true}}}}"#]
 
     /// No hook runs, no server starts and nothing is saved just to read a mode.
     private static let modeOnly = ["--strict-mcp-config", "--settings", #"{"disableAllHooks":true}"#,

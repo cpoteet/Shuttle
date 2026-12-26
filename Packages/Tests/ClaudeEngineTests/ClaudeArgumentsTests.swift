@@ -7,8 +7,10 @@ import Testing
     private let folder = URL(fileURLWithPath: "/tmp/project")
     private let base = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
                          "--include-partial-messages", "--thinking-display", "summarized", "--replay-user-messages"]
-    private let prompt = ["--permission-prompt-tool", "stdio", "--append-system-prompt", AgentInstructions.shownFiles,
-                          "--allow-dangerously-skip-permissions"]
+    private static let noMods = ["--managed-settings", #"{"pluginConfigs":{"cc-plugin-sec-default@builtin":"#
+        + #"{"options":{"allowManagedModsOnly":true}}}}"#]
+    private let prompt = ["--permission-prompt-tool", "stdio", "--append-system-prompt", AgentInstructions.shownFiles]
+        + noMods + ["--allow-dangerously-skip-permissions"]
 
     @Test func newSessionWithDefaults() {
         let args = ClaudeArguments.build(SessionRequest(folder: folder), newSessionID: "abc", extra: [])
@@ -63,6 +65,14 @@ import Testing
         #expect(!args.contains { $0.localizedCaseInsensitiveContains("fast") })
     }
 
+    @Test(arguments: [ClaudeLiveSession.Purpose.session, .catalog, .defaults, .mode], [false, true])
+    func modsAreBlockedInEveryLaunch(purpose: ClaudeLiveSession.Purpose, hasNoFolder: Bool) throws {
+        let request = SessionRequest(folder: folder, hasNoFolder: hasNoFolder)
+        let args = ClaudeArguments.build(request, purpose: purpose, newSessionID: "abc", extra: [])
+        let flag = try #require(args.firstIndex(of: "--managed-settings"))
+        #expect(Array(args[flag...].prefix(2)) == Self.noMods)
+    }
+
     // MARK: - Families
 
     @Test(arguments: [FamilyRole.parent, .child])
@@ -101,8 +111,8 @@ import Testing
 
     private func noFolder(_ mode: String) -> [String] {
         ["--permission-mode", mode, "--permission-prompt-tool", "stdio",
-         "--append-system-prompt", ClaudeNoFolder.instruction + "\n\n" + AgentInstructions.shownFiles,
-         "--settings", #"{"permissions":{"allow":["WebSearch","WebFetch"]}}"#]
+         "--append-system-prompt", ClaudeNoFolder.instruction + "\n\n" + AgentInstructions.shownFiles]
+            + Self.noMods + ["--settings", #"{"permissions":{"allow":["WebSearch","WebFetch"]}}"#]
     }
 
     @Test(arguments: [nil, "", "default", "acceptEdits", "auto", "dontAsk", "bypassPermissions", "of-tomorrow"],

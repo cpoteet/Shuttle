@@ -13,6 +13,25 @@ starts on its own after a task finishes, are never lost.
 A new session gets a lowercase UUID as its id (the CLI's own ids are lowercase). An empty resume id counts as none,
 and any empty option counts as unset, because `--model ""` would make the CLI fail.
 
+## Mods are blocked
+
+A mod is a Claude plugin's own code (`"modules"` in its `hooks.json`), written for an interface that Claude Code draws.
+Shuttle draws none, so every launch passes `--managed-settings` with `allowManagedModsOnly`, and no mod the user
+installed runs: not its messages, its tools or its commands. The rest of its plugin stays: ordinary hooks, skills,
+commands, agents and tool servers. Mods go on working in the terminal and the desktop app.
+
+- **Why this setting.** `disableAllHooks` and `--safe-mode` take ordinary hooks along, and `enabledPlugins` needs every
+  plugin's name and turns off all of it. `allowManagedModsOnly` is meant for organizations, and Claude ignores it in
+  `--settings` (tested on 2.1.358).
+- **The flag isn't documented.** The setting is, and so is the Agent SDK's `managedSettings` option. An unknown name
+  inside the setting is ignored without a word, so `modsAreBlockedAndTheRestOfTheirPluginIsNot` starts a scratch mod with
+  and without the block.
+- **A Mac with managed settings of its own.** By the documentation Claude then ignores these, unless the administrator
+  lets them merge. Mods run there, and their messages are skipped (see [Drift record](#drift-record)).
+- **Built-in mods stay.** Claude's own aren't covered. "You should know" is one: it asks what can draw its note, gets
+  nothing, and doesn't start its side agent. A 42 minute session on 2.1.358 had 132 requests, all the session's own.
+- **Codex** has no mods.
+
 ## Event ordering
 
 `ClaudeLiveSession` reads stdout and stderr on one thread each, with blocking reads, so the chunks of one pipe stay
@@ -3235,7 +3254,8 @@ A `control_request:<something>` or `request:<something>` in the record is the cu
 
 - `system:ui_log`, `ui_status`, `ui_toast` and `ui_panes`: a plugin's code called `$.ui.log`, `$.ui.status`,
   `$.ui.toast` or opened a pane. The first three carry the plugin's name and its text, `ui_panes` the list of open
-  panes. Shuttle draws no plugin interface, so that text isn't shown; Claude's documentation says the same of `-p`.
+  panes. Mods are blocked (see [Mods are blocked](#mods-are-blocked)), so only one built into Claude could still send
+  these, or a Mac with managed settings of its own.
 - `system:ui_invalidate`: what plugins drew may be out of date, also after a plugin was loaded or reloaded.
 - `system:vcs_state_changed`: sent as a git command of Claude's commits, merges or pushes (`kind`, `cwd`, and
   sometimes `branch`). A branch switch, a reset, and git commands run outside Claude sent none. Shuttle finds these

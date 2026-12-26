@@ -381,6 +381,63 @@ struct RealClaudeTests {
         }
     }
 
+    /// One plugin with a mod, an ordinary hook and a command: only the mod may be missing.
+    @Test(.timeLimit(.minutes(2)))
+    func modsAreBlockedAndTheRestOfTheirPluginIsNot() async throws {
+        try await Self.withProject { project in
+            let plugin = project.appendingPathComponent("shuttle-mod", isDirectory: true)
+            let hookRan = project.appendingPathComponent("hook-ran")
+            let files = [
+                ".claude-plugin/plugin.json": #"{"name":"shuttle-mod","version":"0.0.1","description":"Scratch mod."}"#,
+                "hooks/hooks.json": #"{"modules":["./register.js"],"hooks":{"SessionStart":[{"hooks":[{"type":"command","#
+                    + #""command":"touch '\#(hookRan.path)'"}]}]}}"#,
+                "hooks/register.js": """
+                    export const register = on => {
+                      on('session.start', async ($, e, next) => {
+                        const started = await next(e)
+                        $.ui.toast('toast'); $.ui.status('status'); $.ui.log('log')
+                        return started
+                      })
+                    }
+                    """,
+                "commands/kept.md": "---\ndescription: Scratch command.\n---\nSay ok.\n",
+            ]
+            for (name, text) in files {
+                let file = plugin.appendingPathComponent(name)
+                try FileManager.default.createDirectory(at: file.deletingLastPathComponent(),
+                                                        withIntermediateDirectories: true)
+                try Data(text.utf8).write(to: file)
+            }
+            /// What the mod said, whether the hook ran and whether the command is listed.
+            func start(blocked: Bool) async throws -> (said: Set<String>, hook: Bool, command: Bool) {
+                try? FileManager.default.removeItem(at: hookRan)
+                let said = Mutex<Set<String>>([])
+                let replies = try await Self.ask(
+                    [try ClaudeInitialize.requestLine(), try ClaudeSettings.requestLine(id: "after")],
+                    awaiting: [ClaudeInitialize.requestID, "after"],
+                    of: SessionRequest(folder: project, model: "haiku"), extra: ["--plugin-dir", plugin.path],
+                    allowsMods: !blocked
+                ) { line in
+                    guard let line = try? JSONDecoder().decode(JSONValue.self, from: line),
+                          line["plugin"]?.stringValue?.hasPrefix("shuttle-mod") == true,
+                          let subtype = line["subtype"]?.stringValue else { return }
+                    said.withLock { _ = $0.insert(subtype) }
+                }
+                let commands = try Self.payload(replies, ClaudeInitialize.requestID)["commands"]?.arrayValue ?? []
+                return (said.withLock { $0 }, FileManager.default.fileExists(atPath: hookRan.path),
+                        commands.contains { $0["name"]?.stringValue?.hasSuffix("kept") == true })
+            }
+            let free = try await start(blocked: false)
+            try #require(free.said.isSuperset(of: ["ui_toast", "ui_status", "ui_log"]),
+                         "the scratch mod says nothing even when allowed, so this proves nothing: \(free.said)")
+            let blocked = try await start(blocked: true)
+            try #require(blocked.said.isEmpty, "a mod ran: \(blocked.said.sorted())")
+            try #require(blocked.hook, "the plugin's ordinary hook was blocked too")
+            try #require(blocked.command, "the plugin's command is gone too")
+            print("REAL CLI claude mods: blocked, with their plugin's hook and command kept")
+        }
+    }
+
     // MARK: - Asking the CLI directly
 
     private struct NoAnswer: Error, CustomStringConvertible {
@@ -402,7 +459,9 @@ struct RealClaudeTests {
     }
 
     /// Shuttle's request lines, launch arguments and decoder on both sides of a real CLI.
-    private static func ask(_ lines: [Data], awaiting ids: [String], of request: SessionRequest) async throws
+    private static func ask(_ lines: [Data], awaiting ids: [String], of request: SessionRequest,
+                            extra: [String] = [], allowsMods: Bool = false,
+                            onLine: @escaping @Sendable (Data) -> Void = { _ in }) async throws
         -> [String: ClaudeControlReply] {
         guard case .installed(let executable) = await engine.availability() else { throw ClaudeEngineError.cliMissing }
         let environment = await CLILocator.shared.environment()
@@ -410,7 +469,11 @@ struct RealClaudeTests {
         let input = Pipe()
         let output = Pipe()
         process.executableURL = executable
-        process.arguments = ClaudeArguments.build(request, newSessionID: UUID().uuidString.lowercased(), extra: [])
+        var arguments = ClaudeArguments.build(request, newSessionID: UUID().uuidString.lowercased(), extra: extra)
+        if allowsMods, let flag = arguments.firstIndex(of: "--managed-settings") {
+            arguments.removeSubrange(flag...(flag + 1))
+        }
+        process.arguments = arguments
         process.environment = environment
         process.currentDirectoryURL = request.folder
         process.standardInput = input
@@ -429,6 +492,7 @@ struct RealClaudeTests {
             var buffer = NDJSONLineBuffer()
             while case let chunk = reader.availableData, !chunk.isEmpty {
                 for line in buffer.append(chunk) {
+                    onLine(line)
                     if case .controlResponse(let id, let reply) = ClaudeWireEvent.decode(line) {
                         replies.withLock { $0[id] = reply }
                     }

@@ -21,6 +21,7 @@ FOREIGN = ("CLAUDE", "ANTHROPIC", "MCP_", "CODEX_", "OPENAI_")
 SKILL = "shuttle-check"
 COMMAND = "shuttle-check-command"
 SERVER = "shuttle"
+NO_MODS = {"pluginConfigs": {"cc-plugin-sec-default@builtin": {"options": {"allowManagedModsOnly": True}}}}
 TOOL = {"name": "family", "description": "Scratch tool.", "inputSchema": {"type": "object", "properties": {}}}
 
 
@@ -29,8 +30,8 @@ def shuttle_arguments():
     return ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
             "--include-partial-messages", "--thinking-display", "summarized", "--replay-user-messages",
             "--session-id", str(uuid.uuid4()), "--permission-prompt-tool", "stdio",
-            "--allow-dangerously-skip-permissions", "--allowedTools", "mcp__" + SERVER,
-            "--name", "Shuttle startup check"]
+            "--managed-settings", json.dumps(NO_MODS), "--allow-dangerously-skip-permissions",
+            "--allowedTools", "mcp__" + SERVER, "--name", "Shuttle startup check"]
 
 
 def make_project():
