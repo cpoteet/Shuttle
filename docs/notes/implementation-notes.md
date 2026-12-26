@@ -1488,14 +1488,12 @@ is `/clear`, which must never reach the CLI (it would reset the conversation und
 
 Keys: Return sends, Shift-Return inserts a newline at the selection, Esc closes the completion or goes back in the right
 panel (see [Approval cards](#approval-cards); it never interrupts a turn by itself), and ⌘. stops a running turn (Stop's
-shortcut, and the text view's `cancelOperation:` with ⌘). While the
-completion shows, ↑/↓ move, Tab only completes, and so does → at the end of the text; before that it moves the cursor.
-Return or a click completes too, and submits, through the same routing as Return, only when the word is the whole
-message and the command takes no argument. A name typed in full is highlighted first. After the start of the text Return
-then has nothing to pick and sends; at the start a command that takes an argument gets its space first. Esc closes the
-list for that word. ↑/↓ run through every match in the shown order, across sections, and wrap. With no text and no
-attachments, digits, Return and Tab go to `ApprovalKeyRouter` first, and so does Esc once no detail is open. With a draft
-Esc still goes back in the panel but never reaches a card.
+shortcut, and the text view's `cancelOperation:` with ⌘). While the completion shows, ↑/↓ move, and Tab, Return, a click
+and → at the end of the text complete; before the end → moves the cursor. Completing never submits, whatever the
+command: with the list open Return only picks, also a name typed in full, and the next Return sends. A name typed in
+full is highlighted first. Esc closes the list for that word. ↑/↓ run through every match in the shown order, across
+sections, and wrap. With no text and no attachments, digits, Return and Tab go to `ApprovalKeyRouter` first, and so does
+Esc once no detail is open. With a draft Esc still goes back in the panel but never reaches a card.
 
 **The command list opens for the "/word" that ends at the cursor** (`SlashToken`), at the start of the text or after a
 space or line break. At the start it lists everything, later only skills and plugin commands
@@ -1514,8 +1512,8 @@ list, so Return sends a message with a path in it. `ComposerDraft.openToken` dec
   (`TextEdit(typingOver:from:to:)`), since the texts alone make "/re" to "/" look like two letters deleted.
 
 Completing replaces the text from the "/" to the cursor and nothing else. A space follows the name when a letter would
-touch it, and at the end of the text when the command takes an argument or stands after the start: the next word typed
-would otherwise join a skill's name, and the agent would not be told of the skill.
+touch it, and at the end of the text: the next word typed would otherwise join a skill's name, and the agent would not
+be told of the skill.
 The + menu puts a skill or plugin command at the
 cursor, in place of a selection or of a word there that the list would have completed to it; any other command goes in
 front. `insert(text:)` is the same for any text. `insert(folder:)` puts a folder's absolute path at the cursor,

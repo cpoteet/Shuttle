@@ -305,15 +305,21 @@ struct MessageBoxSmokeTests {
         window.close()
     }
 
-    @Test func returnRunsACommandWithoutAHint() async {
+    @Test func aClickedCommandOnlyFillsTheBox() async throws {
         let drafts = ComposerDrafts()
         let log = Log()
-        let (window, textView) = await Self.show(Self.box(drafts) { log.routes.append($0) })
+        let (window, textView) = await Self.show(Self.box(drafts) { log.routes.append($0) }
+            .frame(height: 400, alignment: .bottom))
+        defer { window.close() }
+        window.orderFront(nil)
         Self.type("/cle", over: textView)
         await Self.settle(textView)
-        await Self.press(#selector(NSResponder.insertNewline(_:)), in: textView)
-        #expect(log.routes == [.newSession])
-        window.close()
+        let isRow = { (text: String) in text.hasPrefix("/clear") }
+        let texts = try await AccessibilityText.read(in: window.contentView!) { $0.contains(where: isRow) }
+        try await AccessibilityText.click(try #require(texts.first(where: isRow)), in: window)
+        await Self.settle(textView)
+        #expect(drafts.draft(for: "a").text == "/clear ")
+        #expect(log.routes.isEmpty)
     }
 
     @Test func tabAndRightArrowOnlyComplete() async {
@@ -323,7 +329,7 @@ struct MessageBoxSmokeTests {
         Self.type("/cle", over: textView)
         await Self.settle(textView)
         await Self.press(#selector(NSResponder.insertTab(_:)), in: textView)
-        #expect(drafts.draft(for: "a").text == "/clear")
+        #expect(drafts.draft(for: "a").text == "/clear ")
         Self.type("/compa", over: textView)
         await Self.settle(textView)
         await Self.press(#selector(NSResponder.moveRight(_:)), in: textView)
@@ -331,7 +337,7 @@ struct MessageBoxSmokeTests {
         Self.type("/us", over: textView)
         await Self.settle(textView)
         await Self.press(#selector(NSResponder.moveRight(_:)), in: textView)
-        #expect(drafts.draft(for: "a").text == "/usage")
+        #expect(drafts.draft(for: "a").text == "/usage ")
         #expect(log.routes.isEmpty)
         window.close()
     }
@@ -369,7 +375,7 @@ struct MessageBoxSmokeTests {
         }
         let (window, textView) = await Self.show(view.frame(width: 680))
         defer { window.close() }
-        for (moves, picked) in [(0, "/commit"), (1, "/recount"), (2, "/commit")] {
+        for (moves, picked) in [(0, "/commit "), (1, "/recount "), (2, "/commit ")] {
             Self.type("/co", over: textView)
             await Self.settle(textView)
             for _ in 0..<moves { await Self.press(#selector(NSResponder.moveDown(_:)), in: textView) }
@@ -1012,35 +1018,19 @@ extension MessageBoxSmokeTests {
         await box.close()
     }
 
-    @Test func returnSendsAFinishedName() async {
-        for text in ["fix this /tidy", "run /tools:lint", "fix this /tidy-up"] {
-            let box = Typist()
-            box.type(text)
-            #expect(box.draft.openToken != nil)
-            box.enter()
-            #expect(box.log.routes == [.send])
-            #expect(await box.sent() == [text])
-            await box.close()
-        }
+    @Test(arguments: ["/compact", "/tidy", "/tidy-up", "/claude-api", "fix this /tidy", "run /tools:lint",
+                      "fix this /tidy-up"])
+    func returnPicksAFinishedNameBeforeItSends(text: String) async {
         let box = Typist()
-        box.type("fix this /tidyx")
-        box.delete()
+        box.type(text)
+        #expect(box.draft.openToken != nil)
         box.enter()
-        #expect(await box.sent() == ["fix this /tidy"])
+        #expect(await box.shown() == text + " |")
+        #expect(box.log.routes.isEmpty)
+        box.enter()
+        #expect(box.log.routes == [.send])
+        #expect(await box.sent() == [text])
         await box.close()
-    }
-
-    @Test func returnAtTheStartGivesAFinishedCommandItsSpaceFirst() async {
-        for text in ["/compact", "/tidy-up"] {
-            let box = Typist()
-            box.type(text)
-            box.enter()
-            #expect(await box.shown() == text + " |")
-            #expect(box.log.routes.isEmpty)
-            box.enter()
-            #expect(await box.sent() == [text])
-            await box.close()
-        }
     }
 
     @Test func returnPicksAnotherRowThanTheFinishedName() async {
@@ -1092,9 +1082,12 @@ extension MessageBoxSmokeTests {
         await controller.close()
     }
 
-    @Test func returnAtTheStartStillSendsACommandWithoutArguments() async {
+    @Test func returnAtTheStartPicksACommandWithoutArgumentsBeforeItRuns() async {
         let box = Typist()
         box.type("/cle")
+        box.enter()
+        #expect(await box.shown() == "/clear |")
+        #expect(box.log.routes.isEmpty)
         box.enter()
         #expect(box.log.routes == [.newSession])
         #expect(await box.shown() == "|")

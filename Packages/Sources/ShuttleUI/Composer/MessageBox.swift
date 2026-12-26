@@ -120,7 +120,7 @@ public struct MessageBox<Plus: View, Bar: View>: View {
                 SlashListLayout(slash: textLeading + slashLeading) {
                     SlashCompletionList(tabs: list.tabs, selection: selection(in: list),
                                         maxHeight: SlashListLayout.height(spaceAbove: spaceAbove), onTab: show) {
-                        accept($0, for: list.token)
+                        complete(list.token, with: $0)
                     }
                 }
             }
@@ -222,22 +222,6 @@ public struct MessageBox<Plus: View, Bar: View>: View {
         movedSelection = nil
     }
 
-    /// After the start, nothing is left to pick once the name stands there in full, so Return sends.
-    private func isFinished(_ token: SlashToken, as command: SlashCommand) -> Bool {
-        !token.isAtStart && command.name == token.query
-            && textAfter(token).first.map(SkillMentions.endsAName) ?? true
-    }
-
-    private func textAfter(_ token: SlashToken) -> String {
-        (draft.text as NSString).substring(from: NSMaxRange(token.range))
-    }
-
-    private func accept(_ command: SlashCommand, for token: SlashToken) {
-        let isWholeMessage = token.isAtStart && textAfter(token).allSatisfy(\.isWhitespace)
-        complete(token, with: command)
-        if isWholeMessage, command.argumentHint == nil { submit() }
-    }
-
     private func complete(_ token: SlashToken, with command: SlashCommand) {
         draft.complete(token, with: command)
         focusRequest += 1
@@ -259,15 +243,8 @@ public struct MessageBox<Plus: View, Bar: View>: View {
                 return true
             case .right where NSMaxRange(list.token.range) < draft.text.utf16.count:
                 return false
-            case .tab, .right:
+            case .tab, .right, .send:
                 complete(list.token, with: shown[current])
-                return true
-            case .send where isFinished(list.token, as: shown[current]):
-                draft.closeListUntilTyping()
-                submit()
-                return true
-            case .send:
-                accept(shown[current], for: list.token)
                 return true
             case .escape, .commandPeriod, .digit:
                 break

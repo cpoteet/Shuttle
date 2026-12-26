@@ -104,8 +104,7 @@ public final class ComposerDraft {
 
     func complete(_ token: SlashToken, with command: SlashCommand) {
         let endsTheText = NSMaxRange(token.range) == content.utf16.count
-        let gap = endsTheText && (command.argumentHint != nil || !token.isAtStart) ? " " : ""
-        replace(token.range, with: "/" + command.name + gap)
+        replace(token.range, with: "/" + command.name + (endsTheText ? " " : ""))
     }
 
     /// A skill or plugin command goes to the cursor, any other in front, where it replaces a command.

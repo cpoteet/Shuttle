@@ -312,7 +312,8 @@ final class MenuPanelController {
         }
         let clicks = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) {
             [weak self] event in
-            self?.clicked(event) ?? event
+            guard let self else { return event }
+            return clicked(event)
         }
         monitors = [keys, clicks].compactMap { $0 }
         let center = NotificationCenter.default

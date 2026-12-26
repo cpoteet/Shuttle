@@ -87,7 +87,7 @@ struct ComposerDraftTests {
         ("a /re|view b", "a /review-helper| view b"),
         ("a /re|, b", "a /review-helper|, b"),
         ("a /re|", "a /review-helper |"),
-        ("/re|", "/review-helper|"),
+        ("/re|", "/review-helper |"),
         ("/re| b", "/review-helper| b"),
         ("👩‍💻 é\n/re|\nb", "👩‍💻 é\n/review-helper|\nb"),
     ])

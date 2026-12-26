@@ -233,6 +233,7 @@ struct ComposerMenuTests {
     @Observable final class MenuState {
         var menu: ComposerMenu?
         var picked: [String] = []
+        var buttons: [ComposerMenu: CGRect] = [:]
     }
 
     private static func window(_ view: some View, width: CGFloat = 680, height: CGFloat = 420) -> NSWindow {
@@ -364,6 +365,94 @@ struct ComposerMenuTests {
         await Self.settle()
         #expect(window.childWindows?.isEmpty ?? true)
         window.close()
+    }
+
+    // MARK: - Clicks on the buttons
+
+    private struct ButtonsHost: View {
+        @Bindable var state: MenuState
+
+        var body: some View {
+            VStack {
+                Spacer()
+                HStack(spacing: 20) {
+                    PlusMenu(menu: $state.menu, modes: modes, permissionMode: "auto", commands: catalog.commands,
+                             onAddFiles: {}, onAddFolder: {}, onPickCommand: { _ in }, onPickMode: { _ in })
+                        .modifier(Place(menu: .plus(), state: state))
+                    FolderMenu(menu: $state.menu,
+                               items: FolderMenuItems(folder: URL(fileURLWithPath: "/work/Shuttle", isDirectory: true),
+                                                      place: .folder, extraFolders: [], recentFolders: [],
+                                                      isUnsent: true),
+                               actions: FakeFolderActions(), onChangeFolder: { _ in }, onAddFolder: { _ in },
+                               onRemoveFolder: { _ in }, onNoFolder: {})
+                        .modifier(Place(menu: .folder, state: state))
+                    PermissionModeMenu(menu: $state.menu, modes: modes, permissionMode: "auto", onPickMode: { _ in })
+                        .modifier(Place(menu: .permissionModes, state: state))
+                    ContextMeter(menu: $state.menu, usage: nil)
+                        .modifier(Place(menu: .context, state: state))
+                    ModelPicker(menu: $state.menu,
+                                items: ModelMenuItems(groups: [ModelGroup(engine: .claude, title: "Claude",
+                                                                          current: catalog.current)],
+                                                      current: "opus", engine: .claude, isLocked: false),
+                                effort: "high", fastMode: false, fastUnavailableReason: nil, onPickModel: { _ in },
+                                onPickEffort: { _ in }, onSetFast: { _ in })
+                        .modifier(Place(menu: .model, state: state))
+                }
+                .padding(.bottom, 20)
+            }
+            .frame(width: 680, height: 420)
+        }
+
+        private struct Place: ViewModifier {
+            let menu: ComposerMenu
+            let state: MenuState
+
+            func body(content: Content) -> some View {
+                content.onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { state.buttons[menu] = $0 }
+            }
+        }
+    }
+
+    private static func click(_ menu: ComposerMenu, of state: MenuState, in window: NSWindow) async throws {
+        let frame = try #require(state.buttons[menu])
+        await window.click(at: NSPoint(x: frame.midX, y: window.frame.height - frame.midY), throughApp: true)
+        await settle()
+    }
+
+    @Test(arguments: [ComposerMenu.plus(), .folder, .permissionModes, .context, .model])
+    func aSecondClickOnAButtonClosesItsMenu(_ menu: ComposerMenu) async throws {
+        let state = MenuState()
+        let window = Self.window(ButtonsHost(state: state))
+        defer { window.close() }
+        await Self.settle()
+        for isOpen in [true, false, true, false] {
+            try await Self.click(menu, of: state, in: window)
+            #expect(state.menu == (isOpen ? menu : nil))
+            #expect((window.childWindows ?? []).count == (isOpen ? 1 : 0))
+        }
+    }
+
+    @Test func aSecondClickClosesTheMenuWithItsSubmenuOpen() async throws {
+        let state = MenuState()
+        let window = Self.window(ButtonsHost(state: state))
+        defer { window.close() }
+        await Self.settle()
+        state.menu = .plus(.permissionModes)
+        await Self.settle()
+        try await Self.click(.plus(), of: state, in: window)
+        #expect(state.menu == nil)
+        #expect(window.childWindows?.isEmpty ?? true)
+    }
+
+    @Test func aClickOnAnotherButtonSwitchesMenus() async throws {
+        let state = MenuState()
+        let window = Self.window(ButtonsHost(state: state))
+        defer { window.close() }
+        await Self.settle()
+        try await Self.click(.permissionModes, of: state, in: window)
+        try await Self.click(.context, of: state, in: window)
+        #expect(state.menu == .context)
+        #expect(window.childWindows?.count == 1)
     }
 
     // MARK: - Arrow keys
