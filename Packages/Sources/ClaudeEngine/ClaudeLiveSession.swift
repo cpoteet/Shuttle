@@ -10,7 +10,7 @@ private let ignoreSIGPIPE: Void = {
 // See docs/notes/implementation-notes.md#one-process-per-session
 actor ClaudeLiveSession: LiveSession {
     /// What the process is started for; only `session` takes messages.
-    enum Purpose { case session, catalog, defaults }
+    enum Purpose { case session, catalog, defaults, mode }
 
     nonisolated let events: AsyncStream<EngineEvent>
     /// For tests.
@@ -92,7 +92,7 @@ actor ClaudeLiveSession: LiveSession {
     private let holdLimit: Duration
     private var holdCap: Task<Void, Never>?
     private let purpose: Purpose
-    private enum Report { case catalog(EngineCatalog), defaults(SessionDefaults) }
+    private enum Report { case catalog(EngineCatalog), defaults(SessionDefaults), mode(String) }
     private enum ReportAnswer { case pending, answered(Report?) }
     private var reportAnswer = ReportAnswer.pending
     private var reportWaiters: [UUID: (continuation: CheckedContinuation<Report?, Never>,
@@ -155,7 +155,7 @@ actor ClaudeLiveSession: LiveSession {
         self.awaitingInitialize = initializes
         self.purpose = purpose
         self.requestsUsage = initializes && purpose == .session
-        self.readsSettings = initializes && purpose != .catalog
+        self.readsSettings = initializes && [.session, .defaults].contains(purpose)
         self.fastModeDecided = fastMode != nil
         self.awaitsSettings = initializes && purpose == .session && fastMode == nil
         self.awaitsServers = initializes && purpose == .session
@@ -620,6 +620,11 @@ actor ClaudeLiveSession: LiveSession {
         if case .defaults(let defaults) = await report(within: timeout) { defaults } else { nil }
     }
 
+    /// The mode a new session starts in, from the `initialize` reply alone.
+    func reportedMode(within timeout: Duration) async -> String? {
+        if case .mode(let mode) = await report(within: timeout) { mode } else { nil }
+    }
+
     private func report(within timeout: Duration) async -> Report? {
         if case .answered(let report) = reportAnswer { return report }
         if hasEnded { return nil }
@@ -725,6 +730,7 @@ actor ClaudeLiveSession: LiveSession {
             if case .success(let payload) = reply {
                 emit(mapper.initialized(payload))
                 startingMode = payload?["current_permission_mode"]?.stringValue
+                if purpose == .mode { return answerReport(startingMode.map(Report.mode)) }
                 if purpose != .defaults { answerReport(ClaudeInitialize.catalog(from: payload).map(Report.catalog)) }
                 requestSettings(.atOpen)
                 if pendingSettingsRequests.isEmpty { settingsKnown() }

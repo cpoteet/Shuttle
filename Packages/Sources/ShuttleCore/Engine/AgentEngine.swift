@@ -260,6 +260,8 @@ public protocol AgentEngine: Sendable {
     func installation() async -> EngineInstallation?
     /// What a session with saved history opens with where the request names nothing; nil when the engine can't say.
     func resumeSettings(of sessionID: String, in folder: URL) async -> ResumeSettings?
+    /// Like the mode in `resumeSettings`, for an engine that must ask its agent first; shown, and never copied.
+    func modeInEffect(of sessionID: String, in folder: URL) async -> String?
     /// How to show a mode id the catalog may not list; nil for an id the engine doesn't know.
     func modeOption(for id: String) -> PermissionModeOption?
     /// What a new session in the home folder would use, with `model` when given; nil when the agent can't be asked.
@@ -277,6 +279,7 @@ extension AgentEngine {
     public func advisory() async -> String? { nil }
     public func installation() async -> EngineInstallation? { nil }
     public func resumeSettings(of sessionID: String, in folder: URL) async -> ResumeSettings? { nil }
+    public func modeInEffect(of sessionID: String, in folder: URL) async -> String? { nil }
     public func modeOption(for id: String) -> PermissionModeOption? { nil }
     public func defaultsInEffect(model: String?) async -> SessionDefaults? { nil }
     public func cliChanged() async {}

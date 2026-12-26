@@ -138,6 +138,7 @@ final class AgentsFakeEngine: AgentEngine {
         var installation: EngineInstallation?
         var cliChanges = 0
         var resumeMode: String?
+        var modeInEffect: String?
         var resumeModeBeneath: String?
         var inEffect: [String?: SessionDefaults] = [:]
         var inEffectModels: [String?] = []
@@ -245,6 +246,10 @@ final class AgentsFakeEngine: AgentEngine {
     func setResumeMode(_ mode: String?, beneath: String? = nil) {
         state.withLock { ($0.resumeMode, $0.resumeModeBeneath) = (mode, beneath) }
     }
+
+    func setModeInEffect(_ mode: String?) { state.withLock { $0.modeInEffect = mode } }
+
+    func modeInEffect(of sessionID: String, in folder: URL) async -> String? { state.withLock { $0.modeInEffect } }
 
     /// What `defaultsInEffect(model:)` answers, by the model it is asked with; nil for any other.
     func setInEffect(_ answers: [String?: SessionDefaults]) { state.withLock { $0.inEffect = answers } }

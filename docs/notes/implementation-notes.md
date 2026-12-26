@@ -470,6 +470,15 @@ another, `previousPermissionMode` then holds the mode beneath the shown one, if 
 the request handed to `open`, never into the controller's own, so they are neither saved nor sent as a pick. After a
 failed open the next one carries them again.
 
+An engine that takes the mode from its config again at every resume (Claude) has no answer about one session. For it the
+controller asks `AgentEngine.modeInEffect(of:in:)` once the history is loaded, without the thread waiting for it (see
+[The mode of a saved Claude session](#the-mode-of-a-saved-claude-session)). That mode is shown like the answer above and
+dropped in the same cases, but it is never a `resumeAnswer`, or `/clear` and Change folder would save the config's mode
+as if the user had picked it, and carry one folder's into another.
+
+An open blanks what the request doesn't name, so with neither of these the last mode shown stays until the engine
+reports one: a session waking from an idle shutdown keeps its label.
+
 Apart from what is shown, `resumeAnswer` keeps the answer as long as the controller lives, also one that arrives after a
 send. `/clear` and Change folder need its modes (see [Session defaults](#session-defaults)).
 
@@ -1368,6 +1377,29 @@ values are what the CLI says it will use, not what the settings file says: the f
 for the model. It writes those two requests and nothing else, no usage, context or fast opt-in, sends no message, so
 nothing is saved, waits as `catalog(in:)` does and closes the process on every path. An error to either request, an
 early exit or no answer gives nil.
+
+## The mode of a saved Claude session
+
+`--resume` restores a session's model, but takes the mode from the settings again (spike Q14 §6), with one exception
+found on 2.1.358: a session left in Plan comes back in Plan. The history alone can't tell. Its last message can say
+"plan" though the plan was approved in that very turn, and then the settings decide; a mode changed after the last
+message isn't in it at all, and Plan comes back. A copy (`--fork-session`) never gets Plan back.
+
+So `ClaudeEngine.modeInEffect(of:in:)` asks the CLI. A launch with `--strict-mcp-config`, `--settings
+{"disableAllHooks":true}` and `--no-session-persistence` (`Purpose.mode`) runs no hook, starts no server and writes
+nothing. It reads `current_permission_mode` from the `initialize` reply, sends nothing else and closes.
+
+- **The user's last message was in Plan** (`ClaudeLastMode`): asked with `--resume` about that session, about 0.6 s.
+- **Any other:** asked about the folder, 0.1 to 0.5 s. `ClaudeFolderModes` keeps the answer for a minute: going through
+  a folder's sessions asks once, and a changed setting shows soon. A failed reading isn't kept, and a new CLI version
+  forgets them all.
+
+**Never looser than shown.** The settings can change between that answer, or an idle shutdown, and the next message. So
+a resume that names no mode passes the one the user saw (`SessionRequest.shownPermissionMode`) as `--permission-mode` if
+it is a strict one: Plan, Manual or Don't ask. The others are left to the settings, which may have become stricter. It
+stays out of the request, so it isn't saved as a pick.
+
+A new session needs none of this: its process opens with it and reports the mode.
 
 ## Extra folders
 

@@ -30,9 +30,14 @@ enum ClaudeArguments {
         if familyRole(of: request, purpose: purpose) != nil {
             arguments += ["--allowedTools", ClaudeFamilyTools.allowRule]
         }
+        if purpose == .mode { arguments += modeOnly }
         if purpose == .session, let name = nonEmpty(request.name) { arguments += ["--name", name] }
         return arguments + extra
     }
+
+    /// No hook runs, no server starts and nothing is saved just to read a mode.
+    private static let modeOnly = ["--strict-mcp-config", "--settings", #"{"disableAllHooks":true}"#,
+                                   "--no-session-persistence"]
 
     /// nil when the session gets none of Shuttle's tools.
     static func familyRole(of request: SessionRequest, purpose: ClaudeLiveSession.Purpose) -> FamilyRole? {
@@ -41,8 +46,13 @@ enum ClaudeArguments {
 
     private static func mode(of request: SessionRequest) -> String? {
         let requested = nonEmpty(request.permissionMode)
-        return request.hasNoFolder ? ClaudeNoFolder.mode(requested ?? request.shownPermissionMode) : requested
+        if request.hasNoFolder { return ClaudeNoFolder.mode(requested ?? request.shownPermissionMode) }
+        return requested ?? request.shownPermissionMode.flatMap { strictModes.contains($0) ? $0 : nil }
     }
+
+    static let plan = "plan"
+    /// Kept on a resume when the user saw one: the settings may have become looser since, and can't be stricter.
+    private static let strictModes: Set = [plan, "default", "dontAsk"]
 
     /// The flag calls Shuttle's `default` mode `manual`; `set_permission_mode` takes `default` as is.
     private static func flagName(mode: String) -> String {

@@ -732,6 +732,31 @@ import UniformTypeIdentifiers
     }
 
     @Test(.enabled(if: enabled), .timeLimit(.minutes(3)))
+    func theModeShownForASavedSessionIsTheOneItOpensIn() async throws {
+        let folder = Self.scratchFolder(run: "p12-live", "saved-mode")
+        let engine = ClaudeEngine(executableOverride: Self.executable)
+        for mode in ["plan", "default"] {
+            var sessionID: String?
+            try await withLiveSession("saved-mode", run: "p12-live", mode: mode) { session, log, _ in
+                _ = try await Self.runTurn(session, log, "Reply with exactly: ok", decide: Self.unexpected)
+                sessionID = log.events.lazy.compactMap {
+                    if case .sessionStarted(let id, _) = $0 { id } else { nil }
+                }.first
+            }
+            let id = try #require(sessionID)
+            let shown = try #require(await engine.modeInEffect(of: id, in: folder))
+            #expect((shown == "plan") == (mode == "plan"), "last used in \(mode), shown \(shown)")
+            let resumed = try await engine.open(SessionRequest(folder: folder, resumeSessionID: id))
+            let log = EventLog(resumed.events)
+            let opened = await log.wait { events in
+                events.contains { if case .permissionModeChanged(shown) = $0 { true } else { false } }
+            }
+            #expect(opened, "shown \(shown), but it opened in another mode")
+            await resumed.close()
+        }
+    }
+
+    @Test(.enabled(if: enabled), .timeLimit(.minutes(3)))
     func aSessionGetsATitle() async throws {
         let message = "Without using any tools, reply with the numbers 1 to 60 in words, one per line, and nothing else."
         var made: (id: String, title: String)?

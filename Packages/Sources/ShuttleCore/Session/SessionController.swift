@@ -342,6 +342,7 @@ public final class SessionController {
             return
         }
         await askResumeSettings(of: sessionID)
+        if request.resumeSessionID != nil { Task { await askModeInEffect(of: sessionID) } }
     }
 
     private func askResumeSettings(of sessionID: String) async {
@@ -355,6 +356,19 @@ public final class SessionController {
         showResumeSettings()
     }
 
+    /// Apart from `loadHistory`, which the thread waits for. Not a `resumeAnswer`, whose mode a copy would keep.
+    private func askModeInEffect(of sessionID: String) async {
+        guard wantsModeInEffect, let mode = await engine.modeInEffect(of: sessionID, in: request.folder),
+              wantsModeInEffect else { return }
+        resumeSettings.permissionMode = mode
+        showResumeSettings()
+    }
+
+    private var wantsModeInEffect: Bool {
+        isIdle && request.permissionMode == nil && resumeSettings.permissionMode == nil
+            && lastReported.permissionMode == nil
+    }
+
     /// Never enters the request; see docs/notes/implementation-notes.md#controls-before-the-first-message
     private func showResumeSettings() {
         if request.model == nil, let value = resumeSettings.model { model.apply(.modelChanged(value)) }
@@ -362,7 +376,7 @@ public final class SessionController {
         if request.effort == nil, modelToLaunch == nil, let effort = resumeSettings.effort {
             model.apply(.effortChanged(effort))
         }
-        if request.permissionMode == nil, let mode = resumeSettings.permissionMode {
+        if request.permissionMode == nil, let mode = resumeSettings.permissionMode ?? shownMode {
             model.apply(.permissionModeChanged(mode))
         }
     }

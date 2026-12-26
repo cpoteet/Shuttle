@@ -187,6 +187,7 @@ expected_lines='REAL CLI claude catalog|RealClaudeTests/catalogListsModelsComman
 REAL CLI claude controls|RealClaudeTests/aNewSessionTakesEveryControlBeforeAMessage
 REAL CLI claude readings|RealClaudeTests/usageContextAndSettingsAreReadable
 REAL CLI claude defaults|RealClaudeTests/defaultsInEffectAreReadable
+REAL CLI claude folder mode|RealClaudeTests/aFoldersModeIsReadable
 REAL CLI claude servers|RealClaudeTests/theServersStatusIsReadable
 REAL CLI claude title|RealClaudeTests/theTitleRequestIsAccepted
 REAL CLI claude side question|RealClaudeTests/theSideQuestionRequestIsKnown

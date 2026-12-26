@@ -1,5 +1,6 @@
 import Foundation
 import ShuttleCore
+import Synchronization
 import Testing
 @testable import ClaudeEngine
 
@@ -393,6 +394,128 @@ import Testing
         try await Self.defaultsInEffect(replies: [:], environment: environment) { defaults, _ in
             #expect(defaults == nil)
         }
+    }
+
+    // MARK: - A folder's mode
+
+    @Test(.timeLimit(.minutes(1)), arguments: [(["FAKE_CONTROL": "ok"], "default"), (["FAKE_CONTROL": "error"], nil),
+                                               (["FAKE_CONTROL": "exit"], "default")] as [([String: String], String?)])
+    func aFoldersModeComesFromInitializeAlone(environment: [String: String], mode: String?) async throws {
+        try await withTempFolder { root in
+            try (Self.initializeReply + "\n").write(to: root.appendingPathComponent("initialize"), atomically: true,
+                                                    encoding: .utf8)
+            let log = root.appendingPathComponent("stdin.log")
+            let engine = ClaudeEngine(locator: CLILocator(shell: NoLoginShell()),
+                                      executableOverride: try Self.controlScript(),
+                                      extraEnvironment: ["FAKE_STDIN_LOG": log.path, "FAKE_REPLIES": root.path]
+                                          .merging(environment) { $1 },
+                                      projectsRoot: root.appendingPathComponent("projects", isDirectory: true),
+                                      tasksRoot: root.appendingPathComponent("tasks", isDirectory: true))
+            #expect(await engine.modeInEffect(of: "s", in: root) == mode)
+            let written = try String(contentsOf: log, encoding: .utf8).split(separator: "\n").map { Data($0.utf8) }
+            #expect(Self.jsonObjects(written).map { Self.subtype($0) } == ["initialize"])
+        }
+    }
+
+    /// Plan can come back with the session (Claude 2.1.358), so the CLI is asked about that session and not the folder.
+    @Test(.timeLimit(.minutes(1)))
+    func aSessionLastUsedInPlanIsAskedAbout() async throws {
+        try await withTempFolder { root in
+            let folder = root.standardizedFileURL
+            let replies = [Self.initializeReply, Self.initializeReply.replacingOccurrences(of: "default", with: "plan")]
+            try (replies.joined(separator: "\n") + "\n").write(to: root.appendingPathComponent("initialize"),
+                                                               atomically: true, encoding: .utf8)
+            let projects = root.appendingPathComponent("projects", isDirectory: true)
+            let directory = ClaudeProjectDirectory.projectDirectory(for: folder, root: projects)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            var ids: [String: String] = [:]
+            for mode in ["acceptEdits", "bypassPermissions", "plan"] {
+                let id = UUID().uuidString.lowercased()
+                try Self.saved(mode, in: folder.path).write(to: directory.appendingPathComponent(id + ".jsonl"))
+                ids[mode] = id
+            }
+            let engine = ClaudeEngine(locator: CLILocator(shell: NoLoginShell()),
+                                      executableOverride: try Self.controlScript(),
+                                      extraEnvironment: ["FAKE_CONTROL": "ok", "FAKE_REPLIES": root.path],
+                                      projectsRoot: projects,
+                                      tasksRoot: root.appendingPathComponent("tasks", isDirectory: true))
+            for (last, shown) in [("acceptEdits", "default"), ("bypassPermissions", "default"), ("plan", "plan"),
+                                  ("acceptEdits", "default")] {
+                let id = try #require(ids[last])
+                #expect(await engine.modeInEffect(of: id, in: folder) == shown, "last used in \(last)")
+            }
+        }
+    }
+
+    private static func saved(_ last: String, in folder: String = "/tmp") -> Data {
+        Data("""
+            {"type":"user","cwd":"\(folder)","permissionMode":"auto","message":{"role":"user","content":"one"}}
+            {"type":"user","permissionMode":"\(last)","message":{"role":"user","content":"two"}}
+            {"type":"user","message":{"role":"user","content":"{\\"permissionMode\\":\\"auto\\"}"}}
+            {"type":"user","isSidechain":true,"permissionMode":"auto","message":{"role":"user","content":"three"}}
+            {"type":"mode","mode":"normal"}
+
+            """.utf8)
+    }
+
+    @Test func theLastModeIsTheUsersLastMessages() {
+        #expect(ClaudeLastMode.read(from: Self.saved("plan")) == "plan")
+        #expect(ClaudeLastMode.read(from: Data()) == nil)
+        #expect(ClaudeLastMode.read(from: Data(#"{"type":"user","message":{"content":"hi"}}"#.utf8)) == nil)
+    }
+
+    @Test(arguments: [("plan", "plan"), ("default", "manual"), ("dontAsk", "dontAsk"), ("acceptEdits", nil),
+                      ("auto", nil), ("bypassPermissions", nil)] as [(String, String?)])
+    func aResumeKeepsTheStrictModeItShowed(shown: String, flag: String?) throws {
+        var request = SessionRequest(folder: URL(fileURLWithPath: "/tmp"), resumeSessionID: "s",
+                                     shownPermissionMode: shown)
+        func sent() -> String? {
+            let arguments = ClaudeArguments.build(request, newSessionID: nil, extra: [])
+            return arguments.firstIndex(of: "--permission-mode").map { arguments[$0 + 1] }
+        }
+        #expect(sent() == flag)
+        request.permissionMode = "auto"
+        #expect(sent() == "auto")
+    }
+
+    @Test func aFoldersModeIsAskedWithoutHooksOrServers() {
+        let request = SessionRequest(folder: URL(fileURLWithPath: "/tmp"))
+        let session = ClaudeArguments.build(request, newSessionID: "n", extra: [])
+        let mode = ClaudeArguments.build(request, purpose: .mode, newSessionID: "n", extra: [])
+        #expect(mode == session.filter { $0 != "--replay-user-messages" }
+            + ["--strict-mcp-config", "--settings", #"{"disableAllHooks":true}"#, "--no-session-persistence"])
+    }
+
+    private final class Clock: Sendable {
+        private let time = Mutex(Date(timeIntervalSince1970: 0))
+        func now() -> Date { time.withLock { $0 } }
+        func pass(_ seconds: TimeInterval) { time.withLock { $0 += seconds } }
+    }
+
+    @Test func aFoldersModeIsAskedOnceForAWhile() async {
+        let clock = Clock()
+        let asked = Mutex<[String]>([])
+        let modes = ClaudeFolderModes(lifetime: 60, now: clock.now)
+        @Sendable func mode(_ path: String, _ answer: String?) async -> String? {
+            await modes.mode(in: URL(fileURLWithPath: path, isDirectory: true)) {
+                asked.withLock { $0.append(path) }
+                try? await Task.sleep(for: .milliseconds(10))
+                return answer
+            }
+        }
+        async let first = mode("/a", "auto")
+        async let second = mode("/a", "auto")
+        #expect(await [first, second] == ["auto", "auto"])
+        #expect(asked.withLock { $0 } == ["/a"])
+        #expect(await mode("/b", "plan") == "plan")
+        #expect(await mode("/a", "plan") == "auto")
+
+        clock.pass(61)
+        #expect(await mode("/a", "plan") == "plan")
+        await modes.forget()
+        #expect(await mode("/a", nil) == nil)
+        #expect(await mode("/a", "default") == "default")
+        #expect(asked.withLock { $0 } == ["/a", "/b", "/a", "/a", "/a"])
     }
 
     private static func session(_ purpose: ClaudeLiveSession.Purpose, _ environment: [String: String],

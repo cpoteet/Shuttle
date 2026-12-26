@@ -65,6 +65,7 @@ public struct ClaudeEngine: AgentEngine {
     private let trash: @Sendable (URL) throws -> Void
     private let drift: DriftRecorder?
     private let runningSessions: ClaudeRunningSessions
+    private let folderModes = ClaudeFolderModes()
 
     public static let defaultSessionsRoot = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent(".claude/sessions", isDirectory: true)
@@ -224,6 +225,30 @@ public struct ClaudeEngine: AgentEngine {
         await session.close()
         return defaults
     }
+
+    // See docs/notes/implementation-notes.md#the-mode-of-a-saved-claude-session
+    public func modeInEffect(of sessionID: String, in folder: URL) async -> String? {
+        guard lastMode(of: sessionID, in: folder) != ClaudeArguments.plan else {
+            return await startingMode(of: SessionRequest(folder: folder, resumeSessionID: sessionID))
+        }
+        return await folderModes.mode(in: folder) { await startingMode(of: SessionRequest(folder: folder)) }
+    }
+
+    private func startingMode(of request: SessionRequest) async -> String? {
+        guard let session = try? await launch(request, purpose: .mode) else { return nil }
+        let mode = await session.reportedMode(within: .seconds(10))
+        await session.close()
+        return mode
+    }
+
+    private func lastMode(of sessionID: String, in folder: URL) -> String? {
+        guard let files = try? sessionFiles(sessionID, in: folder),
+              let newest = files.max(by: { modified($0) < modified($1) }),
+              let data = try? Data(contentsOf: newest, options: .mappedIfSafe) else { return nil }
+        return ClaudeLastMode.read(from: data)
+    }
+
+    public func cliChanged() async { await folderModes.forget() }
 
     /// Every `<id>.jsonl` for the folder; throws when `sessionID` is not a UUID or has no file.
     private func sessionFiles(_ sessionID: String, in folder: URL) throws -> [URL] {

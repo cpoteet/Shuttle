@@ -469,6 +469,9 @@ private final class HistoryEngine: AgentEngine {
     private let failure: (any Error)?
     private let resumeSettings: ResumeSettings?
     private let resumeModeGate: AsyncStream<Void>?
+    private let modeInEffect: String?
+    private let modeInEffectGate: AsyncStream<Void>?
+    private let modeInEffectCalls = Mutex(0)
     private let resumeModeCalls = Mutex(0)
     private let requests = Mutex<[SessionRequest]>([])
 
@@ -476,8 +479,11 @@ private final class HistoryEngine: AgentEngine {
     init(entries: [HistoryEntry], failure: (any Error)? = nil, session: FakeLiveSession? = nil,
          resumeMode: String? = nil, resumeModeBeneath: String? = nil, resumeModel: String? = nil,
          resumeEffort: String? = nil,
-         resumeModeGate: AsyncStream<Void>? = nil) {
+         resumeModeGate: AsyncStream<Void>? = nil, modeInEffect: String? = nil,
+         modeInEffectGate: AsyncStream<Void>? = nil) {
         self.resumeModeGate = resumeModeGate
+        self.modeInEffect = modeInEffect
+        self.modeInEffectGate = modeInEffectGate
         self.entries = entries
         resumeSettings = ResumeSettings(model: resumeModel, effort: resumeEffort, permissionMode: resumeMode,
                                         previousPermissionMode: resumeModeBeneath)
@@ -499,6 +505,12 @@ private final class HistoryEngine: AgentEngine {
         return entries
     }
     var isAskedForResumeMode: Bool { resumeModeCalls.withLock { $0 > 0 } }
+    var modeInEffectReadings: Int { modeInEffectCalls.withLock { $0 } }
+    func modeInEffect(of sessionID: String, in folder: URL) async -> String? {
+        modeInEffectCalls.withLock { $0 += 1 }
+        if let modeInEffectGate { for await _ in modeInEffectGate {} }
+        return modeInEffect
+    }
     func modeOption(for id: String) -> PermissionModeOption? {
         id == "own" ? PermissionModeOption(id: id, name: "Your own", summary: "From config", isReportedOnly: true) : nil
     }
@@ -2340,6 +2352,75 @@ struct SessionControllerTests {
         #expect(await controller.suspend())
         controller.beginStart()
         #expect(controller.model.permissionMode != "workspace")
+        await controller.close()
+    }
+
+    // MARK: - The mode in effect
+
+    @Test func theModeInEffectIsShownWithoutHoldingUpTheHistory() async {
+        let (gate, release) = AsyncStream<Void>.makeStream()
+        let session = FakeLiveSession(emitting: [.sessionStarted(id: "s1", model: nil)], finishing: false)
+        let engine = HistoryEngine(entries: [], session: session, modeInEffect: "auto", modeInEffectGate: gate)
+        let controller = SessionController(engine: engine, request: resumed)
+        var reported: [SessionRequest] = []
+        controller.onRequestChanged = { reported.append($0) }
+        await controller.loadHistory()
+        #expect(controller.permissionMode == nil)
+        release.finish()
+        await waitUntil { controller.permissionMode == "auto" }
+        #expect(controller.permissionMode == "auto")
+        #expect(controller.request == resumed && controller.resumeAnswer?.permissionMode == nil && reported.isEmpty)
+
+        await controller.start()
+        await waitUntil { controller.model.isLive }
+        #expect(controller.permissionMode == "auto")
+        #expect(engine.openRequests.map(\.permissionMode) == [nil])
+        session.emit(.permissionModeChanged("plan"))
+        await waitUntil { controller.permissionMode == "plan" }
+        #expect(controller.permissionMode == "plan" && controller.request == resumed)
+        await controller.close()
+    }
+
+    @Test func aKnownModeNeedsNoReading() async {
+        var picked = resumed
+        picked.permissionMode = "read-only"
+        let answered = HistoryEngine(entries: [], resumeMode: "workspace", modeInEffect: "auto")
+        for (engine, request, mode) in [(HistoryEngine(entries: [], modeInEffect: "auto"), picked, "read-only"),
+                                        (answered, resumed, "workspace")] {
+            let controller = SessionController(engine: engine, request: request)
+            await controller.loadHistory()
+            try? await Task.sleep(for: .milliseconds(30))
+            #expect(controller.permissionMode == mode)
+            #expect(engine.modeInEffectReadings == 0)
+        }
+    }
+
+    @Test func aLateModeInEffectIsDroppedAfterAPick() async {
+        let (gate, release) = AsyncStream<Void>.makeStream()
+        let engine = HistoryEngine(entries: [], modeInEffect: "auto", modeInEffectGate: gate)
+        let controller = SessionController(engine: engine, request: resumed)
+        await controller.loadHistory()
+        await waitUntil { engine.modeInEffectReadings == 1 }
+        await controller.setPermissionMode("read-only")
+        release.finish()
+        try? await Task.sleep(for: .milliseconds(30))
+        #expect(controller.permissionMode == "read-only" && controller.request.permissionMode == "read-only")
+    }
+
+    @Test func aReopenedSessionKeepsShowingItsLastMode() async {
+        let engine = SuspendFakeEngine(makeSession: { count in
+            SuspendFakeSession(emitting: [.sessionStarted(id: "s1", model: nil)]
+                + (count == 0 ? [.permissionModeChanged("workspace")] : []))
+        })
+        let controller = await answeredController(engine)
+        #expect(await controller.suspend())
+        controller.beginStart()
+        #expect(controller.permissionMode == "workspace")
+        await waitUntil { controller.model.isLive }
+        #expect(controller.permissionMode == "workspace" && controller.request.permissionMode == nil)
+        engine.sessions[1].emit(.permissionModeChanged("full"))
+        await waitUntil { controller.permissionMode == "full" }
+        #expect(controller.permissionMode == "full" && controller.request.permissionMode == nil)
         await controller.close()
     }
 

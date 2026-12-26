@@ -155,6 +155,25 @@ struct RealClaudeTests {
         print("REAL CLI claude defaults: \(read.compactMap(\.self).count) of \(read.count) values read")
     }
 
+    @Test(.timeLimit(.minutes(2)))
+    func aFoldersModeIsReadable() async throws {
+        try await Self.withProject { project in
+            for mode in ["plan", "acceptEdits"] {
+                try Data(#"{"permissions":{"defaultMode":"\#(mode)"}}"#.utf8)
+                    .write(to: project.appendingPathComponent(".claude/settings.json"))
+                #expect(await Self.engine.modeInEffect(of: UUID().uuidString, in: project) == mode)
+            }
+            let session = try await Self.engine.open(SessionRequest(folder: project))
+            let log = EventLog(session.events)
+            let isReported = await log.wait { events in
+                events.contains { if case .permissionModeChanged("acceptEdits") = $0 { true } else { false } }
+            }
+            #expect(isReported, "a session doesn't start in the mode read for its folder")
+            await session.close()
+        }
+        print("REAL CLI claude folder mode: read from a project's own settings")
+    }
+
     /// The first message waits for this answer; without it every message would wait for the limit.
     @Test(.timeLimit(.minutes(2)))
     func theServersStatusIsReadable() async throws {

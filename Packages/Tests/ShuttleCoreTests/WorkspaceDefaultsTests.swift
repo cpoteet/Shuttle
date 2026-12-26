@@ -166,12 +166,14 @@ final class WorkspaceDefaultsTests {
 
     enum Route: CaseIterable { case clear, changeFolder }
 
-    /// The mode a copy of a saved session opens in; history shows "looser", and an opened one reports "live".
+    /// The mode a copy of a saved session opens in; history shows "looser", the agent's config "config", and an opened
+    /// one reports "live".
     private func copiedMode(_ route: Route, opened: Bool, resumeMode: String?, defaultMode: String?,
                             picked: String? = nil) async throws -> String? {
         engine.list("saved", in: folderA)
         engine.setHistory([.event(.permissionModeChanged("looser"))], of: "saved")
         engine.setResumeMode(resumeMode)
+        engine.setModeInEffect("config")
         let workspace = makeWorkspace()
         let project = workspace.addProject(folderA)
         workspace.setDefaults(SessionDefaults(permissionMode: defaultMode), for: .fake)
@@ -179,6 +181,8 @@ final class WorkspaceDefaultsTests {
         let ref = SessionRef(engine: .fake, sessionID: "saved", projectID: project.id)
         workspace.selection = ref
         let controller = await workspace.controller(for: ref)
+        await waitUntil { controller.permissionMode == resumeMode ?? "config" }
+        #expect(controller.permissionMode == resumeMode ?? "config")
         if opened {
             await controller.start()
             engine.opened[0].emit(.permissionModeChanged("live"))
