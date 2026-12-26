@@ -6,6 +6,8 @@ Shuttle is a native SwiftUI Mac app that wraps the Claude Code and Codex CLIs in
 
 - If ask for a change with an example from one agent (let's say Claude), please see if that change would be applicable to the other agent (Codex).
 - When adding new features or items, make sure the check CLI script is accounting for them if necessary.
+- When you are investigating unrecognized message types from the app, do not just create something to ignore them. I want you to do analysis to see if there's something that the app should handle and then make a decision. Don't default to just hiding or ignoring it.
+- If you need to run anything in my plan to get real data, don't hesitate to do so. I have plenty of usage. I would rather it be tested properly.
 
 ## Commands
 
