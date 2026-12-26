@@ -117,6 +117,12 @@ enum ClaudeTools {
         }
     }
 
+    static func pageTitles(toolName: String, result: JSONValue?) -> [URL: String] {
+        guard toolName == "WebSearch" else { return [:] }
+        return ToolResult.pageTitles(in: (result?["results"]?.arrayValue ?? [])
+            .flatMap { $0["content"]?.arrayValue ?? [] })
+    }
+
     // See docs/notes/implementation-notes.md#drawings
     private static func drawing(tool: String, input: JSONValue?) -> (title: String, code: String)? {
         guard name(ofServerTool: tool) == "show_widget", let code = input?["widget_code"]?.stringValue,

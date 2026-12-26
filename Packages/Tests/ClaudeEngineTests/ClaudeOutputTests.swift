@@ -9,6 +9,11 @@ import Testing
 
     private static func outputs(_ name: String, input: JSONValue, content: JSONValue, result: JSONValue = .null,
                                 isError: Bool = false) throws -> [ToolOutput] {
+        try results(name, input: input, content: content, result: result, isError: isError).flatMap(\.outputs)
+    }
+
+    private static func results(_ name: String, input: JSONValue, content: JSONValue, result: JSONValue = .null,
+                                isError: Bool = false) throws -> [ToolResult] {
         func line(_ type: String, _ block: JSONValue) throws -> Data {
             try JSONEncoder().encode(["type": .string(type), "message": ["id": "m", "content": [block]],
                                       "tool_use_result": result] as JSONValue)
@@ -17,7 +22,20 @@ import Testing
         _ = mapper.map(line: try line("assistant", ["type": "tool_use", "id": "a", "name": .string(name), "input": input]))
         let events = mapper.map(line: try line("user", [
             "type": "tool_result", "tool_use_id": "a", "is_error": .bool(isError), "content": content]))
-        return events.flatMap { if case .toolResult(let result) = $0 { result.outputs } else { [ToolOutput]() } }
+        return events.compactMap { if case .toolResult(let result) = $0 { result } else { nil } }
+    }
+
+    @Test func aWebSearchNamesThePagesItFound() throws {
+        let page = try #require(URL(string: "https://example.com/plans"))
+        let found: JSONValue = ["query": "plans", "results": [
+            "I'll look for the plans.",
+            ["tool_use_id": "s", "content": [["title": "Plans and pricing", "url": "https://example.com/plans"],
+                                             ["title": "No address"], ["url": "https://example.com/untitled"],
+                                             ["title": "Not a page", "url": "javascript:alert(1)"]]],
+        ]]
+        let results = try Self.results("WebSearch", input: ["query": "plans"], content: "Web search results", result: found)
+        #expect(results.map(\.pageTitles) == [[page: "Plans and pricing"]])
+        #expect(results.map(\.outputs) == [[]])
     }
 
     @Test func aPublishedArtifactIsAPage() throws {

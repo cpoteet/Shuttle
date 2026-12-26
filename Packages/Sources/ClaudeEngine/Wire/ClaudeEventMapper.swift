@@ -643,7 +643,10 @@ struct ClaudeEventMapper {
                               outputs: wire.isError ? [] : call.map {
                                   ClaudeTools.outputs(toolName: $0.name, input: $0.input, content: wire.content,
                                                       result: single ? line.toolUseResult : nil, looks: looks)
-                              } ?? [])
+                              } ?? [],
+                              pageTitles: single && !wire.isError ? call.map {
+                                  ClaudeTools.pageTitles(toolName: $0.name, result: line.toolUseResult)
+                              } ?? [:] : [:])
         }
     }
 

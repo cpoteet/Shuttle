@@ -1938,7 +1938,17 @@ the order it named them, since the finished thing usually comes first. It is the
   it is a document (`LocalFile.isDocument`). A text file, web pages included, that a reply links to counts only if this
   thread changed it, or it was created between the thread's first message and the one after the reply: real threads link
   to `CLAUDE.md` and `README.md` to cite them. A file that isn't there is left out.
-- **Links:** web addresses in replies, not in code. One that a tool also gave is listed only as that page.
+- **Links:** web addresses in replies, not in code. One that a tool also gave is listed only as that page. The words
+  an agent links are not its name, since they are often from the middle of a sentence ("not Claude Code") and nothing
+  tells those from a real one. They are in the hover text.
+- **A link's title** is what a web search of this thread called the page (`ToolResult.pageTitles`, from both agents),
+  else the words in the last part of its address (`PageTitle.inAddress`: three or more, without numbers and ids at the
+  ends), else, when the address ends in a random id, the words the agent linked (`PageTitle.endsInRandomID`): such an
+  address says nothing, and of 54 such links in the saved threads nearly all had a real name. Paths on GitHub and the
+  like are names and stay as they are. Either way the site is under it, since a title is the page's own claim. Without
+  a title the site comes first and the path under it, cut at the front: its end says the most. Of 521 links in the
+  saved Claude threads of December 2026, 31% had a search title and 8% words in the address. Shuttle never loads the
+  page to ask: a private one answers with its sign-in page, and the address alone could carry something out.
 - **`ToolResult.outputs`** is how an engine names what a tool handed over. Claude fills it for a published artifact
   (`Artifact`, and the artifact server's publish tools) and for `SendUserFile`. Claude Code 2.1.357 offers neither to
   `-p`; they come from sessions of the Claude app that Shuttle opens. Codex's tools give no lasting address.

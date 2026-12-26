@@ -107,7 +107,8 @@ enum CodexItems {
             return [ToolResult(toolCallID: id, isError: failed || item["error"].map { !$0.isNull } == true,
                                text: capped(text), images: images)]
         case "webSearch":
-            return [ToolResult(toolCallID: id, isError: false)]
+            return [ToolResult(toolCallID: id, isError: false,
+                               pageTitles: ToolResult.pageTitles(in: item["results"]?.arrayValue ?? []))]
         case "imageGeneration":
             let image = generatedImage(item)
             let failure = image == nil ? imageFailure(item) : nil

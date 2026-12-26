@@ -767,6 +767,7 @@ import UniformTypeIdentifiers
     @Test(.enabled(if: LiveCodex.enabled), .timeLimit(.minutes(4)))
     func noFolderResearchNeverAsks() async throws {
         try await LiveCodex.withNoFolderSession("research") { live, places in
+            var titles: [URL: String] = [:]
             // One at a time: asked for both at once, the small model may answer the second from memory.
             for text in ["Search the web for the newest stable version of the Swift language and tell me which it is.",
                          "Use your web search tool, not a browser, to open https://example.com. What is its heading?"] {
@@ -776,7 +777,10 @@ import UniformTypeIdentifiers
                 }
                 #expect(events.compactMap(\.approval).isEmpty)
                 #expect(events.compactMap(\.turnFinished?.outcome) == [.completed])
+                for case .toolResult(let result) in events { titles.merge(result.pageTitles) { first, _ in first } }
             }
+            print("LIVE[nofolder-research]| \(titles.count) page titles")
+            #expect(!titles.isEmpty, "no search result had a title and an address")
             let actions = live.wire.completedItems("webSearch").compactMap { $0["action"] }
             let opened = actions.filter { $0["type"] == "openPage" }.compactMap { $0["url"]?.stringValue }
             print("LIVE[nofolder-research]| actions \(actions.map { $0["type"] ?? .null }), opened \(opened)")

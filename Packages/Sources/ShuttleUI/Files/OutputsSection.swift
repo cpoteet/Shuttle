@@ -90,12 +90,21 @@ private struct OutputRow: View {
         Button(action: onOpen) {
             HStack(spacing: 9) {
                 icon.frame(width: 24, height: 24)
-                Text(verbatim: item.title)
-                    .font(.system(size: TypeSize.body))
-                    .foregroundStyle(ActivityPalette.text)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .layoutPriority(1)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(verbatim: item.title)
+                        .font(.system(size: TypeSize.body))
+                        .foregroundStyle(ActivityPalette.text)
+                        .lineLimit(item.hasTitle ? 2 : 1)
+                        .truncationMode(item.hasTitle ? .tail : .middle)
+                    if let detail = item.detail {
+                        Text(verbatim: detail)
+                            .font(.system(size: TypeSize.small))
+                            .foregroundStyle(ActivityPalette.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.head)
+                    }
+                }
+                .layoutPriority(1)
                 if let place {
                     Text(verbatim: place)
                         .font(.system(size: TypeSize.small))
@@ -113,7 +122,7 @@ private struct OutputRow: View {
         .disabled(item.isGone)
         .opacity(item.isGone ? 0.55 : 1)
         .onHover { isHovered = $0 && !item.isGone }
-        .help(item.url.isFileURL ? FilePaths.abbreviated(item.original ?? item.url) : item.url.absoluteString)
+        .help(Self.help(for: item))
         .contextMenu {
             if item.isGone {
                 EmptyView()
@@ -148,6 +157,11 @@ private struct OutputRow: View {
                 .font(.symbol(14))
                 .foregroundStyle(ActivityPalette.secondary)
         }
+    }
+
+    private static func help(for item: OutputItem) -> String {
+        if item.url.isFileURL { return FilePaths.abbreviated(item.original ?? item.url) }
+        return [item.hint, item.url.absoluteString].compactMap(\.self).joined(separator: "\n")
     }
 
     private func loadThumbnail() async {

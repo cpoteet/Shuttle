@@ -122,10 +122,12 @@ public struct ToolResult: Sendable, Equatable {
     public var commandChanges: [FileChange]
     public let images: [Attachment]
     public let outputs: [ToolOutput]
+    /// What a web search says the pages it found are called.
+    public let pageTitles: [URL: String]
 
     public init(toolCallID: String, isError: Bool, text: String? = nil, refusedBy: Refuser? = nil,
                 fileChange: FileChange? = nil, commandChanges: [FileChange] = [], images: [Attachment] = [],
-                outputs: [ToolOutput] = []) {
+                outputs: [ToolOutput] = [], pageTitles: [URL: String] = [:]) {
         self.toolCallID = toolCallID
         self.isError = isError
         self.text = text
@@ -134,5 +136,15 @@ public struct ToolResult: Sendable, Equatable {
         self.commandChanges = commandChanges
         self.images = images
         self.outputs = outputs
+        self.pageTitles = pageTitles
+    }
+
+    /// Both agents name a page a search found by `title` and `url`.
+    package static func pageTitles(in found: [JSONValue]) -> [URL: String] {
+        Dictionary(found.compactMap { page in
+            guard let title = page["title"]?.stringValue, let url = page["url"]?.stringValue.flatMap(URL.init(string:)),
+                  ["http", "https"].contains(url.scheme?.lowercased()) else { return nil }
+            return (url, title)
+        }, uniquingKeysWith: { first, _ in first })
     }
 }

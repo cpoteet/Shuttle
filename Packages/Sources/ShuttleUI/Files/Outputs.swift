@@ -4,6 +4,11 @@ import ShuttleCore
 nonisolated struct OutputItem: Identifiable, Equatable {
     let url: URL
     let title: String
+    /// The second line of a link: the page there, or the site when `title` is the page's.
+    var detail: String?
+    /// What the hover text says before the address.
+    var hint: String?
+    var hasTitle = false
     /// Its file is gone and no copy was kept.
     var isGone = false
     /// `url` is a picture from before the file was last written.
@@ -38,6 +43,9 @@ final class OutputsCollector {
     private var moment: Moment?
     private var readReplies: [String: Read] = [:]
     private var readResults: [String: [OutputItem]] = [:]
+    /// What searches call a page, by its address as `page(_:)` writes it.
+    private var foundTitles: [String: String] = [:]
+    private var readSearches: Set<String> = []
 
     func collect(_ items: [ThreadItem], folder: URL?, isRunning: Bool = false) -> Outputs {
         let sentCount = items.count { if case .user = $0 { true } else { false } }
@@ -46,6 +54,8 @@ final class OutputsCollector {
             self.moment = moment
             readReplies = [:]
             readResults = [:]
+            foundTitles = [:]
+            readSearches = []
         }
         var all = Outputs()
         let work = Work(items)
@@ -60,6 +70,7 @@ final class OutputsCollector {
                 all.links += found.links
             case .tool(let call, let result?) where !result.isError:
                 all.files += files(of: call, result, folder: folder)
+                readTitles(of: call, result)
             case .user(let message):
                 nextSent = message.sentAt ?? nextSent
             case .session(let line) where line.isIncoming:
@@ -70,7 +81,7 @@ final class OutputsCollector {
         }
         all.files = Self.uniqued(all.files)
         let pages = Set(all.files.map(\.id))
-        all.links = Self.uniqued(all.links).filter { !pages.contains($0.id) }
+        all.links = Self.uniqued(all.links).filter { !pages.contains($0.id) }.map(titled)
         return all
     }
 
@@ -101,6 +112,25 @@ final class OutputsCollector {
             else { return false }
             return created >= start && end.map { created <= $0 } ?? true
         }
+    }
+
+    // MARK: - Titles
+
+    private func readTitles(of call: ToolCall, _ result: ToolResult) {
+        guard !result.pageTitles.isEmpty, readSearches.insert(call.id).inserted else { return }
+        for (url, title) in result.pageTitles {
+            let page = Self.page(url)
+            if foundTitles[page] == nil { foundTitles[page] = PageTitle.cleaned(title, of: url) }
+        }
+    }
+
+    private func titled(_ link: OutputItem) -> OutputItem {
+        guard !foundTitles.isEmpty, let title = foundTitles[Self.page(link.url)] else { return link }
+        return OutputItem(url: link.url, title: title, detail: Self.site(of: link.url), hint: title, hasTitle: true)
+    }
+
+    private static func page(_ url: URL) -> String {
+        name(of: URL(string: String(url.absoluteString.prefix { $0 != "#" })) ?? url)
     }
 
     // MARK: - Tools
@@ -153,7 +183,7 @@ final class OutputsCollector {
         var outputs = Outputs()
         guard text.contains("](") || text.contains("://") else { return outputs }
         let prose = blanking(codeBlock, in: text)
-        var links: [(place: Int, item: OutputItem)] = []
+        var links: [(place: Int, url: URL, words: String?)] = []
         let bare = NSMutableString(string: blanking(codeOrStars, in: prose))
         for (link, range) in MarkdownLinks.matches(in: prose) {
             let place = NSRange(range, in: prose)
@@ -162,18 +192,29 @@ final class OutputsCollector {
                 if !LocalFile.namesALine(link.destination), let file = LocalFile.resolve(link.destination, in: folder),
                    LocalFile.isHandedOver(file), isMade(file) { outputs.files.append(item(file)) }
             } else if let url = webURL(link.destination) {
-                let title = link.title.replacing(/[*`]/, with: "").trimmingCharacters(in: .whitespaces)
-                links.append((place.location, OutputItem(url: url, title: title.isEmpty ? name(of: url) : title)))
+                let words = link.title.replacing(/[*`]/, with: "").trimmingCharacters(in: .whitespaces)
+                let saysMore = !words.isEmpty && words != name(of: url) && words != url.absoluteString
+                links.append((place.location, url, saysMore ? words : nil))
             }
         }
         for match in detector?.matches(in: bare as String, range: NSRange(location: 0, length: bare.length)) ?? [] {
             guard let url = match.url.flatMap({ webURL($0.absoluteString) }) else { continue }
-            links.append((match.range.location, OutputItem(url: url, title: name(of: url))))
+            links.append((match.range.location, url, nil))
         }
-        let named = Set(links.filter { $0.item.title != name(of: $0.item.url) }.map(\.item.id))
-        outputs.links = links.sorted { $0.place < $1.place }.map(\.item)
-            .filter { !named.contains($0.id) || $0.title != name(of: $0.url) }
+        links.sort { $0.place < $1.place }
+        let words = Dictionary(links.compactMap { link in link.words.map { (link.url, $0) } },
+                               uniquingKeysWith: { first, _ in first })
+        outputs.links = links.map { webItem($0.url, words: words[$0.url]) }
         return outputs
+    }
+
+    private static func webItem(_ url: URL, words: String?) -> OutputItem {
+        let site = site(of: url)
+        if let title = PageTitle.inAddress(url) ?? (PageTitle.endsInRandomID(url) ? words : nil) {
+            return OutputItem(url: url, title: title, detail: site, hint: words, hasTitle: true)
+        }
+        let path = name(of: url).dropFirst(site.count)
+        return OutputItem(url: url, title: site, detail: path.isEmpty ? nil : String(path), hint: words)
     }
 
     private static let codeBlock = try? NSRegularExpression(pattern: "```[\\s\\S]*?(```|$)")
@@ -197,7 +238,9 @@ final class OutputsCollector {
         return url
     }
 
-    private static func name(of url: URL) -> String {
+    private static func site(of url: URL) -> String { String(name(of: url).prefix { $0 != "/" }) }
+
+    nonisolated static func name(of url: URL) -> String {
         url.absoluteString.replacing(/^https?:\/\/(www\.)?/.ignoresCase(), with: "").replacing(/\/$/, with: "")
     }
 }

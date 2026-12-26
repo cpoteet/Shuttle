@@ -15,7 +15,7 @@ import Testing
         let start = Date(timeIntervalSinceNow: later ? 60 : -60)
         let sent = first ?? ThreadItem.user(UserMessage(id: UUID(), text: "Go", sentAt: start))
         let outputs = OutputsCollector().collect([sent] + items(folder), folder: folder)
-        return (outputs.files.map(\.title), outputs.links.map { "\($0.title) \($0.url.absoluteString)" })
+        return (outputs.files.map(\.title), outputs.links.map { "\($0.title)\($0.detail ?? "") \($0.url.absoluteString)" })
     }
 
     private static func reply(_ id: String, _ text: String) -> ThreadItem { .assistant(id: id, text: text) }
@@ -122,7 +122,77 @@ import Testing
         #expect(files.map(\.isEarlier) == [false, true])
     }
 
-    @Test func webLinksHaveTheirNameAndCodeIsLeftOut() throws {
+    private static func links(_ items: ThreadItem...) -> [OutputItem] {
+        OutputsCollector().collect(items, folder: nil).links
+    }
+
+    /// Agents often link a few words in the middle of a sentence, which say nothing on their own.
+    @Test func aLinkIsNamedByWhereItGoesAndKeepsItsWords() throws {
+        let links = Self.links(Self.reply("1", """
+        Your $100 works with the Agent SDK, but [not `Claude Code`](https://support.example.com/en/plans/).
+        See https://www.example.org too.
+        """))
+        #expect(links == [
+            OutputItem(url: try #require(URL(string: "https://support.example.com/en/plans/")),
+                       title: "support.example.com", detail: "/en/plans", hint: "not Claude Code"),
+            OutputItem(url: try #require(URL(string: "https://www.example.org")), title: "example.org"),
+        ])
+    }
+
+    @Test func aLinkToAPageASearchFoundHasItsTitle() throws {
+        let found = try #require(URL(string: "https://www.example.com/en/monthly-credits-for-all-plans"))
+        let search = Self.tool("s", .fetch, ToolResult(toolCallID: "s", isError: false,
+                                                       pageTitles: [found: "Monthly credits, explained"]))
+        let links = Self.links(search, Self.reply("1", "but [not this](https://example.com/en/monthly-credits-for-all-plans/#who)"))
+        #expect(links.map(\.title) == ["Monthly credits, explained"])
+        #expect(links.map(\.detail) == ["example.com"])
+        #expect(links.map(\.hint) == ["Monthly credits, explained"])
+        #expect(links.map(\.hasTitle) == [true])
+    }
+
+    @Test func aLinkNoSearchFoundIsNamedByTheWordsInItsAddress() {
+        let links = Self.links(Self.reply("1", "but [not this](https://example.com/en/17154008-monthly-api-credits-for-all)"))
+        #expect(links.map(\.title) == ["Monthly API credits for all"])
+        #expect(links.map(\.detail) == ["example.com"])
+        #expect(links.map(\.hint) == ["not this"])
+        #expect(links.map(\.hasTitle) == [true])
+    }
+
+    @Test func aLinkToARandomIDIsNamedByTheAgentsWords() throws {
+        let address = "https://www.example.com/sections/35ebbbe6-a636-4e4d-b1fc-fe494ff2b3f7"
+        let url = try #require(URL(string: address))
+        #expect(Self.links(Self.reply("1", "\(address) is [`Stripe`](\(address))")) == [
+            OutputItem(url: url, title: "Stripe", detail: "example.com", hint: "Stripe", hasTitle: true),
+        ])
+        #expect(Self.links(Self.reply("1", address)) == [
+            OutputItem(url: url, title: "example.com", detail: "/sections/35ebbbe6-a636-4e4d-b1fc-fe494ff2b3f7"),
+        ])
+        let search = Self.tool("s", .fetch, ToolResult(toolCallID: "s", isError: false, pageTitles: [url: "Payments"]))
+        #expect(Self.links(search, Self.reply("1", "[Stripe](\(address))")).map(\.title) == ["Payments"])
+    }
+
+    @Test func aSearchAloneListsNothing() throws {
+        let found = try #require(URL(string: "https://example.com/plans"))
+        let search = Self.tool("s", .fetch, ToolResult(toolCallID: "s", isError: false, pageTitles: [found: "Plans"]))
+        #expect(OutputsCollector().collect([search], folder: nil) == Outputs())
+    }
+
+    @Test func aSearchAfterTheReplyWasReadStillNamesIt() throws {
+        let collector = OutputsCollector()
+        let found = try #require(URL(string: "https://example.com/plans"))
+        let reply = Self.reply("1", "https://example.com/plans")
+        let search = Self.tool("s", .fetch, ToolResult(toolCallID: "s", isError: false, pageTitles: [found: "Our plans"]))
+        #expect(collector.collect([reply], folder: nil).links.map(\.title) == ["example.com"])
+        #expect(collector.collect([reply, search], folder: nil).links.map(\.title) == ["Our plans"])
+    }
+
+    @Test func anAddressGivenTwiceIsListedOnceWithItsWords() {
+        let links = Self.links(Self.reply("1", "https://a.example, https://b.example and [the first](https://a.example)"))
+        #expect(links.map(\.title) == ["a.example", "b.example"])
+        #expect(links.map(\.hint) == ["the first", nil])
+    }
+
+    @Test func webLinksInCodeAreLeftOut() throws {
         let found = try Self.collect([]) { _ in
             [Self.reply("1", """
             See **[the `docs`](https://example.com/docs)** or https://example.org/a?b=1.
@@ -133,7 +203,7 @@ import Testing
             Run `open https://code.example/two` or write `[x](https://code.example/three)`, then [the docs](https://example.com/docs).
             """)]
         }
-        #expect(found.links == ["the docs https://example.com/docs", "example.org/a?b=1 https://example.org/a?b=1"])
+        #expect(found.links == ["example.com/docs https://example.com/docs", "example.org/a?b=1 https://example.org/a?b=1"])
     }
 
     @Test func aBoldAddressIsCleanOfItsStars() throws {
@@ -145,7 +215,7 @@ import Testing
         let found = try Self.collect([]) { _ in
             [Self.reply("1", "https://a.example then [Swift](https://en.example.org/wiki/Swift_(language)) and https://b.example")]
         }
-        #expect(found.links == ["a.example https://a.example", "Swift https://en.example.org/wiki/Swift_(language)",
+        #expect(found.links == ["a.example https://a.example", "en.example.org/wiki/Swift_(language) https://en.example.org/wiki/Swift_(language)",
                                 "b.example https://b.example"])
     }
 
@@ -178,6 +248,6 @@ import Testing
         let collector = OutputsCollector()
         #expect(collector.collect([Self.reply("1", "[a](https://a.exa")], folder: nil).links.count <= 1)
         #expect(collector.collect([Self.reply("1", "[a](https://a.example) [b](https://b.example)")], folder: nil)
-            .links.map(\.title) == ["a", "b"])
+            .links.map(\.title) == ["a.example", "b.example"])
     }
 }

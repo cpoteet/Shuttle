@@ -774,6 +774,11 @@ import UniformTypeIdentifiers
                 print("LIVE[nofolder-research]| \(tool): \(worked[0]) by Claude itself, \(worked[1]) by a subagent")
                 #expect(worked[0] + worked[1] > 0, "no \(tool) call with a result, host \(host ?? "any")")
             }
+            let titleCount = (main.events + subagents).map { event in
+                if case .toolResult(let result) = event { result.pageTitles.count } else { 0 }
+            }.reduce(0, +)
+            print("LIVE[nofolder-research]| \(titleCount) page titles")
+            #expect(titleCount > 0, "no search result had a title and an address")
             #expect(Self.files(in: own).isEmpty)
         }
     }
