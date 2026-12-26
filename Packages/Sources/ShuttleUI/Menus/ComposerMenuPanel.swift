@@ -20,7 +20,6 @@ public nonisolated enum ComposerMenu: Hashable, Sendable {
 }
 
 public nonisolated enum PlusMenuSide: Hashable, Sendable {
-    case permissionModes
     case slashCommands
 }
 
@@ -47,15 +46,19 @@ struct ComposerMenuCard<Content: View>: View {
 
 struct MenuRowStyle: ButtonStyle {
     var isHighlighted = false
+    /// The choice in effect.
+    var isCurrent = false
     var verticalPadding: CGFloat = 7
 
     func makeBody(configuration: Configuration) -> some View {
-        Row(configuration: configuration, isHighlighted: isHighlighted, verticalPadding: verticalPadding)
+        Row(configuration: configuration, isHighlighted: isHighlighted, isCurrent: isCurrent,
+            verticalPadding: verticalPadding)
     }
 
     private struct Row: View {
         let configuration: Configuration
         let isHighlighted: Bool
+        let isCurrent: Bool
         let verticalPadding: CGFloat
         @State private var isHovered = false
         @Environment(\.isEnabled) private var isEnabled
@@ -75,8 +78,10 @@ struct MenuRowStyle: ButtonStyle {
 
         private var fill: Color {
             guard isEnabled else { return .clear }
+            let isMarked = (isHovered && highlightsPointer) || isHighlighted || configuration.isPressed
+            if isCurrent { return isMarked ? ActivityPalette.returnChoiceHover : ActivityPalette.returnChoice }
             if configuration.isPressed { return ComposerLook.pressedFill }
-            return (isHovered && highlightsPointer) || isHighlighted ? ComposerLook.hoverFill : .clear
+            return isMarked ? ComposerLook.hoverFill : .clear
         }
     }
 }
@@ -88,6 +93,19 @@ struct MenuDivider: View {
             .frame(height: 1)
             .padding(.vertical, 5)
             .padding(.horizontal, 4)
+    }
+}
+
+/// Names an agent or a menu; `MenuSectionHeader` names a group of rows.
+struct MenuTitle: View {
+    let title: String
+    var top: CGFloat = 6
+
+    var body: some View {
+        Text(title)
+            .font(.heading(TypeSize.body))
+            .padding(EdgeInsets(top: top, leading: 10, bottom: 3, trailing: 10))
+            .accessibilityAddTraits(.isHeader)
     }
 }
 
@@ -209,6 +227,7 @@ private struct MenuAnchor<Content: View>: NSViewRepresentable {
 // See docs/notes/implementation-notes.md#composer-menus
 final class MenuPanelController {
     private static weak var open: MenuPanelController?
+    private static let rise: CGFloat = 5
 
     weak var anchor: NSView?
     var edge: HorizontalEdge = .leading
@@ -289,9 +308,27 @@ final class MenuPanelController {
         Self.open = self
 
         refit()
+        panel.alphaValue = 0
         parent.addChildWindow(panel, ordered: .above)
         panel.makeKeyAndOrderFront(nil)
+        enter(panel)
         watch(parent)
+    }
+
+    /// The panel is in place and takes clicks and keys from the start; only its picture moves.
+    private func enter(_ panel: NSPanel) {
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = Motion.quick.rawValue
+            context.timingFunction = .shuttle
+            panel.animator().alphaValue = 1
+        }
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        let rise = CABasicAnimation(keyPath: "transform.translation.y")
+        rise.fromValue = -Self.rise
+        rise.toValue = 0
+        rise.duration = Motion.quick.rawValue
+        rise.timingFunction = .shuttle
+        panel.contentView?.layer?.add(rise, forKey: "enter")
     }
 
     private func handle(_ event: NSEvent) -> Bool {

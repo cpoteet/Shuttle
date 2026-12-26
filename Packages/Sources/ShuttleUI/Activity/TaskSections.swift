@@ -154,15 +154,10 @@ struct RunningTaskCard: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(ActivityPalette.card, in: Corner.shape(Corner.block))
+        .background(isHighlighted ? ActivityPalette.lit : ActivityPalette.card, in: Corner.shape(Corner.block))
         .overlay {
             Corner.shape(Corner.block)
-                .fill(ShuttleTheme.accent.opacity(isHighlighted ? 0.08 : 0))
-                .allowsHitTesting(false)
-        }
-        .overlay {
-            Corner.shape(Corner.block)
-                .strokeBorder(isHighlighted ? ShuttleTheme.accent : ActivityPalette.hairline, lineWidth: 1)
+                .strokeBorder(ActivityPalette.hairline, lineWidth: 1)
         }
         .accessibilityElement(children: .contain)
         .task(id: logURL) { await pollTail() }
@@ -270,7 +265,7 @@ struct FinishedTaskRow: View {
     }
 
     private var background: Color {
-        if isHighlighted { return ShuttleTheme.accent.opacity(0.12) }
+        if isHighlighted { return ActivityPalette.lit }
         return isHovered ? ActivityPalette.hover : .clear
     }
 }

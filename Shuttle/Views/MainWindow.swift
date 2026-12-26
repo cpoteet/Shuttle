@@ -314,9 +314,9 @@ private struct SessionDetail: View {
             MessageBox(controller: controller, catalog: catalog, intake: intake, drafts: drafts, draftKey: draftKey,
                        approvalKeys: approvalKeys, flight: flight,
                        onNeedsFolder: workspace.needsFolder(ref) ? { openMenu = .folder } : nil, onRoute: route, onExtraFolder: folders.take) {
-                PlusMenu(menu: $openMenu, modes: permissionModes, permissionMode: controller.permissionMode,
-                         commands: catalog.commands, onAddFiles: addFiles, onAddFolder: chooseExtraFolder,
-                         onPickCommand: { drafts.draft(for: draftKey).insert($0) }, onPickMode: setPermissionMode)
+                PlusMenu(menu: $openMenu, commands: catalog.commands, onAddFiles: addFiles,
+                         onAddFolder: chooseExtraFolder,
+                         onPickCommand: { drafts.draft(for: draftKey).insert($0) })
             } bar: {
                 ComposerBar {
                     FolderChip(menu: $openMenu, workspace: workspace, ref: ref, controller: controller,
@@ -512,7 +512,7 @@ private struct FolderChip: View {
     private var items: FolderMenuItems {
         FolderMenuItems(folder: controller.request.folder, place: workspace.folderPlace(of: ref),
                         extraFolders: controller.model.extraFolders, recentFolders: workspace.recentFolders,
-                        isUnsent: !workspace.hasSavedHistory(ref))
+                        isUnsent: !workspace.hasSavedHistory(ref), thread: workspace.thread(of:))
     }
 }
 

@@ -1,4 +1,5 @@
 import AppKit
+import ShuttleCore
 import SwiftUI
 
 /// A folder the session reaches beside its own; `path` has the home folder as `~`.
@@ -40,10 +41,14 @@ public nonisolated struct FolderMenuItems: Sendable, Equatable {
     public let path: String
     public let extraFolders: [ExtraFolder]
     public let recent: [URL]
+    /// The folder's color in the sidebar, and those of the recent ones that have one.
+    public let thread: FolderThread?
+    public let recentThreads: [URL: FolderThread]
     private let isUnsent: Bool
 
     public init(folder: URL, place: Place, extraFolders: [URL], recentFolders: [URL], isUnsent: Bool,
-                home: URL = FileManager.default.homeDirectoryForCurrentUser) {
+                home: URL = FileManager.default.homeDirectoryForCurrentUser,
+                thread: (URL) -> FolderThread? = { _ in nil }) {
         self.folder = folder
         self.place = place
         self.isUnsent = isUnsent
@@ -52,6 +57,8 @@ public nonisolated struct FolderMenuItems: Sendable, Equatable {
         let current = Self.absolutePath(folder)
         let others = isUnsent ? recentFolders.filter { Self.absolutePath($0) != current } : []
         recent = Array(others.prefix(Self.recentLimit))
+        self.thread = thread(folder)
+        recentThreads = recent.reduce(into: [:]) { $0[$1] = thread($1) }
     }
 
     public var name: String {
@@ -192,14 +199,24 @@ struct FolderMenuContent: View {
     var body: some View {
         ComposerMenuCard(width: 260) {
             if items.place == .folder {
-                VStack(alignment: .leading, spacing: 0) {
-                    FolderPathText(path: items.path)
-                        .frame(height: ExtraFolderRow.height)
-                    ForEach(items.extraFolders, id: \.url) { folder in
-                        ExtraFolderRow(folder: folder) { onRemoveFolder(folder.url) }
+                HStack(alignment: .top, spacing: 8) {
+                    if let thread = items.thread {
+                        ThreadMark(thread: thread)
+                            .padding(.top, 1)
+                    }
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(verbatim: items.name)
+                            .font(.heading(TypeSize.body))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        FolderPathText(path: items.path)
+                            .frame(height: ExtraFolderRow.height)
+                        ForEach(items.extraFolders, id: \.url) { folder in
+                            ExtraFolderRow(folder: folder) { onRemoveFolder(folder.url) }
+                        }
                     }
                 }
-                .padding(EdgeInsets(top: 4, leading: 10, bottom: 6, trailing: 6))
+                .padding(EdgeInsets(top: 7, leading: 10, bottom: 4, trailing: 6))
             }
             ForEach(Array(items.rows.enumerated()), id: \.offset) { _, row in
                 switch row {
@@ -216,8 +233,11 @@ struct FolderMenuContent: View {
     @ViewBuilder
     private func choice(_ title: String, _ action: FolderMenuItems.Action) -> some View {
         let row = Button { onAction(action) } label: {
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
+                if case .recent(let folder) = action, !items.recentThreads.isEmpty { mark(of: folder) }
                 Text(verbatim: title)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
                 if action == .copyPath {
                     Spacer(minLength: 8)
                     MenuTrailingText(text: "⌥⌘C")
@@ -231,6 +251,16 @@ struct FolderMenuContent: View {
         default: row
         }
     }
+
+    /// A folder that isn't in the sidebar has no color, and its name still lines up.
+    @ViewBuilder
+    private func mark(of folder: URL) -> some View {
+        if let thread = items.recentThreads[folder] {
+            ThreadMark(thread: thread)
+        } else {
+            Color.clear.frame(width: SidebarMetrics.icon, height: SidebarMetrics.icon)
+        }
+    }
 }
 
 private struct FolderPathText: View {
@@ -238,7 +268,7 @@ private struct FolderPathText: View {
 
     var body: some View {
         Text(path)
-            .font(.system(size: TypeSize.code, design: .monospaced))
+            .font(.system(size: TypeSize.small, design: .monospaced))
             .foregroundStyle(ShuttleTheme.secondaryText)
             .lineLimit(1)
             .truncationMode(.middle)

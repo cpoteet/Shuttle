@@ -521,6 +521,11 @@ public final class Workspace {
         save()
     }
 
+    /// The color of the project at `folder`; nil when there is none.
+    public func thread(of folder: URL) -> FolderThread? {
+        projects.first { Self.samePath($0.folder, folder) }?.thread
+    }
+
     /// Per-folder commands when a session in that folder has reported them.
     public func catalog(for engine: EngineID, folder: URL?) -> EngineCatalog {
         let base = catalogs[engine] ?? engines[engine]?.descriptor.bundledCatalog ?? .empty

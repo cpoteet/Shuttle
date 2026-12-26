@@ -90,16 +90,13 @@ struct ComposerMenuTests {
     }
 
     @Test func plusMenuIsTwoHundredFiftyTwoWideAndSubmenusSitBesideIt() {
-        let items = PermissionModeItems(modes: Self.modes, current: "auto")
         func content(_ side: PlusMenuSide?) -> some View {
-            PlusMenuContent(side: side, modes: items, commands: Self.catalog.commands, actions: .init())
+            PlusMenuContent(side: side, commands: Self.catalog.commands, actions: .init())
         }
         let plain = Self.size(content(nil))
         #expect(plain.width == 252)
-        #expect(plain.height > 120)
-        let withModes = Self.size(content(.permissionModes))
+        #expect((95...110).contains(plain.height))
         let withCommands = Self.size(content(.slashCommands))
-        #expect(withModes.width == 578)
         #expect(withCommands.width == 578)
         #expect(withCommands.height > plain.height)
     }
@@ -331,9 +328,8 @@ struct ComposerMenuTests {
                                request: SessionRequest(folder: FileManager.default.temporaryDirectory)),
                            catalog: catalog, intake: AttachmentIntake(store: FileManager.default.temporaryDirectory),
                            drafts: drafts, draftKey: "a", onRoute: { _ in }, onExtraFolder: { _ in }) {
-                    PlusMenu(menu: $state.menu, modes: modes, permissionMode: "auto", commands: commands,
-                             onAddFiles: {}, onAddFolder: {}, onPickCommand: { state.picked.append($0.name) },
-                             onPickMode: { state.picked.append($0) })
+                    PlusMenu(menu: $state.menu, commands: commands, onAddFiles: {}, onAddFolder: {},
+                             onPickCommand: { state.picked.append($0.name) })
                 } bar: {
                     ComposerBar(folderName: "Shuttle", modeName: "Auto", modelName: "Opus 5.5")
                 }
@@ -358,7 +354,7 @@ struct ComposerMenuTests {
             #expect(abs(panel.frame.minX - (window.frame.minX + 24)) <= 1)
             #expect(panel.frame.minY - window.frame.minY > 18 + 34 + 100)
         }
-        state.menu = .plus(.permissionModes)
+        state.menu = .plus(.slashCommands)
         await Self.settle()
         #expect(window.childWindows?.first?.frame.width == 578)
         state.menu = nil
@@ -376,8 +372,8 @@ struct ComposerMenuTests {
             VStack {
                 Spacer()
                 HStack(spacing: 20) {
-                    PlusMenu(menu: $state.menu, modes: modes, permissionMode: "auto", commands: catalog.commands,
-                             onAddFiles: {}, onAddFolder: {}, onPickCommand: { _ in }, onPickMode: { _ in })
+                    PlusMenu(menu: $state.menu, commands: catalog.commands, onAddFiles: {}, onAddFolder: {},
+                             onPickCommand: { _ in })
                         .modifier(Place(menu: .plus(), state: state))
                     FolderMenu(menu: $state.menu,
                                items: FolderMenuItems(folder: URL(fileURLWithPath: "/work/Shuttle", isDirectory: true),
@@ -386,7 +382,8 @@ struct ComposerMenuTests {
                                actions: FakeFolderActions(), onChangeFolder: { _ in }, onAddFolder: { _ in },
                                onRemoveFolder: { _ in }, onNoFolder: {})
                         .modifier(Place(menu: .folder, state: state))
-                    PermissionModeMenu(menu: $state.menu, modes: modes, permissionMode: "auto", onPickMode: { _ in })
+                    PermissionModeMenu(menu: $state.menu, modes: modes, permissionMode: "auto",
+                                       onPickMode: { state.picked.append($0) })
                         .modifier(Place(menu: .permissionModes, state: state))
                     ContextMeter(menu: $state.menu, usage: nil)
                         .modifier(Place(menu: .context, state: state))
@@ -437,7 +434,7 @@ struct ComposerMenuTests {
         let window = Self.window(ButtonsHost(state: state))
         defer { window.close() }
         await Self.settle()
-        state.menu = .plus(.permissionModes)
+        state.menu = .plus(.slashCommands)
         await Self.settle()
         try await Self.click(.plus(), of: state, in: window)
         #expect(state.menu == nil)
@@ -483,7 +480,7 @@ struct ComposerMenuTests {
 
         #expect(Self.press(Arrow.up, Arrow.right, in: window))
         await Self.settle()
-        #expect(state.menu == .plus(.permissionModes))
+        #expect(state.menu == .plus(.slashCommands))
         #expect(panel.frame.width == 578)
         #expect(Self.press(Arrow.left, in: window))
         await Self.settle()
@@ -491,7 +488,7 @@ struct ComposerMenuTests {
         #expect(panel.frame.width == 252)
 
         #expect(Self.press(Arrow.right, Arrow.down, Arrow.confirm, in: window))
-        #expect(state.picked == [Self.modes[1].id])
+        #expect(state.picked == ["context"])
         #expect(state.menu == nil)
         await Self.settle()
         #expect(window.childWindows?.isEmpty ?? true)
@@ -590,11 +587,11 @@ struct ComposerMenuTests {
         state.menu = .plus()
         await Self.settle()
         let panel = try #require(window.childWindows?.first)
-        let modesRow = NSPoint(x: 100, y: 20)
+        let commandsRow = NSPoint(x: 100, y: 20)
         for _ in 0..<2 {
-            await panel.click(at: modesRow)
+            await panel.click(at: commandsRow)
             await Self.settle()
-            #expect(state.menu == .plus(.permissionModes))
+            #expect(state.menu == .plus(.slashCommands))
             #expect(panel.frame.width == 578)
         }
     }
@@ -630,14 +627,79 @@ struct ComposerMenuTests {
         #expect(state.picked == ["medium", "claude/fable"])
     }
 
+    // MARK: - The permission modes
+
+    private static func openModes() async -> (state: MenuState, window: NSWindow) {
+        let state = MenuState()
+        let window = window(ButtonsHost(state: state))
+        await settle()
+        state.menu = .permissionModes
+        await settle()
+        return (state, window)
+    }
+
+    @Test func arrowsAndReturnPickAMode() async {
+        let (state, window) = await Self.openModes()
+        defer { window.close() }
+        #expect(Self.press(Arrow.down, Arrow.down, Arrow.confirm, in: window))
+        #expect(state.picked == [Self.modes[1].id])
+        #expect(state.menu == nil)
+        await Self.settle()
+        state.menu = .permissionModes
+        await Self.settle()
+        #expect(Self.press(Arrow.up, Arrow.confirm, in: window))
+        #expect(state.picked == [Self.modes[1].id, Self.modes.last?.id])
+    }
+
+    /// "/permissions" and Return open it, so a second Return must not pick what happens to be under the pointer.
+    @Test func returnPicksNoModeUnderARestingPointer() async {
+        var keys = PermissionModeKeys()
+        #expect(keys.press(.confirm, modes: ["ask", "bypass"], pointer: .row("bypass")) == .ignored)
+        #expect(!keys.highlightsPointer)
+        keys.pointerMoved()
+        #expect(keys.highlightsPointer)
+        #expect(keys.press(.confirm, modes: ["ask", "bypass"], pointer: .row("bypass")) == .pick("bypass"))
+
+        keys = PermissionModeKeys()
+        #expect(keys.press(.down, modes: ["ask", "bypass"], pointer: .row("bypass")) == .used)
+        #expect(keys.row == "ask" && !keys.highlightsPointer)
+        #expect(keys.press(.confirm, modes: ["ask", "bypass"], pointer: .row("bypass")) == .pick("ask"))
+
+        let (state, window) = await Self.openModes()
+        defer { window.close() }
+        #expect(!Self.press(Arrow.confirm, in: window))
+        #expect(state.picked.isEmpty && state.menu == .permissionModes)
+    }
+
+    // MARK: - Coming in
+
+    @Test func aMenuIsInPlaceAtOnceAndOnlyComesInOnce() async throws {
+        let state = MenuState()
+        let window = Self.window(BoxHost(state: state), width: 728)
+        defer { window.close() }
+        await Self.settle()
+        state.menu = .plus()
+        for _ in 0..<50 where window.childWindows?.isEmpty ?? true { try? await Task.sleep(for: .milliseconds(1)) }
+        let panel = try #require(window.childWindows?.first)
+        let place = panel.frame
+        #expect(panel.isKeyWindow || !NSApplication.shared.isActive)
+        try? await Task.sleep(for: .milliseconds(300))
+        #expect(panel.frame == place)
+        #expect(panel.alphaValue == 1)
+        #expect(panel.contentView?.layer?.animation(forKey: "enter") == nil)
+        state.menu = .plus(.slashCommands)
+        await Self.settle()
+        #expect(panel.alphaValue == 1)
+        #expect(panel.contentView?.layer?.animation(forKey: "enter") == nil)
+    }
+
     // MARK: - Submenu places
 
     private struct PlusContentHost: View {
         let hover: SubmenuHover<PlusMenuSide>
 
         var body: some View {
-            PlusMenuContent(side: hover.side, modes: PermissionModeItems(modes: modes, current: "auto"),
-                            commands: catalog.commands, actions: .init(), hover: hover)
+            PlusMenuContent(side: hover.side, commands: catalog.commands, actions: .init(), hover: hover)
                 .frame(width: 600, height: 460, alignment: .bottomLeading)
         }
     }
@@ -660,19 +722,19 @@ struct ComposerMenuTests {
         let window = Self.window(PlusContentHost(hover: hover), width: 600, height: 460)
         defer { window.close() }
         await Self.settle()
-        let items = PermissionModeItems(modes: Self.modes, current: "auto")
-        let menuHeight = Self.size(PlusMenuContent(side: nil, modes: items, commands: [], actions: .init())).height
-        var heights: [CGFloat] = []
-        for side in [PlusMenuSide.permissionModes, .slashCommands, .permissionModes] {
+        let menuHeight = Self.size(PlusMenuContent(side: nil, commands: [], actions: .init())).height
+        for side in [PlusMenuSide.slashCommands, nil, .slashCommands] {
             hover.open(side)
             await Self.settle()
+            guard side != nil else {
+                #expect(hover.submenuFrame == nil)
+                continue
+            }
             let frame = try #require(hover.submenuFrame)
             #expect(frame.minX == 258)
             #expect(abs(frame.maxY - menuHeight) <= 1)
-            heights.append(frame.height)
+            #expect(frame.height > menuHeight)
         }
-        #expect(heights[1] > heights[0])
-        #expect(heights[2] == heights[0])
     }
 
     @Test func thePickersSubmenuIsPlacedToTheLeftOfItsMenu() async {

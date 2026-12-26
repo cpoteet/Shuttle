@@ -140,7 +140,7 @@ public struct ContextPopover: View {
 
     private var title: some View {
         Text("Context")
-            .font(.system(size: TypeSize.body, weight: .semibold))
+            .font(.heading(TypeSize.body))
             .accessibilityAddTraits(.isHeader)
     }
 

@@ -1615,8 +1615,8 @@ TextKit at the proposed width, from 1 to 8 lines.
 
 ## Composer menus
 
-The + menu, the mode label, the folder chip, the context meter and the model chip each open a menu in a borderless child panel of the
-window, not a SwiftUI `.popover`: a popover can't hide its arrow or show a submenu as a second card beside the first,
+The + menu, the mode label, the folder chip, the context meter and the model chip each open a menu in a borderless child
+panel of the window, not a SwiftUI `.popover`: a popover can't hide its arrow or show a submenu as a second card beside the first,
 as the mockup does. One `ComposerMenu?` value, owned by the window, says which menu is open (`.plus(side)`,
 `.permissionModes`, `.model`, `.folder`, `.context`), so `CommandRoute`s can open them too and only one shows at a time. The panel
 sits above its chip (the + menu above the whole message box, which names its coordinate space for this), flush with the
@@ -1626,9 +1626,20 @@ the height above its chip (or below, when that is under 240 pt and there is more
 bottom edge then stays where it opened. The panel becomes key so
 its rows hover and click at once, and hands key back to the window when it closes, so typing returns to the box.
 While a menu is open, local event monitors close it on any click outside it (a click on its own chip only closes it),
-on Esc, when the app deactivates, and when the window resizes or closes; the + menu and the model picker also take the
-arrow keys and Return, and the picker 1–9, with no Command, Option or Control. Keys use a monitor rather than
-`.onKeyPress`, which fires only for a focused view.
+on Esc, when the app deactivates, and when the window resizes or closes; the + menu, the mode menu and the model picker
+also take the arrow keys and Return, and the picker 1–9, with no Command, Option or Control. Keys use a monitor rather
+than `.onKeyPress`, which fires only for a focused view.
+
+**Look.** The choice in effect (`MenuRowStyle.isCurrent`), the model, the effort or the mode, has the pale row of the
+approval cards (`returnChoice`), a shade deeper under the pointer or the keys. The sidebar's gold was tried and was too
+heavy here. Rows that do something never have it. The check stays, so color isn't the only sign, and everything on the
+row takes the main text color. `MenuTitle`, in
+SF Rounded, names an agent or a menu; `MenuSectionHeader`, small capitals as in the Activity panel, names a group of
+rows (Recent, the kinds of commands). The keys 1–9 have the approval cards' font (`Font.key`).
+
+A panel fades in and rises 5 pt in `Motion.quick`; closing is instant. Its frame is final from the start and it takes
+clicks and keys at once: only its layer moves. A menu that grows, or opens a submenu, doesn't come in again. With
+Reduce Motion it only fades. The list that "/" opens in the box isn't a panel and shows at once.
 
 **Submenus open on hover** (`SubmenuHover`, the same for both menus). A row opens its submenu after 80 ms; with one
 open, resting 200 ms on another row switches to that row's submenu, or closes it when the row has none. Both delays are
@@ -1649,7 +1660,7 @@ late timer can't reopen it.
 
 **Arrow keys** (`MenuKeys`): up and down wrap, right opens a row's submenu and moves in, also where it is drawn on the
 left, left closes it and returns to its row, and Return picks (on a row with a submenu it does what right does). The rows
-come from `PlusMenuItem.rows` and `ModelPickerItem.rows`, which leave out disabled and hidden ones; a submenu's row is
+come from `PlusMenuItem.rows` and `ModelPickerItem.rows`, which leaves out disabled and hidden ones; a submenu's row is
 an index into what it shows, which for the command list is `SlashTabs.shown`, not the catalog's order. The keys'
 row and the pointer's never show or count at once: keys turn off the pointer's highlight, and moving the pointer forgets
 the keys' row, so Return can't pick a row that no longer looks selected.
@@ -1660,23 +1671,27 @@ they start at the row whose submenu is open, and with nothing open at the menu's
 command opened has the keys inside it from the start, wherever the pointer rests, so Down after `/help` goes to the first
 command. SwiftUI may report a row entered before the last one is left, so leaving only clears the place it names.
 
-A held Return counts once. In a menu it would open "Permission mode" and pick its first mode; after a pick the menu is
+In the mode menu the pointer counts, and marks a row, only once it has moved (`PermissionModeKeys`). "/permissions" and
+Return open that menu, perhaps with the pointer resting where "Bypass permissions" appears, and a second Return must not
+pick it.
+
+A held Return counts once. In a menu it would open "Slash commands" and pick the first one; after a pick the menu is
 gone and the repeats reach the message box, where they would send the draft, so `MessageBox.handle` drops them too.
 A held digit counts once as well, and the text view types a repeated digit only when that key's press began in it
 and no card used it.
 
 Where the data comes from, all passed in as values and closures (the window wires them; see [Main window](#main-window)):
 
-- **+ menu and mode label:** the session catalog's `modes(fallback:)` with the engine descriptor's `permissionModes` as
-  the fallback (name, one-line summary; an entry the agent made up itself is shown like any other), and the session's
-  `permissionMode`. With no mode reported yet, no row is checked and the label is its shield icon alone. A current mode
-  the list lacks, such as one read back from the agent's config before the session opened, is added at its end by
-  `SessionController.permissionModes(in:)` under the name the engine gives it (`AgentEngine.modeOption(for:)`); one the
-  engine doesn't know either reads "Other mode" with its id as the summary. This only names the mode: what is sent is
-  unchanged. "Slash commands" lists the
-  catalog's available commands, in the completion's sections. Its row's icon is a plain "/" set in text, since the
-  SF Symbol draws the slash in a box. "Add files or photos" and "Add folder" only close the menu and call their closures,
-  which open the panels (`FolderActions.chooseFiles`, `chooseFolder`).
+- **+ menu:** "Slash commands" lists the catalog's available commands, in the completion's sections. Its row's icon is a
+  plain "/" set in text, since the SF Symbol draws the slash in a box. "Add files or photos" and "Add folder" only close
+  the menu and call their closures, which open the panels (`FolderActions.chooseFiles`, `chooseFolder`).
+- **Mode label:** the only place for the permission mode; the + menu had it too until 2026-12-26. The session catalog's
+  `modes(fallback:)` with the engine descriptor's `permissionModes` as the fallback (name, one-line summary; an entry
+  the agent made up itself is shown like any other), and the session's `permissionMode`. With no mode reported yet, no
+  row is checked and the label is its shield icon alone. A current mode the list lacks, such as one read back from the
+  agent's config before the session opened, is added at its end by `SessionController.permissionModes(in:)` under the
+  name the engine gives it (`AgentEngine.modeOption(for:)`); one the engine doesn't know either reads "Other mode" with
+  its id as the summary. This only names the mode: what is sent is unchanged.
 - **Model picker:** `ModelMenuItems` from one `ModelGroup` per registered engine, in registration order: its id, its
   display name (the section title) and its catalog's `current` and `more` models. An engine with no `current` models
   gets no section (its CLI is missing, or it has reported nothing yet), except the session's own, which always shows.
@@ -1689,7 +1704,9 @@ Where the data comes from, all passed in as values and closures (the window wire
   named by `levelName` (`xhigh` reads "Extra high"), with a "Default" tag on its `defaultEffort` when the engine reports
   one (the check stays on the session's effort); the Fast row shows only when the current model `supportsFast`, disabled
   with `fastUnavailableReason` as its subtitle when the engine gives one.
-- **Folder menu:** `FolderMenuItems.rows` decides the rows from the session's `Place` and `isUnsent` (no saved history).
+- **Folder menu:** the folder's name stands above its path, with its thread (`Workspace.thread(of:)`), and each recent
+  folder has its own. One that isn't in the sidebar has none, and its name lines up with the rest.
+  `FolderMenuItems.rows` decides the rows from the session's `Place` and `isUnsent` (no saved history).
   In a folder: the folder (home shown as `~`) and `extraFolders`, the rows for them, and while unsent "No folder" and
   Recent. Without one: "Choose folder…" and Recent while unsent, then "Insert folder path…" and "Change folder…"; the
   chip says "No folder", and neither it nor the menu shows, copies or opens the folder Shuttle runs the session in, so
@@ -4141,7 +4158,7 @@ growing end can split a character) and drops the first line when the read starte
 would show (one long line, or a `\r` progress bar with no line break in the last 4 KB). A missing or unreadable file
 is nil; an empty one is `[]`.
 
-`focusedTaskID` expands the tasks section, scrolls to the card or row, highlights it for about 1.6 s and resets the
+`focusedTaskID` expands the tasks section, scrolls to the card or row, lights it in the half-strength gold (`lit`) for about 1.6 s and resets the
 binding to nil, also when the id is unknown. It runs on appear as well as on change, so opening the panel with an id
 already set works.
 

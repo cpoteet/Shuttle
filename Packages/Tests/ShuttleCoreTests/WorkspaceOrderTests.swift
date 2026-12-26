@@ -113,6 +113,10 @@ final class WorkspaceOrderTests {
         try await workspace.removeProject(ids[2])
         _ = add("g", to: workspace)
         #expect(workspace.projects.last?.thread == .gold)
+
+        let first = try #require(workspace.projects.first)
+        #expect(workspace.thread(of: first.folder) == .teal)
+        #expect(workspace.thread(of: first.folder.appending(path: "inside")) == nil)
     }
 
     @Test func savedFoldersGetThreadsInTheirOrderOnce() throws {

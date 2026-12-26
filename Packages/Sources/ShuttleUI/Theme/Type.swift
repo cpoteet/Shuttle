@@ -14,6 +14,9 @@ extension Font {
     /// SF Rounded, for folder names, panel headings, card titles and the greeting.
     static func heading(_ size: CGFloat) -> Font { .system(size: size, weight: .semibold, design: .rounded) }
 
+    /// The key that picks a row.
+    static let key = Font.system(size: TypeSize.small, weight: .medium, design: .rounded).monospacedDigit()
+
     /// A symbol's size is its drawing's, so it isn't on the text's scale.
     static func symbol(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font {
         .system(size: size, weight: weight)

@@ -338,7 +338,7 @@ struct KeyBadge: View {
 
     var body: some View {
         Text(verbatim: key.map(String.init) ?? "")
-            .font(.system(size: TypeSize.small, weight: .medium, design: .rounded).monospacedDigit())
+            .font(.key)
             .foregroundStyle(isFilled ? ActivityPalette.onAccent : isOnGold ? ActivityPalette.text
                 : ShuttleTheme.secondaryText)
             .frame(width: 18, height: 18)

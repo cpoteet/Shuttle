@@ -1,4 +1,5 @@
 import Foundation
+import ShuttleCore
 import Testing
 import UniformTypeIdentifiers
 @testable import ShuttleUI
@@ -83,6 +84,16 @@ struct FolderActionsTests {
         let items = FolderMenuItems(folder: same, place: .folder, extraFolders: [], recentFolders: recent,
                                     isUnsent: true, home: Self.home)
         #expect(items.recent.map(\.lastPathComponent) == ["p1", "p2", "p3", "p4", "p5"])
+    }
+
+    @Test func onlyFoldersInTheSidebarHaveAColor() {
+        let own = URL(fileURLWithPath: "/work/own", isDirectory: true)
+        let items = FolderMenuItems(folder: Self.folder, place: .folder, extraFolders: [],
+                                    recentFolders: [own, Self.other], isUnsent: true, home: Self.home) {
+            [Self.folder: .red, own: .teal][$0]
+        }
+        #expect(items.thread == .red)
+        #expect(items.recentThreads == [own: .teal])
     }
 
     // MARK: - Rows

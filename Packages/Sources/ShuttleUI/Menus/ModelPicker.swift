@@ -161,10 +161,10 @@ struct ModelPickerContent: View {
 
     @ViewBuilder private var main: some View {
         ForEach(Array(items.sections.enumerated()), id: \.element.id) { index, section in
-            MenuSectionHeader(title: section.title, top: index == 0 ? 6 : 8)
+            MenuTitle(title: section.title, top: index == 0 ? 6 : 10)
             ForEach(section.rows) { row in
                 Button { actions.pickModel(row) } label: { ModelRowLabel(row: row) }
-                    .buttonStyle(MenuRowStyle(isHighlighted: keys.row == .model(row.id)))
+                    .buttonStyle(MenuRowStyle(isHighlighted: keys.row == .model(row.id), isCurrent: row.isCurrent))
                     .menuRow(.model(row.id), opens: nil, hover, pointer)
                     .accessibilityAddTraits(row.isCurrent ? .isSelected : [])
             }
@@ -203,27 +203,27 @@ struct ModelPickerContent: View {
     }
 
     @ViewBuilder private var effortList: some View {
-        MenuSectionHeader(title: "Effort")
+        MenuTitle(title: "Effort")
         ForEach(Array(levels.enumerated()), id: \.element) { index, level in
             let isCurrent = level == effort
             Button { actions.pickEffort(level) } label: {
                 HStack(spacing: 10) {
                     HStack(spacing: 8) {
                         Text(ModelMenuItems.levelName(level))
-                        if level == items.currentModel?.defaultEffort { DefaultTag() }
+                        if level == items.currentModel?.defaultEffort { DefaultTag(isCurrent: isCurrent) }
                     }
                     Spacer(minLength: 8)
                     if isCurrent { MenuCheck() }
                 }
             }
-            .buttonStyle(MenuRowStyle(isHighlighted: index == keys.submenuRow))
+            .buttonStyle(MenuRowStyle(isHighlighted: index == keys.submenuRow, isCurrent: isCurrent))
             .onHover { pointer.hover($0, at: index, of: .effort) }
             .accessibilityAddTraits(isCurrent ? .isSelected : [])
         }
     }
 
     @ViewBuilder private var moreList: some View {
-        MenuSectionHeader(title: "More models")
+        MenuTitle(title: "More models")
         ForEach(Array(items.more.enumerated()), id: \.element.id) { index, row in
             Button { actions.pickModel(row) } label: {
                 HStack(spacing: 10) {
@@ -232,7 +232,7 @@ struct ModelPickerContent: View {
                     if row.isCurrent { MenuCheck() }
                 }
             }
-            .buttonStyle(MenuRowStyle(isHighlighted: index == keys.submenuRow))
+            .buttonStyle(MenuRowStyle(isHighlighted: index == keys.submenuRow, isCurrent: row.isCurrent))
             .onHover { pointer.hover($0, at: index, of: .more) }
             .help(row.model.summary ?? row.model.displayName)
             .accessibilityAddTraits(row.isCurrent ? .isSelected : [])
@@ -241,15 +241,14 @@ struct ModelPickerContent: View {
 }
 
 private struct DefaultTag: View {
+    let isCurrent: Bool
+
     var body: some View {
         Text("Default")
             .font(.system(size: TypeSize.small))
-            .foregroundStyle(ShuttleTheme.secondaryText)
+            .foregroundStyle(isCurrent ? ActivityPalette.text : ShuttleTheme.secondaryText)
             .lineLimit(1)
             .fixedSize()
-            .padding(.horizontal, 7)
-            .padding(.vertical, 1)
-            .background(ActivityPalette.menuHover, in: Capsule())
     }
 }
 
@@ -260,13 +259,13 @@ private struct ModelRowLabel: View {
         HStack(spacing: 10) {
             HStack(spacing: 8) {
                 Text(row.model.displayName)
-                if row.model.isRecommended { DefaultTag() }
+                if row.model.isRecommended { DefaultTag(isCurrent: row.isCurrent) }
             }
             Spacer(minLength: 8)
             if row.isCurrent { MenuCheck() }
             Text(row.key.map(String.init) ?? "")
-                .font(.system(size: TypeSize.small))
-                .foregroundStyle(ShuttleTheme.secondaryText)
+                .font(.key)
+                .foregroundStyle(row.isCurrent ? ActivityPalette.text : ShuttleTheme.secondaryText)
                 .frame(width: 14, alignment: .trailing)
                 .accessibilityLabel(row.key.map { "Key \($0)" } ?? "")
         }

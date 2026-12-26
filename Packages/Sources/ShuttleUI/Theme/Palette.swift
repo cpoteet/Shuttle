@@ -27,7 +27,7 @@ nonisolated enum ActivityPalette {
     /// Cards, menus and the message box.
     static let card = dynamic(0xFFFFFF, 0x232C3D)
     static let selected = dynamic(0xF9DFA3, 0x54461F)
-    /// The row of a card that Return picks; its key badge is in the accent.
+    /// The row of a card that Return picks, and a menu's choice in effect.
     static let returnChoice = dynamic(0xF3EBDA, 0x323D52)
     static let returnChoiceHover = dynamic(0xE8DFCD, 0x3C4658)
     static let bubble = dynamic(0xFCEDC9, 0x43391F)
