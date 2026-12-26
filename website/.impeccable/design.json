@@ -637,8 +637,8 @@
       "name": "Icon button",
       "kind": "button",
       "refersTo": "icon-button",
-      "description": "Sound, light and dark, menu, copy.",
-      "html": "<button class=\"ds-icon-button\" aria-label=\"Light or dark\"><svg viewBox=\"0 0 16 16\" width=\"20\" height=\"20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><circle cx=\"8\" cy=\"8\" r=\"5.7\"/><path d=\"M8 2.3v11.4a5.7 5.7 0 0 0 0-11.4z\" fill=\"currentColor\"/></svg></button>",
+      "description": "Sound, menu, copy.",
+      "html": "<button class=\"ds-icon-button\" aria-label=\"Menu\"><svg viewBox=\"0 0 16 16\" width=\"20\" height=\"20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" aria-hidden=\"true\"><path d=\"M2 4.5h12M2 8h12M2 11.5h12\"/></svg></button>",
       "css": ".ds-icon-button{display:grid;place-items:center;width:44px;height:44px;padding:0;border:0;border-radius:99px;background:transparent;color:var(--accent);cursor:pointer}.ds-icon-button:hover,.ds-icon-button:active{background:var(--hover)}.ds-icon-button:focus-visible{outline:3px solid light-dark(#1b3a57,#ffc145);outline-offset:3px}"
     },
     {

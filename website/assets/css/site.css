@@ -41,8 +41,6 @@
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   --gutter: clamp(18px, 4.4vw, 64px);
 }
-:root[data-theme="light"] { color-scheme: light; }
-:root[data-theme="dark"] { color-scheme: dark; }
 
 *, *::before, *::after { box-sizing: border-box; }
 html { scroll-padding-top: 84px; -webkit-text-size-adjust: 100%; accent-color: var(--accent); scrollbar-color: var(--line) var(--page); }

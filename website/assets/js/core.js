@@ -1,25 +1,15 @@
 (() => {
-  const root = document.documentElement;
   const store = {
     get(key) { try { return JSON.parse(localStorage.getItem(key)); } catch { return null; } },
     set(key, value) { try { localStorage.setItem(key, JSON.stringify(value)); } catch {} },
   };
-
-  const savedTheme = store.get("shuttle-theme");
-  if (savedTheme) root.dataset.theme = savedTheme;
 
   const listeners = {};
   const on = (name, fn) => (listeners[name] ??= []).push(fn);
   const emit = (name, detail) => (listeners[name] ?? []).forEach((fn) => fn(detail));
 
   const darkQuery = matchMedia("(prefers-color-scheme: dark)");
-  const isDark = () => (root.dataset.theme ? root.dataset.theme === "dark" : darkQuery.matches);
   darkQuery.addEventListener("change", () => emit("theme"));
-  const setTheme = (name) => {
-    root.dataset.theme = name;
-    store.set("shuttle-theme", name);
-    emit("theme");
-  };
 
   const light = ["#d9263e", "#f46036", "#f9b233", "#2a9d8f", "#1b3a57"];
   const dark = ["#f04050", "#ff7a45", "#ffc145", "#3dbfae", "#f5e6c8"];
@@ -111,7 +101,7 @@
   };
 
   window.Shuttle = {
-    store, on, emit, isDark, setTheme, still, rows, weave, icon, copyText, segmented, sound, pluck,
-    threads: () => (isDark() ? dark : light), light, dark,
+    store, on, emit, still, rows, weave, icon, copyText, segmented, sound, pluck,
+    threads: () => (darkQuery.matches ? dark : light), light, dark,
   };
 })();

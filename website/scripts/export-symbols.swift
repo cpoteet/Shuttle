@@ -32,7 +32,6 @@ let looks: [Look] = [
     // The site's own buttons
     ("soundOff", "speaker.slash", 16, .medium, false),
     ("soundOn", "speaker.wave.2", 16, .medium, false),
-    ("theme", "circle.lefthalf.filled", 16, .medium, false),
     ("menu", "line.3.horizontal", 17, .medium, false),
     ("copy", "doc.on.doc", 14, .medium, false),
     ("copied", "checkmark", 14, .semibold, false),

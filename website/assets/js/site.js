@@ -5,13 +5,6 @@
 
   // MARK: - Header
   const bar = document.querySelector("[data-bar]");
-  all("[data-theme-toggle]").forEach((button) => {
-    button.innerHTML = symbol("theme");
-    button.addEventListener("click", () => {
-      S.setTheme(S.isDark() ? "light" : "dark");
-      S.weave(4, "back", S.isDark() ? "You turned the lights off" : "You turned the lights on");
-    });
-  });
   all("[data-sound]").forEach((button) => {
     button.innerHTML = `<span class="off">${symbol("soundOff")}</span><span class="on">${symbol("soundOn")}</span>`;
     button.addEventListener("click", () => {

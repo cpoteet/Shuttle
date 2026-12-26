@@ -189,7 +189,9 @@ The site has two layers. The page has its own type, sizes and buttons. The windo
 
 ## Colors
 
-Warm paper, navy ink and five thread colors. The hex values above are for light. Every pair below is light, then dark. The site follows the system until you press the light and dark button.
+Warm paper, navy ink and five thread colors. The hex values above are for light. Every pair below is light, then dark. The site always follows the system.
+
+**Safari's Adaptive Dark Mode** (27.3) recolors pages that are light while the Mac is dark. It leaves a page alone that declares `light dark`, so every page does, in its head and in `site.css`. See [WebKit's post](https://webkit.org/blog/18541/introducing-adaptive-dark-mode/).
 
 **The colors come from the app.** The source is `Packages/Sources/ShuttleUI/Theme/Palette.swift` in the main repository. The site copies it by hand in three places, and all three must be kept in step with it:
 - `assets/css/app.css`: the window's `--a-` colors.
@@ -330,7 +332,7 @@ Round, solid and calm.
 A pill-shaped track with a filled pill that slides to your choice in 0.32s. Each choice is 44px high. The fill is navy, or cream on the night field. The arrow keys work. Use it for two or three short choices.
 
 ### Navigation
-The brand on the left, then links, Download, the cloth swatch, sound, and light and dark. Links are 44px high with a faint tint on hover. The current page has a 3px orange underline. On phones the links drop down from a menu button. The swatch appears after the first thing you do, and shows your last six rows.
+The brand on the left, then links, Download, the cloth swatch, and sound. Links are 44px high with a faint tint on hover. The current page has a 3px orange underline. On phones the links drop down from a menu button. The swatch appears after the first thing you do, and shows your last six rows.
 
 ### Command box
 One command and a copy button, in a 14px box that is 52px high. Long commands break only between words. After copying, the icon becomes a tick for 1.6 seconds. On the setup and What's new pages it has a thin line around it.
