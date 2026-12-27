@@ -144,13 +144,25 @@ public struct CodexEngine: AgentEngine {
 
     // See docs/notes/implementation-notes.md#codex-history
     public func sessions(in folders: [URL]) async throws -> [SessionSummary] {
-        let threads = try await utility.threads(in: folders).compactMap(Listed.init)
+        let threads = Self.merged(try await utility.threads(in: folders).compactMap(Listed.init))
         return folders.flatMap { folder in
             let place = Place(folder.path)
             return threads.filter { $0.place.isSame(as: place) }.map { thread in
                 SessionSummary(id: thread.id, engine: .codex, folder: folder, title: thread.title,
                                updatedAt: thread.updatedAt, hasTitle: thread.hasName)
             }
+        }
+    }
+
+    // See docs/notes/implementation-notes.md#codex-history
+    /// One entry for each thread, in the order given: its newest one with the title of its oldest.
+    private static func merged(_ threads: [Listed]) -> [Listed] {
+        let titles = Dictionary(threads.map { ($0.id, $0.title) }) { $1 }
+        var seen: Set<String> = []
+        return threads.filter { seen.insert($0.id).inserted }.map { thread in
+            var thread = thread
+            thread.title = titles[thread.id] ?? thread.title
+            return thread
         }
     }
 
@@ -170,7 +182,7 @@ public struct CodexEngine: AgentEngine {
     private struct Listed {
         let id: String
         let place: Place
-        let title: String
+        var title: String
         let updatedAt: Date
         let hasName: Bool
 

@@ -2420,6 +2420,9 @@ directories are read once per listing, with their names, and kept by the root's 
 `lastPathComponent` anew on every call, and sorting 328 directories by it was four fifths of a listing. `BytePattern`
 (`memmem`) stands in for `Data.range(of:)`, and `JSONLines.forEachLine(in:)` for `Data.split`, for the same reason.
 
+An untitled session whose first message was removed by a [rewind](#rewound-messages) is named after the first message
+still there, as far as those 400 lines show the rewind.
+
 **Asking for a title.** `makeTitle(for:)` sends `generate_session_title` with the message as `description` and
 `persist` true: Claude Code writes the name and saves it itself as an `ai-title` line, so it comes back with the
 listing. It is a control request like any other (see [Control requests](#control-requests)): it is taken during a
@@ -2521,6 +2524,44 @@ A result line holding more than one tool result changes nothing, since its `tool
 Head reads (`JSONLines.forEachLine`) stay linear in the bytes read: real history files have lines of several MB
 within their first 400 lines. Each chunk is searched only from where the last search stopped, and read lines are
 dropped from the buffer only once they fill half of it.
+
+## Rewound messages
+
+Going back to an earlier message (`/rewind` in the terminal, editing a message in the desktop app,
+`rewind_conversation`, `--resume-session-at`) removes nothing from the session's file. The next line just names an
+older line as its `parentUuid`. `ClaudeRewinds` finds what was left behind and the reader skips it, so the thread, the
+changed-files cards, the stats and a rebuilt checklist cover only what Claude still knows. Undo on a removed reply would
+fail anyway: after a resume the CLI has no checkpoint for it.
+
+**The rule.** A line that starts a branch and names a parent that already has a line after it removes that line and all
+that follows from it, compactions included (a boundary names the line before it only in `logicalParentUuid`). One with
+`parentUuid` null, after a rewind to the very first message, removes everything before it. An absent `parentUuid` says
+nothing. `rewind_conversation` and the desktop app also write a `last-prompt` line with `rewound` and the first removed
+line as `cutUuid`, at once. It counts too, since the session can be closed before another message. The terminal writes
+none, so a branch is what usually tells.
+
+**What starts a branch.** A user line, meta or not (after a rewind, `/exit` begins with its hidden caveat), or a
+`system/local_command` (`/context`). Not these, which share a parent without a rewind:
+
+- Tool results: calls made together each answer their own call, and with two CLIs on one session a late answer can come
+  after newer messages.
+- The `/compact` line beside its own compaction boundary, which is newer than the line. Going back to where an older
+  compaction happened does remove it. The summary after a boundary starts nothing either. "Summarize from here" and "up to here" in
+  the rewind menu are saved like any compaction and remove nothing.
+- An interruption marker, which can stand beside an `api_error`.
+
+**Two CLIs.** A second CLI can go back while the first still runs a command. What the first saves then follows a removed
+line: a result or a note is removed with it, but a reply brings the whole removed part back. In a recording Claude
+remembered that reply's branch and not the newer message, so hiding it would hide what Claude knows. Both are shown.
+
+**Not used.** Following parents back from the last line drops the results of parallel calls, over 10,000 in this Mac's
+sessions, and whatever another CLI wrote at the same time. Session ids don't matter: a fork by an older CLI holds the
+first session's lines under their own id.
+
+**The sidebar's time** is still that of the last message in the file, removed or not: that is when the session was last
+used, and leaving removed ones out would take reading every file whole at each listing.
+
+Checked 2026-12-27 on 1,785 saved sessions with Claude Code 2.1.358: only the two with a real rewind changed.
 
 ## Lines about other sessions
 
@@ -4967,14 +5008,17 @@ that needs no session through `CodexUtility`, one connection shared by all folde
 
 ## Codex history
 
-`sessions(in:)` is one `thread/list {cwd: [every folder], sortKey: "updated_at", limit: 100}`, every page, newest
-first; without folders nothing is asked. Pages of 100 instead of 25 leave a thread that is updated meanwhile, and so
-jumps to a page already read, less time to be missed. Codex matches folders with their symlinks resolved but answers
-each thread's own `cwd`, so a thread belongs to an asked folder when their standardized paths are equal, or else their
-resolved ones. A thread that matches two asked folders is listed for each. The list holds the threads of every Codex
-client, without archived ones, subagents and threads that never had a turn. The title is the first line of the
-thread's name, else of its first message, at most 80 characters, as for Claude; `hasTitle` is true when the name is
-not blank, whoever gave it. `updatedAt` is in seconds.
+`sessions(in:)` is one `thread/list {cwd: [every folder], sortKey: "updated_at", limit: 100}`, every page, newest first;
+without folders nothing is asked. Pages of 100 instead of 25 leave a thread that is updated meanwhile, and so jumps to a
+page already read, less time to be missed. Codex matches folders with their symlinks resolved but answers each thread's
+own `cwd`, so a thread belongs to an asked folder when their standardized paths are equal, or else their resolved ones.
+A thread that matches two asked folders is listed for each. After a `thread/revert` and one more turn, the list has a
+thread twice, once for each of its files: the newer entry has the time of the last turn, the older one the thread's
+first message. They become one session with the newer time and the older title, which is what `thread/read` answers. The
+reverted turns are gone from `thread/turns/list`, so the thread needs nothing. The list holds the threads of every Codex
+client, without archived ones, subagents and threads that never had a turn. The title is the first line of the thread's
+name, else of its first message, at most 80 characters, as for Claude; `hasTitle` is true when the name is not blank,
+whoever gave it. `updatedAt` is in seconds.
 
 `history(of:in:)` is `thread/turns/list` with full items, oldest first, every page, through the live item mapping
 ("Codex events"). A user message's `clientId` comes back with the id Shuttle sent it with

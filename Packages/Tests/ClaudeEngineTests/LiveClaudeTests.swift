@@ -732,6 +732,33 @@ import UniformTypeIdentifiers
     }
 
     @Test(.enabled(if: enabled), .timeLimit(.minutes(3)))
+    func messagesRemovedByARewindStayAway() async throws {
+        var sessionID: String?
+        try await withLiveSession("rewind", run: "p3-live", mode: "auto") { session, log, _ in
+            for word in ["first", "second"] {
+                _ = try await Self.runTurn(session, log, "Reply with exactly: \(word)", decide: Self.unexpected)
+            }
+            sessionID = log.events.lazy.compactMap { if case .sessionStarted(let id, _) = $0 { id } else { nil } }.first
+        }
+        let id = try #require(sessionID)
+        let folder = Self.scratchFolder(run: "p3-live", "rewind")
+        let file = try #require(ClaudeProjectDirectory.sessionFiles(for: folder, root: ClaudeEngine.defaultProjectsRoot)
+            .first { $0.id == id })
+        let saved = try FixtureLine.lines(Data(contentsOf: file.url)).compactMap {
+            try JSONSerialization.jsonObject(with: $0) as? [String: Any]
+        }
+        let reply = try #require(saved.first { $0["type"] as? String == "assistant" }?["uuid"] as? String)
+
+        try await withLiveSession("rewind", run: "p3-live", mode: "auto",
+                                  extraArguments: ["--resume-session-at", reply], resumeSessionID: id) { session, log, _ in
+            _ = try await Self.runTurn(session, log, "Reply with exactly: third", decide: Self.unexpected)
+        }
+        let entries = try await ClaudeEngine(executableOverride: Self.executable).history(of: id, in: folder)
+        let users = entries.compactMap { if case .userMessage(let message) = $0 { message.text } else { nil } }
+        #expect(users == ["Reply with exactly: first", "Reply with exactly: third"])
+    }
+
+    @Test(.enabled(if: enabled), .timeLimit(.minutes(3)))
     func theModeShownForASavedSessionIsTheOneItOpensIn() async throws {
         let folder = Self.scratchFolder(run: "p12-live", "saved-mode")
         let engine = ClaudeEngine(executableOverride: Self.executable)

@@ -43,6 +43,7 @@ struct ClaudeHistoryReader {
     private var lastModel: String?
     /// The entry of a user message that is still its turn's last row, which an `attachment` line adds to.
     private var chipTarget: Int?
+    private var rewound: Set<String> = []
     private let decoder = JSONDecoder()
 
     private init(mode: Mode, replaysChecklist: Bool, startedBy: (id: String, title: String)? = nil,
@@ -76,6 +77,7 @@ struct ClaudeHistoryReader {
     }
 
     private mutating func readAll(_ data: Data) {
+        if mode == .session { rewound = ClaudeRewinds.removed(in: data) }
         JSONLines.forEachLine(in: data) { read($0) }
         releaseCompaction()
         closeTurn()
@@ -143,9 +145,8 @@ struct ClaudeHistoryReader {
     static func title(of file: URL) -> Title {
         var customTitle: String?
         var aiTitle: String?
-        var firstMessage: String?
         let decoder = JSONDecoder()
-        func visit(_ line: Data, inHead: Bool) {
+        func visit(_ line: Data) {
             if line.count <= longestTitleLine, titleKey.isIn(line),
                let titled = try? decoder.decode(TitleLine.self, from: line) {
                 switch titled.type {
@@ -154,15 +155,27 @@ struct ClaudeHistoryReader {
                 default: break
                 }
             }
-            guard inHead, firstMessage == nil, userKey.isIn(line),
-                  let head = try? decoder.decode(HistoryLine.self, from: line),
-                  let text = titleText(classify(head).kind), !oneLine(withoutMentions(text)).isEmpty else { return }
-            firstMessage = oneLine(withoutMentions(text))
         }
-        JSONLines.forEachLine(of: file, limit: headLines) { visit($0, inHead: true); return true }
-        JSONLines.wholeLines(inLast: tailBytes, of: file).forEach { visit($0, inHead: false) }
+        JSONLines.forEachLine(of: file, limit: headLines) { visit($0); return true }
+        JSONLines.wholeLines(inLast: tailBytes, of: file).forEach(visit)
         if let given = customTitle ?? aiTitle { return Title(text: given, isGiven: true) }
-        return Title(text: firstMessage ?? untitled, isGiven: false)
+        return Title(text: firstMessage(of: file) ?? untitled, isGiven: false)
+    }
+
+    private static func firstMessage(of file: URL) -> String? {
+        var first: (id: String?, text: String)?
+        var rewinds = ClaudeRewinds()
+        let decoder = JSONDecoder()
+        JSONLines.forEachLine(of: file, limit: headLines) { line in
+            rewinds.read(line)
+            if let id = first?.id, rewinds.hasRemoved(id) { first = nil }
+            guard first == nil, userKey.isIn(line), let head = try? decoder.decode(HistoryLine.self, from: line),
+                  let text = titleText(classify(head).kind).map({ oneLine(withoutMentions($0)) }), !text.isEmpty
+            else { return true }
+            first = (head.uuid, text)
+            return true
+        }
+        return first?.text
     }
 
     /// A brief of Shuttle's own counts: the session has no message before it.
@@ -178,6 +191,7 @@ struct ClaudeHistoryReader {
     private mutating func read(_ data: Data) {
         guard let head = try? decoder.decode(HistoryLine.self, from: data) else { return }
         guard !head.isMeta || head.isPeerMessage, mode == .transcript || !head.isSidechain else { return }
+        if let id = head.uuid, rewound.contains(id) { return }
         guard mode == .session || head.type == "user" || head.type == "assistant" else { return }
         switch head.type {
         case "user":
@@ -433,6 +447,20 @@ struct ClaudeHistoryReader {
                                                       outcome: turn.interrupted ? .interrupted : .completed,
                                                       tokensKnown: turn.tokensKnown))))
         openTurn = nil
+    }
+
+    /// Whether a line beside an older one was sent after a rewind. Tool results share a parent without one.
+    static func startsBranch(_ data: Data) -> Bool {
+        guard let line = try? JSONDecoder().decode(HistoryLine.self, from: data) else { return false }
+        guard line.type == "user" else { return line.type == "system" && line.subtype == "local_command" }
+        guard !line.isCompactSummary, !line.hasToolResult else { return false }
+        if case .interruption = classify(line).kind { return false }
+        return true
+    }
+
+    static func isReply(_ data: Data) -> Bool {
+        guard let line = try? JSONDecoder().decode(HistoryLine.self, from: data) else { return false }
+        return line.type == "assistant" && !line.isSyntheticAssistant
     }
 
     // MARK: - User lines

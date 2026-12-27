@@ -52,6 +52,25 @@ import Testing
         #expect(sessions.map(\.hasTitle) == [true, false, false, false])
     }
 
+    /// As recorded with Codex 0.180.0: a revert starts a second file for the thread, and the list has both.
+    @Test func aRevertedThreadIsListedOnceWithItsNewestTime() async throws {
+        let transport = ScriptedTransport { method, _ in
+            guard method == "thread/list" else { return ["result": [:]] }
+            return ["result": ["data": [
+                ["id": "reverted", "name": nil, "preview": "delta", "updatedAt": 1_798_390_438,
+                 "cwd": .string(Self.folder.path)],
+                ["id": "other", "name": nil, "preview": "other", "updatedAt": 1_798_390_437,
+                 "cwd": .string(Self.folder.path)],
+                ["id": "reverted", "name": nil, "preview": "alpha", "updatedAt": 1_798_390_436,
+                 "cwd": .string(Self.folder.path)],
+            ]]]
+        }
+        let sessions = try await Self.engine(transport).sessions(in: Self.folder)
+        #expect(sessions.map(\.id) == ["reverted", "other"])
+        #expect(sessions.map(\.title) == ["alpha", "other"])
+        #expect(sessions.first?.updatedAt == Date(timeIntervalSince1970: 1_798_390_438))
+    }
+
     private static let runs = "/Users/user/Documents/Claude/Shuttle/.superpowers/spikes/runs/p7b-list-"
 
     @Test func oneListingForManyFolders() async throws {
