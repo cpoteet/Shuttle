@@ -39,7 +39,7 @@ enum ApprovalChoices {
         choices.append(ApprovalChoice(id: "deny", title: "Deny", key: nil, decision: bareDeny,
                                       takesNote: takesNote))
         // The chosen folder travels as a note.
-        if let place, takesNote {
+        if let place, place != .existingFile, takesNote {
             let isFirst = place == .ownFolder
             choices.insert(ApprovalChoice(id: "chooseFolder",
                                           title: isFirst ? "Choose a folder…" : "Choose another folder…", key: nil,

@@ -760,6 +760,7 @@ extension ApprovalCardWindowTests {
         @Test(arguments: [
             (SavePlace?.some(.file), String?.none, ["Allow", "Choose another folder…", "Deny"]),
             (.some(.command), nil, ["Allow", "Choose another folder…", "Deny"]),
+            (.some(.existingFile), nil, ["Allow", "Deny"]),
             (.some(.ownFolder), nil, ["No folder chosen yet", "Choose a folder…", "Allow", "Deny"]),
             (nil, nil, ["Allow", "Deny"]),
             (.some(.file), "Atlas", ["Allow", "Deny"]),

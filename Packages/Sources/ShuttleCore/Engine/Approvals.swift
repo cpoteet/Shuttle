@@ -50,6 +50,8 @@ public enum SavePlace: Sendable, Equatable {
     /// Shuttle can't tell where a command writes.
     case command
     case file
+    /// Only files that are there already, so there is no place to choose.
+    case existingFile
     /// Shuttle's own folder: no folder was chosen yet.
     case ownFolder
 }

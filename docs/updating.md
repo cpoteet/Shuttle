@@ -112,6 +112,7 @@ feature is tested on sessions recorded from older versions and nothing looks at 
 | No folder: asking first, web allowed | `aNoFolderSessionAsksAndAllowsTheWeb` | |
 | No folder: research without cards | | `noFolderResearchNeverAsks` |
 | Outputs: what a web search calls the pages it found (`toolUseResult.results`) | | `noFolderResearchNeverAsks` |
+| No folder: runs commands and edits a file without asking where | | `noFolderRunsAndEditsWithoutAskingWhere` |
 | No folder: asks, then saves where told | | `noFolderAsksThenSaves` |
 | No folder: after reopening | | `noFolderAsksAfterReopening` |
 | No folder: save elsewhere | | `noFolderSaveElsewhere` |
@@ -176,6 +177,7 @@ notice for servers that failed or need a sign-in, and a switch to another model 
 | No folder: read-only and asking first, also under Plan | `aNoFolderThreadOpensReadOnly` | |
 | No folder: research without cards | | `noFolderResearchNeverAsks` |
 | Outputs: what a web search calls the pages it found (`webSearch.results`) | | `noFolderResearchNeverAsks` |
+| No folder: runs commands and edits a file without asking where | | `noFolderRunsAndEditsWithoutAskingWhere` |
 | No folder: asks, then saves where told | | `noFolderAsksThenSaves` |
 | No folder: after reopening | | `noFolderAsksAfterReopening` |
 | No folder: save elsewhere | | `noFolderSaveElsewhere` |

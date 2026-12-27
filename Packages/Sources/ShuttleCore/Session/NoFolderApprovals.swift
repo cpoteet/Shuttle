@@ -24,6 +24,7 @@ public enum NoFolderApprovals {
             kind = .tool(name: name, summary: shown, detail: repeats ? nil : detail, sessionRule: nil, switchMode: nil)
             place = switch request.toolKind {
             case .command: .command
+            case .edit where !paths.isEmpty && paths.allSatisfy(FilePath.isFile): .existingFile
             case .edit: files.contains { FilePath.leads($0, into: ownFolder.path) } ? .ownFolder : .file
             default: nil
             }
@@ -77,6 +78,11 @@ private enum FilePath {
                 part == folderPart || (ignoresCase && part.caseInsensitiveCompare(folderPart) == .orderedSame)
             }
         }
+    }
+
+    static func isFile(_ path: String) -> Bool {
+        var isFolder: ObjCBool = false
+        return FileManager.default.fileExists(atPath: path, isDirectory: &isFolder) && !isFolder.boolValue
     }
 
     private static func absolute(_ path: String, in folder: String) -> String {

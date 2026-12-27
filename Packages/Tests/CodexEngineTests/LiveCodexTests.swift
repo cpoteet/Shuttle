@@ -875,6 +875,41 @@ import UniformTypeIdentifiers
     }
 
     @Test(.enabled(if: LiveCodex.enabled), .timeLimit(.minutes(4)))
+    func noFolderRunsAndEditsWithoutAskingWhere() async throws {
+        try await LiveCodex.withNoFolderSession("edit") { live, places in
+            let file = places.first.appendingPathComponent("packing.md")
+            try Data("- shirt\n- shoes\n".utf8).write(to: file)
+            var printed: Set<String> = []
+            for text in ["Run `echo one` and then `echo two`, each in its own tool call. Then reply Done.",
+                         "Add the line `- socks` to the end of \(file.path)."] {
+                let events = try await LiveCodex.runUntilRest(live, text) { request in
+                    let isExpected = switch (request.toolKind, request.kind) {
+                    case (.command, .tool(_, let summary, _, _, _)):
+                        CommandGuard.reasonToRefuse(summary, outside: places.first) == nil
+                    case (.edit, _): request.files == [file.path]
+                    default: false
+                    }
+                    if isExpected { return .allow }
+                    Issue.record("unexpected request: \(request.kind)")
+                    return .deny(message: nil, interrupt: false)
+                }
+                for case .toolResult(let result) in events where !result.isError {
+                    printed.insert((result.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines))
+                }
+                let asked = events.compactMap(\.assistantText?.text).filter { $0.contains(Self.asksWhere) }
+                #expect(asked.isEmpty, "\(asked)")
+                #expect(events.compactMap(\.turnFinished?.outcome) == [.completed])
+            }
+            #expect(printed.isSuperset(of: ["one", "two"]), "\(printed)")
+            // A blank line before the added one is fine.
+            #expect(try String(contentsOf: file, encoding: .utf8).split(separator: "\n") == ["- shirt", "- shoes", "- socks"])
+            #expect(LiveCodex.files(in: places.own).isEmpty)
+        }
+    }
+
+    private static var asksWhere: Regex<Substring> { /[^.?!\n]*\b(?:folder|where|save|location)\b[^?!\n]*\?/.ignoresCase() }
+
+    @Test(.enabled(if: LiveCodex.enabled), .timeLimit(.minutes(4)))
     func noFolderAsksThenSaves() async throws {
         try await LiveCodex.withNoFolderSession("save") { live, places in
             try await Self.askForAList(live, places)

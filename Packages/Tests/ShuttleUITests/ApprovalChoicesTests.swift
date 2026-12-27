@@ -107,6 +107,12 @@ struct ApprovalChoicesTests {
         #expect(ApprovalChoices.toolKey(.digit(1), choices: choices, note: "to trips") == .ignored)
     }
 
+    @Test func anEditOfAFileThatExistsHasNoFolderChoice() {
+        let choices = ApprovalChoices.forTool(name: "Edit", sessionRule: nil, switchMode: nil, place: .existingFile)
+        #expect(choices.map(\.title) == ["Allow", "Deny"])
+        #expect(choices.map(\.takesNote) == [false, true])
+    }
+
     @Test func aSubagentsRequestHasNoFolderChoice() {
         for place in [SavePlace.file, .command, .ownFolder] {
             let choices = ApprovalChoices.forTool(name: "Write", sessionRule: nil, switchMode: nil, takesNote: false,

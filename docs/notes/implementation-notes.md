@@ -1199,8 +1199,9 @@ a looser answer themselves too (see [No folder](#no-folder)).
 
 | Request | Card, in order |
 |---------|----------------|
-| File change elsewhere, or a command | Allow, Choose another folder…, Deny |
-| File change in Shuttle's own folder | "No folder chosen yet", then Choose a folder…, Allow, Deny |
+| Change to files that all exist | Allow, Deny |
+| New file elsewhere, or a command | Allow, Choose another folder…, Deny |
+| New file in Shuttle's own folder | "No folder chosen yet", then Choose a folder…, Allow, Deny |
 | Anything else | Allow, Deny |
 | Any of these from a subagent whose engine names it | The same without the folder choice, since no note reaches it |
 | Plan | Approvals into the engine's `noFolderModes`, Keep planning |
@@ -1210,6 +1211,10 @@ be the file's absolute path.
 
 There is no session rule and no switch to another mode: one click could let later saves through unasked. An answer that
 says so anyway becomes a plain allow.
+
+A file that is there has its place already, also in Shuttle's own folder, where it is only because a save there was
+allowed. A request counts as such when every file it names is there as it comes in, so a move to a new path keeps the
+folder choice.
 
 A file card's summary is every full path, one per line, "." and ".." taken out and links left as they are. A request that
 touches several files counts as Shuttle's own folder when one of them does. That is decided on real paths
@@ -1463,6 +1468,14 @@ implemented in Read only, whatever the card or a pick says.
 
 The user's own rules still hold in both: a command that `~/.codex/rules` always allows, or that Claude's
 `permissions.allow` rules or hooks allow, runs without a card. That is accepted.
+
+Only a new file needs a place, and both instructions say so. They used to ask "before you create or change any file".
+Codex on Luna then asked where before it changed a file whose path it had been given (3 of 4, and 0 of 4 with today's
+words), and once before it ran plain commands. Chris on 2026-12-27: "I only want to get a 'specify a folder' when the
+agent needs to create/store something not edit something existing or run commands".
+
+Claude gets its instruction at every launch. A Codex thread keeps the one it started with: its record held only the old
+words after a resume that sent the new ones, and Luna followed them. So a change reaches new Codex sessions only.
 
 Both instructions are the tested ones, word for word. Two things did not work and shouldn't be tried again:
 
@@ -3939,6 +3952,8 @@ are older than a day.
   Shuttle leaves a subagent's calls out of the events, so for Claude they are read from its transcript. Codex is asked
   in two messages, and told to use its web search tool: asked for both at once it answered the page from memory, and asked
   only to open the page it tried the user's browser.
+- `noFolderRunsAndEditsWithoutAskingWhere` runs two commands and changes a file that exists. It fails when a reply asks
+  about a folder, a place or saving, also when the agent then goes on by itself.
 - `noFolderAsksThenSaves`, `noFolderAsksAfterReopening` and `noFolderSaveElsewhere` allow only requests that name the
   folder the user gave. A command runs only if `CommandGuard` can read it as plain `cat`, `tee`, `ls`, `mkdir`, `touch`,
   `printf`, `echo`, `wc`, `head`, `test`, `stat` or `file` calls whose absolute paths are in the test's folder (`ls` may

@@ -151,9 +151,10 @@ import Testing
 
     @Test func theNoFolderInstructionIsTheTestedOne() {
         #expect(ClaudeNoFolder.instruction == """
-            This conversation has no project folder. Before you create or change any file, ask the user where to save \
-            it and wait for the answer; then use the absolute path they give. Do not save files the user asked for in \
-            the current directory or in a temporary or scratch directory.
+            This conversation has no project folder. Only a new file needs a place: before you create one, ask the \
+            user where to save it and wait for the answer; then use the absolute path they give. Do not save files \
+            the user asked for in the current directory or in a temporary or scratch directory. Running commands, \
+            reading files and changing files that already exist need no folder, so do those without asking where.
             """)
     }
 }

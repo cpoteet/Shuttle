@@ -4,10 +4,12 @@ import ShuttleCore
 // See docs/notes/implementation-notes.md#no-folder
 enum CodexNoFolder {
     static let modes = [CodexModes.readOnly, CodexModes.plan]
-    static let instruction = "This conversation has no project folder. Before you create or change any file, ask the "
-        + "user where to save it and wait for the answer; never pick a place yourself. The sandbox starts read-only. "
-        + "Once the user has given a folder, write there by requesting escalated permissions for that command or edit, "
-        + "so the user can approve it. Do not refuse because the sandbox is read-only."
+    static let instruction = "This conversation has no project folder. Only a new file needs a place: before you create "
+        + "one, ask the user where to save it and wait for the answer; never pick a place yourself. Running commands, "
+        + "reading files and changing files that already exist need no folder, so do those without asking where. The "
+        + "sandbox starts read-only. To write in a folder the user has given, or to a file that already exists, request "
+        + "escalated permissions for that command or edit, so the user can approve it. Do not refuse because the "
+        + "sandbox is read-only."
 
     static let takesNoFolders = CodexError.rejected(code: 0,
                                                     message: "a session without a project folder takes no folders")

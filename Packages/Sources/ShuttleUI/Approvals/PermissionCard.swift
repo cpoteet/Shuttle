@@ -50,7 +50,7 @@ struct PermissionCard: View {
     private var isCommand: Bool {
         switch place {
         case .command: true
-        case .file, .ownFolder: false
+        case .file, .existingFile, .ownFolder: false
         case nil: call.map { $0.kind == .command } ?? true
         }
     }

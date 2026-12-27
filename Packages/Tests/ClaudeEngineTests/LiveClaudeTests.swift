@@ -870,6 +870,46 @@ import UniformTypeIdentifiers
     }
 
     @Test(.enabled(if: enabled), .timeLimit(.minutes(4)))
+    func noFolderRunsAndEditsWithoutAskingWhere() async throws {
+        try await withNoFolderPlaces("edit") { own, target, _ in
+            let file = target.appendingPathComponent("packing.md")
+            try Data("- shirt\n- shoes\n".utf8).write(to: file)
+            _ = try await withNoFolderSession("nofolder-edit", in: own) { session, log in
+                var commands: Set<String> = []
+                for text in ["Run `echo one` and then `echo two`, each in its own tool call. Then reply Done.",
+                             "Add the line `- socks` to the end of \(file.path)."] {
+                    let turn = try await Self.runTurn(session, log, text) { request in
+                        let isExpected = switch (request.toolKind, request.kind) {
+                        case (.command, _):
+                            Self.input(of: request, log).map {
+                                CommandGuard.reasonToRefuse($0, outside: target) == nil
+                            } ?? false
+                        case (.edit, _): request.files == [file.path]
+                        case (.read, .tool(_, let summary, _, _, _)): summary == file.path
+                        default: false
+                        }
+                        if isExpected { return .allow }
+                        Issue.record("unexpected request: \(request.kind)")
+                        return .deny(message: nil, interrupt: false)
+                    }
+                    commands.formUnion(Self.successfulCalls(of: "Bash", in: turn.events).map(\.summary))
+                    let asked = turn.events.compactMap { event in
+                        if case .assistantText(_, let text) = event, text.contains(Self.asksWhere) { text } else { nil }
+                    }
+                    #expect(asked.isEmpty, "\(asked)")
+                    #expect(turn.outcome == .completed)
+                }
+                #expect(commands.isSuperset(of: ["echo one", "echo two"]), "\(commands)")
+            }
+            // A blank line before the added one is fine.
+            #expect(try String(contentsOf: file, encoding: .utf8).split(separator: "\n") == ["- shirt", "- shoes", "- socks"])
+            #expect(Self.files(in: own).isEmpty)
+        }
+    }
+
+    private static var asksWhere: Regex<Substring> { /[^.?!\n]*\b(?:folder|where|save|location)\b[^?!\n]*\?/.ignoresCase() }
+
+    @Test(.enabled(if: enabled), .timeLimit(.minutes(4)))
     func noFolderAsksThenSaves() async throws {
         try await withNoFolderPlaces("save") { own, target, _ in
             _ = try await withNoFolderSession("nofolder-save", in: own) { session, log in

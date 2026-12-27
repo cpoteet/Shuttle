@@ -186,6 +186,25 @@ import Testing
         #expect(folders.place(other + "/loop/a.md") == .file)
     }
 
+    /// It has its place already; a new file, also a move's, still needs one.
+    @Test func anEditOfFilesThatExistNeedsNoPlace() throws {
+        let folders = try Folders()
+        defer { try? FileManager.default.removeItem(at: folders.root) }
+        let there = [folders.other.path + "/a.md", folders.other.path + "/b.md", folders.own.path + "/c.md"]
+        for path in there { try Data().write(to: URL(fileURLWithPath: path)) }
+        try folders.link("link.md", to: "a.md")
+
+        #expect(folders.place(there[0]) == .existingFile)
+        #expect(folders.place(there[0], there[1]) == .existingFile)
+        #expect(folders.place(there[2]) == .existingFile)
+        #expect(folders.place("c.md") == .existingFile)
+        #expect(folders.place(folders.other.path + "/link.md") == .existingFile)
+
+        #expect(folders.place(there[0], folders.other.path + "/new.md") == .file)
+        #expect(folders.place(there[0], folders.own.path + "/new.md") == .ownFolder)
+        #expect(folders.place(folders.other.path) == .file)
+    }
+
     @Test func theOwnFolderMayBeALinkItself() throws {
         let folders = try Folders()
         defer { try? FileManager.default.removeItem(at: folders.root) }
