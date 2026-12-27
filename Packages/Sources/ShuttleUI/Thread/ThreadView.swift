@@ -72,6 +72,7 @@ public struct ThreadView: View {
             .frame(maxWidth: .infinity)
             .padding(.vertical, 28)
             .background { ReaderScrollObserver(ride: ride, onScroll: readerScrolled) }
+            .coordinateSpace(.thread)
         }
         .onGeometryChange(for: CGSize.self) { $0.size } action: { viewport = $0 }
         .scrollPosition($scrollPosition)
@@ -84,7 +85,7 @@ public struct ThreadView: View {
                           distanceFromBottom: geometry.contentSize.height - geometry.visibleRect.maxY)
         } action: { _, new in
             if follow.scrolled(to: new) { scrollToBottomSoon() }
-            end.update(isAway: follow.isAway)
+            end.update(isAway: follow.isAway && !ride.isUnderWay)
         }
         .onChange(of: ScrollTrigger(rows: rows, model: model, running: running, lastSentID: lastSent)) { old, new in
             if let id = new.lastSentID, id != old.lastSentID {
@@ -103,7 +104,7 @@ public struct ThreadView: View {
         .environment(\.agentName, controller.agentName)
         .onAppear {
             rowToggles.onToggle = readerToggledRow
-            rowToggles.onTogglePill = readerToggledPill
+            rowToggles.onOpenPill = readerOpenedPill
             imageRelay.onOpen = { shownImage = ShownImage(attachment: $0, source: $1) }
         }
         .onChange(of: ObjectIdentifier(controller)) {
@@ -202,14 +203,14 @@ public struct ThreadView: View {
     }
 
     private func goToTheEnd() {
-        follow.readerSent()
+        follow.readerFollows()
         end.update(isAway: false)
         scrollToBottomSoon()
     }
 
     private func messageSent(_ id: UUID, isLong: Bool) {
         let rides = !isLong && (follow.isFollowing || follow.isWithin(viewport.height))
-        follow.readerSent()
+        follow.readerFollows()
         end.update(isAway: false)
         flight?.arrive(id)
         if rides { rideToTheEnd(.send) } else { scrollToBottomSoon() }
@@ -218,7 +219,7 @@ public struct ThreadView: View {
     // See docs/notes/implementation-notes.md#following-the-thread
     private func rideToTheEnd(_ motion: Motion = .move) {
         guard !reduceMotion else { return scrollToBottomSoon() }
-        ride.start(motion, while: { follow.isFollowing }, onEnd: scrollToBottomSoon)
+        ride.start(motion, while: { follow.isFollowing }, onEnd: { _ in scrollToBottomSoon() })
     }
 
     private func scrollToBottomSoon() {
@@ -250,13 +251,16 @@ public struct ThreadView: View {
         endThrottleSoon()
     }
 
-    private func readerToggledPill() {
-        settle(follow.readerToggledRow(expanding: false))
-        if follow.isFollowing {
-            rideToTheEnd()
-        } else {
-            ride.start(reduceMotion ? .quick : .move, holdsPlace: true, glides: !reduceMotion, while: { true },
-                       onEnd: {})
+    // See docs/notes/implementation-notes.md#following-the-thread
+    private func readerOpenedPill(at top: CGFloat) {
+        _ = follow.readerToggledRow(expanding: true)
+        if let offset = follow.offset { scrollPosition.scrollTo(y: offset) }
+        ride.start(reduceMotion ? .quick : .move, keepingInView: top - 12, glides: !reduceMotion,
+                   while: { true }) { isAtTheEnd in
+            // A message sent meanwhile follows, wherever this ended.
+            if isAtTheEnd || follow.isFollowing { return goToTheEnd() }
+            follow.stopFollowing()
+            end.update(isAway: follow.isAway)
         }
     }
 
@@ -547,8 +551,8 @@ nonisolated struct ScrollFollow: Equatable {
         return isFollowing && !isAtTheEnd
     }
 
-    /// A sent message or the jump button.
-    mutating func readerSent() {
+    /// A sent message, the jump button or a pill that opens.
+    mutating func readerFollows() {
         isWheelTurnedUp = nil
         follow()
     }
@@ -580,7 +584,7 @@ nonisolated struct ScrollFollow: Equatable {
         isFollowing = true
     }
 
-    private mutating func stopFollowing() {
+    mutating func stopFollowing() {
         followsIfToggleEndsAtTheEnd = nil
         isFollowing = false
     }
@@ -589,8 +593,13 @@ nonisolated struct ScrollFollow: Equatable {
 /// Lets an expandable row tell the thread that the reader, not the agent, changed its height.
 final class RowToggleRelay {
     var onToggle: (_ expanding: Bool) -> Void = { _ in }
-    /// A pill's steps open above the label under the pointer, so a reader at the end stays there.
-    var onTogglePill: () -> Void = {}
+    /// The pill ends the thread, so its steps open out of view unless the thread moves with them.
+    var onOpenPill: (_ top: CGFloat) -> Void = { _ in }
+}
+
+extension CoordinateSpaceProtocol where Self == NamedCoordinateSpace {
+    /// All of the thread's content, so a place in it doesn't change as the thread scrolls.
+    nonisolated static var thread: Self { .named("thread") }
 }
 
 extension EnvironmentValues {

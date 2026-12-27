@@ -436,7 +436,7 @@ import Testing
     @Test func sendFollowsAgainAndScrollsToTheEnd() {
         var follow = Self.scrolledUp(to: 200)
         #expect(!follow.isFollowing)
-        follow.readerSent()
+        follow.readerFollows()
         #expect(follow.isFollowing)
         let scrolls = follow.scrolled(to: Self.metrics(content: 1_500, offset: 200))
         #expect(scrolls)
@@ -811,6 +811,7 @@ import Testing
         let frames = try await AccessibilityText.frames(in: view) { $0.contains("Expanded") }
         let button = try #require(frames.first { $0.text == "Working · swift test" }?.frame)
         let steps = try #require(frames.first { $0.text.contains("Run") }?.frame)
+        #expect(button.minY > steps.maxY, "the steps open below the label: \(button), \(steps)")
         let chevron = NSPoint(x: steps.maxX - 8, y: button.midY)
         await window.click(at: window.convertPoint(fromScreen: chevron))
         let closed = try await AccessibilityText.read(in: view) { $0.contains("Collapsed") }

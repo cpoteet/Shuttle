@@ -28,36 +28,37 @@ import Testing
         do {
             let owner = Owner()
             held = owner
-            ride.start(while: { _ = owner; return true }, onEnd: { _ = owner; hasEnded = true })
+            ride.start(while: { _ = owner; return true }, onEnd: { _ in _ = owner; hasEnded = true })
         }
         for _ in 0..<200 where !hasEnded { try await Task.sleep(for: .milliseconds(10)) }
         #expect(hasEnded && !ride.isUnderWay)
         #expect(held == nil)
     }
 
-    /// As a row grows above the one under the pointer.
-    @Test func aRideCanHoldThePlaceInAThreadThatGrows() async throws {
+    /// As a row grows below its label, which must stay in view.
+    @Test(arguments: [(CGFloat(850), CGFloat(850), false), (2_000, 920, true)])
+    func aRideStopsWhereItWouldHideTheLabel(limit: CGFloat, place: CGFloat, reaches: Bool) async throws {
         let (window, scrollView) = Self.thread()
         defer { window.close() }
         let ride = EndRide()
         ride.scrollView = scrollView
         let clip = scrollView.contentView
-        clip.scroll(to: NSPoint(x: 0, y: 300))
-        var hasEnded = false
-        ride.start(.move, holdsPlace: true, while: { true }, onEnd: { hasEnded = true })
+        clip.scroll(to: NSPoint(x: 0, y: 800))
+        var reachedTheEnd: Bool?
+        ride.start(.move, keepingInView: limit, while: { true }, onEnd: { reachedTheEnd = $0 })
         scrollView.documentView!.setFrameSize(NSSize(width: 300, height: 1_120))
-        for _ in 0..<200 where !hasEnded { try await Task.sleep(for: .milliseconds(10)) }
-        #expect(hasEnded && abs(clip.bounds.minY - 420) < 1, "\(clip.bounds.minY)")
+        for _ in 0..<200 where reachedTheEnd == nil { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(reachedTheEnd == reaches && abs(clip.bounds.minY - place) < 1, "\(clip.bounds.minY)")
     }
 
     /// With Reduce Motion the thread is where it belongs as soon as the row has grown.
-    @Test func aRideThatDoesNotGlideHoldsThePlaceAtOnce() async throws {
+    @Test func aRideThatDoesNotGlideIsThereAtOnce() async throws {
         let (window, scrollView) = Self.thread()
         defer { window.close() }
         let ride = EndRide()
         ride.scrollView = scrollView
         let clip = scrollView.contentView
-        clip.scroll(to: NSPoint(x: 0, y: 300))
+        clip.scroll(to: NSPoint(x: 0, y: 800))
         var places: Set<CGFloat> = []
         let watch = NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: clip,
                                                            queue: nil) { _ in
@@ -65,10 +66,10 @@ import Testing
         }
         defer { NotificationCenter.default.removeObserver(watch) }
         var hasEnded = false
-        ride.start(.quick, holdsPlace: true, glides: false, while: { true }, onEnd: { hasEnded = true })
+        ride.start(.quick, glides: false, while: { true }, onEnd: { _ in hasEnded = true })
         scrollView.documentView!.setFrameSize(NSSize(width: 300, height: 1_120))
         for _ in 0..<200 where !hasEnded { try await Task.sleep(for: .milliseconds(10)) }
-        #expect(hasEnded && places.subtracting([300, 420]).isEmpty && clip.bounds.minY == 420, "\(places)")
+        #expect(hasEnded && places.subtracting([800, 920]).isEmpty && clip.bounds.minY == 920, "\(places)")
     }
 
     @Test func aThreadThatGoesEndsItsRide() {
@@ -80,7 +81,7 @@ import Testing
         do {
             let owner = Owner()
             held = owner
-            ride.start(while: { _ = owner; return true }, onEnd: { _ = owner })
+            ride.start(while: { _ = owner; return true }, onEnd: { _ in _ = owner })
         }
         #expect(ride.isUnderWay)
         ride.scrollView = nil

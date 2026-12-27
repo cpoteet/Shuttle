@@ -14,20 +14,20 @@ final class EndRide: NSObject {
     private var from: CGFloat = 0
     private var time = Motion.move.rawValue
     private var glides = true
-    /// The document's height at the start, to keep what is below the growth in its place; nil to go to the end.
-    private var heldHeight: CGFloat?
+    /// A place in the document that the ride never moves out of view.
+    private var kept: CGFloat?
     private var goesOn: () -> Bool = { false }
-    private var onEnd: () -> Void = {}
+    private var onEnd: (_ isAtTheEnd: Bool) -> Void = { _ in }
 
     /// `onEnd` runs unless `goesOn` stopped it. Without `glides` the thread is in its place at every step.
-    func start(_ motion: Motion = .move, holdsPlace: Bool = false, glides: Bool = true,
-               while goesOn: @escaping () -> Bool, onEnd: @escaping () -> Void) {
-        guard let scrollView else { return onEnd() }
+    func start(_ motion: Motion = .move, keepingInView kept: CGFloat? = nil, glides: Bool = true,
+               while goesOn: @escaping () -> Bool, onEnd: @escaping (_ isAtTheEnd: Bool) -> Void) {
+        guard let scrollView else { return onEnd(true) }
         self.goesOn = goesOn
         self.onEnd = onEnd
         time = motion.rawValue
         self.glides = glides
-        heldHeight = holdsPlace ? scrollView.documentView?.frame.height : nil
+        self.kept = kept
         from = scrollView.contentView.bounds.minY
         startedAt = CACurrentMediaTime()
         isUnderWay = true
@@ -43,7 +43,8 @@ final class EndRide: NSObject {
         guard goesOn(), let scrollView, let document = scrollView.documentView else { return stop() }
         let clip = scrollView.contentView
         let bottom = document.frame.height + scrollView.contentInsets.bottom - clip.bounds.height
-        let end = heldHeight.map { min(from + document.frame.height - $0, max(bottom, 0)) } ?? max(bottom, from)
+        let furthest = kept.map { $0 - scrollView.contentInsets.top } ?? .infinity
+        let end = max(min(bottom, furthest), from)
         let scale = scrollView.window?.backingScaleFactor ?? 2
         let y = scale.wholePixels(from + (end - from) * (glides ? Motion.path.value(at: share) : 1))
         clip.scroll(to: NSPoint(x: clip.bounds.minX, y: y))
@@ -51,7 +52,7 @@ final class EndRide: NSObject {
         guard share == 1 else { return }
         let onEnd = onEnd
         stop()
-        onEnd()
+        onEnd(bottom <= end)
     }
 
     func stop() {
@@ -60,6 +61,6 @@ final class EndRide: NSObject {
         isUnderWay = false
         // They hold the thread, which holds this.
         goesOn = { false }
-        onEnd = {}
+        onEnd = { _ in }
     }
 }

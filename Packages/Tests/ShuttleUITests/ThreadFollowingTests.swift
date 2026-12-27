@@ -222,6 +222,28 @@ extension NSScrollView {
             scrollView.documentView!.frame.height - scrollView.contentView.bounds.maxY
         }
 
+        func addStep(_ index: Int) {
+            controller.model.apply(.toolCall(ToolCall(id: "w\(index)", name: "Bash", kind: .command,
+                                                      summary: "ls \(index)")))
+        }
+
+        private func pillThreads() throws -> NSView {
+            try #require(Self.views(WeaveLayerView.self, in: window.contentView!).first)
+        }
+
+        /// Where to click the running row's label, in the window's coordinates.
+        func pillLabel() throws -> NSPoint {
+            let threads = try pillThreads()
+            return threads.convert(NSPoint(x: threads.bounds.midX, y: threads.bounds.midY), to: nil)
+        }
+
+        /// From the top of what shows of the thread, below the toolbar.
+        func pillLabelFromTheTop() throws -> CGFloat {
+            let threads = try pillThreads()
+            let y = threads.convert(NSPoint(x: 0, y: threads.bounds.midY), to: scrollView.documentView!).y
+            return y - offset - scrollView.contentInsets.top
+        }
+
         /// Waits for the scroll that follows a layout; other suites' tests can hold up the main actor for long.
         func reachesTheEnd(viewportHeight: CGFloat? = nil) async -> Bool {
             await settle()
@@ -548,55 +570,117 @@ extension NSScrollView {
         #expect(await thread.reachesTheEnd(), "\(thread.distanceFromBottom) pt away")
     }
 
-    /// Its steps open above its label, which stays where it was clicked.
-    @Test func openingTheWorkingPillKeepsFollowing() async throws {
+    private static func threadWithAPill(steps: Int) async -> Thread {
         let thread = Thread(turns: 12)
-        defer { thread.close() }
         thread.startAgentTurn()
-        for index in 0..<6 {
-            let call = ToolCall(id: "w\(index)", name: "Bash", kind: .command, summary: "ls \(index)")
-            thread.controller.model.apply(.toolCall(call))
-        }
+        for index in 0..<steps { thread.addStep(index) }
         #expect(await thread.reachesTheEnd(), "\(thread.distanceFromBottom) pt away")
-        let point = try #require(await thread.clickTheFirstRowThatExpands(above: 60))
-        #expect(await thread.reachesTheEnd(), "\(thread.distanceFromBottom) pt away")
-        let height = thread.scrollView.documentView!.frame.height
-        thread.click(at: point)
-        await Self.settle(0.8)
-        #expect(thread.scrollView.documentView!.frame.height < height - 100, "the same place closes it")
-        #expect(await thread.reachesTheEnd(), "\(thread.distanceFromBottom) pt away")
-        thread.click(at: point)
-        var away: [CGFloat] = []
-        for _ in 0..<20 {
-            await Self.settle(0.01)
-            away.append(thread.distanceFromBottom)
-        }
-        #expect(away.last! < 30, "it opens upward, without a jump at the end: \(away)")
+        return thread
     }
 
-    /// Its steps open above its label, which must not leave the window with them.
-    @Test func openingTheWorkingPillWhileScrolledUpKeepsItUnderThePointer() async {
-        let thread = Thread(turns: 12)
+    /// Its steps open below its label, out of the window if the thread stood still.
+    @Test func openingTheWorkingPillShowsItsStepsAndKeepsFollowing() async throws {
+        let thread = await Self.threadWithAPill(steps: 6)
         defer { thread.close() }
-        thread.startAgentTurn()
-        for index in 0..<6 {
-            let call = ToolCall(id: "w\(index)", name: "Bash", kind: .command, summary: "ls \(index)")
-            thread.controller.model.apply(.toolCall(call))
+        let height = thread.scrollView.documentView!.frame.height
+        let before = thread.offset
+        let label = try thread.pillLabel()
+        thread.click(at: label)
+        var seen: [CGFloat] = []
+        for _ in 0..<40 {
+            await Self.settle(0.01)
+            seen.append(thread.offset)
         }
         #expect(await thread.reachesTheEnd(), "\(thread.distanceFromBottom) pt away")
+        #expect(thread.offset > before + 100)
+        #expect(seen.contains { $0 > before + 5 && $0 < thread.offset - 5 }, "it moves with the steps: \(seen)")
+        let opened = try thread.pillLabel()
+        #expect(abs(opened.y - label.y - (thread.offset - before)) < 2, "the label goes up with the thread")
+        for index in 6..<9 {
+            thread.addStep(index)
+            #expect(await thread.reachesTheEnd(), "\(thread.distanceFromBottom) pt away")
+        }
+        thread.click(at: try thread.pillLabel())
+        await Self.settle(0.8)
+        #expect(abs(thread.scrollView.documentView!.frame.height - height) < 1, "its label closes it")
+        #expect(await thread.reachesTheEnd(), "\(thread.distanceFromBottom) pt away")
+    }
+
+    /// Its steps fit the window when it opens, and outgrow it later.
+    @Test func anOpenWorkingPillThatOutgrowsTheWindowKeepsFollowing() async throws {
+        let thread = Thread(turns: 0)
+        defer { thread.close() }
+        Thread.userTurn(thread.controller.model, text: "Run them")
+        for index in 0..<3 { thread.addStep(index) }
+        await Self.settle()
+        thread.click(at: try thread.pillLabel())
+        await Self.settle(0.8)
+        for index in 3..<16 {
+            thread.addStep(index)
+            #expect(await thread.reachesTheEnd(), "step \(index): \(thread.distanceFromBottom) pt away")
+        }
+        #expect(thread.offset > 100)
+    }
+
+    /// The steps read from the first one down, so the label stops at the top of the window.
+    @Test func openingALongWorkingPillKeepsItsLabelInView() async throws {
+        let thread = await Self.threadWithAPill(steps: 40)
+        defer { thread.close() }
+        thread.click(at: try thread.pillLabel())
+        await Self.settle(0.8)
+        #expect(thread.distanceFromBottom > 300, "\(thread.distanceFromBottom)")
+        let fromTheTop = try thread.pillLabelFromTheTop()
+        #expect(fromTheTop > 15 && fromTheTop < 60, "\(fromTheTop)")
+        let offset = thread.offset
+        for index in 40..<43 {
+            thread.addStep(index)
+            await Self.settle()
+        }
+        #expect(abs(thread.offset - offset) < 1, "a new step below doesn't move the reader")
+    }
+
+    /// Whatever comes while a long pill opens, its label stays in view.
+    @Test(arguments: [true, false]) func aLongPillKeepsItsLabelWhenItsOpeningIsInterrupted(byAWheel: Bool) async throws {
+        let thread = await Self.threadWithAPill(steps: 40)
+        defer { thread.close() }
+        thread.click(at: try thread.pillLabel())
+        await Self.settle(0.12)
+        if byAWheel {
+            thread.wheel(lines: -1)
+        } else {
+            thread.controller.model.apply(.approvalRequested(Self.push))
+        }
+        await Self.settle(1)
+        let fromTheTop = try thread.pillLabelFromTheTop()
+        #expect(fromTheTop > -20, "\(fromTheTop)")
+    }
+
+    /// In a thread too long to move with a message.
+    @Test func aMessageSentWhileAPillOpensIsShown() async throws {
+        let thread = Thread(turns: ThreadStackChoice.longestToRide / 2 + 1)
+        defer { thread.close() }
+        thread.startAgentTurn()
+        for index in 0..<40 { thread.addStep(index) }
+        #expect(await thread.reachesTheEnd())
+        thread.click(at: try thread.pillLabel())
+        await Self.settle(0.12)
+        thread.startStreaming()
+        #expect(await thread.reachesTheEnd(), "\(thread.distanceFromBottom) pt away")
+    }
+
+    @Test func openingTheWorkingPillWhileScrolledUpShowsItsSteps() async throws {
+        let thread = await Self.threadWithAPill(steps: 6)
+        defer { thread.close() }
         thread.wheel(lines: 1)
         await Self.settle()
         let away = thread.distanceFromBottom
         #expect(away > 5 && away < 60, "\(away)")
         let height = thread.scrollView.documentView!.frame.height
-        let pill = NSPoint(x: 90, y: 104)
-        thread.click(at: pill)
+        thread.click(at: try thread.pillLabel())
         await Self.settle(0.8)
         #expect(thread.scrollView.documentView!.frame.height > height + 100)
-        #expect(abs(thread.distanceFromBottom - away) < 2, "\(thread.distanceFromBottom), was \(away)")
-        thread.click(at: pill)
-        await Self.settle(0.8)
-        #expect(abs(thread.scrollView.documentView!.frame.height - height) < 1, "the same place closes it")
+        #expect(await thread.reachesTheEnd(), "\(thread.distanceFromBottom) pt away")
+        #expect(try thread.pillLabelFromTheTop() > 0)
     }
 
     @Test func expandingARowWhileScrolledUpKeepsItsPlace() async throws {
@@ -961,7 +1045,7 @@ extension NSScrollView {
     @Test func aSendOrAToggleEndsTheWheelsDirection() {
         var sent = ScrollFollow()
         sent.readerScrolled(.wheel(up: true))
-        sent.readerSent()
+        sent.readerFollows()
         sent.readerScrolled(.ended)
         #expect(sent.isFollowing)
         for expanding in [true, false] {

@@ -31,7 +31,7 @@ import Testing
 
     @Test func jumpingFollowsAgain() {
         var follow = Self.scrolled(up: 400)
-        follow.readerSent()
+        follow.readerFollows()
         #expect(!follow.isAway && follow.isFollowing)
     }
 

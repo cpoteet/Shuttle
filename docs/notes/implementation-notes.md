@@ -2227,14 +2227,16 @@ that. `ScrollFollow` (a pure type) decides from intent, not from geometry alone:
   stops that, an edge position or `isPositionedByUser` does not. A `ScrollPosition` point is the content offset plus
   the top inset (the toolbar's), so `ScrollMetrics.offset` is measured that way.
 
-- **A card that rises, or the working pill when it opens**, takes a reader at the end along (`EndRide`) instead of
-  jumping. SwiftUI didn't animate `scrollTo` here, whether asked in the geometry callback or a turn later, so a display
-  link steps the clip view, the way a wheel does, 60 times a second. Requests to scroll wait until it is over, then one goes
+- **A card that rises** takes a reader at the end along (`EndRide`) instead of jumping. SwiftUI didn't animate `scrollTo`
+  here, whether asked in the geometry callback or a turn later, so a display link steps the clip view, the way a wheel does, 60 times a second. Requests to scroll wait until it is over, then one goes
   for what came meanwhile. Whatever the reader scrolls with ends it, also downward, or its next step would pull them back.
-  For one who scrolled up, a pill that opens holds its place instead (`holdsPlace`), with Reduce Motion at once and
-  without a glide. The pill reports its
-  toggle on its own (`onTogglePill`): its steps open above the label, so the label stays under the pointer, where an
-  expand of any other row stops following.
+- **The working pill when it opens** moves the thread too, with the same ride, also for a reader who scrolled up a
+  little. It ends the thread, so its steps, which open below the label, would be out of view if it held its place like
+  any other row. The ride goes to the end but never moves the label out of view (`keepingInView`). When all the steps
+  fit, the thread follows; when they don't, it stops with the label at the top, so the steps read from the first one down,
+  and doesn't follow. Which of the two is known only when the ride ends, so until then the thread doesn't follow: a wheel
+  or an approval in that third of a second took the reader past the first steps. With Reduce Motion it is there at once. The pill reports this on its own (`onOpenPill`), with its
+  place in the thread; closing it is a collapse like any other.
 
 **Row heights.** A thread of up to 400 rows is a plain `VStack`, so every row has its real height from the start. A
 `LazyVStack` guesses the rows it hasn't drawn: in real sessions, with their long replies, the thread grew from 4,000 to
@@ -2335,8 +2337,9 @@ flat and the sidebar shows a shield or a question mark instead of threads.
 
 Every running work row and the "Working" line at the end of the thread look like a pill. `PillRow` draws one around its
 content and adds the time; without `isPill` it shows the content alone. A work row is the same view while it runs and
-after: the steps opened inside it stay open when the turn ends. `StepsLayout` puts the steps above the label in the pill
-and below the finished line.
+after: the steps opened inside it stay open when the turn ends. `StepsLayout` puts the steps below the label, in
+the pill and in the finished line (above it in the pill at first; Chris on 2026-12-27: "expanding it goes from the bottom
+up not top down like I would expect").
 
 - **The label** (`StepLabel`) keeps a step for at least 0.6 s and then takes the newest, so fast tools don't flicker.
   "Waiting for you" doesn't wait. `ThreadRowView` gets `isWaiting`, part of its `==`: without it, a row whose items

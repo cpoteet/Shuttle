@@ -43,7 +43,7 @@ struct PillRow<Content: View>: View {
     var body: some View {
         content
             .background { if isPill { shape } }
-            .overlay(alignment: .bottomLeading) { if isPill, let width { edge(at: width) } }
+            .overlay(alignment: .topLeading) { if isPill, let width { edge(at: width) } }
             .padding(.trailing, isPill && startedAt != nil ? PillLook.timeRoom : 0)
     }
 
