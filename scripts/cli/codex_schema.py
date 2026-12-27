@@ -17,7 +17,7 @@ import tempfile
 FOREIGN = ("CLAUDE", "ANTHROPIC", "MCP_", "CODEX_", "OPENAI_")
 LISTS = {"clientRequests": "ClientRequest", "serverRequests": "ServerRequest",
          "serverNotifications": "ServerNotification"}
-KEYS = (*LISTS, "itemTypes", "commandApproval")
+KEYS = (*LISTS, "itemTypes", "commandApproval", "historyCuts")
 
 
 def methods(path):
@@ -49,6 +49,15 @@ def command_approval(path):
                    *(f"kind={kind}" for kind in kinds)])
 
 
+def history_cuts(folder):
+    """The parameters of a fork and a revert that say where the history ends."""
+    found = []
+    for method, name in (("thread/fork", "ThreadForkParams"), ("thread/revert", "ThreadRevertParams")):
+        with open(os.path.join(folder, "v2", name + ".json")) as file:
+            found += [f"{method}.{key}" for key in json.load(file)["properties"] if key.endswith("TurnId")]
+    return sorted(found)
+
+
 def summarize(codex, environment):
     folder = tempfile.mkdtemp(prefix="shuttle-codex-schema-")
     try:
@@ -64,6 +73,7 @@ def summarize(codex, environment):
         summary["itemTypes"] = item_types(os.path.join(folder, "ServerNotification.json"))
         summary["commandApproval"] = command_approval(
             os.path.join(folder, "CommandExecutionRequestApprovalParams.json"))
+        summary["historyCuts"] = history_cuts(folder)
         return summary
     except (OSError, subprocess.TimeoutExpired, ValueError, KeyError):
         return None

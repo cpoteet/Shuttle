@@ -30,6 +30,34 @@ enum ClaudeControl {
         return try requestLine(id: id, request: .object(request))
     }
 
+    static func rewindConversationLine(id: String, userMessageID: UUID) throws -> Data {
+        try requestLine(id: id, request: ["subtype": "rewind_conversation",
+                                          "target_message_uuid": .string(userMessageID.uuidString.lowercased())])
+    }
+
+    enum Rewind: Equatable {
+        case done
+        /// The reply before hasn't quite ended for the CLI.
+        case busy
+        /// A later message is still there.
+        case stale
+        case refused(String)
+    }
+
+    static func rewind(from payload: JSONValue?) -> Rewind {
+        if payload?["rewound"]?.boolValue == true { return .done }
+        switch payload?["reason"]?.stringValue {
+        case "turn_running": return .busy
+        case "stale_target": return .stale
+        case "target_not_found":
+            return .refused("Claude Code no longer has this message loaded, because the conversation was summarized "
+                + "since. You can still fork from it.")
+        default:
+            return .refused("Claude Code could not go back to this message: "
+                + "\(payload?["error"]?.stringValue ?? "no answer").")
+        }
+    }
+
     /// Always a single line, ending in a newline.
     static func requestLine(id: String, request: JSONValue) throws -> Data {
         try line(["type": "control_request", "request_id": .string(id), "request": request])

@@ -108,6 +108,7 @@ feature is tested on sessions recorded from older versions and nothing looks at 
 | A local command's output (`/context`) | | `localCommandIsOutput` |
 | A title for the session | `theTitleRequestIsAccepted` | `aSessionGetsATitle`, `noFolderSessionGetsATitle` |
 | Side chat, and continuing it as its own session | `theSideQuestionRequestIsKnown` | `aSideQuestionLeavesTheThreadAlone` |
+| Forking from a message or a reply (`--resume-session-at`), and editing an earlier message (`rewind_conversation`) | `theRewindRequestIsKnown` | `aSessionIsForkedAndAnEarlierMessageEdited` |
 | Sub-sessions: which sessions have a process, in Shuttle or elsewhere (`~/.claude/sessions/<pid>.json`) | `aRunningSessionIsFound` | |
 | No folder: asking first, web allowed | `aNoFolderSessionAsksAndAllowsTheWeb` | |
 | No folder: research without cards | | `noFolderResearchNeverAsks` |
@@ -175,6 +176,7 @@ notice for servers that failed or need a sign-in, and a switch to another model 
 | Checklist | | `liveChecklistAppears` |
 | A title for the session, from a throwaway thread | Codex schema (`thread/name/set`), `theTitleThreadIsIsolated` | `liveASessionGetsATitle`, `noFolderSessionGetsATitle` |
 | Side chat, and continuing it as its own session | Codex schema (`thread/fork`) | `liveASideQuestionLeavesTheThreadAlone` |
+| Forking from a message or a reply (`lastTurnId`), and editing an earlier message (`thread/revert`) | Codex schema (`forksAndRevertsCanEndAtATurn`) | `liveAThreadIsForkedAndAnEarlierMessageEdited` |
 | No folder: read-only and asking first, also under Plan | `aNoFolderThreadOpensReadOnly` | |
 | No folder: research without cards | | `noFolderResearchNeverAsks` |
 | Outputs: what a web search calls the pages it found (`webSearch.results`) | | `noFolderResearchNeverAsks` |
@@ -185,7 +187,7 @@ notice for servers that failed or need a sign-in, and a switch to another model 
 | Saved history: list, read, archive, the time a message was sent | Recent history | `liveClientIDSurvivesHistory`, `liveListAndArchive` |
 
 Recorded only: file approvals (`record_codex.py --scenario approval` re-records them), the two list entries of a
-thread after `thread/revert`, which Shuttle never sends, warnings, and running a plugin's
+thread after `thread/revert`, warnings, and running a plugin's
 command. Generated images, images Codex looks at and pictures from a tool server are tested with made-up messages in the
 schema's shape, since making an image uses a lot of the plan. Also tested with made-up messages only, because none has been seen: questions that hold up the reply
 (`item/tool/requestUserInput`), approvals for network access and for input to a running command, requests from a subagent's own subagent, a review that ran out of time, a switch to

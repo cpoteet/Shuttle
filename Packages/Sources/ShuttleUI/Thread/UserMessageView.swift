@@ -18,6 +18,9 @@ struct UserMessageView: View {
     /// Set for the message sent last.
     let flight: SendFlight?
     let id: UUID?
+    /// nil where the message can't be forked from or edited.
+    let onFork: (() -> Void)?
+    let onEdit: (() -> Void)?
 
     static let footerHeight: CGFloat = 20
 
@@ -28,7 +31,7 @@ struct UserMessageView: View {
          bytes: @escaping (ThreadAttachment) -> Data? = { _ in nil },
          onOpenImage: @escaping (ThreadAttachment) -> Void = { _ in }, sendNow: SendNowState? = nil,
          onSendNow: @escaping () -> Void = {}, flight: SendFlight? = nil, id: UUID? = nil,
-         hover: MessageHover = MessageHover()) {
+         onFork: (() -> Void)? = nil, onEdit: (() -> Void)? = nil, hover: MessageHover = MessageHover()) {
         self.text = text
         self.attachments = attachments
         self.isCommand = isCommand
@@ -41,6 +44,8 @@ struct UserMessageView: View {
         self.onSendNow = onSendNow
         self.flight = flight
         self.id = id
+        self.onFork = onFork
+        self.onEdit = onEdit
         _hover = State(initialValue: hover)
     }
 
@@ -55,7 +60,8 @@ struct UserMessageView: View {
             }
             if !text.isEmpty {
                 TrailingBubbleLayout {
-                    UserBubble(text: text, isCommand: isCommand, sentAt: sentAt, skillNames: skillNames) {
+                    UserBubble(text: text, isCommand: isCommand, sentAt: sentAt, skillNames: skillNames,
+                               onFork: onFork, onEdit: onEdit) {
                         hover.copy(text)
                     }
                     .modifier(FlightTarget(flight: flight, id: id, isCommand: isCommand, skillNames: skillNames))
@@ -66,7 +72,7 @@ struct UserMessageView: View {
                 .frame(height: Self.footerHeight)
                 .overlay(alignment: .trailing) {
                     MessageFooter(text: text, isQueued: isQueued, sentAt: sentAt, sendNow: sendNow,
-                                  onSendNow: onSendNow, hover: hover)
+                                  onSendNow: onSendNow, onFork: onFork, onEdit: onEdit, hover: hover)
                 }
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
@@ -103,12 +109,22 @@ private struct MessageFooter: View {
     let sentAt: Date?
     let sendNow: SendNowState?
     let onSendNow: () -> Void
+    let onFork: (() -> Void)?
+    let onEdit: (() -> Void)?
     @Bindable var hover: MessageHover
 
     var body: some View {
         HStack(spacing: 8) {
             if hover.isOver {
                 if let sentAt { Text(verbatim: MessageTime.text(for: sentAt, now: Date())) }
+                if let onFork {
+                    FooterButton(symbol: "arrow.triangle.branch", label: "Fork from this message", action: onFork)
+                        .help("Fork: a new session with everything before this message, to ask it differently")
+                }
+                if let onEdit {
+                    FooterButton(symbol: "pencil", label: "Edit message", action: onEdit)
+                        .help("Edit: replaces this message and everything after it")
+                }
                 if !text.isEmpty { copyButton }
             }
             if isQueued { Text(sendNow == .sending ? "Sending…" : "Queued") }
@@ -133,14 +149,11 @@ private struct MessageFooter: View {
     }
 
     private var copyButton: some View {
-        Button { hover.copy(text) } label: {
-            Image(systemName: hover.copyMark.isShown ? "checkmark" : "doc.on.doc")
-                .foregroundStyle(hover.copyMark.isShown ? ShuttleTheme.added : ShuttleTheme.tertiaryText)
-                .frame(width: 20, height: UserMessageView.footerHeight, alignment: .trailing)
-                .contentShape(Rectangle())
+        FooterButton(symbol: hover.copyMark.isShown ? "checkmark" : "doc.on.doc",
+                     label: hover.copyMark.isShown ? "Copied" : "Copy message",
+                     color: hover.copyMark.isShown ? ShuttleTheme.added : ShuttleTheme.tertiaryText) {
+            hover.copy(text)
         }
-        .buttonStyle(.plain)
         .help("Copy message")
-        .accessibilityLabel(hover.copyMark.isShown ? "Copied" : "Copy message")
     }
 }

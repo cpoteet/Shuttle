@@ -37,7 +37,8 @@ struct MainWindow: View {
     var body: some View {
         NavigationSplitView {
             SidebarView(workspace: workspace, notices: notices, advisories: advisories,
-                        onDeleteFinished: { reload &+= 1 }, onSettings: { openSettings() })
+                        onDeleteFinished: { reload &+= 1 }, onSettings: { openSettings() },
+                        onFork: { drafts.fill(workspace.fork($0)) })
                 .foregroundStyle(ShuttleTheme.text)
                 .navigationSplitViewColumnWidth(min: 200, ideal: 256, max: 400)
         } detail: {
@@ -212,7 +213,8 @@ private struct SessionDetail: View {
                        flight: flight, onShowTask: showTask,
                        onOpenFile: { details.show(.file($0, folder: controller.request.folder)) },
                        folderThread: workspace.sections.first { $0.id == ref.projectID }?.thread ?? .navy,
-                       otherSessions: otherSessions, isStart: isStart)
+                       otherSessions: otherSessions, isStart: isStart, forks: forks, edit: drafts.edit(for: draftKey),
+                       intake: intake)
                 .fadesUnderTitle()
                 .overlay {
                     StartSlot(isStart: isStart, isSessionLeaving: isLeaving, place: workspace.folderPlace(of: ref),
@@ -249,6 +251,21 @@ private struct SessionDetail: View {
         OtherSessions(isLinked: { workspace.session(for: $0, near: ref) != nil },
                       onOpen: { if let session = workspace.session(for: $0, near: ref) { workspace.open(session) } },
                       isPaused: workspace.isFamilyPaused(ref), onContinue: { workspace.continueFamily(of: ref) })
+    }
+
+    // MARK: - Forks
+
+    private var forks: ThreadForks {
+        let origin = workspace.origin(ofFork: ref)
+        return ThreadForks(origin: origin.map { ForkedPart(title: $0.title, after: $0.after) }, onFork: fork,
+                           onOpenOrigin: { if let origin { workspace.open(origin.ref) } })
+    }
+
+    private func fork(_ place: ForkPlace) {
+        switch place {
+        case .before(let messageID): drafts.fill(workspace.fork(ref, before: messageID))
+        case .after(let turnID): workspace.fork(ref, before: model.messageOpening(after: turnID))
+        }
     }
 
     // MARK: - Panel

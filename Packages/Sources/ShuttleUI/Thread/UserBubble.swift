@@ -38,6 +38,8 @@ struct UserBubble: View {
     let isCommand: Bool
     var sentAt: Date?
     var skillNames: Set<String> = []
+    var onFork: (() -> Void)?
+    var onEdit: (() -> Void)?
     let onCopy: () -> Void
 
     static let padding = CGSize(width: 16, height: 9)
@@ -52,7 +54,11 @@ struct UserBubble: View {
             .accessibilityLabel(Text(verbatim: "You said: " + text))
             .accessibilityValue(Text(verbatim: sentAt.map { MessageTime.text(for: $0, now: Date()) } ?? ""),
                                 isEnabled: sentAt != nil)
-            .accessibilityAction(named: "Copy Message", onCopy)
+            .accessibilityActions {
+                Button("Copy Message", action: onCopy)
+                if let onEdit { Button("Edit Message", action: onEdit) }
+                if let onFork { Button("Fork from This Message", action: onFork) }
+            }
     }
 
     /// The bubble's frame when its text is at `text`.

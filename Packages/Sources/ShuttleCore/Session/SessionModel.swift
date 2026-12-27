@@ -151,6 +151,19 @@ public final class SessionModel {
     @ObservationIgnored private var taskFirstSeen: [String: Date] = [:]
     // See docs/notes/implementation-notes.md#loading-history-into-the-model
     @ObservationIgnored private var itemIndexes: [String: Int] = [:]
+    /// Never goes down, so a turn's id isn't given again after one was removed.
+    @ObservationIgnored private var turnsStarted = 0
+    /// By turn, as they were when it began.
+    @ObservationIgnored private var before: [String: Earlier] = [:]
+    /// The running turn that last changed the checklist; nil for a change outside one, as from history.
+    @ObservationIgnored private var checklistTurn: String?
+
+    private struct Earlier {
+        let stats: SessionStats
+        let contextUsage: ContextUsage?
+        let checklist: Checklist?
+        let checklistTurn: String?
+    }
 
     /// `now` dates a task's end when the engine did not report one; tests pass a fixed clock.
     public init(now: @escaping @Sendable () -> Date = Date.init) {
@@ -248,6 +261,96 @@ public final class SessionModel {
         return turns[...index].last { $0.userMessageID != nil }
     }
 
+    /// The turn that this message of the user's began; nil for one that joined a running turn.
+    public func turn(openedBy messageID: UUID) -> TurnRecord? {
+        turns.first { $0.userMessageID == messageID && $0.origin == .user }
+    }
+
+    /// The message that began the first of the user's turns after this one.
+    public func messageOpening(after turnID: String) -> UUID? {
+        guard let index = turns.firstIndex(where: { $0.id == turnID }) else { return nil }
+        return turns[(index + 1)...].first { $0.origin == .user && $0.userMessageID != nil }?.userMessageID
+    }
+
+    /// The last text of the reply that ends with this turn, what the agent added by itself included.
+    public func replyText(endingWith turnID: String) -> String? {
+        guard let end = turns.firstIndex(where: { $0.id == turnID }) else { return nil }
+        for turn in turns[...end].reversed() {
+            for case .assistant(_, let text) in items(of: turn).reversed() where !text.allSatisfy(\.isWhitespace) {
+                return text
+            }
+            if turn.origin == .user { return nil }
+        }
+        return nil
+    }
+
+    var messageBeingAnswered: UUID? {
+        guard isTurnRunning, let turn = turns.last, turn.origin == .user else { return nil }
+        return turn.userMessageID
+    }
+
+    public func message(_ id: UUID) -> UserMessage? {
+        guard let index = itemIndexes[id.uuidString], case .user(let message) = items[index] else { return nil }
+        return message
+    }
+
+    // See docs/notes/implementation-notes.md#forking-and-going-back
+    @discardableResult
+    func remove(from messageID: UUID, keeping waiting: Set<UUID> = [], replacedBy message: UserMessage? = nil)
+        -> [String] {
+        guard let place = itemIndexes[messageID.uuidString] else { return [] }
+        let opens = turns.contains { $0.userMessageID == messageID }
+        let firstGone = turns.firstIndex { turn in
+            guard let opener = turn.userMessageID else { return false }
+            return opener == messageID || !opens && (itemIndexes[opener.uuidString] ?? -1) > place
+        } ?? turns.endIndex
+        let running = openTurnIndex.map { turns[$0] }.flatMap { turns[firstGone...].contains($0) ? $0 : nil }
+        let gone = turns[firstGone...].filter { $0.id != running?.id }
+        // What an earlier turn still said after the message was queued stays.
+        let kept = opens ? Set(turns[..<firstGone].flatMap(\.itemIDs)) : []
+        let removed = Set(gone.flatMap(\.itemIDs))
+        let ownLines = "session-" + messageID.uuidString.lowercased()
+        let last = Set(running?.itemIDs ?? []).union(waiting.map(\.uuidString))
+        let losesChecklist = checklistTurn.map { turn in gone.contains { $0.id == turn } }
+            ?? items.contains { item in
+                if case .tool(let call, _) = item { call.kind == .checklist && removed.contains(item.id) } else { false }
+            }
+        var head: [ThreadItem] = []
+        var tail: [ThreadItem] = []
+        for (index, item) in items.enumerated() {
+            if last.contains(item.id) {
+                tail.append(item)
+            } else if kept.contains(item.id)
+                || index < place && !removed.contains(item.id) && !item.id.hasPrefix(ownLines) {
+                head.append(item)
+            }
+        }
+        items = head + (message.map { [.user($0)] } ?? []) + tail
+        itemIndexes = [:]
+        for (index, item) in items.enumerated() where itemIndexes[item.id] == nil { itemIndexes[item.id] = index }
+        hasItems = !items.isEmpty
+        turns.removeSubrange(firstGone...)
+        for index in turns.indices { turns[index].itemIDs.removeAll { itemIndexes[$0] == nil } }
+        if let turn = gone.first, let earlier = before[turn.id] {
+            stats = earlier.stats
+            contextUsage = earlier.contextUsage
+            if losesChecklist {
+                checklist = earlier.checklist
+                checklistTurn = earlier.checklistTurn
+            }
+        }
+        for turn in gone { before[turn.id] = nil }
+        if let running {
+            turns.append(running)
+            openTurnIndex = turns.count - 1
+        } else {
+            openTurnIndex = nil
+        }
+        if let newItemID, itemIndexes[newItemID] == nil { self.newItemID = nil }
+        if message != nil { lastError = nil }
+        return gone.map(\.id)
+    }
+
     func changedFiles(of turn: TurnRecord) -> [FileChange] {
         ChangedFiles.collect(items(of: turn))
     }
@@ -300,7 +403,11 @@ public final class SessionModel {
             isTurnRunning = true
             let start = now()
             turnStartedAt = start
-            turns.append(TurnRecord(id: "turn-\(turns.count + 1)", origin: origin, startedAt: start))
+            turnsStarted += 1
+            let turn = TurnRecord(id: "turn-\(turnsStarted)", origin: origin, startedAt: start)
+            before[turn.id] = Earlier(stats: stats, contextUsage: contextUsage, checklist: checklist,
+                                      checklistTurn: checklistTurn)
+            turns.append(turn)
             openTurnIndex = turns.count - 1
             setCurrentStep(nil)
 
@@ -412,6 +519,7 @@ public final class SessionModel {
 
         case .checklist(let checklist):
             self.checklist = checklist
+            checklistTurn = openTurnID
 
         case .approvalRequested(let request):
             if let index = pendingApprovals.firstIndex(where: { $0.id == request.id }) {

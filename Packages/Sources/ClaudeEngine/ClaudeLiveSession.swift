@@ -45,6 +45,7 @@ actor ClaudeLiveSession: LiveSession {
     private let drainAfterExit: Duration
     private let controlTimeout: Duration
     private let sideQuestionTimeout = Duration.seconds(300)
+    private let rewindPatience = Duration.seconds(5)
 
     private var buffer = NDJSONLineBuffer()
     private var mapper: ClaudeEventMapper
@@ -72,6 +73,7 @@ actor ClaudeLiveSession: LiveSession {
     private let contextTimeout: Duration
     private let contextClock: @Sendable () -> ContinuousClock.Instant
     private let launchedFolders: Set<String>
+    private let savedHistory: @Sendable () -> Data?
     private let hasNoFolder: Bool
     private enum SettingsRead { case atOpen, afterModelChange }
     private let readsSettings: Bool
@@ -115,7 +117,8 @@ actor ClaudeLiveSession: LiveSession {
          launchedFolders: [URL] = [], contextTimeout: Duration = .seconds(30),
          contextClock: @escaping @Sendable () -> ContinuousClock.Instant = { .now },
          drift: DriftRecorder? = nil, hasNoFolder: Bool = false, familyRole: FamilyRole? = nil,
-         sessionsRoot: URL? = nil, localSession: @escaping ClaudePeers.LocalLookup = { _ in nil }) throws {
+         sessionsRoot: URL? = nil, localSession: @escaping ClaudePeers.LocalLookup = { _ in nil },
+         savedHistory: @escaping @Sendable () -> Data? = { nil }) throws {
         _ = ignoreSIGPIPE
         let (events, continuation) = AsyncStream.makeStream(of: EngineEvent.self)
         let (rawItems, raw) = AsyncStream.makeStream(of: Raw.self)
@@ -161,6 +164,7 @@ actor ClaudeLiveSession: LiveSession {
         self.awaitsServers = initializes && purpose == .session
         self.holdLimit = holdLimit
         self.tasksRoot = tasksRoot
+        self.savedHistory = savedHistory
         self.launchedFolders = Set(launchedFolders.map(Self.folderKey)).subtracting([Self.folderKey(folder)])
         self.hasNoFolder = hasNoFolder
         self.contextTimeout = contextTimeout
@@ -247,6 +251,47 @@ actor ClaudeLiveSession: LiveSession {
             try ClaudeControl.rewindFilesLine(id: $0, userMessageID: messageID, preview: preview)
         }
         return ClaudeControl.fileUndo(from: payload, preview: preview)
+    }
+
+    // See docs/notes/implementation-notes.md#forking-and-going-back
+    func goBack(before messageID: UUID, past later: [UUID]) async throws -> WentBack {
+        var reached: UUID?
+        var answer = try await rewindConversation(to: messageID)
+        if answer == .stale {
+            do {
+                // One the CLI doesn't count as a message of its own is refused too, and passed by going further back.
+                for step in steps(after: messageID, knowing: later) where try await rewindConversation(to: step) == .done {
+                    if later.contains(step) { reached = step }
+                }
+                answer = try await rewindConversation(to: messageID)
+            } catch where reached != nil {
+                return WentBack(reached: reached, problem: error.localizedDescription)
+            }
+        }
+        return switch answer {
+        case .done: WentBack(reached: messageID)
+        case .busy: WentBack(reached: reached, problem: "Claude Code is still working on a reply.")
+        case .stale: WentBack(reached: reached, problem: "Claude Code could not go back to this message.")
+        case .refused(let reason): WentBack(reached: reached, problem: reason)
+        }
+    }
+
+    /// Newest first: what the CLI has saved, which holds lines Shuttle doesn't show, and what it may not have yet.
+    private func steps(after messageID: UUID, knowing later: [UUID]) -> [UUID] {
+        let saved = savedHistory().map { ClaudeCutPoint.userLines(after: messageID, in: $0) } ?? []
+        return later.filter { !saved.contains($0) } + saved
+    }
+
+    private func rewindConversation(to messageID: UUID) async throws -> ClaudeControl.Rewind {
+        let deadline = ContinuousClock.now + rewindPatience
+        while true {
+            let payload = try await sendControl(nil) {
+                try ClaudeControl.rewindConversationLine(id: $0, userMessageID: messageID)
+            }
+            let answer = ClaudeControl.rewind(from: payload)
+            guard answer == .busy, ContinuousClock.now < deadline else { return answer }
+            try await Task.sleep(for: .milliseconds(200))
+        }
     }
 
     func makeTitle(for message: String) async throws -> String? {

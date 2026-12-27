@@ -86,10 +86,28 @@ public struct SessionLink: Sendable, Equatable, Codable {
     public let parentID: String
     /// Shown under its parent, and otherwise a session like any other.
     public let isSideChat: Bool
+    /// Set for a fork made in Shuttle.
+    public var fork: SessionFork?
 
-    public init(parentID: String, isSideChat: Bool = false) {
+    public init(parentID: String, isSideChat: Bool = false, fork: SessionFork? = nil) {
         self.parentID = parentID
         self.isSideChat = isSideChat
+        self.fork = fork
+    }
+}
+
+public struct SessionFork: Sendable, Equatable, Codable {
+    /// The last message of the user's that was copied; nil when none was.
+    public var after: UUID?
+    /// The original's name then, which the fork has until it gets its own.
+    public let title: String
+    /// What the agent called the original, since its copy has that too.
+    public let agentTitle: String?
+
+    public init(after: UUID?, title: String, agentTitle: String? = nil) {
+        self.after = after
+        self.title = title
+        self.agentTitle = agentTitle
     }
 }
 

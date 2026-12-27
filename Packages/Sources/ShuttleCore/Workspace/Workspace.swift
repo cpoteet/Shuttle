@@ -419,25 +419,53 @@ public final class Workspace {
     /// A session of its own that starts with everything said in `ref`, in the same folder and settings.
     // See docs/notes/implementation-notes.md#side-chat
     public func copySession(_ ref: SessionRef, title: String) -> SessionRef {
+        let new = makeCopy(of: ref)
+        rename(new, to: title)
+        show(copy: new, of: ref)
+        return new
+    }
+
+    func show(copy new: SessionRef, of ref: SessionRef) {
+        if needsFolder(ref) { folderless.insert(new.sessionID) }
+        selection = new
+    }
+
+    /// `loaded` runs once the copied part is in the thread, before the copy opens.
+    func makeCopy(of ref: SessionRef, endingBefore cut: UUID? = nil, isEmpty: Bool = false,
+                  loaded: @escaping (SessionRef, SessionController) -> Void = { _, _ in }) -> SessionRef {
         let settings = settingsInForce(of: ref)
         let new = SessionRef(engine: ref.engine, sessionID: UUID().uuidString.lowercased(), projectID: ref.projectID)
         let (agent, folder) = resolve(new)
         var request = landed(settings.request(folder: folder, newSessionID: new.sessionID), as: new)
         request.copiedSessionID = agentSessionID(of: ref)
+        request.copyEndsBefore = cut
+        var copyEnd: UUID?
+        // The agent has saved nothing of an unsent copy to copy from.
+        if cut != nil || links[ref.sessionID]?.fork != nil, let source = controllers[SessionKey(ref)]?.controller,
+           source.isUnsentCopy {
+            request.copiedSessionID = source.request.copiedSessionID
+            request.copyEndsBefore = cut ?? source.request.copyEndsBefore
+            if cut == nil { copyEnd = source.copyEnd }
+        }
+        if isEmpty { request.copiedSessionID = nil }
         let controller = SessionController(engine: agent, request: request, now: now)
+        controller.copyEnd = copyEnd
         observe(controller, ref: new)
         let undoneMessages = undone[ref.sessionID] ?? []
         undone[new.sessionID] = undone[ref.sessionID]
         let historyLoaded = Task {
             await controller.loadHistory(undone: undoneMessages)
+            loaded(new, controller)
             controller.beginStart()
         }
         controllers[SessionKey(new)] = Hosted(controller: controller, ref: new, createdAt: now(), fromHistory: false,
                                               historyLoaded: historyLoaded)
-        rename(new, to: title)
-        if needsFolder(ref) { folderless.insert(new.sessionID) }
-        selection = new
         return new
+    }
+
+    func listedSummary(of ref: SessionRef) -> SessionSummary? {
+        let agentID = agentSessionID(of: ref)
+        return summaries[ListingKey(ref)]?.first { $0.id == agentID }
     }
 
     private func settingsInForce(of ref: SessionRef) -> SessionSettings {
@@ -950,10 +978,7 @@ public final class Workspace {
         controllers.contains { $0.key.sessionID == sessionID && $0.value.controller.mayHaveProcess }
     }
 
-    func isListed(_ ref: SessionRef) -> Bool {
-        let agentID = agentSessionID(of: ref)
-        return summaries[ListingKey(ref)]?.contains { $0.id == agentID } ?? false
-    }
+    func isListed(_ ref: SessionRef) -> Bool { listedSummary(of: ref) != nil }
 
     /// `prepare` runs before the session opens.
     private func startSession(in projectID: UUID, engine: EngineID, settings: SessionSettings,
@@ -1046,6 +1071,9 @@ public final class Workspace {
             guard let self else { return }
             undone[sessionID, default: []].formUnion(messageIDs)
             save()
+        }
+        controller.onWentBack = { [weak self, weak controller] in
+            if let controller { self?.noteForkEnd(of: ref, in: controller) }
         }
         controller.onTurnEnded = { [weak self, weak controller] in
             Task { await self?.refresh(engine: ref.engine) }

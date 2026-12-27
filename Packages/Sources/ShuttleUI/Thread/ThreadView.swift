@@ -13,6 +13,9 @@ public struct ThreadView: View {
     private let folderThread: FolderThread
     private let otherSessions: OtherSessions
     private let isStart: Bool
+    private let forks: ThreadForks?
+    private let edit: MessageEdit?
+    private let intake: AttachmentIntake?
 
     @State private var scrollPosition = ScrollPosition()
     @State private var follow = ScrollFollow()
@@ -25,13 +28,15 @@ public struct ThreadView: View {
     @State private var shownImage: ShownImage?
     @State private var viewport = CGSize(width: 680, height: 520)
     @State private var ride = EndRide()
+    @State private var replyHover = ReplyHover()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// With `isStart`, `SessionStart` lies over the thread and says what went wrong.
     public init(controller: SessionController, density: ThreadDensity, skillNames: Set<String> = [],
                 flight: SendFlight? = nil, onShowTask: @escaping (String) -> Void = { _ in },
                 onOpenFile: @escaping (FileChange) -> Void = { _ in }, folderThread: FolderThread = .navy,
-                otherSessions: OtherSessions = OtherSessions(), isStart: Bool = false) {
+                otherSessions: OtherSessions = OtherSessions(), isStart: Bool = false,
+                forks: ThreadForks? = nil, edit: MessageEdit? = nil, intake: AttachmentIntake? = nil) {
         self.controller = controller
         self.density = density
         self.skillNames = skillNames
@@ -41,6 +46,9 @@ public struct ThreadView: View {
         self.folderThread = folderThread
         self.otherSessions = otherSessions
         self.isStart = isStart
+        self.forks = forks
+        self.edit = edit
+        self.intake = intake
     }
 
     private var model: SessionModel { controller.model }
@@ -53,22 +61,33 @@ public struct ThreadView: View {
     }
 
     public var body: some View {
-        let rows = ThreadRows.build(model: model, density: density)
+        let rows = ThreadRows.build(model: model, density: density, offersForks: forks != nil, forked: forks?.origin)
+        let openers = Set(model.turns.lazy.filter { $0.origin == .user }.compactMap(\.userMessageID))
+        let footers = rows.replyFooters(openedBy: openers)
+        let canEdit = edit != nil && controller.canEditMessages
+        let editedID = edit?.messageID.flatMap { model.message($0) == nil ? nil : $0 }
+        let editedRow = editedID.flatMap { id in rows.firstIndex { $0.isMessage(id) } }
         let running = RunningTurn(model: model)
         let isWaiting = !model.pendingApprovals.isEmpty
         let lastSent = lastSentMessageID
         let pause = rows.openPauseID
         ScrollView {
             stack(isLazy: stackChoice.isLazy(controller, density, rowCount: rows.count)) {
-                ForEach(rows) { row in
+                ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
                     PlainBox {
-                        rowView(row, running: running, isWaiting: isWaiting && row.isRunningWork,
+                        rowView(row, place: RowPlace(
+                                    replyID: footers[row.id],
+                                    isEdited: index == editedRow, isDimmed: editedRow.map { index > $0 } ?? false,
+                                    canFork: forks != nil && row.isMessage(among: openers),
+                                    canEdit: canEdit && row.isMessage(among: openers)),
+                                running: running, isWaiting: isWaiting && row.isRunningWork,
                                 canContinue: row.id == pause && otherSessions.isPaused,
                                 flight: row.isMessage(lastSent) ? flight : nil)
                     }
                 }
                 footer(showsWorking: model.isTurnRunning && !rows.contains(where: \.isRunningWork),
                        startedAt: running.startedAt, isWaiting: isWaiting)
+                    .opacity(editedRow == nil ? 1 : RowPlace.dimmed)
             }
             .frame(maxWidth: 680, alignment: .leading)
             .padding(.horizontal, 24)
@@ -98,6 +117,7 @@ public struct ThreadView: View {
             }
             if new.hasNews(since: old) { end.newsArrived() }
         }
+        .onChange(of: editedID) { _, id in if id != nil { editorOpened() } }
         .onChange(of: model.pendingApprovals.isEmpty) { _, isEmpty in
             if !isEmpty, follow.isFollowing { rideToTheEnd() }
         }
@@ -139,7 +159,7 @@ public struct ThreadView: View {
         }
     }
 
-    private func rowView(_ row: ThreadRow, running: RunningTurn, isWaiting: Bool, canContinue: Bool,
+    private func rowView(_ row: ThreadRow, place: RowPlace, running: RunningTurn, isWaiting: Bool, canContinue: Bool,
                          flight: SendFlight?) -> some View {
         ThreadRowView(row: row, thread: ObjectIdentifier(controller), folder: controller.request.folder,
                       agentName: controller.agentName, skillNames: skillNames,
@@ -148,14 +168,40 @@ public struct ThreadView: View {
                       undo: undoState(of: row), sendNow: sendNowState(of: row), flight: flight,
                       folderThread: folderThread, isLinked: row.sessionLine.map(otherSessions.isLinked) ?? false,
                       isNew: row.sessionLine.map { "session-" + $0.id == model.newItemID } ?? false,
-                      canContinue: canContinue,
+                      canContinue: canContinue, place: place, replyHover: replyHover, editor: editor,
                       actions: ThreadRowActions(bytes: bytes(of:), openImage: open, openFile: onOpenFile,
                                                 showTask: onShowTask,
                                                 undo: { undo.start(turnID: $0, controller: controller) },
                                                 allowBlocked: { id in Task { await controller.allowBlocked(id) } },
                                                 sendNow: { Task { await controller.sendNow() } },
-                                                otherSessions: otherSessions))
+                                                otherSessions: otherSessions, edit: beginEdit,
+                                                copyReply: copyReply,
+                                                fork: { forks?.onFork($0) }, openOrigin: { forks?.onOpenOrigin() }))
             .equatable()
+    }
+
+    private func editor(_ messageID: UUID) -> MessageEditor? {
+        edit.map {
+            MessageEditor(edit: $0, messageID: messageID, controller: controller, intake: intake,
+                          skillNames: skillNames)
+        }
+    }
+
+    private func copyReply(endingWith turnID: String) {
+        if let text = model.replyText(endingWith: turnID) { UserMessageView.copy(text) }
+    }
+
+    private func beginEdit(_ messageID: UUID) {
+        guard let message = model.message(messageID) else { return }
+        edit?.begin(message)
+    }
+
+    /// A reply that goes on must not scroll the editor away.
+    private func editorOpened() {
+        ride.stop()
+        follow.stopFollowing()
+        if let offset = follow.offset { scrollPosition.scrollTo(y: offset) }
+        end.update(isAway: follow.isAway)
     }
 
     private func sendNowState(of row: ThreadRow) -> SendNowState? {
@@ -301,6 +347,44 @@ private struct ThreadRowActions {
     let allowBlocked: (String) -> Void
     let sendNow: () -> Void
     let otherSessions: OtherSessions
+    let edit: (UUID) -> Void
+    let copyReply: (String) -> Void
+    let fork: (ForkPlace) -> Void
+    let openOrigin: () -> Void
+}
+
+/// What a row's surroundings make of it.
+private struct RowPlace: Equatable {
+    static let dimmed = 0.4
+
+    /// The reply whose footer it shows when hovered.
+    let replyID: String?
+    let isEdited: Bool
+    let isDimmed: Bool
+    let canFork: Bool
+    let canEdit: Bool
+}
+
+/// Where a session is forked.
+public enum ForkPlace: Equatable, Sendable {
+    /// The message goes to the copy's message box.
+    case before(UUID)
+    /// After this turn's reply.
+    case after(turnID: String)
+}
+
+/// Lets a thread be forked, and says what it was forked from itself.
+public struct ThreadForks {
+    let origin: ForkedPart?
+    let onFork: (ForkPlace) -> Void
+    let onOpenOrigin: () -> Void
+
+    public init(origin: ForkedPart? = nil, onFork: @escaping (ForkPlace) -> Void,
+                onOpenOrigin: @escaping () -> Void = {}) {
+        self.origin = origin
+        self.onFork = onFork
+        self.onOpenOrigin = onOpenOrigin
+    }
 }
 
 /// Equatable, so an update of the thread builds only the rows it changed. The actions are the same for one thread.
@@ -320,6 +404,9 @@ private struct ThreadRowView: View, Equatable {
     let isLinked: Bool
     let isNew: Bool
     let canContinue: Bool
+    let place: RowPlace
+    let replyHover: ReplyHover
+    let editor: (UUID) -> MessageEditor?
     let actions: ThreadRowActions
 
     static func == (lhs: Self, rhs: Self) -> Bool {
@@ -328,15 +415,33 @@ private struct ThreadRowView: View, Equatable {
             && lhs.undo == rhs.undo && lhs.sendNow == rhs.sendNow && lhs.flight === rhs.flight
             && lhs.folder == rhs.folder && lhs.agentName == rhs.agentName && lhs.skillNames == rhs.skillNames
             && lhs.folderThread == rhs.folderThread && lhs.isLinked == rhs.isLinked && lhs.isNew == rhs.isNew
-            && lhs.canContinue == rhs.canContinue
+            && lhs.canContinue == rhs.canContinue && lhs.place == rhs.place
     }
 
     var body: some View {
+        content
+            .opacity(place.isDimmed ? RowPlace.dimmed : 1)
+            .animation(Motion.quick.fade(), value: place.isDimmed)
+            .shows(footerOf: place.replyID, in: replyHover)
+            .allowsHitTesting(!place.isDimmed)
+    }
+
+    @ViewBuilder
+    private var content: some View {
         switch row {
+        case .user(let id, _, _, _, _, _) where place.isEdited:
+            editor(id)
         case .user(let id, let text, let attachments, let isCommand, let isQueued, let sentAt):
             UserMessageView(text: text, attachments: attachments, isCommand: isCommand, isQueued: isQueued,
                             sentAt: sentAt, skillNames: skillNames, bytes: actions.bytes, onOpenImage: actions.openImage,
-                            sendNow: sendNow, onSendNow: actions.sendNow, flight: flight, id: id)
+                            sendNow: sendNow, onSendNow: actions.sendNow, flight: flight, id: id,
+                            onFork: place.canFork ? { actions.fork(.before(id)) } : nil,
+                            onEdit: place.canEdit ? { actions.edit(id) } : nil)
+        case .replyFooter(let turnID, let hasText):
+            ReplyFooter(turnID: turnID, hover: replyHover, onCopy: hasText ? { actions.copyReply(turnID) } : nil,
+                        onFork: { actions.fork(.after(turnID: turnID)) })
+        case .forked(let title):
+            ForkLine(title: title, onOpen: actions.openOrigin)
         case .item(let item):
             itemView(item)
         case .work(_, let summary, let items, let isRunning, let startedAt):
@@ -665,6 +770,10 @@ extension ThreadRow {
         if case .user(let id, _, _, _, _, _) = self { id == messageID } else { false }
     }
 
+    fileprivate func isMessage(among ids: Set<UUID>) -> Bool {
+        if case .user(let id, _, _, _, _, _) = self { ids.contains(id) } else { false }
+    }
+
     fileprivate var itemID: String? {
         if case .item(let item) = self { item.id } else { nil }
     }
@@ -676,6 +785,21 @@ extension ThreadRow {
 }
 
 extension [ThreadRow] {
+    /// By row, the turn whose footer the row's reply has.
+    func replyFooters(openedBy openers: Set<UUID>) -> [String: String] {
+        var footers: [String: String] = [:]
+        var current: String?
+        for row in reversed() {
+            if case .user(let id, _, _, _, _, _) = row {
+                if openers.contains(id) { current = nil }
+                continue
+            }
+            if case .replyFooter(let turnID, _) = row { current = turnID }
+            footers[row.id] = current
+        }
+        return footers
+    }
+
     /// The last pause, unless the user wrote after it, which lifts it.
     var openPauseID: String? {
         for row in reversed() {

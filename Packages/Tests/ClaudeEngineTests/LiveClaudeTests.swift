@@ -758,6 +758,98 @@ import UniformTypeIdentifiers
         #expect(users == ["Reply with exactly: first", "Reply with exactly: third"])
     }
 
+    @Test(.enabled(if: enabled), .timeLimit(.minutes(4)))
+    func aSessionIsForkedAndAnEarlierMessageEdited() async throws {
+        try Self.requireCleanEnvironment()
+        let folder = Self.scratchFolder(run: "p14-live", "fork-edit")
+        try? FileManager.default.removeItem(at: folder)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let engine = ClaudeEngine(executableOverride: Self.executable)
+        let id = UUID().uuidString.lowercased()
+        let controller = await SessionController(engine: engine, request: SessionRequest(
+            folder: folder, newSessionID: id, model: "haiku", permissionMode: "acceptEdits"))
+        let file = folder.appendingPathComponent("notes.txt")
+        let question = "Without using a tool, list every code word you were told, and nothing else."
+        do {
+            try await Self.say("Remember the code word TANGERINE. Reply with exactly: ok", to: controller)
+            try await Self.say("Remember the code word WALNUT too. Create notes.txt with the Write tool; it contains "
+                + "exactly: two. Then reply with exactly: ok", to: controller)
+            try await Self.say("Remember the code word PAPAYA too. Reply with exactly: ok", to: controller)
+            #expect(FileManager.default.fileExists(atPath: file.path))
+            let second = try #require(await controller.model.turns.dropFirst().first?.userMessageID)
+
+            let fork = await SessionController(engine: engine, request: SessionRequest(
+                folder: folder, newSessionID: UUID().uuidString.lowercased(), model: "haiku", permissionMode: "auto",
+                copiedSessionID: id, copyEndsBefore: second))
+            await fork.loadHistory()
+            let answer = try await Self.say(question, to: fork)
+            print("LIVE[fork-edit]| the fork knows: \(answer)")
+            #expect(answer.contains("TANGERINE") && !answer.contains("WALNUT") && !answer.contains("PAPAYA"))
+            let copied = try #require(await fork.model.turns.first?.userMessageID)
+            #expect(await fork.resend(copied, text: question) == .sent)
+            #expect(try await !Self.reply(in: fork).contains("TANGERINE"), "a copied message can be edited")
+            await fork.close()
+
+            #expect(await controller.filesToUndo(from: second).count == 1)
+            #expect(await controller.resend(second, text: question, undoing: true) == .sent)
+            let edited = try await Self.reply(in: controller)
+            print("LIVE[fork-edit]| after the edit it knows: \(edited)")
+            #expect(edited.contains("TANGERINE") && !edited.contains("WALNUT") && !edited.contains("PAPAYA"))
+            #expect(!FileManager.default.fileExists(atPath: file.path))
+        } catch {
+            await controller.close()
+            throw error
+        }
+        let live = await Self.userTexts(controller.model)
+        await controller.close()
+        let model = await SessionModel()
+        await model.loadHistory(try await engine.history(of: id, in: folder))
+        #expect(await Self.userTexts(model) == live && live.count == 2, "live \(live)")
+
+        // Reopened, Claude counts the command's lines, which Shuttle doesn't know.
+        let reopened = await SessionController(engine: engine, request: SessionRequest(
+            folder: folder, resumeSessionID: id, model: "haiku", permissionMode: "auto"))
+        await reopened.loadHistory()
+        await reopened.send("/context")
+        try await Task.sleep(for: .seconds(3))
+        try await Self.say("Remember the code word GUAVA. Reply with exactly: ok", to: reopened)
+        await reopened.close()
+        let again = await SessionController(engine: engine, request: SessionRequest(
+            folder: folder, resumeSessionID: id, model: "haiku", permissionMode: "auto"))
+        await again.loadHistory()
+        let edited = try #require(await again.model.turns.dropFirst().first?.userMessageID)
+        let result = await again.resend(edited, text: question)
+        #expect(result == .sent)
+        let last = try await Self.reply(in: again)
+        await again.close()
+        print("LIVE[fork-edit]| edited past a command after a reopen, it knows: \(last)")
+        #expect(last.contains("TANGERINE") && !last.contains("GUAVA"))
+    }
+
+    @MainActor private static func userTexts(_ model: SessionModel) -> [String] {
+        model.items.compactMap { if case .user(let message) = $0 { message.text } else { nil } }
+    }
+
+    @MainActor @discardableResult
+    private static func say(_ text: String, to controller: SessionController) async throws -> String {
+        await controller.send(text)
+        return try await reply(in: controller)
+    }
+
+    /// Waits for the reply to the newest message, and gives its last text.
+    @MainActor private static func reply(in controller: SessionController) async throws -> String {
+        let model = controller.model
+        let sent = model.items.compactMap { if case .user(let message) = $0 { message.id } else { nil } }.last
+        let deadline = ContinuousClock.now + .seconds(90)
+        while model.turns.last?.userMessageID != sent || model.turns.last?.outcome == nil {
+            try #require(ContinuousClock.now < deadline && model.lastError == nil,
+                         "no reply: \(model.lastError ?? "too slow")")
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        let turn = try #require(model.turns.last)
+        return model.items(of: turn).compactMap { if case .assistant(_, let text) = $0 { text } else { nil } }.last ?? ""
+    }
+
     @Test(.enabled(if: enabled), .timeLimit(.minutes(3)))
     func theModeShownForASavedSessionIsTheOneItOpensIn() async throws {
         let folder = Self.scratchFolder(run: "p12-live", "saved-mode")

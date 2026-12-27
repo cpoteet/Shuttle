@@ -11,12 +11,12 @@ extension Workspace {
 
     /// `listed`: the engine's entry; nil while it has none.
     func name(of sessionID: String, listedAs listed: SessionSummary?) -> String {
-        let agentsOwn = listed.flatMap { $0.hasTitle ? $0.title : nil }
-        return titles[sessionID] ?? agentsOwn ?? generatedTitles[sessionID] ?? listed?.title ?? "New session"
+        titles[sessionID] ?? listed.flatMap { ownTitle($0, of: sessionID) } ?? generatedTitles[sessionID]
+            ?? links[sessionID]?.fork?.title ?? listed?.title ?? "New session"
     }
 
     func replyStarted(in controller: SessionController, of ref: SessionRef) {
-        guard !isNamed(ref), !titlesGivenUp.contains(ref.sessionID), controller.firstMessageText != nil,
+        guard !isNamed(ref), !titlesGivenUp.contains(ref.sessionID), titleText(of: ref, in: controller) != nil,
               controller.titleAttempts.replyStarted() else { return }
         askForTitle(of: ref, from: controller)
     }
@@ -29,9 +29,7 @@ extension Workspace {
     /// In Shuttle, or by the agent as last listed; only a new listing says whether the agent has named it since.
     private func isNamed(_ ref: SessionRef) -> Bool {
         if titles[ref.sessionID] != nil || generatedTitles[ref.sessionID] != nil { return true }
-        let agentID = agentSessionID(of: ref)
-        return summaries[ListingKey(project: ref.projectID, engine: ref.engine)]?
-            .contains { $0.id == agentID && $0.hasTitle } ?? false
+        return listedSummary(of: ref).flatMap { ownTitle($0, of: ref.sessionID) } != nil
     }
 
     private func askForTitle(of ref: SessionRef, from controller: SessionController) {
@@ -50,9 +48,12 @@ extension Workspace {
         let listing = Task { await refresh(projects: [ref.projectID], engines: [ref.engine]) }
         guard let listed = await listing.value[ref.engine], !Task.isCancelled else { return .failed }
         let agentID = agentSessionID(of: ref)
-        guard !isNamed(ref), !listed.contains(where: { $0.id == agentID && $0.hasTitle }) else { return .alreadyNamed }
+        guard !isNamed(ref), !listed.contains(where: { $0.id == agentID && ownTitle($0, of: ref.sessionID) != nil })
+        else { return .alreadyNamed }
         controller.titleAttempts.hasReachedAgent = true
-        return await controller.makeTitle().map(TitleAnswer.title) ?? .failed
+        guard let text = titleText(of: ref, in: controller) else { return .failed }
+        return forkTitle(await controller.makeTitle(for: text), of: ref.sessionID, for: text)
+            .map(TitleAnswer.title) ?? .failed
     }
 
     private func noteTitle(_ answer: TitleAnswer, of ref: SessionRef, from controller: SessionController) {

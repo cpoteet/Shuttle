@@ -86,7 +86,8 @@ import Testing
     private static func renderRows(of controller: SessionController, density: ThreadDensity) {
         let model = controller.model
         let running = RunningTurn(model: model)
-        for row in ThreadRows.build(model: model, density: density) {
+        let forked = ForkedPart(title: "Original", after: nil)
+        for row in ThreadRows.build(model: model, density: density, offersForks: true, forked: forked) {
             switch row {
             case .user(_, let text, let attachments, let isCommand, let isQueued, let sentAt):
                 for hovered in [false, true] {
@@ -124,6 +125,11 @@ import Testing
                 #expect(render(SessionLineView(line: line)).height > 0)
             case .new:
                 #expect(render(NewDivider(thread: .teal)).height > 0)
+            case .replyFooter(let turnID, let hasText):
+                #expect(render(ReplyFooter(turnID: turnID, hover: ReplyHover(turnID: turnID),
+                                           onCopy: hasText ? {} : nil, onFork: {})).height > 0)
+            case .forked(let title):
+                #expect(render(ForkLine(title: title, onOpen: {})).height > 0)
             }
         }
     }

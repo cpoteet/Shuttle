@@ -19,6 +19,7 @@ public struct SidebarView: View {
     private let advisories: [String]
     private let onDeleteFinished: () -> Void
     private let onSettings: () -> Void
+    private let onFork: (SessionRef) -> Void
 
     @AppStorage("sidebarExpandedProjects") private var expandedProjectsJSON = "[]"
     /// By session id.
@@ -39,12 +40,14 @@ public struct SidebarView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public init(workspace: Workspace, notices: InAppNotices = InAppNotices(), advisories: [String] = [],
-                onDeleteFinished: @escaping () -> Void = {}, onSettings: @escaping () -> Void = {}) {
+                onDeleteFinished: @escaping () -> Void = {}, onSettings: @escaping () -> Void = {},
+                onFork: @escaping (SessionRef) -> Void = { _ in }) {
         self.workspace = workspace
         self.notices = notices
         self.advisories = advisories
         self.onDeleteFinished = onDeleteFinished
         self.onSettings = onSettings
+        self.onFork = onFork
     }
 
     public var body: some View {
@@ -220,6 +223,8 @@ public struct SidebarView: View {
             renameText = session.title
             renaming = session
         }
+        Button("Fork") { onFork(session.ref) }
+            .disabled(workspace.isDeleting(session.ref) || !workspace.hasSavedHistory(session.ref))
         switch workspace.status(of: session.ref) {
         case .finished, .failed: Button("Mark as Read") { workspace.markRead(session.ref) }
         case .idle: Button("Mark as Unread") { workspace.markUnread(session.ref) }

@@ -2103,10 +2103,11 @@ pill](#the-working-pill).
 A user row is a bubble at the right (`UserMessageView`), and everything else keeps the full column.
 `TrailingBubbleLayout` offers the bubble 80% of the column and lets it be narrower, so a short message hugs its text.
 Attachments sit above it, each line of them at the right edge. The 20 pt under it are always there: "Queued" while the
-message waits, and on hover the time it was sent and a copy button, with "Queued" kept at the edge so it doesn't move.
+message waits, and on hover the time it was sent and its buttons (fork, edit, copy; see [Forking and going
+back](#forking-and-going-back)), with "Queued" kept at the edge so it doesn't move.
 `sentAt` is the controller's clock for a message sent here and the CLI's own time for one from history; without one only
-the copy button shows. The bubble is one accessibility element that starts "You said", with a Copy action, since the
-button exists only on hover: a label set on selectable text itself never reaches VoiceOver. A message with attachments
+the buttons show. The bubble is one accessibility element that starts "You said", with an action for each button, since
+they exist only on hover: a label set on selectable text itself never reaches VoiceOver. A message with attachments
 only has no bubble, so their group is labeled "You attached". The time is the bubble's
 accessibility value. Known skill names are colored as in the message box; the window passes them in from its catalog,
 since a session from history has none of its own before it starts.
@@ -4208,6 +4209,9 @@ What Shuttle takes for granted about the two CLIs, where it lives, and what noti
 | `~/.claude/sessions/<pid>.json` names the `pid`, the `sessionId` and `startedAt` in milliseconds of every running CLI, whichever app started it | `ClaudeRunningSessions` | Free `aRunningSessionIsFound` |
 | `side_question` answers from the thread without adding to it, takes earlier answers as `history`, and marks a text of its own with `synthetic` | `ClaudeSideQuestion` | Free `theSideQuestionRequestIsKnown`; live `aSideQuestionLeavesTheThreadAlone` |
 | `--fork-session` with `--resume` and `--session-id` starts a copy under the new id, also a second time while it has no message | `ClaudeArguments` | Live `aSideQuestionLeavesTheThreadAlone` |
+| `--resume-session-at` ends a fork at any line, which keeps its id in the copy | `ClaudeCutPoint`, `ClaudeArguments` | Live `aSessionIsForkedAndAnEarlierMessageEdited` |
+| `rewind_conversation` removes the latest message and says `rewound`, or `turn_running` while a reply runs | `ClaudeControl.rewind`, `ClaudeLiveSession.goBack` | Free `theRewindRequestIsKnown`; live `aSessionIsForkedAndAnEarlierMessageEdited` |
+| `thread/fork` ends with `lastTurnId`, `thread/revert` before `beforeTurnId` | `CodexTurns`, `CodexLiveSession` | Codex schema (`forksAndRevertsCanEndAtATurn`); live `liveAThreadIsForkedAndAnEarlierMessageEdited` |
 | An ephemeral `thread/fork` with the thread's own settings keeps the prompt cache under another sandbox | `CodexSideQuestion` | Live `liveASideQuestionLeavesTheThreadAlone` |
 | `generate_session_title` names a session during a reply and saves the name as an `ai-title` line | `ClaudeTitle`, `ClaudeHistoryReader` | Free `theTitleRequestIsAccepted`; live `aSessionGetsATitle` |
 | A Codex thread started with `ephemeral` is never listed, also after a turn; `outputSchema` shapes its reply; `thread/name/set` works during a turn | `CodexScratchThread`, `CodexLiveSession.makeTitle` | Live `liveASessionGetsATitle`; Codex schema check for the method |
@@ -4382,6 +4386,71 @@ and mode that were shown. The thread shows the original's history, and the side 
 Until its first message a Claude copy has saved nothing, so reopening it copies the original again (`isUnsentCopy`).
 Codex saves the copy when it opens (`savesCopiesAtOpen`), so that one resumes itself; copying again would leave the
 first behind.
+
+## Forking and going back
+
+Spec: `docs/superpowers/specs/2026-12-27-fork-and-edit-design.md`. A fork copies a session up to a point; an edit takes
+a message and all after it out of the session and sends a new one. Tested on Claude Code 2.1.358 and Codex 0.180.0.
+
+**The cut is a message.** Both cut before a message of the user's that began a turn (`SessionModel.turn(openedBy:)`),
+the one id Shuttle, Claude and Codex share. A fork under a reply cuts before the next such message, so what the agent
+added by itself after the reply comes along. A message sent during a reply began no turn: it has only a copy button.
+
+**Fork, Claude.** `--resume <id> --fork-session --resume-session-at <line>` copies up to a line of any kind.
+`ClaudeCutPoint` goes from the message up its `parentUuid`s to the last thing said, past the notes (`attachment` lines)
+in between. The first message has notes above it too, so "nothing said" and not "no parent" means there is nothing to
+copy. The fork keeps the ids of the lines, and file checkpoints work in it.
+
+**Fork, Codex.** `thread/fork` with `lastTurnId`, the turn before the message's. `beforeTurnId` exists too, but only in
+the experimental schema. With nothing before the message both agents get a new session (`copiedSessionID` is dropped).
+
+**Going back, Claude.** `rewind_conversation` isn't documented. It takes only the latest message, else it answers
+`stale_target`. A message that joined a reply and a turn the agent began don't count as later ones, but a `/context`
+does, and after a reopen so does the hidden note above it. So `goBack` tries the message, then every later user line in
+the session's file from the newest on, then the message again. A step that is refused is passed over: Shuttle can't know
+which ones Claude counts. Only `stale_target` starts the steps. `target_not_found` is final, and comes before anything
+is lost: a reopened session doesn't load what was said before its last compaction. A fork from there still works. `turn_running` still comes for about half a second
+after a reply has ended, so it is asked again for 5 s. Background tasks go on and report into the shorter conversation.
+
+**Going back, Codex.** `thread/revert` with `beforeTurnId` takes any turn, also while a reply runs, which it cuts off
+without a word. `goBack` refuses then. The thread's token totals go back too, and nothing reports it, so the next
+report's `total` less its `last` is where the next turn counts from.
+
+**An edit** (`SessionController.resend`) is one piece of work on the delivery chain, so a message sent meanwhile comes
+after it. In order:
+
+1. Stop the reply. Codex's subagents stop with it (`interruptStopsSubagents`), and the edit says so. Claude begins the
+   messages that waited behind it as soon as it is stopped, so `stopReply` goes on until no turn runs and no message is
+   on its way.
+2. Files, when asked for: the plan and the restore of [Undo](#undo), for all turns from the message on. First, since
+   Claude has no checkpoint left for a message it went back past. Files that changed after the agent's last edit, or
+   may have, come back as `.mustConfirm`; the next call passes the plan and goes on if it still holds.
+3. The conversation. If Claude stops halfway, the thread loses what Claude lost, and the edit fails.
+4. The new message.
+
+`SessionModel.remove(from:)` keeps three things that stand after the message: the end of an earlier reply the message
+was queued behind, messages still waiting for the edit, and a reply the agent has just begun, which came after the cut
+because neither agent goes back during a reply. Stats and context usage go back to what they were when the first removed
+turn began. The checklist does too when a removed turn changed it; history gives only its last state, so there it goes
+altogether. Turn ids are never given twice, since views and file hashes go by them.
+
+**In the workspace.** A fork's `SessionLink` is that of a side chat (under its parent, owes no reports), as the desktop
+app's own forks are, with a `SessionFork`. `after` is the last copied message of the user's; the "Forked from" line goes
+after its reply. An edit that goes back into the copied part moves it. A fork nothing was sent in has nothing saved for
+Claude, so a fork of it copies its original, and each open copies the original again. The original may have gone on by
+then, so a fork of everything keeps its last message (`copyEnd`), and later opens cut before the message after it.
+
+**The name.** Both agents give a fork the original's title. `SessionFork` keeps that title and the name the original
+had in Shuttle, and an agent's title that equals either doesn't count. After the first reply the fork is named after
+its own first message. Claude's `generate_session_title` answers with the inherited title whatever it is asked, with
+`persist` or without; then the message's first line is the name.
+
+**In the thread.** `ThreadRows` adds a `.replyFooter` where a run of turns ends, with copy and fork. They show while the
+pointer is on any row of the reply (`ReplyHover`), in an overlay over a fixed space, as [Following the
+thread](#following-the-thread) asks. Hidden, they aren't there for VoiceOver either, so the footer itself is an element
+with both as actions. Copy takes the reply's last text (`SessionModel.replyText`), not what was said between its steps. The edit's text is a `ComposerDraft`
+of its own, kept by session in `ComposerDrafts`, so it outlives a look at another session and never touches the message
+box. Opening one stops the thread from following a running reply.
 
 ## Colors
 

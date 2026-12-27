@@ -344,5 +344,10 @@
     "startedAtMs",
     "threadId",
     "turnId"
+  ],
+  "historyCuts": [
+    "thread/fork.beforeTurnId",
+    "thread/fork.lastTurnId",
+    "thread/revert.beforeTurnId"
   ]
 }

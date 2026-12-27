@@ -60,6 +60,10 @@ public struct EngineCapabilities: Sendable, Equatable {
     public let hasSubSessions: Bool
     /// The mode ids in which the user is never asked, not even about a sub-session.
     public let modesWithoutAsking: Set<String>
+    /// `LiveSession.goBack` works.
+    public let canGoBack: Bool
+    /// `SessionControl.interrupt` also ends the subagents that run in the background.
+    public let interruptStopsSubagents: Bool
 
     public init(acceptsInputMidTurn: Bool, canInterrupt: Bool, canStopTasks: Bool, changesModelInPlace: Bool,
                 changesEffortInPlace: Bool, canUndoFiles: Bool, permissionModes: [PermissionModeOption],
@@ -67,7 +71,8 @@ public struct EngineCapabilities: Sendable, Equatable {
                 supportsFastMode: Bool, attachmentKinds: Set<Attachment.Kind>, addsFoldersInPlace: Bool,
                 reportsBackgroundTasks: Bool = true, reportsPlanUsage: Bool = true, assignsSessionIDs: Bool = false,
                 noFolderModes: [String] = [], savesCopiesAtOpen: Bool = false, opensAhead: Bool = false,
-                canSendNow: Bool = false, hasSubSessions: Bool = false) {
+                canSendNow: Bool = false, hasSubSessions: Bool = false, canGoBack: Bool = false,
+                interruptStopsSubagents: Bool = false) {
         self.acceptsInputMidTurn = acceptsInputMidTurn
         self.canInterrupt = canInterrupt
         self.canStopTasks = canStopTasks
@@ -87,6 +92,8 @@ public struct EngineCapabilities: Sendable, Equatable {
         self.canSendNow = canSendNow
         self.hasSubSessions = hasSubSessions
         self.modesWithoutAsking = modesWithoutAsking
+        self.canGoBack = canGoBack
+        self.interruptStopsSubagents = interruptStopsSubagents
     }
 }
 
@@ -147,6 +154,8 @@ public struct SessionRequest: Sendable, Equatable {
     public var newSessionID: String?
     /// A new session starts as a copy of this one; ignored when resuming.
     public var copiedSessionID: String?
+    /// The copy holds only what came before this message of the user's.
+    public var copyEndsBefore: UUID?
     public var model: String?
     public var effort: String?
     public var permissionMode: String?
@@ -172,11 +181,13 @@ public struct SessionRequest: Sendable, Equatable {
                 effort: String? = nil, permissionMode: String? = nil, previousPermissionMode: String? = nil,
                 fastMode: Bool? = nil, extraFolders: [URL] = [], droppedFolders: [URL] = [],
                 shownPermissionMode: String? = nil, undoneMessageIDs: Set<UUID> = [], hasNoFolder: Bool = false,
-                copiedSessionID: String? = nil, familyRole: FamilyRole? = nil, name: String? = nil) {
+                copiedSessionID: String? = nil, copyEndsBefore: UUID? = nil, familyRole: FamilyRole? = nil,
+                name: String? = nil) {
         self.folder = folder
         self.resumeSessionID = resumeSessionID
         self.newSessionID = newSessionID
         self.copiedSessionID = copiedSessionID
+        self.copyEndsBefore = copyEndsBefore
         self.model = model
         self.effort = effort
         self.permissionMode = permissionMode
@@ -292,6 +303,19 @@ public struct RequiresReopen: Error, Equatable {
     public init() {}
 }
 
+/// How far a conversation went back.
+public struct WentBack: Sendable, Equatable {
+    /// The conversation now ends before this message; nil when nothing was removed.
+    public let reached: UUID?
+    /// Why it didn't get to the message asked for.
+    public let problem: String?
+
+    public init(reached: UUID?, problem: String? = nil) {
+        self.reached = reached
+        self.problem = problem
+    }
+}
+
 /// `events` ends with `.ended(exitCode:)` and then finishes.
 public protocol LiveSession: AnyObject, Sendable {
     var events: AsyncStream<EngineEvent> { get }
@@ -300,6 +324,8 @@ public protocol LiveSession: AnyObject, Sendable {
     func respond(to requestID: String, with decision: ApprovalDecision) async throws
     /// Restores files to how they were before the message; `preview` only lists them.
     func undoFiles(before messageID: UUID, preview: Bool) async throws -> FileUndo
+    /// Removes the message and all that follows, but restores no files. `later`: the messages after it, newest first.
+    func goBack(before messageID: UUID, past later: [UUID]) async throws -> WentBack
     /// Names the session after `message` where the agent keeps its names; nil when it gave none.
     func makeTitle(for message: String) async throws -> String?
     /// Answers from the conversation as it is now and leaves it as it was; cancelling gives the answer up.
@@ -314,6 +340,9 @@ public protocol LiveSession: AnyObject, Sendable {
 
 extension LiveSession {
     public func makeTitle(for message: String) async throws -> String? { nil }
+    public func goBack(before messageID: UUID, past later: [UUID]) async throws -> WentBack {
+        WentBack(reached: nil, problem: "This agent can't go back to an earlier message.")
+    }
     public func answer(_ requestID: String, with answer: FamilyAnswer) async throws {}
     public func askSideQuestion(_ question: String, after earlier: [SideExchange]) async throws -> String {
         throw SideQuestionRefused("This agent can't answer side questions.")

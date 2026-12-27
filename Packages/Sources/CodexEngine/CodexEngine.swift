@@ -14,7 +14,8 @@ public struct CodexEngine: AgentEngine {
             changesEffortInPlace: true, canUndoFiles: true,
             permissionModes: CodexModes.options(profiles: nil, collaborationModes: nil), supportsFastMode: true,
             attachmentKinds: [.image], addsFoldersInPlace: true, reportsBackgroundTasks: true, reportsPlanUsage: true,
-            assignsSessionIDs: true, noFolderModes: CodexNoFolder.modes, savesCopiesAtOpen: true),
+            assignsSessionIDs: true, noFolderModes: CodexNoFolder.modes, savesCopiesAtOpen: true, canGoBack: true,
+            interruptStopsSubagents: true),
         bundledCatalog: EngineCatalog(current: [], more: [], commands: CodexCatalog.commandTable),
         deletedHistoryNote: "It is archived in Codex, where it can be restored.",
         sideChatNote: "It's told to answer only from what was said here. It could still read files, "
@@ -97,7 +98,12 @@ public struct CodexEngine: AgentEngine {
     }
 
     public func open(_ request: SessionRequest) async throws -> any LiveSession {
-        let request = CodexNoFolder.request(request)
+        var request = CodexNoFolder.request(request)
+        var lastTurn: String?
+        if request.resumeSessionID == nil, let copied = request.copiedSessionID, let message = request.copyEndsBefore {
+            lastTurn = try CodexTurns.last(before: message, in: try await utility.turns(of: copied))
+            if lastTurn == nil { request.copiedSessionID = nil }
+        }
         var resume: CodexResume?
         if let id = request.resumeSessionID ?? request.copiedSessionID, CodexModes.needsLastSettings(request) {
             do {
@@ -110,7 +116,8 @@ public struct CodexEngine: AgentEngine {
                 throw CodexError.lastModeUnread(reason: error.localizedDescription)
             }
         }
-        return try await CodexLiveSession.open(request, resume: resume, connection: try await connect(request.folder),
+        return try await CodexLiveSession.open(request, resume: resume, copyEndsWith: lastTurn,
+                                               connection: try await connect(request.folder),
                                                scratch: scratch, drift: drift)
     }
 

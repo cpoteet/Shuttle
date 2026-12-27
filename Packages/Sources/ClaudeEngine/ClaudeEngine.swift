@@ -11,6 +11,7 @@ public enum ClaudeEngineError: Error, Equatable, LocalizedError {
     case noTranscript
     case transcriptUnreadable(String)
     case catalogUnavailable
+    case messageNotFound
 
     public var errorDescription: String? {
         switch self {
@@ -24,6 +25,7 @@ public enum ClaudeEngineError: Error, Equatable, LocalizedError {
         case .noTranscript: "This task's output is a log, not a transcript."
         case .transcriptUnreadable(let name): "This task's transcript could not be read (\(name))."
         case .catalogUnavailable: "Claude Code did not list its models and commands."
+        case .messageNotFound: "This message was not found in the session's saved history."
         }
     }
 }
@@ -50,7 +52,7 @@ public struct ClaudeEngine: AgentEngine {
             ], modesWithoutAsking: ["bypassPermissions"],
             supportsFastMode: true, attachmentKinds: [.image, .document, .file], addsFoldersInPlace: true,
             noFolderModes: ClaudeNoFolder.modes, opensAhead: true, canSendNow: true,
-            hasSubSessions: true),
+            hasSubSessions: true, canGoBack: true),
         bundledCatalog: ClaudeBundledCatalog.catalog, usagePageURL: URL(string: "https://claude.ai/settings/usage"),
         companionApp: CompanionApp(name: "Claude Desktop", sessionLinkPrefix: "claude://resume?session="),
         sideChatNote: "It knows what was said here, but can't open files or run anything.")
@@ -105,7 +107,23 @@ public struct ClaudeEngine: AgentEngine {
     }
 
     public func open(_ request: SessionRequest) async throws -> any LiveSession {
-        try await launch(request, purpose: .session)
+        var request = request
+        var cut: String?
+        if request.resumeSessionID == nil, let copied = request.copiedSessionID, let message = request.copyEndsBefore {
+            cut = try cutPoint(before: message, in: copied, folder: request.folder)
+            if cut == nil { request.copiedSessionID = nil }
+        }
+        return try await launch(request, purpose: .session, copyEndsAt: cut)
+    }
+
+    /// The last line a copy keeps; nil when nothing was said before the message.
+    private func cutPoint(before message: UUID, in sessionID: String, folder: URL) throws -> String? {
+        let file = try newestFile(of: sessionID, in: folder)
+        switch ClaudeCutPoint.find(before: message, in: try Data(contentsOf: file, options: .mappedIfSafe)) {
+        case .after(let line): return line
+        case .start: return nil
+        case .unknown: throw ClaudeEngineError.messageNotFound
+        }
     }
 
     /// The menu leaves `dontAsk` out, but the user's config can start a session in it.
@@ -131,7 +149,8 @@ public struct ClaudeEngine: AgentEngine {
                                   testedVersion: ClaudeTestedVersion.version)
     }
 
-    private func launch(_ request: SessionRequest, purpose: ClaudeLiveSession.Purpose) async throws
+    private func launch(_ request: SessionRequest, purpose: ClaudeLiveSession.Purpose,
+                        copyEndsAt cut: String? = nil) async throws
         -> ClaudeLiveSession {
         guard case .installed(let executable) = await availability() else { throw ClaudeEngineError.cliMissing }
         var environment = await locator.environment()
@@ -148,7 +167,7 @@ public struct ClaudeEngine: AgentEngine {
         let requested = (request.newSessionID ?? "").isEmpty ? nil : request.newSessionID
         let newSessionID = resuming ? nil : requested ?? UUID().uuidString.lowercased()
         let arguments = ClaudeArguments.build(request, purpose: purpose, newSessionID: newSessionID,
-                                              extra: extraArguments)
+                                              copyEndsAt: cut, extra: extraArguments)
         return try ClaudeLiveSession(executable: executable, arguments: arguments, environment: environment,
                                      folder: request.folder, initializes: true, fastMode: request.fastMode,
                                      purpose: purpose,
@@ -157,7 +176,12 @@ public struct ClaudeEngine: AgentEngine {
                                      tasksRoot: tasksRoot, launchedFolders: request.extraFolders, drift: drift,
                                      hasNoFolder: request.hasNoFolder, familyRole: familyRole,
                                      sessionsRoot: runningSessions.root,
-                                     localSession: desktopSessions.sessionID(forLocal:))
+                                     localSession: desktopSessions.sessionID(forLocal:),
+                                     savedHistory: { [self] in
+                                         (newSessionID ?? request.resumeSessionID)
+                                             .flatMap { try? newestFile(of: $0, in: request.folder) }
+                                             .flatMap { try? Data(contentsOf: $0, options: .mappedIfSafe) }
+                                     })
     }
 
     public func sessions(in folders: [URL]) async throws -> [SessionSummary] {
@@ -169,8 +193,7 @@ public struct ClaudeEngine: AgentEngine {
     }
 
     public func history(of sessionID: String, in folder: URL) async throws -> [HistoryEntry] {
-        let files = try sessionFiles(sessionID, in: folder)
-        let newest = files.max { modified($0) < modified($1) } ?? files[0]
+        let newest = try newestFile(of: sessionID, in: folder)
         return ClaudeHistoryReader.entries(from: try Data(contentsOf: newest, options: .mappedIfSafe),
                                            storedChecklist: ClaudeChecklistStore.read(sessionID: sessionID,
                                                                                       root: tasksRoot),
@@ -242,8 +265,7 @@ public struct ClaudeEngine: AgentEngine {
     }
 
     private func lastMode(of sessionID: String, in folder: URL) -> String? {
-        guard let files = try? sessionFiles(sessionID, in: folder),
-              let newest = files.max(by: { modified($0) < modified($1) }),
+        guard let newest = try? newestFile(of: sessionID, in: folder),
               let data = try? Data(contentsOf: newest, options: .mappedIfSafe) else { return nil }
         return ClaudeLastMode.read(from: data)
     }
@@ -257,6 +279,11 @@ public struct ClaudeEngine: AgentEngine {
             .filter { $0.id == sessionID }.map(\.url)
         guard !files.isEmpty else { throw ClaudeEngineError.sessionNotFound(sessionID) }
         return files
+    }
+
+    private func newestFile(of sessionID: String, in folder: URL) throws -> URL {
+        let files = try sessionFiles(sessionID, in: folder)
+        return files.max { modified($0) < modified($1) } ?? files[0]
     }
 
     private func modified(_ file: URL) -> Date {

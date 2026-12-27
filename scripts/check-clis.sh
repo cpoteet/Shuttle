@@ -191,6 +191,7 @@ REAL CLI claude folder mode|RealClaudeTests/aFoldersModeIsReadable
 REAL CLI claude servers|RealClaudeTests/theServersStatusIsReadable
 REAL CLI claude title|RealClaudeTests/theTitleRequestIsAccepted
 REAL CLI claude side question|RealClaudeTests/theSideQuestionRequestIsKnown
+REAL CLI claude going back|RealClaudeTests/theRewindRequestIsKnown
 REAL CLI claude running session|RealClaudeTests/aRunningSessionIsFound
 REAL CLI claude no folder|RealClaudeTests/aNoFolderSessionAsksAndAllowsTheWeb
 REAL CLI claude tool questions|RealClaudeTests/toolServerQuestionsAreAnswered
@@ -211,6 +212,7 @@ REAL SCHEMA requests, installed summary|CodexSchemaTests/everyRequestShuttleSend
 REAL SCHEMA messages, installed summary|CodexSchemaTests/everyMessageShuttleHandlesIsInTheSchema
 REAL SCHEMA items, installed summary|CodexSchemaTests/everyItemTypeIsKnown
 REAL SCHEMA command approvals, installed summary|CodexSchemaTests/everyFieldOfACommandApprovalIsInTheSchema
+REAL SCHEMA history cuts, installed summary|CodexSchemaTests/forksAndRevertsCanEndAtATurn
 REAL HISTORY claude|RealHistoryTests/newestSessionsOpen
 REAL HISTORY codex|RealHistoryTests/newestThreadsOpen'
 missing_lines() {

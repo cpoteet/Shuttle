@@ -5,7 +5,7 @@ import ShuttleCore
 enum ClaudeArguments {
     /// `newSessionID` is ignored when `request` resumes a session; `extra` goes last (tests and spikes).
     static func build(_ request: SessionRequest, purpose: ClaudeLiveSession.Purpose = .session, newSessionID: String?,
-                      extra: [String]) -> [String] {
+                      copyEndsAt cut: String? = nil, extra: [String]) -> [String] {
         var arguments = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
                          "--include-partial-messages", "--thinking-display", "summarized"]
         // See docs/notes/implementation-notes.md#shuttles-tools
@@ -13,7 +13,10 @@ enum ClaudeArguments {
         if let resume = nonEmpty(request.resumeSessionID) {
             arguments += ["--resume", resume]
         } else if let newSessionID = nonEmpty(newSessionID) {
-            if let copied = nonEmpty(request.copiedSessionID) { arguments += ["--resume", copied, "--fork-session"] }
+            if let copied = nonEmpty(request.copiedSessionID) {
+                arguments += ["--resume", copied, "--fork-session"]
+                if let cut { arguments += ["--resume-session-at", cut] }
+            }
             arguments += ["--session-id", newSessionID]
         }
         if let model = nonEmpty(request.model) { arguments += ["--model", model] }

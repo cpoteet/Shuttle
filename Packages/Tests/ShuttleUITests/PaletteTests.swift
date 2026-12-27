@@ -126,7 +126,7 @@ import Testing
         Pair("tertiaryText", ShuttleTheme.tertiaryText, on: thread + codeLines, muted),
         Pair("added", ShuttleTheme.added, on: [window, box, row, code, panel, panelRow], text),
         Pair("removed", ShuttleTheme.removed, on: [window, box, row, code, panel, panelRow], text),
-        Pair("warning", ShuttleTheme.warning, on: [window, row, panel, panelRow], text),
+        Pair("warning", ShuttleTheme.warning, on: [window, box, row, panel, panelRow], text),
         Pair("error", ShuttleTheme.error, on: [window, box, row, toolText, panel, panelToolText], text),
         // Nothing in the accent sits in a tool's output, the last of `thread`.
         Pair("accent", ShuttleTheme.accent, on: thread.dropLast() + activity + [chip, hoveredChip, openChip, pressedRow],

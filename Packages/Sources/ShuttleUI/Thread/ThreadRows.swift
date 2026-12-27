@@ -15,6 +15,9 @@ public nonisolated enum ThreadRow: Identifiable, Equatable, Sendable {
     case session(SessionLine)
     /// Above the first row the user hasn't seen.
     case new
+    /// Under the last thing said before the user's next message.
+    case replyFooter(turnID: String, hasText: Bool)
+    case forked(from: String)
 
     public var id: String {
         switch self {
@@ -27,6 +30,8 @@ public nonisolated enum ThreadRow: Identifiable, Equatable, Sendable {
         case .taskChips(let turnID, _): "tasks-" + turnID
         case .session(let line): "session-" + line.id
         case .new: "new"
+        case .replyFooter(let turnID, _): "reply-" + turnID
+        case .forked: "forked"
         }
     }
 }
@@ -67,9 +72,22 @@ public nonisolated struct ThreadAttachment: Identifiable, Equatable, Sendable {
     }
 }
 
+/// What a fork's thread says about the session it was made from.
+public nonisolated struct ForkedPart: Equatable, Sendable {
+    let title: String
+    /// The last message of the user's that was copied.
+    let after: UUID?
+
+    public init(title: String, after: UUID?) {
+        self.title = title
+        self.after = after
+    }
+}
+
 // See docs/notes/implementation-notes.md#thread-rows
 public enum ThreadRows {
-    public static func build(model: SessionModel, density: ThreadDensity) -> [ThreadRow] {
+    public static func build(model: SessionModel, density: ThreadDensity, offersForks: Bool = false,
+                             forked: ForkedPart? = nil) -> [ThreadRow] {
         let turnIndexByItem = Dictionary(
             model.turns.enumerated().flatMap { index, turn in turn.itemIDs.map { ($0, index) } },
             uniquingKeysWith: { first, _ in first })
@@ -92,6 +110,12 @@ public enum ThreadRows {
         var stretches: [WorkStretch] = []
         var isStretchOpen = false
         var seen = Array(repeating: 0, count: model.turns.count)
+        var copiedEnd = forked?.after == nil && !model.items.isEmpty ? 0 : nil as Int?
+        var replyHasText = false
+        let lastCopied = forked?.after.flatMap { after in model.turns.firstIndex { $0.userMessageID == after } }
+            .map { first in
+                (model.turns[(first + 1)...].firstIndex { $0.origin == .user } ?? model.turns.count) - 1
+            }
         for item in model.items {
             if item.id == model.newItemID { rows.append(.new) }
             guard let index = turnIndexByItem[item.id] else {
@@ -125,6 +149,15 @@ public enum ThreadRows {
                 rows.append(.changedFiles(turnID: plan.turn.id, files: plan.changedFiles,
                                           ranCommands: plan.ranCommands))
             }
+            let next = model.turns.indices[(index + 1)...]
+                .first { model.turns[$0].origin == .user || !itemsByTurn[$0].isEmpty }
+            let endsReply = next.map { model.turns[$0].origin == .user } ?? !model.isTurnRunning
+            if plan.turn.origin == .user { replyHasText = false }
+            replyHasText = replyHasText || itemsByTurn[index].contains {
+                if case .assistant = $0 { !neverShows($0) } else { false }
+            }
+            if offersForks, endsReply { rows.append(.replyFooter(turnID: plan.turn.id, hasText: replyHasText)) }
+            if let lastCopied, index <= lastCopied { copiedEnd = rows.count }
         }
         let stretchCounts = Dictionary(stretches.map { ($0.turnIndex, 1) }, uniquingKeysWith: +)
         for (number, stretch) in stretches.enumerated() {
@@ -132,6 +165,7 @@ public enum ThreadRows {
                 of: stretch.items, isActive: isStretchOpen && number == stretches.count - 1 || stretch.isWaiting,
                 isOnly: stretchCounts[stretch.turnIndex] == 1)
         }
+        if let forked, let copiedEnd { rows.insert(.forked(from: forked.title), at: copiedEnd) }
         return rows
     }
 

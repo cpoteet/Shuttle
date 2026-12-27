@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 @MainActor
 public final class ComposerDrafts {
     private var drafts: [String: ComposerDraft] = [:]
+    private var edits: [String: MessageEdit] = [:]
 
     public init() {}
 
@@ -16,8 +17,23 @@ public final class ComposerDrafts {
         return draft
     }
 
+    /// The session's edit of an earlier message; when it closes, the message box takes the focus.
+    public func edit(for key: String) -> MessageEdit {
+        if let edit = edits[key] { return edit }
+        let edit = MessageEdit()
+        edit.onClose = { [weak self] in self?.draft(for: key).takeFocus() }
+        edits[key] = edit
+        return edit
+    }
+
+    /// Puts the message a fork was made before in its message box.
+    public func fill(_ fork: (ref: SessionRef, message: UserMessage?)) {
+        if let message = fork.message { draft(for: fork.ref.sessionID).fill(with: message) }
+    }
+
     public func discard(_ key: String) {
         drafts[key] = nil
+        edits[key] = nil
     }
 
     /// Hands a draft to another key, replacing any draft there.
@@ -133,6 +149,15 @@ public final class ComposerDraft {
     public func append(paragraph: String) {
         let kept = text.trimmingCharacters(in: .whitespacesAndNewlines)
         text = kept.isEmpty ? paragraph : kept + "\n\n" + paragraph
+        focusRequests += 1
+    }
+
+    func takeFocus() { focusRequests += 1 }
+
+    /// A message to send again, in place of what is there.
+    public func fill(with message: UserMessage) {
+        text = message.text
+        attachments = message.attachments
         focusRequests += 1
     }
 

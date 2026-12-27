@@ -59,15 +59,16 @@ actor CodexLiveSession: LiveSession {
     // MARK: - Opening
 
     /// Closes the connection when it throws.
-    static func open(_ request: SessionRequest, resume: CodexResume? = nil, connection: CodexConnection,
-                     scratch: CodexScratchThread? = nil, drift: DriftRecorder? = nil) async throws -> CodexLiveSession {
+    static func open(_ request: SessionRequest, resume: CodexResume? = nil, copyEndsWith lastTurn: String? = nil,
+                     connection: CodexConnection, scratch: CodexScratchThread? = nil, drift: DriftRecorder? = nil) async throws -> CodexLiveSession {
         do {
             let cliVersion = try await connection.initialize(clientName: "shuttle", version: clientVersion)
             let lists = await CodexLists.read(for: request.folder, through: connection)
             let method = request.resumeSessionID != nil ? "thread/resume"
                 : request.copiedSessionID != nil ? "thread/fork" : "thread/start"
             let mode = try CodexOpeningMode(request, resume, lists)
-            var answer = try await connection.request(method, openParams(request, mode, instructions(request, lists)))
+            var answer = try await connection.request(method, openParams(request, mode, instructions(request, lists),
+                                                                             copyEndsWith: lastTurn))
             guard let threadID = answer["thread"]?["id"]?.stringValue else {
                 throw CodexError.rejected(code: 0, message: "the answer names no thread")
             }
@@ -121,12 +122,13 @@ actor CodexLiveSession: LiveSession {
     }
 
     private static func openParams(_ request: SessionRequest, _ mode: CodexOpeningMode,
-                                   _ instructions: String) -> JSONValue {
+                                   _ instructions: String, copyEndsWith lastTurn: String?) -> JSONValue {
         var params: [String: JSONValue] = request.resumeSessionID.map {
             ["threadId": .string($0), "excludeTurns": true]
         } ?? ["cwd": .string(request.folder.path)]
         if request.resumeSessionID == nil, let copied = request.copiedSessionID {
             params["threadId"] = .string(copied)
+            params["lastTurnId"] = lastTurn.map(JSONValue.string)
             params["excludeTurns"] = true
         }
         params["model"] = request.model.map(JSONValue.string)
@@ -695,6 +697,23 @@ actor CodexLiveSession: LiveSession {
             hasReadHistory = true
         }
         return undo.undo(before: messageID, preview: preview, folder: folder.path)
+    }
+
+    // See docs/notes/implementation-notes.md#forking-and-going-back
+    func goBack(before messageID: UUID, past later: [UUID]) async throws -> WentBack {
+        try checkIsRunning()
+        // Codex would cut the reply off.
+        guard runningTurnID == nil, startsInFlight == 0, held.isEmpty else {
+            return WentBack(reached: nil, problem: "Codex is still working on a reply.")
+        }
+        let turns = try await connection.pages("thread/turns/list", [
+            "threadId": .string(threadID), "itemsView": "full", "sortDirection": "asc",
+        ]).flatMap(CodexModes.listEntries)
+        let turn = try CodexTurns.beginning(with: messageID, in: turns)
+        _ = try await connection.request("thread/revert",
+                                         ["threadId": .string(threadID), "beforeTurnId": .string(turn)])
+        mapper.wentBack()
+        return WentBack(reached: messageID)
     }
 
     // MARK: - Titles

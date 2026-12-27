@@ -791,6 +791,81 @@ import UniformTypeIdentifiers
         }
     }
 
+    @Test(.enabled(if: LiveCodex.enabled), .timeLimit(.minutes(4)))
+    func liveAThreadIsForkedAndAnEarlierMessageEdited() async throws {
+        try LiveCodex.requireCleanEnvironment()
+        let folder = try LiveCodex.freshFolder("fork-edit")
+        let engine = CodexEngine(executableOverride: LiveCodex.executable)
+        func controller(_ request: SessionRequest) async -> SessionController {
+            await SessionController(engine: engine, request: request)
+        }
+        let main = await controller(SessionRequest(folder: folder, model: LiveCodex.model, effort: "low",
+                                                   permissionMode: CodexModes.readOnly))
+        let question = "Without running a command, list every code word you were told, and nothing else."
+        var threads: [String] = []
+        do {
+            for word in ["TANGERINE", "WALNUT", "PAPAYA"] {
+                try await Self.say("Remember the code word \(word). Reply with exactly: ok", to: main)
+            }
+            let id = try #require(await main.model.sessionID)
+            threads.append(id)
+            let second = try #require(await main.model.turns.dropFirst().first?.userMessageID)
+
+            let fork = await controller(SessionRequest(folder: folder, permissionMode: CodexModes.readOnly,
+                                                       copiedSessionID: id, copyEndsBefore: second))
+            await fork.loadHistory()
+            let answer = try await Self.say(question, to: fork)
+            if let copy = await fork.model.sessionID { threads.append(copy) }
+            print("LIVE[fork-edit]| the fork knows: \(answer)")
+            #expect(answer.contains("TANGERINE") && !answer.contains("WALNUT") && !answer.contains("PAPAYA"))
+            let copied = try #require(await fork.model.turns.first?.userMessageID)
+            #expect(await fork.resend(copied, text: question) == .sent)
+            #expect(try await !Self.reply(in: fork).contains("TANGERINE"), "a copied message can be edited")
+            await fork.close()
+            #expect(Set(threads).count == 2)
+
+            #expect(await main.resend(second, text: question) == .sent)
+            let edited = try await Self.reply(in: main)
+            print("LIVE[fork-edit]| after the edit it knows: \(edited)")
+            #expect(edited.contains("TANGERINE") && !edited.contains("WALNUT") && !edited.contains("PAPAYA"))
+
+            let live = await Self.userTexts(main.model)
+            let saved = await SessionModel()
+            await saved.loadHistory(try await engine.history(of: id, in: folder))
+            #expect(await Self.userTexts(saved) == live && live.count == 2, "live \(live)")
+        } catch {
+            await main.close()
+            for thread in threads { try? await engine.deleteSession(thread, in: folder) }
+            throw error
+        }
+        await main.close()
+        for thread in threads { try await engine.deleteSession(thread, in: folder) }
+    }
+
+    @MainActor private static func userTexts(_ model: SessionModel) -> [String] {
+        model.items.compactMap { if case .user(let message) = $0 { message.text } else { nil } }
+    }
+
+    @MainActor @discardableResult
+    private static func say(_ text: String, to controller: SessionController) async throws -> String {
+        await controller.send(text)
+        return try await reply(in: controller)
+    }
+
+    /// Waits for the reply to the newest message, and gives its last text.
+    @MainActor private static func reply(in controller: SessionController) async throws -> String {
+        let model = controller.model
+        let sent = model.items.compactMap { if case .user(let message) = $0 { message.id } else { nil } }.last
+        let deadline = ContinuousClock.now + .seconds(90)
+        while model.turns.last?.userMessageID != sent || model.turns.last?.outcome == nil {
+            try #require(ContinuousClock.now < deadline && model.lastError == nil,
+                         "no reply: \(model.lastError ?? "too slow")")
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        let turn = try #require(model.turns.last)
+        return model.items(of: turn).compactMap { if case .assistant(_, let text) = $0 { text } else { nil } }.last ?? ""
+    }
+
     /// The title's own thread is looked for by its id where it runs, the home folder.
     @Test(.enabled(if: LiveCodex.enabled), .timeLimit(.minutes(3)))
     func liveASessionGetsATitle() async throws {

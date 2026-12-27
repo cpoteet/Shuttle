@@ -11,6 +11,7 @@ import Testing
         let serverNotifications: Set<String>
         let itemTypes: Set<String>
         let commandApproval: Set<String>
+        let historyCuts: Set<String>
     }
 
     private static let named = ProcessInfo.processInfo.environment["SHUTTLE_CODEX_SCHEMA"]
@@ -29,7 +30,8 @@ import Testing
         "permissionProfile/list", "review/start", "skills/list", "thread/approveGuardianDeniedAction",
         "thread/archive",
         "thread/backgroundTerminals/terminate", "thread/compact/start", "thread/fork", "thread/list", "thread/name/set",
-        "thread/prepareApprovedPlan", "thread/read", "thread/resume", "thread/settings/update", "thread/start",
+        "thread/prepareApprovedPlan", "thread/read", "thread/resume", "thread/revert", "thread/settings/update",
+        "thread/start",
         "thread/turns/list", "turn/interrupt", "turn/start", "turn/steer",
     ]
 
@@ -72,6 +74,13 @@ import Testing
                                  "networkApprovalContext.host", "networkApprovalContext.protocol", "reason", "threadId"]
         try #require(read.subtracting(try Self.summary().commandApproval).sorted() == [])
         print("REAL SCHEMA command approvals, \(Self.source): all \(read.count) parts that Shuttle reads are there")
+    }
+
+    /// A server that ignored one would copy or keep too much without a word.
+    @Test func forksAndRevertsCanEndAtATurn() throws {
+        let sent: Set<String> = ["thread/fork.lastTurnId", "thread/revert.beforeTurnId"]
+        try #require(sent.subtracting(try Self.summary().historyCuts).sorted() == [])
+        print("REAL SCHEMA history cuts, \(Self.source): both that Shuttle sends are there")
     }
 
     /// Every method-shaped literal in the engine's sources is one Shuttle sends or one it receives.

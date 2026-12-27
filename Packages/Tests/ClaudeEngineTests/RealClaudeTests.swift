@@ -230,6 +230,26 @@ struct RealClaudeTests {
         }
     }
 
+    /// The target is no text, so the CLI refuses it by naming what it takes, and no model is asked.
+    @Test(.timeLimit(.minutes(2)))
+    func theRewindRequestIsKnown() async throws {
+        try await Self.withProject { project in
+            let id = UUID()
+            let line = String(decoding: try ClaudeControl.rewindConversationLine(id: "shuttle-1", userMessageID: id),
+                              as: UTF8.self)
+            let broken = line.replacing("\"\(id.uuidString.lowercased())\"", with: "1")
+            try #require(broken != line)
+            let replies = try await Self.ask([try ClaudeInitialize.requestLine(), Data(broken.utf8)],
+                                             awaiting: ["shuttle-1"], in: project)
+            guard case .error(let message)? = replies["shuttle-1"] else {
+                throw NoAnswer(description: "not refused: \(String(describing: replies["shuttle-1"]))")
+            }
+            try #require(message.contains("rewind_conversation") && message.contains("target_message_uuid"),
+                         "the CLI takes something else: \(message)")
+            print("REAL CLI claude going back: request known, takes a message's id")
+        }
+    }
+
     /// Before any message, since a session that was woken has none.
     @Test(.timeLimit(.minutes(2)))
     func aRunningSessionIsFound() async throws {

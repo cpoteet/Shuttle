@@ -91,7 +91,7 @@ struct CodexSessionHarness {
         return .object(fields.merging(overrides) { $1 })
     }
 
-    private static func standardAnswers(thread: [String: JSONValue]) throws -> ScriptedTransport.Answer {
+    static func standardAnswers(thread: [String: JSONValue]) throws -> ScriptedTransport.Answer {
         let models = try MapperHarness.result("codex-model-list", line: 5)
         let skills = try MapperHarness.result("codex-skills", line: 5)
         let profiles = try MapperHarness.result("codex-permission-profiles-and-modes", line: 6)

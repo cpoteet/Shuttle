@@ -10,6 +10,7 @@ enum CodexError: Error, Equatable, LocalizedError {
     case exited(message: String)
     case catalogUnavailable
     case noTranscript
+    case messageNotFound
     // See docs/notes/implementation-notes.md#codex-resume-mode
     case looserSandbox
     case notReadOnly
@@ -28,6 +29,7 @@ enum CodexError: Error, Equatable, LocalizedError {
         case .exited(let message): "Codex stopped: \(message)"
         case .catalogUnavailable: "Codex did not list its models and commands."
         case .noTranscript: "This task's output is a log, not a transcript."
+        case .messageNotFound: "Codex has no turn that begins with this message."
         case .looserSandbox:
             "Codex would have opened this session with more access than Shuttle showed. " + Self.pickAMode
         case .notReadOnly: "Codex would not open this session read-only, so Shuttle closed it."

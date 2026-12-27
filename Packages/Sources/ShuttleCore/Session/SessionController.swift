@@ -33,6 +33,8 @@ public final class SessionController {
     /// How many of them came before any message, so no message runs under the setting they replaced.
     private var settingsBeforeMessages = 0
     private var hasSent = false
+    /// The last message of the user's in a copy of everything.
+    var copyEnd: UUID?
     /// Per setting, this open's last report; see docs/notes/implementation-notes.md#controls-before-the-first-message
     private var lastReported = ReportedSettings()
     /// The model the loaded history showed; a live report never sets it.
@@ -56,7 +58,7 @@ public final class SessionController {
     private var deliveriesThisOpen = 0
     /// Sent, but no delivery state or turn start has reached the model yet.
     private var unanswered: Set<UUID> = []
-    private var rewindsInFlight = 0
+    var rewindsInFlight = 0
     /// Chained deliveries and setting changes, controls and approval replies still waiting for the session.
     private var workInFlight = 0
     private var sideQuestionsInFlight = 0
@@ -89,6 +91,8 @@ public final class SessionController {
     private var fileHashes: [String: [String: Task<Data?, Never>]] = [:]
     /// After a successful undo: the user message ids of every turn now undone.
     public var onUndone: (([UUID]) -> Void)?
+    /// Messages left the thread because of an edit.
+    var onWentBack: (() -> Void)?
     /// The first text, thinking or tool call after a message.
     var onReplyStarted: (() -> Void)?
     private var awaitsReply = false
@@ -127,7 +131,7 @@ public final class SessionController {
     /// Both start over when the process goes; see docs/notes/implementation-notes.md#session-titles
     var titleAttempts = TitleAttempts()
     var titleTask: Task<Void, Never>?
-    private let now: @Sendable () -> Date
+    let now: @Sendable () -> Date
     /// Creation, then each send, control, approval reply and applied event.
     public private(set) var lastActivityAt: Date
     /// Shows entries only: closed from the start, nothing to undo.
@@ -240,6 +244,7 @@ public final class SessionController {
         }
         openCount += 1
         deliveriesThisOpen = 0
+        let copyEnd = openCount > 1 && isUnsentCopy && request.copyEndsBefore == nil ? copyEnd : nil
         let opening = Task { [opened] in
             if opened.hasNoFolder {
                 do {
@@ -249,6 +254,11 @@ public final class SessionController {
                 }
             }
             do {
+                var opened = opened
+                if let copyEnd, let copied = opened.copiedSessionID {
+                    let entries = try await engine.history(of: copied, in: opened.folder)
+                    opened.copyEndsBefore = try Self.message(after: copyEnd, in: entries)
+                }
                 return try await engine.open(opened)
             } catch where !(error is LocalizedError) && !opened.hasNoFolder && !Self.isFolder(opened.folder) {
                 throw FolderMissing(folder: opened.folder)
@@ -337,6 +347,11 @@ public final class SessionController {
             let entries = try await engine.history(of: sessionID, in: request.folder)
             guard isIdle, model.items.isEmpty else { return }
             model.loadHistory(entries)
+            if request.copyEndsBefore == nil, let copyEnd {
+                request.copyEndsBefore = try Self.message(after: copyEnd, in: entries)
+            }
+            if request.resumeSessionID == nil, let end = request.copyEndsBefore { model.remove(from: end) }
+            if request.copyEndsBefore != nil, !model.hasItems { request.copiedSessionID = nil }
             historyModel = model.model
             model.markUndone(messageIDs: undone)
             showRequestedSettings()
@@ -422,10 +437,7 @@ public final class SessionController {
         lastActivityAt = sentAt
         noteUsed()
         gaveUpAhead = false
-        if !hasSent && !isClosed {
-            hasSent = true
-            onFirstSend?()
-        }
+        noteFirstSend()
         if !isClosed, input.isFromUser { onSend?() }
         awaitsReply = true
         switch phase {
@@ -454,6 +466,12 @@ public final class SessionController {
             model.apply(.failure(message: "No live session to send to."))
         }
         return input.isFromUser || wasDelivered(input.id)
+    }
+
+    private func noteFirstSend() {
+        guard !hasSent, !isClosed else { return }
+        hasSent = true
+        onFirstSend?()
     }
 
     /// One that wasn't is taken back, since whoever sent it keeps it.
@@ -502,7 +520,7 @@ public final class SessionController {
 
     /// Runs `work` after every earlier delivery and setting change; see docs/notes/implementation-notes.md#send-order
     @discardableResult
-    private func chain(_ work: @escaping @MainActor () async -> Void) -> Task<Void, Never> {
+    func chain(_ work: @escaping @MainActor () async -> Void) -> Task<Void, Never> {
         let previous = lastDelivery
         workInFlight += 1
         let task = Task { [weak self] in
@@ -706,8 +724,8 @@ public final class SessionController {
     }
 
     /// Off the delivery chain and not counted as work, so nothing waits for it; every error is nil.
-    func makeTitle() async -> String? {
-        guard let session = liveSession, let text = firstMessageText else { return nil }
+    func makeTitle(for text: String) async -> String? {
+        guard let session = liveSession else { return nil }
         return try? await session.makeTitle(for: text)
     }
 
@@ -1013,7 +1031,7 @@ public final class SessionController {
         if !request.extraFolders.isEmpty { model.apply(.extraFoldersChanged(request.extraFolders)) }
     }
 
-    private func isCommand(_ text: String) -> Bool {
+    func isCommand(_ text: String) -> Bool {
         guard text.hasPrefix("/") else { return false }
         let name = String(text.dropFirst().prefix { !$0.isWhitespace })
         guard !name.isEmpty else { return false }
@@ -1062,11 +1080,15 @@ public final class SessionController {
         if let blocker = undoBlocker {
             return UndoPlan(turnID: turnID, refusal: blocker, turnCount: turnCount)
         }
-        let covered = model.turns[first...last]
-        var own: [String] = []
-        for path in covered.flatMap({ model.changedFiles(of: $0).map(\.path) }) where !own.contains(path) {
-            own.append(path)
-        }
+        return await planUndo(turnID: turnID, anchor: anchor, messageID: messageID, covering: first...last,
+                              turnCount: turnCount)
+    }
+
+    /// Whatever else changed since the covered turns counts as someone else's.
+    func planUndo(turnID: String, anchor: TurnRecord, messageID: UUID, covering range: ClosedRange<Int>,
+                  turnCount: Int) async -> UndoPlan {
+        let covered = model.turns[range]
+        let own = Self.unique(covered.flatMap { model.changedFiles(of: $0).map(\.path) })
         await startOrWaitForOpen()
         guard let session = liveSession else {
             return UndoPlan(turnID: turnID, refusal: noSessionText, turnCount: turnCount)
@@ -1101,6 +1123,11 @@ public final class SessionController {
             return undoFailed(undoRefusal(turnID: plan.turnID))
         }
         if let blocker = undoBlocker { return undoFailed(blocker) }
+        return await restoreFiles(plan, before: messageID)
+    }
+
+    /// `plan` still holds.
+    func restoreFiles(_ plan: UndoPlan, before messageID: UUID) async -> UndoResult {
         guard let session = liveSession else { return undoFailed(noSessionText) }
         rewindsInFlight += 1
         defer { rewindsInFlight -= 1 }
@@ -1116,6 +1143,66 @@ public final class SessionController {
             report(error)
             return .failed
         }
+    }
+
+    static func unique(_ paths: [String]) -> [String] {
+        var seen: Set<String> = []
+        return paths.filter { seen.insert($0).inserted }
+    }
+
+    // MARK: - Editing
+
+    var canGoBack: Bool { engine.descriptor.capabilities.canGoBack }
+    var canUndoFiles: Bool { engine.descriptor.capabilities.canUndoFiles }
+    var stopsSubagents: Bool { engine.descriptor.capabilities.interruptStopsSubagents }
+
+    var waitingIDs: Set<UUID> { Set((waitingMessages + queuedWhileOpening).map(\.id)) }
+
+    /// A reply runs, or a message the agent has will begin one.
+    var isAnswering: Bool {
+        model.isTurnRunning || !model.queuedMessageIDs.isEmpty || !unanswered.subtracting(waitingIDs).isEmpty
+    }
+
+    func deliverEdited(_ input: UserInput) async {
+        lastActivityAt = now()
+        onUserMessage?()
+        noteFirstSend()
+        onSend?()
+        awaitsReply = true
+        unanswered.insert(input.id)
+        await deliver(input)
+    }
+
+    func forget(_ turnIDs: [String]) {
+        for id in turnIDs { fileHashes[id] = nil }
+        onWentBack?()
+    }
+
+    // MARK: - Forks
+
+    /// The message a reply runs for, or is about to.
+    var messageBeingAnswered: UUID? {
+        if let message = model.messageBeingAnswered { return message }
+        let sent = model.items.last { if case .user = $0 { true } else { false } }.flatMap { UUID(uuidString: $0.id) }
+        guard let sent, model.turn(openedBy: sent) == nil else { return nil }
+        let isBeginning = model.isTurnRunning && model.turns.last?.origin == .user
+        return isBeginning || unanswered.contains(sent) ? sent : nil
+    }
+
+    /// An unsent copy is made again at each open, and the original may have gone on since.
+    func endCopyHere() {
+        copyEnd = copyEnd ?? model.turns.last { $0.origin == .user && $0.userMessageID != nil }?.userMessageID
+    }
+
+    private static func message(after last: UUID, in entries: [HistoryEntry]) throws -> UUID? {
+        let model = SessionModel()
+        model.loadHistory(entries)
+        guard let turn = model.turn(openedBy: last) else { throw ForkPointGone() }
+        return model.messageOpening(after: turn.id)
+    }
+
+    private struct ForkPointGone: LocalizedError {
+        var errorDescription: String? { "The original was edited since, so this fork can’t open. Fork it again." }
     }
 
     private var undoneMessageIDs: Set<UUID> {
@@ -1151,7 +1238,7 @@ public final class SessionController {
         return nil
     }
 
-    private var noSessionText: String {
+    var noSessionText: String {
         openFailure ?? (isClosed ? "This session is closed." : "The session has ended.")
     }
 
@@ -1178,7 +1265,7 @@ public final class SessionController {
         return hashes
     }
 
-    private var liveSession: (any LiveSession)? {
+    var liveSession: (any LiveSession)? {
         guard case .open(let session, _) = phase, !sessionEnded else { return nil }
         return session
     }
@@ -1439,7 +1526,7 @@ public final class SessionController {
         }
     }
 
-    private func flushHeldEvents() {
+    func flushHeldEvents() {
         scheduledFlush?.cancel()
         scheduledFlush = nil
         apply(held.coalescer.flush())
@@ -1592,7 +1679,7 @@ public final class SessionController {
         timer.cancel()
     }
 
-    private static func describe(_ error: Error) -> String {
+    static func describe(_ error: Error) -> String {
         if let text = (error as? LocalizedError)?.errorDescription { return text }
         let isFromSystem = error is CustomNSError || type(of: error) is NSError.Type
         return isFromSystem ? error.localizedDescription : String(describing: error)

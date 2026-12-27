@@ -46,6 +46,8 @@ struct CodexEventMapper {
     private var children: [String: ChildAgent] = [:]
     private var baseline = CodexUsage.TokenTotals.zero
     private var latestTotals: CodexUsage.TokenTotals?
+    /// The thread went back, and its totals with it, to a sum the next report tells.
+    private var hasGoneBack = false
     private var turnError: String?
     private var messagesInTurn: Set<String> = []
     private var reviewFindings: (id: String, text: String)?
@@ -219,6 +221,10 @@ struct CodexEventMapper {
             return [.checklist(Self.checklist(steps))]
 
         case "thread/tokenUsage/updated":
+            if hasGoneBack, let earlier = CodexUsage.earlierTotals(from: params) {
+                hasGoneBack = false
+                baseline = earlier
+            }
             if let totals = CodexUsage.totals(from: params) { latestTotals = totals }
             return CodexUsage.contextUsage(from: params).map { [.contextUsage($0)] } ?? []
 
@@ -318,6 +324,11 @@ struct CodexEventMapper {
     static func refusal(of what: String) -> EngineEvent {
         .notice(id: "refused-" + UUID().uuidString, kind: .refused,
                 text: "Shuttle refused a request from Codex: \(what)")
+    }
+
+    mutating func wentBack() {
+        latestTotals = nil
+        hasGoneBack = true
     }
 
     private mutating func openTurn(_ id: String) -> [EngineEvent] {

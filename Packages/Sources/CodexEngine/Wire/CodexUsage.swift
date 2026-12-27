@@ -11,13 +11,26 @@ enum CodexUsage {
         var output: Int
 
         static let zero = TokenTotals(input: 0, cachedInput: 0, cacheWriteInput: 0, output: 0)
+
+        static func - (all: Self, last: Self) -> Self {
+            TokenTotals(input: all.input - last.input, cachedInput: all.cachedInput - last.cachedInput,
+                        cacheWriteInput: all.cacheWriteInput - last.cacheWriteInput, output: all.output - last.output)
+        }
     }
 
-    static func totals(from params: JSONValue) -> TokenTotals? {
-        guard let total = params["tokenUsage"]?["total"], total.objectValue != nil else { return nil }
-        return TokenTotals(input: int(total["inputTokens"]) ?? 0, cachedInput: int(total["cachedInputTokens"]) ?? 0,
-                           cacheWriteInput: int(total["cacheWriteInputTokens"]) ?? 0,
-                           output: int(total["outputTokens"]) ?? 0)
+    static func totals(from params: JSONValue) -> TokenTotals? { totals(params["tokenUsage"]?["total"]) }
+
+    /// The sum before the request this one reports.
+    static func earlierTotals(from params: JSONValue) -> TokenTotals? {
+        guard let all = totals(from: params), let last = totals(params["tokenUsage"]?["last"]) else { return nil }
+        return all - last
+    }
+
+    private static func totals(_ value: JSONValue?) -> TokenTotals? {
+        guard let value, value.objectValue != nil else { return nil }
+        return TokenTotals(input: int(value["inputTokens"]) ?? 0, cachedInput: int(value["cachedInputTokens"]) ?? 0,
+                           cacheWriteInput: int(value["cacheWriteInputTokens"]) ?? 0,
+                           output: int(value["outputTokens"]) ?? 0)
     }
 
     static func contextUsage(from params: JSONValue) -> ContextUsage? {
