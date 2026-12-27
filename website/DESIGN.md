@@ -257,7 +257,7 @@ Tilt Warp is a sign painter's face with corners like cut vinyl. It comes in one 
 - **Title** (700, 19px, 1.3): small headings in Figtree. Titles are 22px in the gold field and 21px in What's new.
 - **Lead** (400, 18 to 20px, 1.45): the sentence under the first headline.
 - **Body** (400, 18px, 1.55; 17px on phones): text, 30 to 36em wide at most.
-- **Label** (600, 15 to 17px): buttons, menu links and choices.
+- **Label** (600, 15 to 17px): buttons, header links and choices.
 - **Small** (400, 15px): requirements, measurements and the footer.
 - **Command** (400, 14px, 1.45): commands to copy.
 
@@ -277,8 +277,7 @@ The header is 64px high and stays at the top. On the home page its Download butt
 The page changes at these widths:
 - **1079px and below:** the window's sidebar gets narrower and its right panel slides over the thread.
 - **860px and below:** two columns become one, and the steps stack.
-- **819px and below:** the header leaves out Both agents to save room. On phones it is back, in the menu.
-- **699px and below:** the phone layout. The menu folds, body text is 17px, the window is one column and its sidebar slides in. Most controls in the window grow to 44px.
+- **699px and below:** the phone layout. The header leaves out Download, body text is 17px, the window is one column and its sidebar slides in. Most controls in the window grow to 44px.
 
 ## Elevation & Depth
 
@@ -324,14 +323,17 @@ Round, solid and calm.
 - **Pressed:** slightly darker.
 - **Icon button:** a 44px circle. It gets a faint tint on hover.
 
+### Film link
+A play sign in a circle, "Watch the film" and its length, beside the main button and quieter than it: no fill, a faint tint on hover. The film opens over the page on a dark ground, with the browser's own controls. Phones get the tall version.
+
 ### Choices (one of a few)
 A pill-shaped track with a filled pill that slides to your choice in 0.32s. Each choice is 44px high. The fill is navy, or cream on the night field. The arrow keys work. Use it for two or three short choices.
 
 ### Navigation
-The brand on the left, then links and Download. Links are 44px high with a faint tint on hover. The current page has a 3px orange underline. On phones the links drop down from a menu button.
+The brand on the left, then links and Download. Links are 44px high with a faint tint on hover. The current page has a 3px orange underline. Every link opens a page, never a part of one. On phones both links stay in the header.
 
 ### Command box
-One command and a copy button, in a 14px box that is 52px high. Long commands break only between words. After copying, the icon becomes a tick for 1.6 seconds. On the setup and What's new pages it has a thin line around it.
+One command and a copy button, in a 14px box that is 52px high. Long commands break only between words. After copying, the icon becomes a tick for 1.6 seconds. On the setup page it has a thin line around it.
 
 ### Answer card
 A white card with 20px corners that rises from the message box when a session needs you. It says what is asked, shows the command, and lists numbered choices. The one that Return picks is sand colored with a navy number. The one you picked turns gold as the card leaves. You can always answer with a number key.

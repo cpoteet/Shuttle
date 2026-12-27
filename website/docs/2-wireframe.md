@@ -5,12 +5,14 @@
 ## Navigation
 
 ```
-S Shuttle     Why Shuttle   Both agents   What's new   Setup   [ Download ]
+S Shuttle                                   What's new   Setup   [ Download ]
 ```
 
-- Four links and one button. "What's new" and "Setup" are there for current users, who should never need to read the home page.
+- Two links and one button. Every link opens a page, so the underline for the current page always means the same thing. Parts of the home page get no link: the first is one scroll away, and the logo leads back to it.
+- "What's new" and "Setup" are there for current users, who should never need to read the home page.
 - The header stays at the top. Its Download button appears once the opening's own button has left the screen, so there is only one big button in view.
-- On a phone the links fold into a menu.
+- On a phone the two links stay in the header, without a menu. With enlarged text they move to a second row.
+- "Watch the film" stands beside the opening's Download button and opens the film over the page. Nothing of it loads before that.
 - The footer repeats the three links, the license, and that Shuttle is independent of Anthropic and OpenAI.
 
 ## Home, in reading order
@@ -18,7 +20,7 @@ S Shuttle     Why Shuttle   Both agents   What's new   Setup   [ Download ]
 | Part | Size | What leads | Interaction |
 |---|---|---|---|
 | Opening | 1.2 screens | Headline, then the live window | The whole window works. Four small tasks under it suggest where to start |
-| I wanted something in between | 1 screen | Chris's reason, then the comparison | Switch between memory and processor. Open all the numbers |
+| Something in between | 1 screen | The reason, then the comparison | Switch between memory and processor. Open all the numbers |
 | An afternoon with five sessions | 1 screen, dark | The five threads across the width | Drag the shuttle, or use the arrow keys. Switch between two versions of the day |
 | It runs what you already have | Medium, quiet | Short statements | None |
 | Claude Code and Codex, same window | Medium | A comparison table | None. It should read fast |
@@ -47,7 +49,7 @@ The grey page was drawn before the second opinion on the strategy, which moved t
 ## The two other pages
 
 - **What's new:** newest first, grouped by day, with a filter for Claude Code or Codex. Each entry says what changed for you, in one or two sentences.
-- **Setup:** Install, sign in, open. Then keys, updating a CLI, and removing Shuttle.
+- **Setup:** Install, sign in, open. Then keys, a few answers under "Good to know", updating a CLI, and removing Shuttle.
 
 ## What looking at it settled
 

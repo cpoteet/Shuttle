@@ -1,6 +1,6 @@
 // The promo's soundtrack, synthesized. Each thread is an instrument: it stops and returns with its thread.
 import { mkdirSync, writeFileSync } from "node:fs";
-import { BEAT, END, answers, call, drawS, land, peeks, quiet, rise, stops, tagline, together, windowLine, wink } from "./timeline.mjs";
+import { BEAT, END, answers, call, denial, drawS, land, peeks, quiet, rise, stops, tagline, together, windowLine, wink } from "./timeline.mjs";
 
 const RATE = 48000;
 const LENGTH = Math.ceil(END * BEAT * RATE);
@@ -307,7 +307,7 @@ for (let step = 0; step < songEnd * 4; step++) {
   const isQuiet = beat >= stops.at(-1).at && beat < answers[0].press;
   if (step % 4 === 0) add("navy", beat, clack, isQuiet ? 0.34 : 0.15, -0.5);
   if (step % 4 === 2) add("navy", beat, clock, isQuiet ? 0.24 : 0.1, 0.5);
-  if (!isQuiet || beat >= rise) add("navy", beat + swing(step), shaker, (step % 4 === 2 ? 0.3 : 0.16) * (beat >= rise && beat < answers[0].press ? (beat - rise) / 8 + 0.3 : 1), 0.3);
+  if (!isQuiet || beat >= rise) add("navy", beat + swing(step), shaker, (step % 4 === 2 ? 0.3 : 0.16) * (beat >= rise && beat < answers[0].press ? (beat - rise) / (answers[0].press - rise) + 0.3 : 1), 0.3);
 }
 
 add("red", 0, crash, 0.22);
@@ -335,13 +335,17 @@ add("keys", rise + 0.55, tom(36), 0.5);
 peeks.forEach((beat, i) => pop(beat, 67 + [0, 3, 7, 10][i], 0.34, -0.45 + i * 0.3));
 whoosh(answers[0].press - 2, 2, 250, 6500, 0.2);
 
-answers.forEach(({ thread, press, tab, types, from }) => {
+whistle(lift, answers[0].press - 4, 0.13);
+
+answers.forEach(({ thread, press, tab, types, from, click }) => {
+  key(click, 0.42, false);
+  pop(click, 74, 0.2, -0.2);
   if (from > rise + 4) whoosh(from - 0.35, 0.6, 900, 3600, 0.16);
   key(press, 0.95);
   whoosh(press, 1.1, 500, 5200, 0.24, thread % 2 ? 0.5 : -0.5);
   voice(press + 0.12, [{ v: "i", to: "a", beats: 0.34, from: 7, up: 6 }], pitches[thread], 0.26, lanes[thread]);
   if (tab) key(tab, 0.55);
-  if (types) for (let i = 0; i < 12; i++) key(types + i * 0.25, 0.26 + 0.08 * (i % 3 === 0), false);
+  if (types) for (let i = 0; i < denial.text.length; i++) key(types + i * denial.step, 0.26 + 0.08 * (i % 3 === 0), false);
 });
 add("red", answers[0].press, crash, 0.18);
 fill(answers[2].press - 2);
@@ -350,9 +354,9 @@ fill(answers[3].press - 2);
 const full = answers[3].press;
 for (let beat = full + 4; beat < songEnd; beat++) if (beat < land || beat > land + 1) add("red", beat, cowbell, 0.1, 0.45);
 add("red", full, crash, 0.26);
-brass(chords[1].brass, full, 0.4, 0.16);
-for (const [beat, bar] of [[together + 0.75, 1], [56, 0], [57.75, 0], [60, 1], [61.75, 1]]) brass(chord(bar).brass, beat, 0.32, 0.12);
-whistle(hook, 56, 0.2);
+brass(chord(Math.floor(full / 4)).brass, full, 0.4, 0.16);
+for (const [beat, bar] of [[together + 0.75, 1], [drawS - 4, 0], [drawS - 2.25, 0], [drawS, 1], [drawS + 1.75, 1]]) brass(chord(bar).brass, beat, 0.32, 0.12);
+whistle(hook, drawS - 4, 0.2);
 whistle([...lift.slice(0, 7)], drawS, 0.2);
 for (const beat of [drawS, windowLine]) whoosh(beat - 0.5, 0.9, 600, 5000, 0.16);
 whoosh(drawS + 1.5, 2.5, 220, 7500, 0.34);
@@ -364,7 +368,7 @@ brass([...chords[0].brass, 76], land, 0.9, 0.16);
 whistle([[88, 1.5, -5], [0, 0.5], [83, 0.5], [86, 0.5], [88, 1, -1]], land, 0.21);
 pop(tagline, 72, 0.2);
 pop(call, 76, 0.2);
-brass(chords[1].brass, 68.75, 0.3, 0.11);
+brass(chords[1].brass, land + 4.75, 0.3, 0.11);
 brass([...chords[0].brass, 76], songEnd, 0.4, 0.2, -1);
 add("orange", songEnd, bassNote(28, 0.6), 0.65);
 add("red", songEnd, kick, 1);

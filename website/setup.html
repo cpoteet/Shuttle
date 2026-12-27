@@ -22,16 +22,11 @@
       <svg class="stripes" viewBox="-300 -345 600 690" aria-hidden="true"><g fill="none" stroke-width="35"><path d="M-330 182H90A57 57 0 0 0 90 68H-90A193 193 0 0 1 -90 -318H330"/><path d="M-330 216H90A91 91 0 0 0 90 34H-90A159 159 0 0 1 -90 -284H330"/><path d="M-330 250H90A125 125 0 0 0 90 0H-90A125 125 0 0 1 -90 -250H330"/><path d="M-330 284H90A159 159 0 0 0 90 -34H-90A91 91 0 0 1 -90 -216H330"/><path d="M-330 318H90A193 193 0 0 0 90 -68H-90A57 57 0 0 1 -90 -182H330"/></g></svg>
       <span>Shuttle</span>
     </a>
-    <nav id="menu" aria-label="Main">
-      <a href="index.html#why">Why Shuttle</a>
-      <a href="index.html#agents">Both agents</a>
+    <nav aria-label="Main">
       <a href="whats-new.html">What’s new</a>
       <a href="setup.html" aria-current="page">Setup</a>
     </nav>
-    <div class="tools">
-      <a class="button small" href="setup.html#download" data-download data-bar-download><span>Download</span></a>
-      <button class="icon-button menu-button" data-menu aria-expanded="false" aria-controls="menu" aria-label="Menu"></button>
-    </div>
+    <a class="button small" href="setup.html#download" data-download data-bar-download><span>Download</span></a>
   </div>
 </header>
 
@@ -85,7 +80,17 @@
     </div>
   </section>
   <div class="wrap rest">
-    <section>
+    <section id="good-to-know">
+      <h2>Good to know</h2>
+      <div class="entries">
+        <article><h3>Shuttle can’t find Claude Code or Codex</h3><p>It only looks in Homebrew. Install it from there, as in step 1, and your sign-in and sessions come along.</p></article>
+        <article><h3>A session in my terminal isn’t under Working</h3><p>Needs you, Working and Finished cover the sessions you run in Shuttle. Others are in their project’s list, without a status.</p></article>
+        <article><h3>What happens when I close the window, or quit?</h3><p>Close the window and the agents keep working. Quit and they stop, but Shuttle asks first if any are busy.</p></article>
+        <article><h3>Undo didn’t bring a file back</h3><p>Undo restores what the agent edited, not what its commands changed. In the list of changed files, a terminal icon marks the ones only commands changed.</p></article>
+        <article><h3>Where do I add skills and MCP servers?</h3><p>In Claude Code or Codex, as you do now. Shuttle loads the same setup.</p></article>
+      </div>
+    </section>
+    <section id="update">
       <h2>Keep the agents up to date</h2>
       <div>
         <p>When Homebrew has a newer version, the sidebar says so and copies the command for you. <a href="whats-new.html">What’s new</a> lists the versions Shuttle was tested with.</p>

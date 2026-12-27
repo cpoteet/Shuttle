@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Shuttle: a Mac app for Claude Code and Codex</title>
-<meta name="description" content="A small, native Mac app for Claude Code and Codex. The good parts of a desktop app, without the weight. When a session needs you, answer with one keypress.">
+<meta name="description" content="A small, native Mac app that runs the Claude Code and Codex you already have, without the weight of their desktop apps. When a session needs you, it goes to the top of the list. Approve with one keypress.">
 <meta name="color-scheme" content="light dark">
 <meta name="theme-color" media="(prefers-color-scheme: light)" content="#fff5e2">
 <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#212f49">
@@ -22,16 +22,11 @@
       <svg class="stripes" viewBox="-300 -345 600 690" aria-hidden="true"><g fill="none" stroke-width="35"><path d="M-330 182H90A57 57 0 0 0 90 68H-90A193 193 0 0 1 -90 -318H330"/><path d="M-330 216H90A91 91 0 0 0 90 34H-90A159 159 0 0 1 -90 -284H330"/><path d="M-330 250H90A125 125 0 0 0 90 0H-90A125 125 0 0 1 -90 -250H330"/><path d="M-330 284H90A159 159 0 0 0 90 -34H-90A91 91 0 0 1 -90 -216H330"/><path d="M-330 318H90A193 193 0 0 0 90 -68H-90A57 57 0 0 1 -90 -182H330"/></g></svg>
       <span>Shuttle</span>
     </a>
-    <nav id="menu" aria-label="Main">
-      <a href="#why">Why Shuttle</a>
-      <a href="#agents">Both agents</a>
+    <nav aria-label="Main">
       <a href="whats-new.html">What’s new</a>
       <a href="setup.html">Setup</a>
     </nav>
-    <div class="tools">
-      <a class="button small" href="setup.html#download" data-download data-bar-download><span>Download</span></a>
-      <button class="icon-button menu-button" data-menu aria-expanded="false" aria-controls="menu" aria-label="Menu"></button>
-    </div>
+    <a class="button small" href="setup.html#download" data-download data-bar-download><span>Download</span></a>
   </div>
 </header>
 
@@ -41,9 +36,10 @@
     <div class="wrap">
       <div class="pitch">
         <h1>Don’t lose the&nbsp;thread.</h1>
-        <p class="lead">A small, native Mac app for Claude Code and Codex. The good parts of a desktop app, without the weight. When a session needs you, answer with one keypress.</p>
+        <p class="lead">A small, native Mac app that runs the Claude Code and Codex you already have, without the weight of their desktop apps. When a session needs you, it goes to the top of the list. Approve with one keypress.</p>
         <div class="act">
           <a class="button" href="setup.html#download" data-download data-main-download><span>Download for Mac</span></a>
+          <a class="film-link" href="assets/film/shuttle-wide.mp4" data-film><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="none" stroke="currentColor" stroke-width="2"/><path d="M9.8 7.7v8.6l6.9-4.3z" fill="currentColor" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg><span>Watch the film <small>47 sec</small></span></a>
           <p class="needs">For Apple silicon and macOS 15 or later. Needs <a href="#start">Claude Code or Codex from Homebrew</a>.</p>
         </div>
       </div>
@@ -60,10 +56,9 @@
     <div class="wrap">
       <div class="reason-head">
         <h2>Something in&nbsp;between</h2>
-        <div class="letter">
-          <p>The Claude Code and Codex desktop apps are a pleasure to use. They just use a lot of system resources and are large apps that focus on features beyond just coding. The terminal is lighter, but it’s not fun to work all day in one.</p>
-          <p>So I made Shuttle. It keeps the proper GUI elements from the desktop apps but slimmed down to focus on coding.</p>
-          <p class="from">Chris</p>
+        <div class="reason-text">
+          <p>The Claude Code and Codex desktop apps are a pleasure to use, but they’re large, take a lot of system resources and do much more than coding. The terminal is light, but it’s not fun to work in all day.</p>
+          <p>Shuttle keeps the parts of a desktop app you need for coding: diffs, approvals and a list of what needs you. It leaves most of the rest out.</p>
         </div>
       </div>
       <div class="weigh">
@@ -74,7 +69,7 @@
             <button type="button" role="radio" aria-checked="false" data-value="processor" tabindex="-1">Processor</button>
           </div>
         </div>
-        <p class="weigh-key"><span class="is-ours"><span class="its"></span>Shuttle</span><span><span class="its"></span>Another app</span><span><span class="agent"></span>The agent and its tools, inside either</span></p>
+        <p class="weigh-key"><span class="is-ours"><span class="its"></span>Shuttle</span><span><span class="its"></span>Another app</span><span><span class="agent"></span>The agent and its tools, whichever app runs them</span></p>
         <h4>Running Claude Code</h4>
         <div class="weigh-row" data-memory="1245 1087" data-processor="16.6 15.7"><span class="who">Claude app</span><span class="track"><span class="amount" style="width:64.1%"><span class="its" style="flex-grow:1087"></span><span class="agent" style="flex-grow:158"></span></span><span class="value">1.2 GB</span></span></div>
         <div class="weigh-row" data-memory="285 166" data-processor="8.5 4.6"><span class="who">Terminal</span><span class="track"><span class="amount" style="width:14.7%"><span class="its" style="flex-grow:166"></span><span class="agent" style="flex-grow:120"></span></span><span class="value">290 MB</span></span></div>
@@ -83,7 +78,7 @@
         <div class="weigh-row" data-memory="1943 1521" data-processor="30.1 29.3"><span class="who">Codex app</span><span class="track"><span class="amount" style="width:100%"><span class="its" style="flex-grow:1521"></span><span class="agent" style="flex-grow:422"></span></span><span class="value">1.9 GB</span></span></div>
         <div class="weigh-row" data-memory="637 196" data-processor="13.2 8.9"><span class="who">Terminal</span><span class="track"><span class="amount" style="width:32.8%"><span class="its" style="flex-grow:196"></span><span class="agent" style="flex-grow:441"></span></span><span class="value">640 MB</span></span></div>
         <div class="weigh-row is-ours" data-memory="511 119" data-processor="1.5 0.7"><span class="who">Shuttle</span><span class="track"><span class="amount" style="width:26.3%"><span class="its" style="flex-grow:119"></span><span class="agent" style="flex-grow:392"></span></span><span class="value">510 MB</span></span></div>
-        <p class="weigh-note">Medians of three runs on an M5 Mac with 16 GB. Each setup did the same task in the same folder, and the numbers count every process it started with some MCP servers included. While a reply streams, Shuttle uses more processor than the terminal.</p>
+        <p class="weigh-note">Medians of three runs on an M5 Mac with 16 GB. Each setup did the same task in the same folder, and the numbers count every process it started, including some MCP servers. While a reply streams, Shuttle uses more processor than the terminal.</p>
         <details>
           <summary>All the numbers</summary>
           <div class="scroll" tabindex="0" role="region" aria-label="All the numbers"><table>
@@ -140,7 +135,7 @@
       <div class="agents-head">
         <h2>Claude Code and Codex, same&nbsp;window</h2>
         <p>Pick one when you start a session. The cards, the keys and the panels stay the same.</p>
-        <p><strong>Happy with one agent and its app?</strong> Stay there. Shuttle is for having both in one list, in an app that does less.</p>
+        <p><strong>Only use one agent?</strong> Then Shuttle is a lighter app for it. If you use both, it’s one list instead of two apps.</p>
       </div>
       <table>
         <thead><tr><th scope="col">Claude Code</th><th scope="col">Codex</th><td></td></tr></thead>
@@ -196,6 +191,11 @@
     </div>
   </section>
 </main>
+
+<dialog class="film" data-film-box aria-label="The Shuttle film">
+  <video controls playsinline preload="none" aria-label="Five coding agents work as colored threads. Four stop to ask something while you’re in another tab. In Shuttle you click each one at the top of the sidebar, answer it, and it goes back to work."></video>
+  <button type="button" class="icon-button" data-film-close aria-label="Close the film"></button>
+</dialog>
 
 <footer class="foot">
   <div class="wrap">

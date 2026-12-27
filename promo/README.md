@@ -1,6 +1,6 @@
 # The Shuttle promo
 
-A 38 second film for social media. Why it looks and sounds this way: `docs/superpowers/specs/2026-12-25-promo-design.md`.
+A 47 second film for social media and the website. Why it looks and sounds this way: `docs/superpowers/specs/2026-12-25-promo-design.md`.
 
 | Command | What it does |
 |---|---|
@@ -13,7 +13,9 @@ Needs Xcode, Node, `ffmpeg` and Google Chrome. The first run gets `playwright-co
 `record-app.sh` once before `make.sh`.
 
 - **Change the ending:** `words` at the top of `film.mjs`.
-- **Change the timing:** `timeline.mjs`. The picture and the music both follow it.
+- **Change the timing or the words on the way:** `timeline.mjs`. The picture and the music both follow it.
+- **The pointer is drawn** by `film.mjs`, on the rows in the recording (`rows`). The rest of the sidebar's movement is the app's own.
+- **The website's copies** are smaller, in `website/assets/film`. After a new render, `promo/web.sh` makes them again from the newest films.
 - **The app in the film is the real one.** `app/PromoEngine.swift` plays five made-up sessions in place of the agents.
   The build is a copy in `build/promo/src`, with an identifier of its own, and leaves only its settings behind
   (`com.siolon.Shuttle.promo`). It records its own window, which needs no permission. macOS shows a recording badge in place of the window's

@@ -5,14 +5,6 @@
 
   // MARK: - Header
   const bar = document.querySelector("[data-bar]");
-  const menu = document.querySelector("[data-menu]");
-  if (menu) {
-    menu.innerHTML = symbol("menu");
-    const close = () => { bar.classList.remove("is-open"); menu.setAttribute("aria-expanded", "false"); };
-    menu.addEventListener("click", () => menu.setAttribute("aria-expanded", String(bar.classList.toggle("is-open"))));
-    document.getElementById("menu").addEventListener("click", close);
-    document.addEventListener("keydown", (event) => { if (event.key === "Escape" && bar.classList.contains("is-open")) { close(); menu.focus(); } });
-  }
   const main = document.querySelector("[data-main-download]");
   if (main) new IntersectionObserver(([entry]) => bar.classList.toggle("is-past", !entry.isIntersecting && entry.boundingClientRect.top < 80), { rootMargin: "-64px 0px 0px" }).observe(main);
 
@@ -29,6 +21,26 @@
       setTimeout(() => { label.textContent = "Send to my Mac"; }, 2200);
     });
   });
+
+  // MARK: - The film, loaded only when asked for
+  const filmBox = document.querySelector("[data-film-box]");
+  if (filmBox) {
+    const film = filmBox.querySelector("video");
+    const close = filmBox.querySelector("[data-film-close]");
+    close.innerHTML = symbol("close");
+    document.querySelector("[data-film]").addEventListener("click", (event) => {
+      event.preventDefault();
+      const shape = matchMedia("(max-width: 699px)").matches ? "tall" : "wide";
+      film.poster = `assets/film/shuttle-${shape}.jpg`;
+      film.src = `assets/film/shuttle-${shape}.mp4`;
+      filmBox.showModal();
+      if (!S.still.matches) film.play().catch(() => {});
+    });
+    close.addEventListener("click", () => filmBox.close());
+    filmBox.addEventListener("click", (event) => { if (event.target === filmBox) filmBox.close(); });
+    filmBox.addEventListener("keydown", (event) => event.stopPropagation());
+    filmBox.addEventListener("close", () => { film.pause(); film.removeAttribute("src"); film.load(); });
+  }
 
   // MARK: - Commands to copy
   const commands = {

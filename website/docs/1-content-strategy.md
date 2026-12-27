@@ -5,7 +5,7 @@
 ## The short version
 
 - **Say one thing:** Shuttle puts the session that is waiting for you at the top, and you answer it with one key.
-- **Then say why it exists:** the desktop apps are pleasant but heavy, the terminal is light but a terminal, and Shuttle is in between. In Chris's own voice, with measured numbers.
+- **Then say why it exists:** the desktop apps are pleasant but heavy, the terminal is light but a terminal, and Shuttle is in between. In plain words, with measured numbers.
 - **Prove it by letting people use it.** The opening is a working copy of the app, not a screenshot.
 - **One main page, two small ones:** Home, What's new, Setup.
 - **One action:** Download for Mac. On a phone it becomes "Send to my Mac", since nobody can install a Mac app there.
@@ -52,7 +52,7 @@ The strongest rivals are the vendors' own apps, which are free with the plan. Sh
 
 **Position.** Shuttle is a Mac app for people who already use Claude Code or Codex and lose track of which session is waiting. One window sorts the sessions you run in it into Needs you, Working and Finished. Sessions running in a terminal or in the vendors' apps aren't watched, and the page says so.
 
-**Headline.** *Don't lose the thread.* It is the everyday phrase for the problem, sessions are threads, and a shuttle is what carries thread. The sentence under it does the explaining: *A small, native Mac app for Claude Code and Codex. The good parts of a desktop app, without the weight. When a session needs you, answer with one keypress.*
+**Headline.** *Don't lose the thread.* It is the everyday phrase for the problem, sessions are threads, and a shuttle is what carries thread. The sentence under it does the explaining: *A small, native Mac app that runs the Claude Code and Codex you already have, without the weight of their desktop apps. When a session needs you, it goes to the top of the list. Approve with one keypress.*
 
 Other headlines considered: "Know which one needs you" (clear, less memorable; used lower down), "One calm window for Claude Code and Codex" (any rival could say it).
 
@@ -70,7 +70,7 @@ Ranked by how much each supports the one message, not by how hard it was to buil
 | 4 | Changed files, diffs, Undo | See what a reply changed and take it back | Opening demo |
 | 5 | Background tasks and plan usage | What is still running, and how much plan is left | Opening demo |
 | 6 | Mac notifications and the Dock count | You hear about it in another app too | Afternoon section |
-| 7 | Light on the Mac | A fifth to a quarter of the memory of the desktop apps, about the same as Terminal, and more processor than Terminal while a reply streams | "I wanted something in between", second on the page |
+| 7 | Light on the Mac | A fifth to a quarter of the memory of the desktop apps, about the same as Terminal, and more processor than Terminal while a reply streams | "Something in between", second on the page |
 | 8 | Side chat, sub-sessions, no-folder sessions | For people who are already interested | "Also in the window" and What's new |
 
 Left off the home page: slash command tabs, folder order, title generation, drawings, model refresh. They are good, and they belong in What's new.
@@ -82,7 +82,7 @@ Each part answers the next question a new visitor has.
 | # | Part | Question it answers | Evidence |
 |---|---|---|---|
 | 1 | **Opening** with the live window | What is it? | The app, working, with something waiting for your answer |
-| 2 | **I wanted something in between** | Why does this exist, and what does it cost my machine? | Chris's reason, then the same task in the Claude app, the Codex app, Terminal and Shuttle, with the case where Shuttle isn't lightest |
+| 2 | **Something in between** | Why does this exist, and what does it cost my machine? | The reason, then the same task in the Claude app, the Codex app, Terminal and Shuttle, with the case where Shuttle isn't lightest |
 | 3 | **An afternoon with five sessions** | When would I need this? | Drag a shuttle through a sample day and see what waited, and for how long. Then see the same day answered sooner |
 | 4 | **It runs what you already have** | Can I trust it, and can I leave? | The CLIs' own sign-in, history, settings and tools. No account, no analytics. What it does ask the network for |
 | 5 | **Claude Code and Codex, same window** | Does it work with mine? | A short table with the gap left in |
@@ -100,9 +100,11 @@ Each part answers the next question a new visitor has.
 |---|---|---|
 | **Home** | New visitors | One argument in one scroll |
 | **What's new** | Current users, and new ones checking for a pulse | Changes often so far, and can be linked from the app |
-| **Setup** | Both | The step after Download, and the page to link from support: install, sign in, keys, updating a CLI, removing Shuttle |
+| **Setup** | Both | The step after Download, and the page to link from support: install, sign in, keys, a few answers, updating a CLI, removing Shuttle |
 
 Not now: Pricing, Blog, Docs site, Compare pages, About. Each needs upkeep, and none answers a question the three pages don't. A Privacy page becomes necessary at launch.
+
+No user guide either. Visitors know the agents already, and the window explains itself. Setup has a short "Good to know" for what still surprises people. An answer that needs more than two sentences is a reason to fix the app.
 
 ## What we don't say, and why
 

@@ -35,6 +35,7 @@ article p { max-width: 36em; margin-top: 4px; color: var(--soft); }
 .keys dl div { display: flex; align-items: center; justify-content: space-between; min-height: 46px; border-top: 1.5px solid light-dark(rgb(27 58 87 / .28), rgb(255 193 69 / .28)); }
 .keys dd { margin: 0; display: flex; gap: 5px; }
 .keys kbd { min-width: 30px; padding: 5px 9px; border-radius: 8px; background: var(--gold-ink); color: light-dark(#fff, #26231d); font: 600 .9375rem/1.2 system-ui, sans-serif; text-align: center; }
+.rest .entries { gap: 28px; }
 .rest { padding-bottom: clamp(72px, 9vw, 128px); }
 
 @media (max-width: 1079px) {

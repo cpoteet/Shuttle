@@ -22,16 +22,11 @@
       <svg class="stripes" viewBox="-300 -345 600 690" aria-hidden="true"><g fill="none" stroke-width="35"><path d="M-330 182H90A57 57 0 0 0 90 68H-90A193 193 0 0 1 -90 -318H330"/><path d="M-330 216H90A91 91 0 0 0 90 34H-90A159 159 0 0 1 -90 -284H330"/><path d="M-330 250H90A125 125 0 0 0 90 0H-90A125 125 0 0 1 -90 -250H330"/><path d="M-330 284H90A159 159 0 0 0 90 -34H-90A91 91 0 0 1 -90 -216H330"/><path d="M-330 318H90A193 193 0 0 0 90 -68H-90A57 57 0 0 1 -90 -182H330"/></g></svg>
       <span>Shuttle</span>
     </a>
-    <nav id="menu" aria-label="Main">
-      <a href="index.html#why">Why Shuttle</a>
-      <a href="index.html#agents">Both agents</a>
+    <nav aria-label="Main">
       <a href="whats-new.html" aria-current="page">What’s new</a>
       <a href="setup.html">Setup</a>
     </nav>
-    <div class="tools">
-      <a class="button small" href="setup.html#download" data-download data-bar-download><span>Download</span></a>
-      <button class="icon-button menu-button" data-menu aria-expanded="false" aria-controls="menu" aria-label="Menu"></button>
-    </div>
+    <a class="button small" href="setup.html#download" data-download data-bar-download><span>Download</span></a>
   </div>
 </header>
 
@@ -40,9 +35,8 @@
     <div class="wrap">
       <h1>What’s new</h1>
       <div class="tested">
-        <h2>Safe to upgrade?</h2>
-        <p>Shuttle was last tested with <strong>Claude Code 2.1.355</strong> and <strong>Codex 0.179.0</strong>. Newer versions may work, but they haven’t been checked. Settings shows yours, and whether it was tested.</p>
-        <div class="command" data-command="update"><code>brew upgrade --cask claude-code@latest codex</code></div>
+        <h2>Tested versions</h2>
+        <p>Shuttle was last tested with <strong>Claude Code 2.1.355</strong> and <strong>Codex 0.179.0</strong>. Newer versions may work, but they haven’t been checked. Settings shows yours, and whether it was tested. <a href="setup.html#update">How to upgrade</a></p>
       </div>
     </div>
   </div>
@@ -59,7 +53,7 @@
           <article data-for="both"><h3>See what was committed and pushed</h3><p>The line under an agent’s work ends with what it did in git, such as “Committed · Pushed to main”. What a subagent did counts too.</p></article>
           <article data-for="claude"><h3>Saved sessions show their permission mode</h3><p>Reopen a session and its mode is there before you send anything. One you left in Plan comes back in Plan.</p><span class="only">Claude Code only</span></article>
           <article data-for="both"><h3>One place for the permission mode</h3><p>It’s under the message box, and no longer in the + menu too. The + menu now takes the arrow keys and Return.</p></article>
-          <article data-for="claude"><h3>Plugin mods stay out</h3><p>Mods are written for Claude Code’s own interface, so Shuttle doesn’t run them. The rest of a plugin works as before: skills, commands, hooks and tool servers.</p><span class="only">Claude Code only</span></article>
+          <article data-for="claude"><h3>Plugin mods stay out</h3><p>Mods are written for Claude Code’s own interface, so Shuttle doesn’t run them. The rest of a plugin works as before: skills, commands, hooks and MCP servers.</p><span class="only">Claude Code only</span></article>
         </div>
       </section>
       <section class="date" data-date>
@@ -94,7 +88,7 @@
         <h2><time datetime="2026-12-22">December 22</time></h2>
         <div class="entries">
           <article data-for="both"><h3>Side chat</h3><p>Ask about a session without adding to it. Click Side chat, or type /btw.</p></article>
-          <article data-for="both"><h3>Lighter on your Mac</h3><p>While an agent waits on a tool, Shuttle took 15% of a core. Now it’s 0.6%. With a heavy project, memory went from 253 MB to 69 MB.</p></article>
+          <article data-for="both"><h3>Lighter on your Mac</h3><p>While an agent waits on a tool, Shuttle itself took 15% of a core. Now it’s 0.6%. With a heavy project, memory went from 253 MB to 69 MB.</p></article>
           <article data-for="both"><h3>Sessions without a folder</h3><p>For questions that don’t belong to a project. The agent asks where before it saves anything.</p></article>
           <article data-for="codex"><h3>Apps that Codex wants to use ask first</h3><p>Each request comes as a card. They used to be refused without a word.</p><span class="only">Codex only</span></article>
         </div>

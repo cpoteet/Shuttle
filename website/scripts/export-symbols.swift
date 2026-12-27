@@ -30,7 +30,6 @@ let looks: [Look] = [
     ("send", "arrow.up", 13, .semibold, false),
     ("tick", "checkmark", 11, .semibold, false),
     // The site's own buttons
-    ("menu", "line.3.horizontal", 17, .medium, false),
     ("copy", "doc.on.doc", 14, .medium, false),
     ("copied", "checkmark", 14, .semibold, false),
     ("notCopied", "xmark", 14, .semibold, false),

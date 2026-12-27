@@ -1,12 +1,12 @@
-import { BEAT, END, answers, call, drawS, land, peeks, quiet, rise, stops, tagline, together, windowLine, wink } from "./timeline.mjs";
+import { BEAT, answers, call, denial, drawS, land, peeks, quiet, rise, says, stops, tagline, together, windowLine, wink } from "./timeline.mjs";
 
 const query = new URLSearchParams(location.search);
 const isWide = query.get("shape") === "wide";
 const W = isWide ? 1920 : 1080;
 const H = isWide ? 1080 : 1350;
 const words = {
-  call: query.get("call") ?? "Coming to the Mac",
-  ask: query.get("ask") ?? "Reply to try it early.",
+  call: query.get("call") ?? "Download today",
+  ask: query.get("ask") ?? "shuttle.siolon.com",
 };
 
 const canvas = document.querySelector("canvas");
@@ -372,39 +372,53 @@ const pane = isWide ? { x: 800, y: 232, w: 1040, h: 769.6 } : { x: 40, y: 394, w
 const keyPlace = isWide ? [300, 800] : [W / 2, 1212];
 const full = [0, 0, 1000];
 const views = {
-  needs: [0, 128, 380],
-  storefront: { card: [280, 302, 470], after: [272, 126, 512] },
-  api: { card: [280, 334, 430], after: [272, 126, 512] },
-  "web-app": { card: [280, 340, 420], note: [281, 407, 318], after: [272, 126, 512] },
-  ingest: { card: [280, 340, 430], after: [272, 126, 512] },
+  list: [0, 128, 380],
+  both: [0, 130, 672],
+  cards: { storefront: [280, 302, 470], "web-app": [281, 407, 318] },
 };
 const between = (a, b, x) => a.map((value, i) => mix(value, b[i], x));
 
+// Where the row to click stands in the window, in the order the sessions are answered.
+const rows = { storefront: [104, 269], api: [104, 269], "web-app": [104, 184], ingest: [104, 184] };
+
+const moves = [
+  { at: 29.9, beats: 1.3, view: views.list },
+  ...answers.flatMap(({ session, click, press, closeUntil }) => [
+    { at: click + 0.35, beats: 1, view: views.cards[session] ?? views.both },
+    ...(closeUntil ? [{ at: closeUntil, beats: 1, view: views.both }] : []),
+    { at: press + 0.7, beats: 1.1, view: views.list },
+  ]),
+  { at: together, beats: 1.1, view: full },
+];
+const camera = (b) => moves.reduce((view, move) => between(view, move.view, inOut(span(b, move.at, move.beats))), full);
+
+const LAG = 0.11;
+let knots;
+const prepare = () => {
+  knots = [[rise, marks.wide], ...answers.flatMap(({ session, click, press, tab, types }) => {
+    const mark = marks[session], chosen = mark.at + LAG;
+    return [
+      [click, chosen], [click + 1, chosen + BEAT],
+      ...(tab ? [[tab, mark.tab], [types - 0.1, mark.types[0] - 0.05], ...mark.types.map((time, i) => [types + i * denial.step, time])] : []),
+      [press, mark.press], [press + 1, mark.press + BEAT],
+    ];
+  }), [together, marks.working - 0.1]];
+};
 const footage = (b) => {
-  if (b < answers[0].from) return { time: marks.wide + (b - rise) * BEAT, view: between(full, views.needs, inOut(span(b, 29.9, 1.3))) };
-  const answer = answers.find((a) => b < a.to);
-  if (!answer) return { time: marks.working + 1 + (b - together) * BEAT, view: between(views.ingest.after, full, outCubic(span(b, together, 1.1))) };
-  const { card, note: noteView = card, after } = views[answer.session];
-  const pressed = marks[answer.session];
-  const near = answer.tab ? between(card, noteView, inOut(span(b, answer.tab + 0.25, 1))) : card;
-  const view = between(near, after, inOut(span(b, answer.press + 0.22, 0.75)));
-  if (!answer.types) return { time: pressed.press + (b - answer.press) * BEAT, view };
-  const knots = [[answer.from, pressed.tab - (answer.tab - answer.from) * BEAT], [answer.tab, pressed.tab], [answer.types - 0.1, pressed.types[0] - 0.05],
-    ...pressed.types.map((time, i) => [answer.types + i * 0.25, time]), [answer.press, pressed.press], [answer.to, pressed.press + (answer.to - answer.press) * BEAT]];
-  const next = knots.findIndex(([beat]) => beat > b);
+  if (b >= together) return marks.working + 1 + (b - together) * BEAT;
+  const next = Math.max(1, knots.findIndex(([beat]) => beat > b));
   const [from, to] = [knots[next - 1], knots[next]];
-  return { time: mix(from[1], to[1], (b - from[0]) / (to[0] - from[0])), view };
+  return mix(from[1], to[1], (b - from[0]) / (to[0] - from[0]));
 };
 
 const app = async (b) => {
-  const { time, view } = footage(b);
-  const shot = await picture(time);
+  const view = camera(b);
+  const shot = await picture(footage(b));
   const up = back(span(b, rise + 0.05, 1.2), 1.2);
   const down = inCubic(span(b, drawS - 0.1, 0.8));
-  const cut = answers.slice(0, 4).reduce((sum, { from }) => sum + (b >= from ? 0.035 * Math.exp(-(b - from) * 6) : 0), 0);
   const hit = answers.reduce((sum, { press }) => sum + wobble(b, press, 0.022, 2.2), 0);
   const small = isWide ? 0.8 : 0.82;
-  const size = (1 + cut + hit) * mix(1, small, inOut(span(b, together + 0.1, 1.2)));
+  const size = (1 + hit) * mix(1, small, inOut(span(b, together + 0.1, 1.2)));
   const y = mix(H + 60 - pane.y, 0, up) + down * H;
   c.save();
   c.translate(pane.x + pane.w / 2, pane.y + pane.h / 2 + y + (isWide ? -10 : 20) * span(b, together, 1));
@@ -432,11 +446,53 @@ const app = async (b) => {
     ["#ff5f57", "#febc2e", "#28c840"].forEach((paint, i) => { c.fillStyle = paint; c.beginPath(); c.arc(25 + i * 20, 24, 6.4, 0, Math.PI * 2); c.fill(); });
     c.restore();
   }
+  pointer(b, view, scale);
   c.restore();
   c.lineWidth = 2;
   c.strokeStyle = "rgb(38 35 29 / .16)";
   round(0, 0, pane.w, pane.h, 26);
   c.stroke();
+  c.restore();
+};
+
+const pointer = (b, [vx, vy], scale) => {
+  const answer = answers.findLast((a) => b >= a.from);
+  if (!answer || b > answer.click + 1.5) return;
+  const { session, from, click, thread } = answer;
+  const [rx, ry] = rows[session];
+  const p = inOut(span(b, from + 0.2, click - from - 0.55));
+  const x = (mix(330, rx, p) - vx) * scale, y = (mix(ry + 190, ry, p) - 34 * Math.sin(Math.PI * p) - vy) * scale;
+  const down = b < click ? inCubic(span(b, click - 0.12, 0.12)) : 1 - outCubic(span(b, click + 0.08, 0.35));
+  const ring = span(b, click, 0.8);
+  c.save();
+  c.globalAlpha = span(b, from + 0.1, 0.25) * (1 - span(b, click + 0.9, 0.4));
+  if (ring > 0 && ring < 1) {
+    c.save();
+    c.globalAlpha *= 1 - ring;
+    c.strokeStyle = color[thread];
+    c.lineWidth = 12 * (1 - ring) + 2;
+    c.beginPath();
+    c.arc(x, y, 16 + 84 * outCubic(ring), 0, Math.PI * 2);
+    c.stroke();
+    c.restore();
+  }
+  const size = (isWide ? 3.1 : 3.4) * (1 - 0.16 * down);
+  c.translate(x, y);
+  c.scale(size, size);
+  c.beginPath();
+  c.moveTo(0, 0);
+  for (const point of [[0, 17], [4, 13.2], [6.7, 19.4], [9.5, 18.2], [6.8, 12.1], [12.2, 12.1]]) c.lineTo(...point);
+  c.closePath();
+  c.lineJoin = "round";
+  c.shadowColor = "rgb(20 30 45 / .35)";
+  c.shadowBlur = 14;
+  c.shadowOffsetY = 5;
+  c.lineWidth = 2.6;
+  c.strokeStyle = white;
+  c.stroke();
+  c.shadowColor = "transparent";
+  c.fillStyle = "#14283c";
+  c.fill();
   c.restore();
 };
 
@@ -470,15 +526,18 @@ const lookers = (b) => {
 };
 
 const keycap = (b) => {
-  const answer = answers.find((a) => b < a.to) ?? answers.at(-1);
-  if (b < answers[0].from + 0.3 || b > together + 0.2) return;
-  const isTab = answer.tab && b < answer.types - 0.25;
-  const label = isTab ? "tab" : answer.key;
-  const enter = back(span(b, answers[0].from + 0.3, 0.6)) * (1 - inCubic(span(b, together - 0.2, 0.4)));
-  const press = (at) => (b < at ? inCubic(span(b, at - 0.12, 0.12)) : 1 - outCubic(span(b, at + 0.1, 0.35)));
-  let down = press(answer.press);
-  if (answer.tab) down = Math.max(down, press(answer.tab));
-  if (answer.types && b >= answer.types && b < answer.types + 3) down = Math.max(down, 0.45 * (1 - ((b - answer.types) % 0.25) / 0.25));
+  const answer = answers.findLast((a) => b >= a.click + 0.5);
+  if (!answer || b > answer.press + 1.4) return;
+  const { click, press, tab, types, key } = answer;
+  const letter = types ? Math.floor((b - types + 0.06) / denial.step) : -1;
+  const isTab = tab && b < tab + 0.45;
+  const isTyping = types && !isTab && letter < denial.text.length;
+  const typed = denial.text[Math.max(0, letter)];
+  const label = isTab ? "tab" : isTyping ? (typed === " " ? "space" : typed.toUpperCase()) : key;
+  const enter = back(span(b, click + 0.5, 0.6)) * (1 - inCubic(span(b, press + 1, 0.4)));
+  const hit = (at) => (b < at ? inCubic(span(b, at - 0.12, 0.12)) : 1 - outCubic(span(b, at + 0.1, 0.35)));
+  let down = Math.max(hit(press), tab ? hit(tab) : 0);
+  if (isTyping && letter >= 0) down = Math.max(down, 0.7 * (1 - clamp((b - types - letter * denial.step) / denial.step)));
   const [x, y] = keyPlace;
   const h = isWide ? 190 : 116, w = label.length > 1 ? h * (label.length > 3 ? 2.35 : 1.6) : h * 1.06;
   const lift = (isWide ? 26 : 19) * (1 - down);
@@ -512,11 +571,9 @@ const appTitles = (b) => {
     const lines = isWide ? text.split("|") : [text.replaceAll("|", " ")];
     lines.forEach((part, i) => wrapPop(part, x, y + i * line, isWide ? wideSize : Math.min(size, 1900 / part.length), b, from + i * 0.18, { until, paint, align, gap }));
   };
-  split("Now|you know.", rise + 0.9, 31.7, ink);
-  const lit = answers.filter(({ press }) => b >= press + 0.3).at(-1)?.thread;
+  const lit = answers.findLast(({ press }) => b >= press + 0.3)?.thread;
   const paint = b < together && (lit === 0 || lit === 3) ? cream : ink;
-  const says = ["Read it.|Allow it.", "Pick|one.", "Or say|no.", "Next!"];
-  answers.forEach(({ from, to }, i) => split(says[i], from + 0.02, to - 0.2, paint));
+  says.forEach(({ text, from, until }) => split(text, from, until, paint));
   split("Claude Code|and Codex.", together + 0.1, windowLine - 0.2, ink, 0.1, 100);
   split("One|window.", windowLine, drawS - 0.2, ink);
 };
@@ -699,9 +756,10 @@ for (const line of text.trim().split("\n")) {
   if (name === "wide" || name === "working") marks[name] = time;
   else if (name === "press") { if (current.press) current.tab = current.press; current.press = time; }
   else if (name === "type") (current.types ??= []).push(time);
-  else if (name !== "frames" && !line.includes("pictures")) marks[name] = current = {};
+  else if (name !== "frames" && !line.includes("pictures")) marks[name] = current = { at: time };
 }
 marks.frames = Number(query.get("frames") ?? 2000);
+prepare();
 await Promise.all([document.fonts.load('400 40px "Tilt Warp"'), document.fonts.load("600 40px Figtree"), document.fonts.load("700 40px Figtree")]);
 
 window.frame = async (seconds) => { await draw(seconds); return canvas.toDataURL("image/jpeg", 0.97); };
