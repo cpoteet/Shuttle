@@ -56,6 +56,38 @@ final class WorkspaceStatusTests {
         ])))
     }
 
+    // MARK: - Opening at a message
+
+    @Test func openingAtAnItemSetsTheTargetUntilAnythingElseOpens() {
+        let workspace = makeWorkspace()
+        let project = workspace.addProject(folder)
+        let ref = workspace.newSession(in: project.id, engine: .fake)
+        let other = workspace.newSession(in: project.id, engine: .fake)
+        let count = workspace.openCount
+
+        workspace.open(ref, at: "assistant-x")
+        let first = workspace.threadTarget
+        #expect(workspace.selection == ref)
+        #expect(workspace.openCount == count + 1)
+        #expect(first?.ref == ref && first?.itemID == "assistant-x")
+
+        workspace.open(ref, at: "assistant-x")
+        #expect(workspace.threadTarget != first)
+
+        workspace.open(ref)
+        #expect(workspace.threadTarget == nil)
+
+        workspace.open(ref, at: "assistant-x")
+        workspace.wentTo(ThreadTarget(ref: ref, itemID: "assistant-x", request: 0))
+        #expect(workspace.threadTarget != nil, "an earlier one")
+        workspace.wentTo(workspace.threadTarget!)
+        #expect(workspace.threadTarget == nil)
+
+        workspace.open(ref, at: "assistant-x")
+        workspace.selection = other
+        #expect(workspace.threadTarget == nil)
+    }
+
     // MARK: - Status and groups
 
     @Test func statusPrecedence() async {
@@ -365,7 +397,7 @@ final class WorkspaceStatusTests {
     }
 }
 
-private final class StatusClock: Sendable {
+final class StatusClock: Sendable {
     private let value = Mutex(Date(timeIntervalSince1970: 0))
 
     var date: Date { value.withLock { $0 } }

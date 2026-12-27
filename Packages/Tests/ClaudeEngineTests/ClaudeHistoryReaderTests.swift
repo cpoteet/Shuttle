@@ -30,6 +30,36 @@ import Testing
         return data
     }
 
+    // MARK: - Search
+
+    @Test func whatASearchFindsIsAnItemOfTheThread() throws {
+        var found = 0
+        for url in try #require(Bundle.module.urls(forResourcesWithExtension: "jsonl", subdirectory: "Fixtures")) {
+            let entries = ClaudeHistoryReader.entries(from: try Data(contentsOf: url))
+            let passages = SearchPassage.all(in: entries)
+            let items = Set(Self.loaded(entries).items.map(\.id))
+            #expect(Set(passages.map(\.itemID)).isSubset(of: items), "\(url.lastPathComponent)")
+            found += passages.count
+        }
+        #expect(found > 50)
+    }
+
+    /// A session that is still open shows the live one, and the index has the saved one.
+    @Test func aCommandsAnswerHasOneIDLiveAndSaved() throws {
+        func answers(_ events: [EngineEvent]) -> [String] {
+            events.compactMap { if case .commandOutput(let id, _) = $0 { id } else { nil } }
+        }
+        let live = try String(decoding: Self.fixture("claude-history-session-live", "ndjson"), as: UTF8.self)
+            .split(separator: "\n").flatMap { line -> [EngineEvent] in
+                guard case .commandOutput(let id, let text) = ClaudeWireEvent.decode(Data(line.utf8)) else { return [] }
+                return [.commandOutput(id: id, text: text)]
+            }
+        let saved = ClaudeHistoryReader.entries(from: try Self.fixture("claude-history-session", "jsonl"))
+            .compactMap { if case .event(let event) = $0 { event } else { nil } }
+        #expect(!answers(live).isEmpty)
+        #expect(Set(answers(live)).isSubset(of: answers(saved)))
+    }
+
     // MARK: - Live, replayed as Shuttle records it
 
     /// The command names the replayed session's catalog routes.

@@ -95,7 +95,7 @@ import Testing
     static let hoveredReturnChoice = box.with("Return's choice under the pointer", ActivityPalette.returnChoiceHover)
     static let litRow = panel.with("a row that just changed", ActivityPalette.lit)
     static let sidebarRow = panel.with("sidebar row under the pointer", ComposerLook.hoverFill)
-    static let searchField = window.with("sidebar search field", ActivityPalette.searchField)
+    static let foundWords = box.with("words found", ActivityPalette.selected)
     static let bubble = window.with("sent message bubble", ShuttleTheme.bubble)
     static let hoveredChip = window.with("hovered task chip", ActivityPalette.taskChip.opacity(0.8))
 
@@ -139,8 +139,8 @@ import Testing
         Pair("panel secondary", ActivityPalette.secondary, on: activity + [hover, highlightedRow, logBox], text),
         Pair("panel value", ActivityPalette.value, on: [panel], text),
         Pair("new session text", ActivityPalette.text, on: [panel, sidebarRow], text),
-        Pair("search text", .primary, on: [searchField], text),
-        Pair("search icon", ActivityPalette.value, on: [searchField], muted),
+        Pair("search placeholder", ActivityPalette.muted, on: [box], muted),
+        Pair("search icon", ActivityPalette.value, on: [box], muted),
         Pair("text on a lit row", ActivityPalette.text, on: [litRow], text),
         Pair("secondary on a lit row", ActivityPalette.secondary, on: [litRow], text),
         Pair("log text", ActivityPalette.logText, on: [logBox], text),
@@ -155,7 +155,7 @@ import Testing
         Pair("task chip time", ActivityPalette.taskChipElapsed, on: [chip, hoveredChip], text),
 
         Pair("text", ActivityPalette.text, on: thread + codeLines + [openChip, inlineCode, bubble, panelBubble], text),
-        Pair("text on gold", ActivityPalette.text, on: [selectedRow, pickedAnswer, goldBadge], text),
+        Pair("text on gold", ActivityPalette.text, on: [selectedRow, pickedAnswer, goldBadge, foundWords], text),
         Pair("on the accent", ActivityPalette.onAccent, on: [accent], text),
         Pair("text on Return's choice", ActivityPalette.text, on: [returnChoice, hoveredReturnChoice], text),
         Pair("secondary on Return's choice", ActivityPalette.secondary, on: [returnChoice], text),

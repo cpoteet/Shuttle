@@ -20,7 +20,7 @@ struct ShuttleApp: App {
         }
         .defaultSize(width: 1240, height: 780)
         .defaultLaunchBehavior(.presented)
-        .commands { ShuttleCommands() }
+        .commands { ShuttleCommands(search: appDelegate.search) }
 
         Settings {
             SettingsRoot(workspace: appDelegate.workspace, notifications: appDelegate.notifications)
@@ -35,7 +35,7 @@ private struct MainWindowRoot: View {
 
     var body: some View {
         MainWindow(workspace: appDelegate.workspace, notices: appDelegate.notices, intake: appDelegate.intake,
-                   pasteFallback: appDelegate.pasteFallback)
+                   search: appDelegate.search, pasteFallback: appDelegate.pasteFallback)
             .onAppear {
                 appDelegate.openMainWindow = { openWindow(id: AppDelegate.mainWindowID) }
             }
@@ -43,6 +43,8 @@ private struct MainWindowRoot: View {
 }
 
 private struct ShuttleCommands: Commands {
+    let search: SessionSearch
+
     @FocusedValue(\.sidebarActions) private var sidebar
     @FocusedValue(\.composerActions) private var composer
     @AppStorage(ThreadDensity.storageKey) private var density = ThreadDensity.defaultValue
@@ -65,9 +67,11 @@ private struct ShuttleCommands: Commands {
                 .disabled(composer == nil)
         }
         CommandGroup(before: .textEditing) {
-            Button("Search Sessions") { sidebar?.focusSearch() }
-                .keyboardShortcut("f")
-                .disabled(sidebar == nil)
+            Button("Search Sessions") {
+                if !search.isOpen { openWindow(id: AppDelegate.mainWindowID) }
+                search.opened()
+            }
+            .keyboardShortcut("f")
         }
         CommandGroup(after: .sidebar) {
             Picker("Show Tool Activity", selection: $density) {
@@ -89,6 +93,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let workspace: Workspace
     private let drift: DriftRecorder
     let intake: AttachmentIntake
+    let search: SessionSearch
     let pasteFallback = ComposerPasteFallback()
     var openMainWindow: (() -> Void)?
     let notifications = NotificationService()
@@ -115,6 +120,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         workspace = Workspace(engines: [ClaudeEngine(drift: drift), CodexEngine(drift: drift)], storage: storage,
                               drift: drift, releases: HomebrewReleases())
         #endif
+        search = SessionSearch(workspace: workspace, file: storage.appending(path: "search.sqlite"))
         intake = AttachmentIntake(store: storage.appending(path: "Attachments", directoryHint: .isDirectory))
         super.init()
         workspace.startWatchingHistory()

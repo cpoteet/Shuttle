@@ -1025,23 +1025,6 @@ final class WorkspaceTests {
         workspace.terminateAllNow()
     }
 
-    @Test func searchNeedsEveryTerm() async {
-        engine.list(newID(), title: "Fix sidebar bug", in: folderA)
-        engine.list(newID(), title: "Sidebar search", in: folderA)
-        engine.list(newID(), title: "Other", in: folderB)
-        let workspace = makeWorkspace()
-        let a = workspace.addProject(folderA)
-        _ = workspace.addProject(folderB)
-        await workspace.refresh()
-        let found = workspace.filtered("side bug")
-        #expect(found.keys.sorted() == [a.id])
-        #expect(found[a.id]?.map(\.title) == ["Fix sidebar bug"])
-        #expect(workspace.filtered("SIDEBAR")[a.id]?.count == 2)
-        #expect(workspace.filtered("") == workspace.sessions)
-        #expect(workspace.filtered("  ") == workspace.sessions)
-        #expect(workspace.filtered("nothing").isEmpty)
-    }
-
     @Test func unreadableStoreStartsEmpty() throws {
         let file = storage.appending(path: "workspace.json")
         let setAside = storage.appending(path: "workspace.json.unreadable")

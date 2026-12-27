@@ -26,10 +26,10 @@ struct SidebarFamiliesTests {
         (1...count).map { "\(parent)\($0)<\(parent)" }
     }
 
-    private func list(_ names: [String], limit: Int = 3, isSearching: Bool = false, isFlat: Bool = false,
+    private func list(_ names: [String], limit: Int = 3, isFlat: Bool = false,
                       open: Set<String> = [], limits: [String: Int] = [:], keeping kept: Set<String> = [])
         -> SidebarSessions {
-        SidebarSessions(Self.sessions(names), limit: limit, isSearching: isSearching, isFlat: isFlat,
+        SidebarSessions(Self.sessions(names), limit: limit, isFlat: isFlat,
                         folds: SidebarSessions.Folds(open: open, limits: limits)) { kept.contains($0.sessionID) }
     }
 
@@ -91,9 +91,8 @@ struct SidebarFamiliesTests {
         #expect(list(names, keeping: ["p1"]).moreLimit == 8)
     }
 
-    @Test func aSearchAndTheStatusAreaAreFlat() {
+    @Test func theStatusAreaIsFlat() {
         let names = ["p1<p", "a", "p", "p2<p", "b"]
-        #expect(drawn(list(names, isSearching: true, open: ["p"])) == ["p1", "a", "p", "p2", "b"])
         #expect(drawn(list(names, isFlat: true, open: ["p"])) == ["p1", "a", "p"])
     }
 

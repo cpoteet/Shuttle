@@ -42,16 +42,19 @@ struct RealHistoryTests {
         }
         var entryCount = 0
         var messages: [UserMessage] = []
+        var passages = 0
         for thread in newest {
             let entries = try await engine.history(of: thread.id, in: thread.folder)
             entryCount += entries.count
+            passages += SearchPassage.all(in: entries).count
             messages += entries.compactMap { if case .userMessage(let message) = $0 { message } else { nil } }
         }
         let timed = messages.filter { $0.sentAt != nil }.count
         // Codex leaves the time out of some; see docs/notes/implementation-notes.md#cli-checks
         try #require(!messages.isEmpty, "\(newest.count) threads and no message read")
         try #require(timed > 0, "none of \(messages.count) messages has a time")
-        print("REAL HISTORY codex: \(newest.count) threads, \(entryCount) entries, "
+        try #require(passages > messages.count, "a search finds only \(passages) texts")
+        print("REAL HISTORY codex: \(newest.count) threads, \(entryCount) entries, \(passages) texts to search, "
             + "\(timed) of \(messages.count) messages with a time")
     }
 }

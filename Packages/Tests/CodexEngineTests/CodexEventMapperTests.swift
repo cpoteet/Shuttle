@@ -673,6 +673,22 @@ enum Settings {
 }
 
 @MainActor @Suite struct CodexHistoryModelTests {
+    @Test func whatASearchFindsIsAnItemOfTheThread() throws {
+        let recorded = try #require(MapperHarness.result("codex-thread-read", line: 12)["data"]?.arrayValue)
+        let made: JSONValue = ["id": "p", "status": "completed", "durationMs": 5, "items": [
+            ["id": "01a29547-0000-7000-8000-0000000000a1", "type": "userMessage", "content": [["type": "text", "text": "Plan it"]]],
+            ["id": "p1", "type": "plan", "text": "1. Read the code"],
+        ]]
+        let entries = CodexEventMapper.historyEntries(turns: recorded + [made])
+        let passages = SearchPassage.all(in: entries)
+        let model = SessionModel()
+        model.loadHistory(entries)
+        #expect(Set(passages.map(\.itemID)).isSubset(of: model.items.map(\.id)))
+        #expect(passages.contains { $0.speaker == .user && $0.text == "Plan it" })
+        #expect(passages.contains { $0.speaker == .agent && $0.text == "1. Read the code" })
+        #expect(passages.count > 4)
+    }
+
     @Test func failedTurnInHistoryLeavesNoError() {
         let turns: [JSONValue] = [
             ["id": "a", "status": "failed", "durationMs": 5, "error": ["message": "model not found"], "items": []],

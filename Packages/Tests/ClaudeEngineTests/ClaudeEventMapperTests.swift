@@ -161,7 +161,7 @@ import Testing
         let all = try events(fixture: "claude-slash-commands")
         let outputs = commandOutputs(all)
         #expect(outputs.count == 9)
-        #expect(outputs.first?.id == "f81895c1-396c-4d1f-b0f5-9cd9b9ace455")
+        #expect(outputs.first?.id == "75b0865a-0b6e-4529-b8bb-a91f02293b38")
         #expect(outputs.first?.text.hasPrefix("## Context Usage") == true)
         let texts = outputs.map(\.text)
         #expect(texts.contains("/help isn't available in this environment."))

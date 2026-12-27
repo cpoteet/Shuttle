@@ -196,7 +196,6 @@ final class WorkspaceNoFolderTests {
         engine.list("s1", in: workspace.noFolder.folder)
         await workspace.refresh()
         #expect(workspace.sessions[Project.noFolderID]?.map(\.ref) == [ref("s1")])
-        #expect(workspace.filtered("listed")[Project.noFolderID]?.count == 1)
 
         workspace.startWatchingHistory(streamingEvents: false)
         await workspace.historyDirectoriesResolved()

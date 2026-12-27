@@ -1106,8 +1106,7 @@ a card's handler from the moment the card appeared and would keep that moment's 
 `KeyEventGate`, or an event that arrives twice would go back and then deny.
 
 With neither of them focused, or a focused view that has no use for Escape, the key reaches the detail's Back button by
-its `.cancelAction` shortcut. The sidebar's search field clears its text first. Open menus and sheets take the key
-before the window sees it.
+its `.cancelAction` shortcut. Open menus, the search window and sheets take the key before the window sees it.
 
 A held Escape counts once. Its repeats come by three ways: the box passes the flag on, a card's text field runs its exit
 command again for each one, and a focused card leaves them to the Back button. So the cards and the button read the flag
@@ -1840,6 +1839,9 @@ each resize the window is moved up onto its screen (`WindowFit`).
 
 ## Local command output
 
+Its id is the line's `uuid`, which is also the saved line's, and not the message's `id`, so a search finds it in a session
+that is still open.
+
 A local command (`/context`, `/model`, `/config`, an unavailable command) answers with an `assistant` line whose
 `message.model` is `<synthetic>` and which carries `local_command_source` (spike Q12 §3). It becomes
 `.commandOutput(id: <message id>, text:)`, never `.assistantText`, with `<local-command-stdout>` tags removed. A
@@ -2301,6 +2303,28 @@ end. Its dot means the agent added something since (`ScrollTrigger.hasNews`; a c
 come with it) and goes near the end. `ThreadEnd` holds both and only the button reads it, so scrolling never rebuilds the thread.
 Where the panel lies over the thread, the button and the new session's start keep to the part left free
 (`widthUnderPanel`), and the start is left out below 260 pt.
+
+## Opening at a message
+
+`Workspace.open(_:at:)` leaves a `ThreadTarget`, which anything else opened clears. `ThreadJump` takes the thread there.
+The row is the item's own, the work row it is folded into, or for an item that "Answers only" hides the next row of its
+turn, else the one before.
+
+`scrollTo(id:)` alone lands exactly in a thread that is laid out whole, and in a lazy one up to 1,600 rows. From 2,400
+rows it does nothing for some places (hosted probe, 2026-12-27). So when the row isn't laid out after 30 ms, the thread
+goes near it, to the part of its height that the row's number says and then around that (`ThreadJump.guess`), and asks
+again. The row then reports where it starts (`FoundRow`), and the thread goes 24 pt above that, or to its end.
+
+It stops following first. Whatever the reader does with the thread ends a jump on its way: a scroll, a send, a row
+opened, "Jump to latest". The thread tells the workspace once it has taken the target, so a window that opens again
+doesn't go there again.
+
+**Cost.** Only the goal row has a view for all this, and it is built anew when it becomes the goal, which closes a row
+the reader had opened. The first version gave every row a background and `onAppear`, and each row read the jump, which
+SwiftUI tracks: a streamed reply took 9% more instructions and a sent message 10%, with 200 rows. Now it is 3% and 2%, CPU
+time as before, and nothing for scrolling (`scripts/perf.sh`, 2026-12-27). `ThreadView` reads the jump once for all rows.
+
+The mark stays 2 s: an outline behind the row, or the edge of a message's bubble.
 
 ## What a streamed word costs
 
@@ -2810,8 +2834,52 @@ throws; it is not hosted, so nothing counts, saves or suspends it. The idle chec
 fetch of the same project and engine started is dropped, so an older listing never brings back a session a newer one (or
 a delete) no longer has, and one engine's refresh never drops another's answer.
 
-**Search.** Every whitespace-separated term must appear in the title (`localizedStandardContains`, so case and
-diacritics are ignored); projects with no match are left out, and an empty query returns everything.
+## Search
+
+Spec: `docs/superpowers/specs/2026-12-27-session-search-design.md`. `SessionSearch` holds what the search window shows
+and does nothing while that is closed. `SearchIndex` keeps the text of every session in `search.sqlite` beside
+`workspace.json`, in SQLite's full-text search (FTS5), which comes with macOS.
+
+**What is searched** is what the thread shows as conversation in every density: `SearchPassage.all(in:)` takes the
+user's messages, replies, answers to slash commands (`.commandOutput`), lines about other sessions with their text, and
+questions and plans. Claude keeps a question's and a plan's text in the call's result, Codex in its input, so both are
+read. It goes by the entries of `AgentEngine.history(of:in:)`, so rewound messages are out without a rule of their own,
+and names each passage by its `ThreadItem`'s id, not the event's.
+
+**One rule for titles and messages.** `SearchWords` cuts what was typed at white space, and each word at its signs:
+`session.ts` is `session` followed by a word that starts with `ts`. It makes the FTS query from that, each part quoted,
+so nothing typed is query syntax. It also finds the words in titles and snippets, for the marks. Its idea of a letter
+follows FTS5's `unicode61` closely enough. The words go into the query as typed, not folded, since Foundation makes
+"ss" of ß and takes the accent off ή, and FTS5 doesn't; text without spaces, such as Japanese, is one word there and is found from its
+start only.
+
+**The database.** A passage's row number is its session's number times 2²⁴ plus its place, so that a session's passages are
+one range, which is how they are deleted: FTS5 has no index on its other columns. `ORDER BY rank, rowid DESC` then gives
+the best message first and of equals the newest. The snippets come from one more reading for all sessions together: one
+query for each took 210 ms for a single letter over 119 sessions, together they take 11 ms. The file is checked when it opens (`quick_check`, about 10 ms); one that is
+damaged or has another `user_version` is deleted and filled again. It is made with mode 0600 before SQLite sees it, and
+SQLite gives its journal the same.
+
+**Keeping it current** happens as the window opens. A session is read again when `updatedAt` isn't what was stored,
+whole, four at a time (measured: 203 Claude sessions take 10.5 s one by one, 2.9 s by fours). The stamp is left out when
+the reading began less than 2 s after `updatedAt`, since Codex gives whole seconds and the agent may still be writing. A
+session is dropped only when its agent has listed every section and it isn't there (`listedForSearch`). An agent that
+hasn't answered yet, as right after launch, is asked for again every 0.5 s while the window is open. Closing cancels
+what hasn't begun; what is in hand is stored. The database is closed with the window.
+
+**The chosen result** goes back to the top with each new query, and stays the same session when readings bring more
+results. Return waits for the results of what was typed last.
+
+## Search window
+
+`SearchPanel` puts the search in a panel of its own, as the menus are, and not in an overlay: an approval card or the
+message box takes the focus in its window when it appears, and what was typed next would go there. The dimming is an
+overlay in the main window, so the toolbar isn't dimmed; a click anywhere in that window closes the search and does
+nothing else. An open menu closes first: its key monitor sees every key of the app. The panel is a child window, so it moves and hides with its parent, and stays when another app comes to
+the front. `SearchField` gets the arrows, Return and Escape as commands (`doCommandBy`), which AppKit doesn't send while
+an input method is composing. The menu's ⌘F goes to `SessionSearch` itself and not through a focused scene value, which
+the panel would hide; without a window it opens one first. ⌘F while it is open gives it the keys back and selects its
+text.
 
 ## Session titles
 
@@ -2964,7 +3032,7 @@ The reader takes off every reminder at the start of a message, so a brief that b
 order; the kept ones are the selected session and every active one (`Workspace.isActive`). The limit starts at 3.
 "Show more" adds 5 while something is hidden; "Show fewer" returns it to 3 while the section has more than 3 sessions
 and a raised limit. Limits are view state by project id, held by `SidebarView` so collapsing a section keeps them, and
-not saved. While searching, every match shows and neither row does. Each section's rows are their own view
+not saved. Each section's rows are their own view
 (`SectionRows`), which alone reads the sessions' activity, so a session that starts working redraws one section.
 Neither row can be selected, so the arrow keys pass over them.
 
@@ -2972,7 +3040,7 @@ Neither row can be selected, so the arrow keys pass over them.
 would, and only its parent counts toward the section's limit. It is kept past that limit when any session in it is
 selected or active, since a closed parent speaks for them. An open parent shows 5, then its own "Show more" and "Show
 fewer". Which parents are open is in user defaults by session id (`sidebarOpenParents`); their limits are view state.
-Side chats fold like sub-sessions. Searching and the status area's "Finished" are flat (`isSearching`, `isFlat`). The
+Side chats fold like sub-sessions. The status area's "Finished" is flat (`isFlat`). The
 rows and the folder drag both take their list from the same initializer, so the drag counts the rows that show.
 
 A closed parent's status is the most urgent in its family (`status(of:hiding:)`): approval, question, error, working,
@@ -2986,8 +3054,8 @@ the button's release from the event queue, which `NSWindow.sendEvent` passes by;
 then goes astray. In an app that runs its event loop the chevron, the row and "Show more" each do only their own part
 (checked 2026-12-25 with posted events).
 
-`StatusArea` is the list's first content, so it scrolls with the folders; it is gone while nothing happens and while
-searching. Its rows are buttons that can't be selected: a session shown twice under one selection value would make the
+`StatusArea` is the list's first content, so it scrolls with the folders; it is gone while nothing happens. Its rows
+are buttons that can't be selected: a session shown twice under one selection value would make the
 list pick either row, and the arrow keys would walk through the area. A click goes through `Workspace.open`, which also
 counts a session that was selected already as seen. "Finished" uses `SidebarSessions` for its length. The current step
 is read in `StatusDetail` alone, so a new step redraws one line; a change in a task's row works out the groups again.
@@ -3034,7 +3102,6 @@ Three ways that didn't work, tried 2026-12-24 on macOS 27.3:
 - A `DragGesture` in place of a system drag: it stops without an end once the list scrolls.
 
 `folderRowDrop` goes inside `sidebarRow()`: outside it the row loses its insets, and the list makes it 8 points taller.
-While searching there is no drag and no "Move Up" or "Move Down", since folders are hidden.
 
 ## Folder threads
 
@@ -3613,8 +3680,8 @@ One `Window` scene, and the [Settings](#settings) window. The app delegate build
 (the only place they are named; storage: see [Shuttle and Shuttle Dev](#shuttle-and-shuttle-dev)) and the `AttachmentIntake` (store
 `<storage>/Attachments/`) and owns them for the app's life, so closing the window closes no session; the app keeps
 running with no window, and a Dock click opens it again through the `openWindow` action the window captured when it
-first appeared, also when only Settings is open. The sidebar's New session and search are reached from the menus
-through a focused scene value, so ⌘N and ⌘F work wherever focus is in the window. A new session uses
+first appeared, also when only Settings is open. The sidebar's New session is reached from the menus
+through a focused scene value, so ⌘N works wherever focus is in the window. A new session uses
 `Workspace.newSessionEngine` (the agent last used) and starts with what Settings has for that agent (see [Session
 defaults](#session-defaults)); for the rest the agent's own config decides, and the chips show what it reports. The
 delete confirmation shows the session engine's `deletedHistoryNote`, or "It has no saved history."

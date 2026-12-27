@@ -123,6 +123,7 @@ feature is tested on sessions recorded from older versions and nothing looks at 
 | Pictures in a reply (`--append-system-prompt`) | | `aPictureIsShownInTheReply` |
 | Artifacts, sent files in Outputs and drawings: tested on the shapes of saved Claude app sessions, since `-p` offers no such tool | | |
 | Saved history: list, read, resume, the time a message was sent | Recent history | `historyMatchesTheLiveThread`, `resumeContinuesHistory` |
+| Searching conversations: reads saved history as above, and nothing else from the CLI | Recent history | |
 | Messages removed by a rewind stay out of saved history (`parentUuid`) | | `messagesRemovedByARewindStayAway` (through `--resume-session-at`; `/rewind` itself is recorded only) |
 | Sub-sessions the desktop app started, folded under their parent (its own files, not the CLI's) | Recent history (`DesktopFilesTests`, a warning only) | |
 | A refused call still marked after reopening (`permissionDecision` on the saved line): not checked, free or live | | |
@@ -185,6 +186,7 @@ notice for servers that failed or need a sign-in, and a switch to another model 
 | No folder: after reopening | | `noFolderAsksAfterReopening` |
 | No folder: save elsewhere | | `noFolderSaveElsewhere` |
 | Saved history: list, read, archive, the time a message was sent | Recent history | `liveClientIDSurvivesHistory`, `liveListAndArchive` |
+| Searching conversations: reads saved history as above, and nothing else from the CLI | Recent history | |
 
 Recorded only: file approvals (`record_codex.py --scenario approval` re-records them), the two list entries of a
 thread after `thread/revert`, warnings, and running a plugin's

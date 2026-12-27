@@ -80,16 +80,6 @@ struct SidebarSurfaceTests {
         sidebar.addSession()
         await until { sidebar.table?.numberOfRows == 5 }
         #expect(isPlain())
-
-        let field = try #require(Self.searchField(in: sidebar.host))
-        for search in ["nothing has this title", ""] {
-            field.stringValue = search
-            field.delegate?.controlTextDidChange?(Notification(name: NSControl.textDidChangeNotification,
-                                                               object: field))
-            await until { (sidebar.table?.numberOfRows == 1) == !search.isEmpty }
-            try await Task.sleep(for: .milliseconds(100))
-            #expect(isPlain(), "searching for \"\(search)\"")
-        }
     }
 
     @Test(arguments: [(NSAppearance.Name.aqua, 0xF9DFA3), (.darkAqua, 0x54461F)])
@@ -106,9 +96,5 @@ struct SidebarSurfaceTests {
 
     private static func isNear(_ pixel: [Int], _ hex: Int) -> Bool {
         zip(pixel, [(hex >> 16) & 0xFF, (hex >> 8) & 0xFF, hex & 0xFF, 0xFF]).allSatisfy { abs($0 - $1) <= 2 }
-    }
-
-    private static func searchField(in view: NSView) -> NSSearchField? {
-        (view as? NSSearchField) ?? view.subviews.lazy.compactMap { searchField(in: $0) }.first
     }
 }

@@ -6,7 +6,6 @@ import SwiftUI
 
 public struct SidebarActions {
     public let newSession: () -> Void
-    public let focusSearch: () -> Void
 }
 
 extension FocusedValues {
@@ -20,13 +19,12 @@ public struct SidebarView: View {
     private let onDeleteFinished: () -> Void
     private let onSettings: () -> Void
     private let onFork: (SessionRef) -> Void
+    private let onSearch: () -> Void
 
     @AppStorage("sidebarExpandedProjects") private var expandedProjectsJSON = "[]"
     /// By session id.
     @AppStorage("sidebarOpenParents") private var openParentsJSON = "[]"
 
-    @State private var searchText = ""
-    @State private var searchFocusRequest = 0
     @State private var limits: [UUID: Int] = [:]
     @State private var familyLimits: [String: Int] = [:]
     @State private var finishedLimit = SidebarSessions.short
@@ -41,20 +39,21 @@ public struct SidebarView: View {
 
     public init(workspace: Workspace, notices: InAppNotices = InAppNotices(), advisories: [String] = [],
                 onDeleteFinished: @escaping () -> Void = {}, onSettings: @escaping () -> Void = {},
-                onFork: @escaping (SessionRef) -> Void = { _ in }) {
+                onFork: @escaping (SessionRef) -> Void = { _ in }, onSearch: @escaping () -> Void = {}) {
         self.workspace = workspace
         self.notices = notices
         self.advisories = advisories
         self.onDeleteFinished = onDeleteFinished
         self.onSettings = onSettings
         self.onFork = onFork
+        self.onSearch = onSearch
     }
 
     public var body: some View {
         VStack(spacing: 0) {
-            VStack(spacing: 10) {
+            HStack(spacing: 2) {
                 newSessionRow
-                searchRow
+                searchButton
             }
             .padding(.horizontal, 10)
             .padding(.top, 8)
@@ -67,8 +66,7 @@ public struct SidebarView: View {
                           onSettings: onSettings)
         }
         .background { SidebarSurface() }
-        .focusedSceneValue(\.sidebarActions, SidebarActions(newSession: newSession,
-                                                            focusSearch: { searchFocusRequest &+= 1 }))
+        .focusedSceneValue(\.sidebarActions, SidebarActions(newSession: newSession))
         .onChange(of: chosenProjectID, initial: true) { _, id in
             if let id { setExpanded(id, true) }
         }
@@ -118,53 +116,37 @@ public struct SidebarView: View {
         .help("New session (⌘N)")
     }
 
-    private var searchRow: some View {
-        HStack(spacing: 8) {
+    private var searchButton: some View {
+        Button(action: onSearch) {
             Image(systemName: "magnifyingglass")
-                .font(.symbol(12, .medium))
-                .foregroundStyle(ActivityPalette.value)
-                .frame(width: 14)
-                .accessibilityHidden(true)
-            SidebarSearchField(text: $searchText, focusRequest: searchFocusRequest)
+                .font(.symbol(13, .medium))
+                .foregroundStyle(ActivityPalette.text)
+                .frame(width: 32, height: 30)
         }
-        .padding(.horizontal, 10)
-        .frame(height: 30)
-        .background(ActivityPalette.searchField, in: Self.controlShape)
-        .contentShape(Self.controlShape)
-        .onTapGesture { searchFocusRequest &+= 1 }
+        .buttonStyle(SidebarRowStyle(shape: Self.controlShape))
+        .help("Search (⌘F)")
+        .accessibilityLabel("Search")
     }
 
     private static let controlShape = Corner.shape(Corner.row)
 
     private var sectionList: some View {
-        let grouped = workspace.filtered(searchText)
-        let searching = !searchText.allSatisfy(\.isWhitespace)
-        let visibleSections = searching
-            ? workspace.sections.filter { !(grouped[$0.id] ?? []).isEmpty }
-            : workspace.sections
+        let sections = workspace.sections
 
         return List(selection: selectionBinding) {
-            if !searching {
-                StatusArea(workspace: workspace, notices: notices, finishedLimit: finishedLimit,
-                           onFinishedLimit: { finishedLimit = $0 }, menu: sessionContextMenu)
-            }
-            if searching && visibleSections.isEmpty {
-                Text("No matching sessions")
-                    .foregroundStyle(ActivityPalette.secondary)
-                    .selectionDisabled()
-            }
-            ForEach(visibleSections) { project in
-                let isExpanded = searching || expandedProjects.contains(project.id)
-                let dropArea = dropArea(project.id, isLast: project.id == visibleSections.last?.id)
+            StatusArea(workspace: workspace, notices: notices, finishedLimit: finishedLimit,
+                       onFinishedLimit: { finishedLimit = $0 }, menu: sessionContextMenu)
+            ForEach(sections) { project in
+                let isExpanded = expandedProjects.contains(project.id)
+                let dropArea = dropArea(project.id, isLast: project.id == sections.last?.id)
                 SectionHeader(project: project, workspace: workspace, isExpanded: isExpanded,
-                              followsStatusArea: !searching && project.id == visibleSections.first?.id,
-                              canMove: !searching, dropArea: dropArea,
-                              onToggle: { if !searching { toggleExpanded(project.id) } },
+                              followsStatusArea: project.id == sections.first?.id, dropArea: dropArea,
+                              onToggle: { toggleExpanded(project.id) },
                               onNewSession: { startSession(in: project.id) })
                     .selectionDisabled()
-                    .contextMenu { projectContextMenu(project, canMove: !searching) }
+                    .contextMenu { projectContextMenu(project) }
                 if isExpanded {
-                    SectionRows(sessions: grouped[project.id] ?? [], workspace: workspace, searching: searching,
+                    SectionRows(sessions: workspace.sessions[project.id] ?? [], workspace: workspace,
                                 limit: limits[project.id] ?? SidebarSessions.short,
                                 folds: folds, onLimit: { limits[project.id] = $0 },
                                 onFamilyLimit: { familyLimits[$0.sessionID] = $1 },
@@ -247,14 +229,12 @@ public struct SidebarView: View {
     }
 
     @ViewBuilder
-    private func projectContextMenu(_ project: Project, canMove: Bool) -> some View {
+    private func projectContextMenu(_ project: Project) -> some View {
         Button("New Session") { startSession(in: project.id) }
-        if canMove {
-            let ids = workspace.sections.map(\.id)
-            Divider()
-            moveButton("Move Up", project.id, to: FolderOrder.up(project.id, in: ids))
-            moveButton("Move Down", project.id, to: FolderOrder.down(project.id, in: ids))
-        }
+        let ids = workspace.sections.map(\.id)
+        Divider()
+        moveButton("Move Up", project.id, to: FolderOrder.up(project.id, in: ids))
+        moveButton("Move Down", project.id, to: FolderOrder.down(project.id, in: ids))
         if project.id != Project.noFolderID {
             Divider()
             Button("Remove project from sidebar") {
@@ -298,7 +278,6 @@ public struct SidebarView: View {
                                                            projects: workspace.projects.map(\.id)) {
             startSession(in: section)
         } else {
-            searchText = ""
             workspace.openStart()
         }
     }
@@ -317,7 +296,6 @@ public struct SidebarView: View {
     }
 
     private func startSession(in projectID: UUID) {
-        searchText = ""
         setExpanded(projectID, true)
         workspace.selection = workspace.newSession(in: projectID, engine: workspace.newSessionEngine)
     }
@@ -438,8 +416,8 @@ public struct SidebarView: View {
 
 private extension SidebarSessions {
     @MainActor
-    init(_ sessions: [SidebarSession], in workspace: Workspace, limit: Int, folds: Folds, isSearching: Bool = false) {
-        self.init(sessions, limit: limit, isSearching: isSearching, folds: folds) {
+    init(_ sessions: [SidebarSession], in workspace: Workspace, limit: Int, folds: Folds) {
+        self.init(sessions, limit: limit, folds: folds) {
             $0 == workspace.selection || workspace.isActive($0)
         }
     }
@@ -449,7 +427,6 @@ private extension SidebarSessions {
 private struct SectionRows<RowMenu: View>: View {
     let sessions: [SidebarSession]
     let workspace: Workspace
-    let searching: Bool
     let limit: Int
     let folds: SidebarSessions.Folds
     let onLimit: (Int) -> Void
@@ -459,8 +436,7 @@ private struct SectionRows<RowMenu: View>: View {
     let menu: (SidebarSession) -> RowMenu
 
     var body: some View {
-        let list = SidebarSessions(sessions, in: workspace, limit: limit, folds: folds,
-                                   isSearching: searching)
+        let list = SidebarSessions(sessions, in: workspace, limit: limit, folds: folds)
         let count = list.rowCount
 
         if sessions.isEmpty {
@@ -554,7 +530,6 @@ private struct SectionHeader: View {
     let workspace: Workspace
     let isExpanded: Bool
     let followsStatusArea: Bool
-    let canMove: Bool
     let dropArea: FolderDropArea
     let onToggle: () -> Void
     let onNewSession: () -> Void
@@ -605,7 +580,7 @@ private struct SectionHeader: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .folderDrag(dropArea.drag, id: project.id, isOn: canMove)
+            .folderDrag(dropArea.drag, id: project.id)
             .accessibilityValue(isExpanded ? "Expanded" : "Collapsed")
             Button(action: onNewSession) {
                 Image(systemName: "plus")
@@ -666,50 +641,5 @@ private struct RenameSessionSheet: View {
     private func confirm() {
         onConfirm()
         dismiss()
-    }
-}
-
-// MARK: - Search field
-
-/// `focusRequest` changes move keyboard focus into the field.
-private struct SidebarSearchField: NSViewRepresentable {
-    @Binding var text: String
-    var focusRequest: Int
-
-    func makeCoordinator() -> Coordinator { Coordinator(text: $text) }
-
-    func makeNSView(context: Context) -> NSSearchField {
-        let field = NSSearchField()
-        field.placeholderString = "Search sessions"
-        field.delegate = context.coordinator
-        field.sendsSearchStringImmediately = true
-        field.font = .systemFont(ofSize: TypeSize.body)
-        field.isBezeled = false
-        field.drawsBackground = false
-        field.focusRingType = .none
-        (field.cell as? NSSearchFieldCell)?.searchButtonCell = nil
-        context.coordinator.lastFocusRequest = focusRequest
-        return field
-    }
-
-    func updateNSView(_ field: NSSearchField, context: Context) {
-        context.coordinator.text = $text
-        if field.stringValue != text { field.stringValue = text }
-        if context.coordinator.lastFocusRequest != focusRequest {
-            context.coordinator.lastFocusRequest = focusRequest
-            DispatchQueue.main.async { field.window?.makeFirstResponder(field) }
-        }
-    }
-
-    final class Coordinator: NSObject, NSSearchFieldDelegate {
-        var text: Binding<String>
-        var lastFocusRequest = 0
-
-        init(text: Binding<String>) { self.text = text }
-
-        func controlTextDidChange(_ obj: Notification) {
-            guard let field = obj.object as? NSSearchField else { return }
-            text.wrappedValue = field.stringValue
-        }
     }
 }

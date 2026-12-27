@@ -50,15 +50,15 @@ nonisolated struct SidebarSessions: Equatable {
     let fewerLimit: Int?
 
     /// `sessions` are newest first. `isFlat` shows sub-sessions like any session.
-    init(_ sessions: [SidebarSession], limit: Int, isSearching: Bool = false, isFlat: Bool = false,
+    init(_ sessions: [SidebarSession], limit: Int, isFlat: Bool = false,
          folds: Folds = Folds(), keeps: (SessionRef) -> Bool) {
-        let families = isSearching || isFlat ? sessions.map { Family(top: $0) } : Self.families(sessions)
-        let shown = isSearching ? families : families.enumerated().filter { index, family in
+        let families = isFlat ? sessions.map { Family(top: $0) } : Self.families(sessions)
+        let shown = families.enumerated().filter { index, family in
             index < limit || keeps(family.top.ref) || family.children.contains { keeps($0.ref) }
         }.map(\.element)
         lines = shown.flatMap { Self.lines(of: $0, folds: folds, keeps: keeps) }
         moreLimit = shown.count < families.count ? limit + Self.step : nil
-        fewerLimit = !isSearching && limit > Self.short && families.count > Self.short ? Self.short : nil
+        fewerLimit = limit > Self.short && families.count > Self.short ? Self.short : nil
     }
 
     var rows: [SidebarSession] { lines.compactMap(\.session) }

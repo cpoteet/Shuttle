@@ -250,6 +250,10 @@ final class MenuPanelController {
         open?.handle(event) ?? false
     }
 
+    static func dismissOpen(in window: NSWindow) {
+        if let open, open.panel?.parent === window { open.onDismiss() }
+    }
+
     func update(isPresented: Bool, root: AnyView) {
         self.root = root
         wantsOpen = isPresented
@@ -344,8 +348,9 @@ final class MenuPanelController {
     }
 
     private func watch(_ parent: NSWindow) {
-        let keys = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            MenuPanelController.handle(event) ? nil : event
+        let keys = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, event.window === panel || event.window === panel?.parent else { return event }
+            return MenuPanelController.handle(event) ? nil : event
         }
         let clicks = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) {
             [weak self] event in

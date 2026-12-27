@@ -8,6 +8,7 @@ struct MainWindow: View {
     let workspace: Workspace
     let notices: InAppNotices
     let intake: AttachmentIntake
+    let search: SessionSearch
     /// Owned by the app delegate: a window's `nextResponder` doesn't retain it.
     let pasteFallback: ComposerPasteFallback
 
@@ -38,7 +39,7 @@ struct MainWindow: View {
         NavigationSplitView {
             SidebarView(workspace: workspace, notices: notices, advisories: advisories,
                         onDeleteFinished: { reload &+= 1 }, onSettings: { openSettings() },
-                        onFork: { drafts.fill(workspace.fork($0)) })
+                        onFork: { drafts.fill(workspace.fork($0)) }, onSearch: { search.opened() })
                 .foregroundStyle(ShuttleTheme.text)
                 .navigationSplitViewColumnWidth(min: 200, ideal: 256, max: 400)
         } detail: {
@@ -55,6 +56,7 @@ struct MainWindow: View {
                                         isSwitching: shown?.ref != workspace.selection)
                 }
         }
+        .searchWindow(search)
         .environment(\.fullScreenTitle, fullScreenTitle)
         .frame(minWidth: 900, minHeight: 520)
         .background(WindowReader { window in
@@ -65,6 +67,7 @@ struct MainWindow: View {
         .task { await workspace.refresh() }
         .onChange(of: workspace.selection, initial: true) { old, selection in
             details.closeAll()
+            if old != selection { search.closed() }
             if let selection { notices.dismiss(selection) } else { workspace.openStart(in: old?.projectID) }
             if let old, old != selection { leave(old) }
         }
@@ -214,7 +217,8 @@ private struct SessionDetail: View {
                        onOpenFile: { details.show(.file($0, folder: controller.request.folder)) },
                        folderThread: workspace.sections.first { $0.id == ref.projectID }?.thread ?? .navy,
                        otherSessions: otherSessions, isStart: isStart, forks: forks, edit: drafts.edit(for: draftKey),
-                       intake: intake)
+                       intake: intake, target: workspace.threadTarget.flatMap { $0.ref == ref ? $0 : nil },
+                       onTarget: workspace.wentTo)
                 .fadesUnderTitle()
                 .overlay {
                     StartSlot(isStart: isStart, isSessionLeaving: isLeaving, place: workspace.folderPlace(of: ref),

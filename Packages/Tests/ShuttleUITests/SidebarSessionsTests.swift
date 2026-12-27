@@ -20,9 +20,9 @@ struct SidebarSessionsTests {
 
     private func ids(_ rows: [SidebarSession]) -> [String] { rows.map(\.ref.sessionID) }
 
-    private func list(_ count: Int, limit: Int, isSearching: Bool = false, keeping kept: String? = nil)
+    private func list(_ count: Int, limit: Int, keeping kept: String? = nil)
         -> SidebarSessions {
-        SidebarSessions(Self.sessions(count), limit: limit, isSearching: isSearching) { $0.sessionID == kept }
+        SidebarSessions(Self.sessions(count), limit: limit) { $0.sessionID == kept }
     }
 
     @Test func showMoreAddsFiveWhileSomethingIsHidden() {
@@ -43,14 +43,6 @@ struct SidebarSessionsTests {
         #expect(list(10, limit: 13).fewerLimit == 3)
         #expect(list(4, limit: 8).fewerLimit == 3)
         #expect(list(3, limit: 8).fewerLimit == nil)
-    }
-
-    @Test func aSearchShowsEveryMatchAndNeitherRow() {
-        for limit in [3, 8] {
-            let found = list(10, limit: limit, isSearching: true)
-            #expect(found.rows == Self.sessions(10))
-            #expect(found.moreLimit == nil && found.fewerLimit == nil)
-        }
     }
 
     @Test func aKeptSessionStaysInItsDatePosition() {

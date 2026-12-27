@@ -16,6 +16,8 @@ public struct ThreadView: View {
     private let forks: ThreadForks?
     private let edit: MessageEdit?
     private let intake: AttachmentIntake?
+    private let target: ThreadTarget?
+    private let onTarget: (ThreadTarget) -> Void
 
     @State private var scrollPosition = ScrollPosition()
     @State private var follow = ScrollFollow()
@@ -29,6 +31,8 @@ public struct ThreadView: View {
     @State private var viewport = CGSize(width: 680, height: 520)
     @State private var ride = EndRide()
     @State private var replyHover = ReplyHover()
+    @State private var jump: ThreadJump
+    @State private var metrics = LatestMetrics()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// With `isStart`, `SessionStart` lies over the thread and says what went wrong.
@@ -36,7 +40,20 @@ public struct ThreadView: View {
                 flight: SendFlight? = nil, onShowTask: @escaping (String) -> Void = { _ in },
                 onOpenFile: @escaping (FileChange) -> Void = { _ in }, folderThread: FolderThread = .navy,
                 otherSessions: OtherSessions = OtherSessions(), isStart: Bool = false,
-                forks: ThreadForks? = nil, edit: MessageEdit? = nil, intake: AttachmentIntake? = nil) {
+                forks: ThreadForks? = nil, edit: MessageEdit? = nil, intake: AttachmentIntake? = nil,
+                target: ThreadTarget? = nil, onTarget: @escaping (ThreadTarget) -> Void = { _ in }) {
+        self.init(controller: controller, density: density, skillNames: skillNames, flight: flight,
+                  onShowTask: onShowTask, onOpenFile: onOpenFile, folderThread: folderThread,
+                  otherSessions: otherSessions, isStart: isStart, forks: forks, edit: edit, intake: intake,
+                  target: target, onTarget: onTarget, jump: ThreadJump())
+    }
+
+    init(controller: SessionController, density: ThreadDensity, skillNames: Set<String> = [],
+         flight: SendFlight? = nil, onShowTask: @escaping (String) -> Void = { _ in },
+         onOpenFile: @escaping (FileChange) -> Void = { _ in }, folderThread: FolderThread = .navy,
+         otherSessions: OtherSessions = OtherSessions(), isStart: Bool = false, forks: ThreadForks? = nil,
+         edit: MessageEdit? = nil, intake: AttachmentIntake? = nil, target: ThreadTarget?,
+         onTarget: @escaping (ThreadTarget) -> Void = { _ in }, jump: ThreadJump) {
         self.controller = controller
         self.density = density
         self.skillNames = skillNames
@@ -49,6 +66,9 @@ public struct ThreadView: View {
         self.forks = forks
         self.edit = edit
         self.intake = intake
+        self.target = target
+        self.onTarget = onTarget
+        _jump = State(initialValue: jump)
     }
 
     private var model: SessionModel { controller.model }
@@ -71,18 +91,27 @@ public struct ThreadView: View {
         let isWaiting = !model.pendingApprovals.isEmpty
         let lastSent = lastSentMessageID
         let pause = rows.openPauseID
+        // See docs/notes/implementation-notes.md#opening-at-a-message
+        let jumping = jump.goal
         ScrollView {
             stack(isLazy: stackChoice.isLazy(controller, density, rowCount: rows.count)) {
                 ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
-                    PlainBox {
+                    let isGoal = jumping != nil && row.id == jumping?.rowID
+                    let box = PlainBox {
                         rowView(row, place: RowPlace(
                                     replyID: footers[row.id],
                                     isEdited: index == editedRow, isDimmed: editedRow.map { index > $0 } ?? false,
                                     canFork: forks != nil && row.isMessage(among: openers),
-                                    canEdit: canEdit && row.isMessage(among: openers)),
+                                    canEdit: canEdit && row.isMessage(among: openers),
+                                    isFound: isGoal && jumping?.isMarked == true),
                                 running: running, isWaiting: isWaiting && row.isRunningWork,
                                 canContinue: row.id == pause && otherSessions.isPaused,
                                 flight: row.isMessage(lastSent) ? flight : nil)
+                    }
+                    if isGoal, let jumping {
+                        box.background { FoundRow(isMarked: jumping.isMarked && !row.isBubble, onMove: jump.goalMoved) }
+                    } else {
+                        box
                     }
                 }
                 footer(showsWorking: model.isTurnRunning && !rows.contains(where: \.isRunningWork),
@@ -106,6 +135,7 @@ public struct ThreadView: View {
                           offset: geometry.contentOffset.y + geometry.contentInsets.top,
                           distanceFromBottom: geometry.contentSize.height - geometry.visibleRect.maxY)
         } action: { _, new in
+            metrics.latest = new
             if follow.scrolled(to: new) { scrollToBottomSoon() }
             end.update(isAway: follow.isAway && !ride.isUnderWay)
         }
@@ -117,6 +147,7 @@ public struct ThreadView: View {
             }
             if new.hasNews(since: old) { end.newsArrived() }
         }
+        .onChange(of: target, initial: true) { goToTarget(among: rows) }
         .onChange(of: editedID) { _, id in if id != nil { editorOpened() } }
         .onChange(of: model.pendingApprovals.isEmpty) { _, isEmpty in
             if !isEmpty, follow.isFollowing { rideToTheEnd() }
@@ -131,6 +162,7 @@ public struct ThreadView: View {
             imageRelay.onOpen = { shownImage = ShownImage(attachment: $0, source: $1) }
         }
         .onChange(of: ObjectIdentifier(controller)) {
+            jump.cancel()
             undo = UndoFlow()
             shownImage = nil
             scrollPosition = ScrollPosition(edge: .bottom)
@@ -196,8 +228,24 @@ public struct ThreadView: View {
         edit?.begin(message)
     }
 
+    // See docs/notes/implementation-notes.md#opening-at-a-message
+    private func goToTarget(among rows: [ThreadRow]) {
+        guard let target else { return }
+        onTarget(target)
+        guard let id = ThreadJump.rowID(for: target.itemID, in: rows, model: model) else { return }
+        ride.stop()
+        follow.stopFollowing()
+        jump.go(to: id, among: rows.map(\.id), metrics: { metrics.latest }, scroll: { step in
+            switch step {
+            case .row(let id): scrollPosition.scrollTo(id: id, anchor: .top)
+            case .offset(let offset): scrollPosition.scrollTo(y: offset)
+            }
+        }, onLanding: { end.update(isAway: follow.isAway) })
+    }
+
     /// A reply that goes on must not scroll the editor away.
     private func editorOpened() {
+        jump.cancel()
         ride.stop()
         follow.stopFollowing()
         if let offset = follow.offset { scrollPosition.scrollTo(y: offset) }
@@ -252,12 +300,14 @@ public struct ThreadView: View {
     }
 
     private func goToTheEnd() {
+        jump.cancel()
         follow.readerFollows()
         end.update(isAway: false)
         scrollToBottomSoon()
     }
 
     private func messageSent(_ id: UUID, isLong: Bool) {
+        jump.cancel()
         let rides = !isLong && (follow.isFollowing || follow.isWithin(viewport.height))
         follow.readerFollows()
         end.update(isAway: false)
@@ -285,6 +335,7 @@ public struct ThreadView: View {
     }
 
     private func readerScrolled(_ scroll: ReaderScroll) {
+        if case .wheel(_, isSlight: true) = scroll {} else { jump.cancel() }
         follow.readerScrolled(scroll)
         end.update(isAway: follow.isAway)
         let wasRiding = ride.isUnderWay
@@ -302,6 +353,7 @@ public struct ThreadView: View {
 
     // See docs/notes/implementation-notes.md#following-the-thread
     private func readerOpenedPill(at top: CGFloat) {
+        jump.cancel()
         _ = follow.readerToggledRow(expanding: true)
         if let offset = follow.offset { scrollPosition.scrollTo(y: offset) }
         ride.start(reduceMotion ? .quick : .move, keepingInView: top - 12, glides: !reduceMotion,
@@ -314,6 +366,7 @@ public struct ThreadView: View {
     }
 
     private func readerToggledRow(expanding: Bool) {
+        jump.cancel()
         let toggle = follow.readerToggledRow(expanding: expanding)
         // A point position stops the initial bottom anchor from pinning the end as the row grows.
         if expanding, let offset = follow.offset { scrollPosition.scrollTo(y: offset) }
@@ -363,6 +416,13 @@ private struct RowPlace: Equatable {
     let isDimmed: Bool
     let canFork: Bool
     let canEdit: Bool
+    /// A search led here.
+    let isFound: Bool
+}
+
+/// Not state the view reads, so scrolling never rebuilds the thread.
+private final class LatestMetrics {
+    var latest: ScrollMetrics?
 }
 
 /// Where a session is forked.
@@ -436,7 +496,7 @@ private struct ThreadRowView: View, Equatable {
                             sentAt: sentAt, skillNames: skillNames, bytes: actions.bytes, onOpenImage: actions.openImage,
                             sendNow: sendNow, onSendNow: actions.sendNow, flight: flight, id: id,
                             onFork: place.canFork ? { actions.fork(.before(id)) } : nil,
-                            onEdit: place.canEdit ? { actions.edit(id) } : nil)
+                            onEdit: place.canEdit ? { actions.edit(id) } : nil, isFound: place.isFound)
         case .replyFooter(let turnID, let hasText):
             ReplyFooter(turnID: turnID, hover: replyHover, onCopy: hasText ? { actions.copyReply(turnID) } : nil,
                         onFork: { actions.fork(.after(turnID: turnID)) })
@@ -764,6 +824,10 @@ extension ThreadRow {
 
     fileprivate var sessionLine: SessionLine? {
         if case .session(let line) = self { line } else { nil }
+    }
+
+    fileprivate var isBubble: Bool {
+        if case .user(_, let text, _, _, _, _) = self { !text.isEmpty } else { false }
     }
 
     fileprivate func isMessage(_ messageID: UUID?) -> Bool {

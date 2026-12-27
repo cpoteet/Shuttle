@@ -49,8 +49,20 @@ extension Workspace {
     /// Selects the session and counts it as seen, also when it was selected already.
     public func open(_ ref: SessionRef) {
         selection = ref
+        threadTarget = nil
         openCount += 1
         see(ref)
+    }
+
+    /// `itemID` is a `ThreadItem`'s id.
+    public func open(_ ref: SessionRef, at itemID: String) {
+        open(ref)
+        threadTarget = ThreadTarget(ref: ref, itemID: itemID, request: openCount)
+    }
+
+    /// The thread took the target, so a window that opens again doesn't go there again.
+    public func wentTo(_ target: ThreadTarget) {
+        if threadTarget == target { threadTarget = nil }
     }
 
     public func markRead(_ ref: SessionRef) {

@@ -259,22 +259,4 @@ struct StatusAreaTests {
             #expect((secondary == 0) == isOpen, "open: \(isOpen), \(secondary) pixels")
         }
     }
-
-    @Test func searchingHidesTheArea() async throws {
-        let sidebar = try Sidebar(sessions: 2)
-        defer { sidebar.close() }
-        await sidebar.ask(sidebar.sessions[1])
-        await until { sidebar.rows == Self.quiet + 2 }
-        let field = try #require(Self.field(in: sidebar.host))
-        sidebar.window.makeFirstResponder(field)
-        field.currentEditor()?.insertText("New")
-        // Only the project with matches: header and two sessions.
-        await until { sidebar.rows == 3 }
-        #expect(sidebar.rows == 3)
-    }
-
-    private static func field(in view: NSView) -> NSTextField? {
-        if let field = view as? NSTextField, field.isEditable { return field }
-        return view.subviews.lazy.compactMap { field(in: $0) }.first
-    }
 }

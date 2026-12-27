@@ -21,6 +21,7 @@ struct UserMessageView: View {
     /// nil where the message can't be forked from or edited.
     let onFork: (() -> Void)?
     let onEdit: (() -> Void)?
+    let isFound: Bool
 
     static let footerHeight: CGFloat = 20
 
@@ -31,7 +32,8 @@ struct UserMessageView: View {
          bytes: @escaping (ThreadAttachment) -> Data? = { _ in nil },
          onOpenImage: @escaping (ThreadAttachment) -> Void = { _ in }, sendNow: SendNowState? = nil,
          onSendNow: @escaping () -> Void = {}, flight: SendFlight? = nil, id: UUID? = nil,
-         onFork: (() -> Void)? = nil, onEdit: (() -> Void)? = nil, hover: MessageHover = MessageHover()) {
+         onFork: (() -> Void)? = nil, onEdit: (() -> Void)? = nil, isFound: Bool = false,
+         hover: MessageHover = MessageHover()) {
         self.text = text
         self.attachments = attachments
         self.isCommand = isCommand
@@ -46,6 +48,7 @@ struct UserMessageView: View {
         self.id = id
         self.onFork = onFork
         self.onEdit = onEdit
+        self.isFound = isFound
         _hover = State(initialValue: hover)
     }
 
@@ -60,11 +63,14 @@ struct UserMessageView: View {
             }
             if !text.isEmpty {
                 TrailingBubbleLayout {
-                    UserBubble(text: text, isCommand: isCommand, sentAt: sentAt, skillNames: skillNames,
-                               onFork: onFork, onEdit: onEdit) {
-                        hover.copy(text)
+                    if isFound {
+                        bubble.overlay {
+                            UserBubble.shape.strokeBorder(FoundOutline.color, lineWidth: FoundOutline.width)
+                                .transition(.opacity)
+                        }
+                    } else {
+                        bubble
                     }
-                    .modifier(FlightTarget(flight: flight, id: id, isCommand: isCommand, skillNames: skillNames))
                 }
             }
             // An overlay, so hovering lays out no row; see docs/notes/implementation-notes.md#following-the-thread
@@ -79,6 +85,14 @@ struct UserMessageView: View {
         .contentShape(Rectangle())
         .onHover { hover.isOver = $0 }
         .modifier(RisesInPlace(flight: flight, id: id))
+    }
+
+    private var bubble: some View {
+        UserBubble(text: text, isCommand: isCommand, sentAt: sentAt, skillNames: skillNames,
+                   onFork: onFork, onEdit: onEdit) {
+            hover.copy(text)
+        }
+        .modifier(FlightTarget(flight: flight, id: id, isCommand: isCommand, skillNames: skillNames))
     }
 
     static func copy(_ text: String, to pasteboard: NSPasteboard = .general) {

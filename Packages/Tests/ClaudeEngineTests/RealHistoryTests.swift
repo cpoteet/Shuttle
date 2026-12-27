@@ -35,6 +35,7 @@ struct RealHistoryTests {
         var entryCount = 0
         var messages: [UserMessage] = []
         var otherTypes: Set<String> = []
+        var passages = 0
         for (index, file) in files.enumerated() {
             let data = try Data(contentsOf: file, options: .mappedIfSafe)
             var types: Set<String> = []
@@ -45,6 +46,7 @@ struct RealHistoryTests {
             }
             let entries = ClaudeHistoryReader.entries(from: data)
             entryCount += entries.count
+            passages += SearchPassage.all(in: entries).count
             messages += entries.compactMap { if case .userMessage(let message) = $0 { message } else { nil } }
             otherTypes.formUnion(types.subtracting(Self.readTypes))
             if types.isSuperset(of: ["user", "assistant"]) {
@@ -54,7 +56,8 @@ struct RealHistoryTests {
         let timed = messages.filter { $0.sentAt != nil }.count
         try #require(!messages.isEmpty, "\(files.count) sessions and no message read")
         try #require(timed == messages.count, "\(messages.count - timed) of \(messages.count) messages have no time")
-        print("REAL HISTORY claude: \(files.count) sessions, \(entryCount) entries, "
+        try #require(passages > messages.count, "a search finds only \(passages) texts")
+        print("REAL HISTORY claude: \(files.count) sessions, \(entryCount) entries, \(passages) texts to search, "
             + "\(timed) of \(messages.count) messages with a time, "
             + "\(otherTypes.count) line types the reader skips")
     }

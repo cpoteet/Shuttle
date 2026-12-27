@@ -458,14 +458,16 @@ private struct WireAssistantLine: Decodable {
         if message.model == "<synthetic>", container.contains(.local_command_source),
            !((try? container.decodeNil(forKey: .local_command_source)) ?? true) {
             let text = message.content.filter { $0.type == "text" }.compactMap(\.text).joined(separator: "\n")
-            commandOutput = (message.id ?? UUID().uuidString.lowercased(), LocalCommandText.stripped(text))
+            // The line's own id is the one that gets saved.
+            let id = container.lenient(String.self, forKey: .uuid) ?? message.id ?? UUID().uuidString.lowercased()
+            commandOutput = (id, LocalCommandText.stripped(text))
         } else {
             commandOutput = nil
         }
     }
     /// `thinkingDurationMs` is the history file's name for the field.
     enum CodingKeys: String, CodingKey {
-        case message, thinking_duration_ms, thinkingDurationMs, local_command_source
+        case message, uuid, thinking_duration_ms, thinkingDurationMs, local_command_source
         case narration_block_indexes, staysIfReplyIsCut, thinkingDisplay
     }
 }

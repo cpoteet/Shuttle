@@ -57,6 +57,21 @@ public struct SidebarSession: Identifiable, Equatable, Sendable {
     }
 }
 
+/// A message to open a session at.
+public struct ThreadTarget: Equatable, Sendable {
+    public let ref: SessionRef
+    /// A `ThreadItem`'s id.
+    public let itemID: String
+    /// Tells one request from the next for the same message.
+    public let request: Int
+
+    public init(ref: SessionRef, itemID: String, request: Int) {
+        self.ref = ref
+        self.itemID = itemID
+        self.request = request
+    }
+}
+
 public struct SessionIsRunning: Error, Equatable {
     public init() {}
 }
@@ -95,6 +110,7 @@ public final class Workspace {
         didSet {
             guard selection != oldValue else { return }
             if selection != nil { notifiedSelection = nil }
+            threadTarget = nil
             noteSelectedForNews()
             save()
             dropUnstartedControllers()
@@ -121,6 +137,8 @@ public final class Workspace {
     @ObservationIgnored var recordsAskedAgain: Set<EngineID> = []
     /// How often `open(_:)` ran, since the session it opens may be selected already.
     public internal(set) var openCount = 0
+    /// Where the selected session opens, until anything else is opened.
+    public internal(set) var threadTarget: ThreadTarget?
     /// How often the selected session got another controller by itself.
     public internal(set) var controllerChanges = 0
     @ObservationIgnored private(set) var isTerminating = false
@@ -714,17 +732,6 @@ public final class Workspace {
         save()
         rebuildSessions()
         await refresh()
-    }
-
-    public func filtered(_ query: String) -> [UUID: [SidebarSession]] {
-        let terms = query.split(whereSeparator: \.isWhitespace).map(String.init)
-        guard !terms.isEmpty else { return sessions }
-        var found: [UUID: [SidebarSession]] = [:]
-        for (projectID, list) in sessions {
-            let matches = list.filter { session in terms.allSatisfy { session.title.localizedStandardContains($0) } }
-            if !matches.isEmpty { found[projectID] = matches }
-        }
-        return found
     }
 
     // See docs/notes/implementation-notes.md#quitting-the-app

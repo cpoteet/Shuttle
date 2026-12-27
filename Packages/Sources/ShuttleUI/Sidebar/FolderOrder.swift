@@ -194,7 +194,7 @@ extension View {
     }
 
     @ViewBuilder
-    func folderDrag(_ drag: FolderDrag, id: UUID, isOn: Bool) -> some View {
-        if isOn { onDrag { drag.start(id) } } else { self }
+    func folderDrag(_ drag: FolderDrag, id: UUID) -> some View {
+        onDrag { drag.start(id) }
     }
 }

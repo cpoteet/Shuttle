@@ -43,7 +43,7 @@ struct UserBubble: View {
     let onCopy: () -> Void
 
     static let padding = CGSize(width: 16, height: 9)
-    private static let shape = Corner.shape(Corner.card)
+    static let shape = Corner.shape(Corner.card)
 
     var body: some View {
         Self.text(text, isCommand: isCommand, skillNames: skillNames)

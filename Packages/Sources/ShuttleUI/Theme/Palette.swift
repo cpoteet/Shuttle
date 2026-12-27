@@ -35,7 +35,6 @@ nonisolated enum ActivityPalette {
     /// A row in the sidebar that just changed.
     static let lit = taskChip
     static let logBox = dynamic(0xF8F3E8, 0x141924)
-    static let searchField = tint(0.065, 0.065)
     static let hover = tint(0.07, 0.08)
     static let sidebarHover = dynamic(0xF3EAD6, 0x2D3547)
 
