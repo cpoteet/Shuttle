@@ -12,6 +12,7 @@ public struct ThreadView: View {
     private let onOpenFile: (FileChange) -> Void
     private let folderThread: FolderThread
     private let otherSessions: OtherSessions
+    private let isStart: Bool
 
     @State private var scrollPosition = ScrollPosition()
     @State private var follow = ScrollFollow()
@@ -26,10 +27,11 @@ public struct ThreadView: View {
     @State private var ride = EndRide()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    /// With `isStart`, `SessionStart` lies over the thread and says what went wrong.
     public init(controller: SessionController, density: ThreadDensity, skillNames: Set<String> = [],
                 flight: SendFlight? = nil, onShowTask: @escaping (String) -> Void = { _ in },
                 onOpenFile: @escaping (FileChange) -> Void = { _ in }, folderThread: FolderThread = .navy,
-                otherSessions: OtherSessions = OtherSessions()) {
+                otherSessions: OtherSessions = OtherSessions(), isStart: Bool = false) {
         self.controller = controller
         self.density = density
         self.skillNames = skillNames
@@ -38,6 +40,7 @@ public struct ThreadView: View {
         self.onOpenFile = onOpenFile
         self.folderThread = folderThread
         self.otherSessions = otherSessions
+        self.isStart = isStart
     }
 
     private var model: SessionModel { controller.model }
@@ -186,7 +189,7 @@ public struct ThreadView: View {
             WorkingPill(isWaiting: isWaiting, startedAt: startedAt)
                 .id("footer-working")
         }
-        if let error = model.lastError {
+        if let error = model.lastError, !isStart {
             Text(verbatim: error)
                 .font(.system(size: TypeSize.body))
                 .foregroundStyle(ShuttleTheme.error)
@@ -194,7 +197,7 @@ public struct ThreadView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .id("footer-error")
         }
-        if model.hasEnded {
+        if model.hasEnded, !isStart {
             Text("Session ended.")
                 .font(.system(size: TypeSize.body))
                 .foregroundStyle(ShuttleTheme.secondaryText)

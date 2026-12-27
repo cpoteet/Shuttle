@@ -1268,6 +1268,16 @@ fast mode keys, `current_permission_mode` and `account.subscriptionType`, and lo
 
 Tests that build `ClaudeLiveSession` directly don't send `initialize`; `ClaudeEngine.open` always does.
 
+## A session that can't open
+
+macOS reports a missing working folder and a missing program alike (`NSCocoaErrorDomain` 4 with a path). So once an open
+has failed without words of the agent's own (a `LocalizedError`, such as a missing CLI), `SessionController` looks for the
+folder itself and says that it can't be found, for every agent. A session with history can't change its folder, so the
+text doesn't offer that; the start page has "Change folder" beside it. The next message tries again, so a folder that is
+back works.
+
+Errors of the system show their `localizedDescription`: described as Swift does, they read "Error Domain=…".
+
 ## Catalog from initialize
 
 `initialize.models` (spike Q12 §9) becomes `EngineCatalog`: entries without `overflow: true` (the CLI's own split,
@@ -3808,6 +3818,10 @@ placement it last had. With Reduce Motion it fades.
 The first layout comes before the view is in the window: when SwiftUI adds it to a container that isn't in there yet,
 AppKit works out the order of the Tab key and lays it out for that. So the drawing starts from whichever comes last, the
 layout or the window (`beginIfReady`). Started by the layout alone, it waited for the next change of size.
+
+**What went wrong** is under the path, in the greeting (`SessionStart.problem`): an agent that can't launch says so before
+anything is sent, since a new session opens at once. The thread leaves out its own error and "Session ended." while the
+start lies over it (`ThreadView`'s `isStart`), or the ribbon would cover them.
 
 `RibbonOnce` is the window's: the ribbon plays once after Shuttle opens. That counts only when it drew to its end in a
 window the user could see (`occlusionState`), so one cut short, behind another window or in a session that is leaving

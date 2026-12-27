@@ -663,6 +663,43 @@ struct SessionControllerTests {
         #expect(!controller.model.isLive)
     }
 
+    @Test func aSessionWhoseFolderIsGoneSaysSo() async {
+        let gone = FileManager.default.temporaryDirectory.appending(path: "gone-\(UUID())/importer")
+        let engine = SuspendFakeEngine(openError: { _ in CocoaError(.fileNoSuchFile) })
+        let controller = SessionController(engine: engine, request: SessionRequest(folder: gone))
+        await controller.start()
+        #expect(controller.model.lastError == "Shuttle can’t find the folder “importer”. "
+            + "It may have been moved or deleted, or its disk isn’t connected.")
+    }
+
+    @Test func aSystemErrorReadsAsASentence() async {
+        let errors: [any Error] = [
+            CocoaError(.fileNoSuchFile, userInfo: [NSFilePathErrorKey: "/opt/agent"]),
+            NSError(domain: NSCocoaErrorDomain, code: 4, userInfo: [NSFilePathErrorKey: "/opt/agent"]),
+            NSError(domain: NSPOSIXErrorDomain, code: 13),
+        ]
+        for error in errors {
+            let engine = SuspendFakeEngine(openError: { _ in error })
+            let controller = SessionController(engine: engine, request: request)
+            await controller.start()
+            #expect(controller.model.lastError == error.localizedDescription)
+            #expect(controller.model.lastError?.contains("Error Domain") == false)
+        }
+    }
+
+    @Test func aFolderThatIsBackOpensWithTheNextMessage() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "back-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let engine = SuspendFakeEngine(openError: { $0 == 0 ? CocoaError(.fileNoSuchFile) : nil })
+        let controller = SessionController(engine: engine, request: SessionRequest(folder: folder))
+        await controller.start()
+        #expect(controller.model.lastError?.contains("can’t find the folder") == true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        await controller.send("hi")
+        #expect(controller.model.lastError == nil)
+        await controller.close()
+    }
+
     @Test func sendWhileIdleStartsTheSession() async {
         let fake = FakeLiveSession(emitting: [], finishing: false)
         let controller = SessionController(engine: FakeEngine(session: fake), request: request)

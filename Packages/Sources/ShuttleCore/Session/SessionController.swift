@@ -248,7 +248,11 @@ public final class SessionController {
                     throw FolderNotMade(underlying: error)
                 }
             }
-            return try await engine.open(opened)
+            do {
+                return try await engine.open(opened)
+            } catch where !(error is LocalizedError) && !opened.hasNoFolder && !Self.isFolder(opened.folder) {
+                throw FolderMissing(folder: opened.folder)
+            }
         }
         phase = .opening(opening)
         model.canSend = true
@@ -829,6 +833,20 @@ public final class SessionController {
             "Shuttle couldn’t make its folder for sessions without a project folder: "
                 + underlying.localizedDescription
         }
+    }
+
+    // See docs/notes/implementation-notes.md#a-session-that-cant-open
+    private struct FolderMissing: LocalizedError {
+        let folder: URL
+        var errorDescription: String? {
+            "Shuttle can’t find the folder “\(folder.lastPathComponent)”. "
+                + "It may have been moved or deleted, or its disk isn’t connected."
+        }
+    }
+
+    private nonisolated static func isFolder(_ url: URL) -> Bool {
+        var isDirectory: ObjCBool = false
+        return FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) && isDirectory.boolValue
     }
 
     private struct FolderInUse: LocalizedError {
@@ -1575,7 +1593,9 @@ public final class SessionController {
     }
 
     private static func describe(_ error: Error) -> String {
-        (error as? LocalizedError)?.errorDescription ?? String(describing: error)
+        if let text = (error as? LocalizedError)?.errorDescription { return text }
+        let isFromSystem = error is CustomNSError || type(of: error) is NSError.Type
+        return isFromSystem ? error.localizedDescription : String(describing: error)
     }
 }
 

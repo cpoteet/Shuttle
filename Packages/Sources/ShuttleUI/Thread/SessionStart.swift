@@ -1,3 +1,4 @@
+import ShuttleCore
 import SwiftUI
 
 /// What a session without messages shows: where it works, so a wrong folder stands out before anything is sent.
@@ -8,6 +9,7 @@ public struct SessionStart: View {
     private let place: FolderMenuItems.Place
     private let folder: URL
     private let agentName: String
+    private let problem: String?
     private let ribbon: RibbonOnce
     private let isLeaving: Bool
     private let counts: Bool
@@ -21,11 +23,12 @@ public struct SessionStart: View {
     @Environment(\.startPlacement) private var placement
 
     /// Without `counts`, a ribbon that draws to its end plays again in the next new session.
-    public init(place: FolderMenuItems.Place, folder: URL, agentName: String, ribbon: RibbonOnce,
-                isLeaving: Bool = false, counts: Bool = true, onChangeFolder: @escaping () -> Void) {
+    public init(place: FolderMenuItems.Place, folder: URL, agentName: String, problem: String? = nil,
+                ribbon: RibbonOnce, isLeaving: Bool = false, counts: Bool = true, onChangeFolder: @escaping () -> Void) {
         self.place = place
         self.folder = folder
         self.agentName = agentName
+        self.problem = problem
         self.ribbon = ribbon
         self.isLeaving = isLeaving
         self.counts = counts
@@ -101,9 +104,23 @@ public struct SessionStart: View {
                     .fixedSize()
             }
             .font(.system(size: TypeSize.body))
+            if let problem {
+                Text(verbatim: problem)
+                    .font(.system(size: TypeSize.body))
+                    .foregroundStyle(ShuttleTheme.error)
+                    .lineLimit(4)
+                    .textSelection(.enabled)
+                    .help(problem)
+                    .frame(maxWidth: 520)
+            }
         }
         .multilineTextAlignment(.center)
         .padding(.horizontal, 24)
+    }
+
+    /// What the thread's end would say of a session that failed or ended before its first message.
+    public static func problem(in model: SessionModel) -> String? {
+        model.lastError ?? (model.hasEnded ? "Session ended." : nil)
     }
 
     nonisolated static func title(_ place: FolderMenuItems.Place, folder: URL) -> String {

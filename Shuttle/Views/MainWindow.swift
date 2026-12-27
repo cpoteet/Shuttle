@@ -212,7 +212,7 @@ private struct SessionDetail: View {
                        flight: flight, onShowTask: showTask,
                        onOpenFile: { details.show(.file($0, folder: controller.request.folder)) },
                        folderThread: workspace.sections.first { $0.id == ref.projectID }?.thread ?? .navy,
-                       otherSessions: otherSessions)
+                       otherSessions: otherSessions, isStart: isStart)
                 .fadesUnderTitle()
                 .overlay {
                     StartSlot(isStart: isStart, isSessionLeaving: isLeaving, place: workspace.folderPlace(of: ref),
@@ -481,8 +481,9 @@ private struct StartSlot: View {
         Group {
             if isStart || isHere {
                 SessionStart(place: place, folder: controller.request.folder,
-                             agentName: controller.agentName, ribbon: ribbon, isLeaving: !isStart,
-                             counts: !isSessionLeaving, onChangeFolder: onChangeFolder)
+                             agentName: controller.agentName, problem: SessionStart.problem(in: controller.model),
+                             ribbon: ribbon, isLeaving: !isStart, counts: !isSessionLeaving,
+                             onChangeFolder: onChangeFolder)
             }
         }
         .task(id: isStart) {
