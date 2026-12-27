@@ -28,7 +28,8 @@
   // MARK: - A radio group whose fill slides between its choices
   const segmented = (group, change) => {
     const buttons = [...group.querySelectorAll("button")];
-    const fill = document.createElement("i");
+    const fill = document.createElement("span");
+    fill.className = "fill";
     group.prepend(fill);
     const place = () => {
       const picked = buttons.find((button) => button.getAttribute("aria-checked") === "true");

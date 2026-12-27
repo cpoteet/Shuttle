@@ -5,7 +5,7 @@
 
   const { symbol } = S;
   const escape = (text) => text.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
-  const mark = (thread) => `<svg class="mark" viewBox="0 0 14 14" width="14" height="14" style="color:var(--t${thread})" aria-hidden="true"><path d="M1.5 11.2H8.2a2.5 2.5 0 0 0 0-5H5.6a1.900 1.900 0 0 1 0-3.800h6.900" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+  const mark = (thread) => `<svg class="mark" viewBox="0 0 14 14" width="14" height="14" style="color:var(--t${thread})" aria-hidden="true"><path d="M1.5 11.2H8.2a2.5 2.5 0 0 0 0-5H5.6a1.9 1.9 0 0 1 0-3.8h6.9" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
   // The app draws this one itself.
   const notStarted = '<svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.2" stroke-dasharray="2.4 1.84" aria-hidden="true"><circle cx="6" cy="6" r="5.4"/></svg>';
   const wavePath = (period, amplitude, shift, width) => {
@@ -26,6 +26,7 @@
   };
 
   const now = () => Date.now();
+  const EASE = "cubic-bezier(.2,.8,.2,1)";
 
   const cards = {
     edit: {
@@ -76,14 +77,14 @@
         <div class="threads" data-threads></div>
         <div class="deck" data-deck></div>
         <form class="composer" data-composer>
-          <div class="box"><textarea rows="1" placeholder="Ask for a change" aria-label="Message" data-input></textarea><em class="hint" aria-hidden="true">Press Return</em><button class="send" type="submit" aria-label="Send">${symbol("send")}</button></div>
+          <div class="box"><textarea rows="1" placeholder="Ask for a change" aria-label="Message" data-input></textarea><span class="hint" aria-hidden="true">Press Return</span><button class="send" type="submit" aria-label="Send">${symbol("send")}</button></div>
           <div class="under"><span>${symbol("folder")}<span data-chip></span></span><span>${symbol("shield")}<span data-mode>Manual</span></span><button type="button" class="model" data-do="model" aria-haspopup="menu" aria-expanded="false"><span data-model></span>${symbol("down")}</button></div>
           <div class="menu" role="menu" data-menu-panel hidden></div>
         </form>
       </div>
     </div>
     <aside class="panel" data-panel aria-label="Panel" inert></aside>
-    <div class="window-start"><span class="lights" aria-hidden="true"><i></i><i></i><i></i></span><button class="chip-button" data-do="fold" aria-label="Hide sidebar" aria-expanded="true" title="Hide sidebar">${symbol("sidebar")}</button></div>
+    <div class="window-start"><span class="lights" aria-hidden="true"><span></span><span></span><span></span></span><button class="chip-button" data-do="fold" aria-label="Hide sidebar" aria-expanded="true" title="Hide sidebar">${symbol("sidebar")}</button></div>
     <div class="window-end">
       <button class="chip-button" data-do="chat" aria-label="Side chat" aria-expanded="false">${symbol("chat")}<span>Side chat</span></button>
       <button class="chip-button" data-do="activity" aria-label="Activity" aria-expanded="false">${symbol("activity")}<span>Activity</span><b data-count hidden></b></button>
@@ -97,6 +98,7 @@
   const input = $("[data-input]");
   const panelBox = $("[data-panel]");
   const menu = $("[data-menu-panel]");
+  const closeMenu = () => { menu.hidden = true; $(".model").setAttribute("aria-expanded", "false"); };
   const say = (text) => { $("[data-live]").textContent = text; };
 
   // MARK: - Times
@@ -124,12 +126,13 @@
   };
   const group = (name, list, extra = "") => (list.length ? `<div class="group"><div class="group-head"><h4 aria-level="2">${name}</h4>${extra}<span>${list.length}</span></div>${list.map(statusRow).join("")}</div>` : "");
   const order = { approval: 0, question: 1 };
+  const waiting = () => sessions.filter((s) => looks[s.state]?.needs).sort((a, b) => order[a.state] - order[b.state] || a.since - b.since);
   let isLit = true;
 
   const renderSide = () => {
     const focused = document.activeElement?.dataset?.key;
     const matches = sessions.filter((session) => session.title.toLowerCase().includes(filter));
-    const needs = sessions.filter((s) => looks[s.state]?.needs).sort((a, b) => order[a.state] - order[b.state] || a.since - b.since);
+    const needs = waiting();
     const working = sessions.filter((s) => s.state === "working").sort((a, b) => a.since - b.since);
     const finished = sessions.filter((s) => s.state === "finished").sort((a, b) => b.since - a.since);
     const area = filter ? "" : group("Needs you", needs) + group("Working", working)
@@ -145,10 +148,10 @@
     side.innerHTML = (area ? `<div class="area">${area}</div>` : "") + (list || '<p class="none">No matching sessions</p>');
     if (focused) side.querySelector(`[data-key="${focused}"]`)?.focus({ preventScroll: true });
 
-    $("[data-strip]").innerHTML = group("Needs you", needs.filter((session) => session !== current)).replaceAll('data-key="top-', 'data-key="strip-');
     const others = needs.filter((session) => session !== current);
+    $("[data-strip]").innerHTML = group("Needs you", others).replaceAll('data-key="top-', 'data-key="strip-');
     const notice = $(".pill-notice");
-    const next = others[0];
+    const [next] = others;
     notice.hidden = !next || Boolean(current.card) || current.isBlank === true;
     if (next && notice.dataset.for !== `${next.id}${notice.hidden}`) {
       notice.dataset.for = `${next.id}${notice.hidden}`;
@@ -159,7 +162,7 @@
     badge.hidden = !needs.length;
     badge.textContent = needs.length;
     $(".side-button").setAttribute("aria-label", needs.length ? `${needs.length} waiting. Sessions` : "Sessions");
-    
+
     S.emit("working", working.map((session) => folderOf(session).thread));
   };
 
@@ -170,7 +173,7 @@
   const stepRow = (step) => {
     const row = document.createElement("li");
     const out = step.out?.split("\n").map((line) => `<span class="${line.startsWith("✕") ? "cut" : line.startsWith("✓") ? "add" : ""}">${escape(line)}</span>`).join("\n");
-    row.innerHTML = `<div class="step">${symbol(kinds[step.kind])}<code>${escape(step.text)}</code>${step.kind === "edit" ? `<em class="add">+${step.add}</em>${step.cut ? `<em class="cut">−${step.cut}</em>` : ""}` : ""}</div>${out ? `<pre class="output">${out}</pre>` : ""}`;
+    row.innerHTML = `<div class="step">${symbol(kinds[step.kind])}<code>${escape(step.text)}</code>${step.kind === "edit" ? `<span class="add">+${step.add}</span>${step.cut ? `<span class="cut">−${step.cut}</span>` : ""}` : ""}</div>${out ? `<pre class="output">${out}</pre>` : ""}`;
     return row;
   };
   const diffLines = (key) => files[key].diff.map(([kind, line]) => `<code class="${{ "+": "is-add", "-": "is-cut" }[kind] ?? ""}"><span aria-hidden="true">${kind === "-" ? "−" : kind}</span>${escape(line) || " "}</code>`).join("");
@@ -207,7 +210,7 @@
     } else if (item.files) {
       row.className = "files";
       const total = item.files.map((key) => files[key]);
-      row.innerHTML = `<div class="files-head"><span>${total.length === 1 ? "1 file changed" : `${total.length} files changed`}</span><button data-undo>Undo</button></div>${item.files.map((key) => `<button class="file" data-file="${key}">${symbol("doc")}<span>${escape(files[key].name)}</span><em class="add">+${files[key].add}</em><em class="cut">−${files[key].cut}</em></button>`).join("")}`;
+      row.innerHTML = `<div class="files-head"><span>${total.length === 1 ? "1 file changed" : `${total.length} files changed`}</span><button data-undo>Undo</button></div>${item.files.map((key) => `<button class="file" data-file="${key}">${symbol("doc")}<span class="file-name">${escape(files[key].name)}</span><span class="add">+${files[key].add}</span><span class="cut">−${files[key].cut}</span></button>`).join("")}`;
       row.querySelector("[data-undo]").onclick = (event) => {
         const button = event.currentTarget;
         const done = document.createElement("span");
@@ -262,7 +265,7 @@
     const before = column?.isConnected ? column.getBoundingClientRect().top : null;
     change();
     const by = before === null ? 0 : before - column.getBoundingClientRect().top;
-    if (by && !S.still.matches) column.animate([{ transform: `translateY(${by}px)` }, { transform: "none" }], { duration: 320, easing: "cubic-bezier(.2,.8,.2,1)" });
+    if (by && !S.still.matches) column.animate([{ transform: `translateY(${by}px)` }, { transform: "none" }], { duration: 320, easing: EASE });
   };
   const makePill = (session) => {
     session.pill?.remove();
@@ -400,8 +403,8 @@
     box.setAttribute("aria-label", card.kind === "approval" ? "Claude Code asks for approval" : "Claude Code has a question");
     box.innerHTML = `
       <div class="card-head" style="--mark:var(--t${card.thread})">${symbol(card.symbol)}<h4 aria-level="2">${card.title}</h4></div>
-      ${card.file ? `<div class="change"><p class="change-head"><strong>${escape(files[card.file].name)}</strong><em class="add">+${files[card.file].add}</em><em class="cut">−${files[card.file].cut}</em></p><pre class="lines" tabindex="0" aria-label="The change">${diffLines(card.file)}</pre></div>` : `<p>${card.detail}</p>`}
-      <div class="choices">${card.choices.map((choice, i) => `<div class="choice${i === 0 && card.kind === "approval" ? " is-return" : ""}"><button data-choice="${i}"><kbd>${i + 1}</kbd><span>${choice.label}</span>${session.card === "edit" && i === 0 ? `<em class="hint" aria-hidden="true">This window works. ${isTouch ? "Tap it" : "Press 1"}</em>` : ""}</button>${choice.isDeny ? `<button class="note-button" data-note aria-expanded="false" aria-label="Add a note">${symbol("note")}</button>` : ""}</div>${choice.isDeny ? '<div class="note" hidden><input type="text" placeholder="Tell Claude Code what to do differently" aria-label="Tell Claude Code what to do differently" maxlength="120"><button class="chip-button" data-note-send>Send</button></div>' : ""}`).join("")}</div>`;
+      ${card.file ? `<div class="change"><p class="change-head"><strong>${escape(files[card.file].name)}</strong><span class="add">+${files[card.file].add}</span><span class="cut">−${files[card.file].cut}</span></p><pre class="lines" tabindex="0" aria-label="The change">${diffLines(card.file)}</pre></div>` : `<p>${card.detail}</p>`}
+      <div class="choices">${card.choices.map((choice, i) => `<div class="choice${i === 0 && card.kind === "approval" ? " is-return" : ""}"><button data-choice="${i}"><kbd>${i + 1}</kbd><span>${choice.label}</span>${session.card === "edit" && i === 0 ? `<span class="hint" aria-hidden="true">This window works. ${isTouch ? "Tap it" : "Press 1"}</span>` : ""}</button>${choice.isDeny ? `<button class="note-button" data-note aria-expanded="false" aria-label="Add a note">${symbol("note")}</button>` : ""}</div>${choice.isDeny ? '<div class="note" hidden><input type="text" placeholder="Tell Claude Code what to do differently" aria-label="Tell Claude Code what to do differently" maxlength="120"><button class="chip-button" data-note-send>Send</button></div>' : ""}`).join("")}</div>`;
     deck.append(box);
   };
   let hasAnswered = false;
@@ -441,9 +444,10 @@
     else if ("note" in button.dataset) toggleNote();
     else if ("noteSend" in button.dataset) sendNote();
   });
+  const denyIndex = () => cards[current.card].choices.findIndex((choice) => choice.isDeny);
   const sendNote = () => {
     const note = deck.querySelector(".note input").value;
-    if (note.trim()) choose(cards[current.card].choices.findIndex((choice) => choice.isDeny), note);
+    if (note.trim()) choose(denyIndex(), note);
   };
 
   // MARK: - Panel
@@ -461,8 +465,8 @@
     return `${list}<section><h5 aria-level="3">Background tasks</h5>${running
       ? `<div class="task"><span class="ring" aria-hidden="true"></span><div><strong>${task.title}</strong><small>Command</small></div><time data-task-time>${span(now() - task.startedAt)}</time><p data-task-line>${task.done} of ${task.total} ${task.unit}</p></div>`
       : "<p class=\"quiet\">Nothing running right now.</p>"}</section>
-      <section><h5 aria-level="3">Usage</h5><p class="quiet">Plan usage limits</p>${usage[agent].map(([name, percent, reset]) => `<div class="limit"><span>${name}</span><span>${percent}%</span><i><b style="width:${percent}%"></b></i><small>${reset}</small></div>`).join("")}</section>
-      <section><p class="quiet">This session</p><dl>${stat("Tokens", stats.tokens)}${stat("Cache hit", stats.cache)}${stat("Active", stats.active)}${stat("Lines", `<em class="add">+${stats.add}</em> <em class="cut">−${stats.cut}</em>`)}</dl></section>`;
+      <section><h5 aria-level="3">Usage</h5><p class="quiet">Plan usage limits</p>${usage[agent].map(([name, percent, reset]) => `<div class="limit"><span>${name}</span><span>${percent}%</span><span class="meter"><span style="width:${percent}%"></span></span><small>${reset}</small></div>`).join("")}</section>
+      <section><p class="quiet">This session</p><dl>${stat("Tokens", stats.tokens)}${stat("Cache hit", stats.cache)}${stat("Active", stats.active)}${stat("Lines", `<span class="add">+${stats.add}</span> <span class="cut">−${stats.cut}</span>`)}</dl></section>`;
   };
   const sideAnswer = () => sideAnswers[current.id] ?? ["What is this session about?", "It’s one you started on this page, so there isn’t much to tell yet."];
   const chatPanel = () => {
@@ -481,7 +485,7 @@
     change();
     fit();
     const by = before - middle();
-    if (by && !S.still.matches) $(".stage").animate([{ transform: `translateX(${by}px)` }, { transform: "none" }], { duration: 320, easing: "cubic-bezier(.2,.8,.2,1)" });
+    if (by && !S.still.matches) $(".stage").animate([{ transform: `translateX(${by}px)` }, { transform: "none" }], { duration: 320, easing: EASE });
   };
   const openPanel = (kind, key) => {
     const isOpen = panel !== null;
@@ -564,7 +568,7 @@
     input.value = session.draft ?? "";
     fit();
     closeSide();
-    menu.hidden = true;
+    closeMenu();
     const element = elementOf(session);
     threads.replaceChildren(element);
     if (!isFirst) element.animate?.([{ opacity: 0 }, { opacity: 1 }], { duration: 200, easing: "ease-out" });
@@ -598,7 +602,7 @@
 
   const openMenu = () => {
     const button = $(".model");
-    if (!menu.hidden) { menu.hidden = true; button.setAttribute("aria-expanded", "false"); return; }
+    if (!menu.hidden) return closeMenu();
     const isNew = current.isBlank;
     menu.innerHTML = Object.entries(agents).filter(([id]) => isNew || id === current.agent).map(([id, agent]) => `<h5 aria-level="3">${agent.name}</h5>${agent.models.map((model) => {
       const isOn = id === current.agent && model === (current.model ?? agents[current.agent].models[0]);
@@ -613,9 +617,8 @@
     if (!item) return;
     current.agent = item.dataset.agent;
     current.model = item.dataset.modelName;
-    menu.hidden = true;
+    closeMenu();
     renderBar();
-    $(".model").setAttribute("aria-expanded", "false");
     $(".model").focus({ preventScroll: true });
   });
   menu.addEventListener("keydown", (event) => {
@@ -644,7 +647,7 @@
     copy.animate([
       { transform: `translate(${from.left - 15 - to.left}px, ${from.top - 5 - to.top}px)`, backgroundColor: "transparent" },
       { transform: "none" },
-    ], { duration: 420, easing: "cubic-bezier(.2,.8,.2,1)" }).finished.then(land, land);
+    ], { duration: 420, easing: EASE }).finished.then(land, land);
   };
   const send = async (text) => {
     const session = current;
@@ -708,7 +711,7 @@
   // MARK: - Clicks and keys
   host.addEventListener("click", (event) => {
     const button = event.target.closest("button, [data-do]");
-    if (!menu.hidden && !event.target.closest("[data-menu-panel], .model")) { menu.hidden = true; $(".model").setAttribute("aria-expanded", "false"); }
+    if (!menu.hidden && !event.target.closest("[data-menu-panel], .model")) closeMenu();
     if (!button) return;
     if (button.dataset.open) return pick(byId(button.dataset.open));
     if (button.dataset.file) { returnTo = button; return openPanel("diff", button.dataset.file); }
@@ -723,7 +726,7 @@
         button.title = isHidden ? "Show sidebar" : "Hide sidebar";
       },
       side: () => { const isOpen = host.classList.toggle("has-side"); $(".side-button").setAttribute("aria-expanded", String(isOpen)); },
-      next: () => open(sessions.filter((s) => looks[s.state]?.needs && s !== current).sort((a, b) => order[a.state] - order[b.state] || a.since - b.since)[0]),
+      next: () => open(waiting().find((session) => session !== current)),
       clear: () => { sessions.forEach((s) => { if (s.state === "finished") s.state = "idle"; }); renderSide(); },
       activity: () => { returnTo = button; panel?.kind === "activity" ? dismiss() : openPanel("activity"); },
       chat: () => { returnTo = button; if (panel?.kind === "chat") return closePanel(); openPanel("chat"); focusSide(); },
@@ -755,10 +758,10 @@
     if (event.key === "Enter" && isNote && active.tagName === "INPUT") { event.preventDefault(); return sendNote(); }
     if (event.key === "Escape") {
       if (active.matches?.("[data-search]")) return;
-      if (!menu.hidden) { menu.hidden = true; $(".model").setAttribute("aria-expanded", "false"); return $(".model").focus({ preventScroll: true }); }
+      if (!menu.hidden) { closeMenu(); return $(".model").focus({ preventScroll: true }); }
       if (host.classList.contains("has-side")) return closeSide();
       if (panel) return goBack();
-      if (current.card && isInside) { const deny = cards[current.card].choices.findIndex((choice) => choice.isDeny); if (deny >= 0) choose(deny); }
+      if (current.card && isInside) choose(denyIndex());
       return;
     }
     if (event.key === "Enter" && active === input && !event.shiftKey) {

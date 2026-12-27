@@ -18,6 +18,7 @@
   let size = { width: 0, height: 0 };
   let startedAt = 0;
   let frame = 0;
+  let timer = 0;
   let last = 0;
   let isSeen = true;
 
@@ -157,13 +158,14 @@
     draw(S.still.matches ? 0 : now);
     if (!isSeen || S.still.matches && !moves) return;
     if (moves || isDrawing) frame = requestAnimationFrame(tick);
-    else if (working.size) frame = setTimeout(() => { frame = requestAnimationFrame(tick); }, 24);
+    else if (working.size) timer = setTimeout(() => { timer = 0; frame = requestAnimationFrame(tick); }, 24);
   };
   const wake = () => {
     if (!points.length) return;
-    clearTimeout(frame);
+    if (!frame && !timer) last = performance.now();
+    clearTimeout(timer);
     cancelAnimationFrame(frame);
-    if (!frame) last = performance.now();
+    timer = 0;
     frame = requestAnimationFrame(tick);
   };
 

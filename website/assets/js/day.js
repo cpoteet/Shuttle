@@ -39,7 +39,12 @@
     return whole < 60 ? `${whole} min` : `${Math.floor(whole / 60)} h ${whole % 60 ? `${whole % 60} min` : ""}`.trim();
   };
 
-  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  const make = (name, attributes = {}) => {
+    const element = document.createElementNS("http://www.w3.org/2000/svg", name);
+    Object.entries(attributes).forEach(([key, value]) => element.setAttribute(key, value));
+    return element;
+  };
+  const svg = make("svg");
   host.append(svg);
 
   const measure = () => {
@@ -99,15 +104,13 @@
           const half = label.length * 3.5;
           const nameEnds = size.from + session.name.length * 7.9;
           if (!isDown && long > 104 && middleOfWait - half > nameEnds) parts.push(`<text class="wait" opacity="${Math.min(1, (long - 104) / 40).toFixed(2)}" x="${middleOfWait}" y="${middle - 12}" text-anchor="middle">${label}</text>`);
-          parts.push(`<circle cx="${isDown ? middle : along(part.from)}" cy="${isDown ? along(part.from) : middle}" r="6.500" fill="${color}"/>`);
+          parts.push(`<circle cx="${isDown ? middle : along(part.from)}" cy="${isDown ? along(part.from) : middle}" r="6.5" fill="${color}"/>`);
         } else parts.push(`<path d="${wave(part.from, part.to, middle, index)}" stroke="${color}" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>`);
       });
       parts.push(isDown ? `<text class="name" transform="translate(${middle - 28} ${size.from - 8}) rotate(90)">${session.name}</text>` : `<text class="name" x="${size.from}" y="${middle - 25}">${session.name}</text>`);
     });
     svg.querySelector("g.drawn")?.remove();
-    const group = document.createElementNS("http://www.w3.org/2000/svg", "g");
-    group.setAttribute("class", "drawn");
-    group.setAttribute("aria-hidden", "true");
+    const group = make("g", { class: "drawn", "aria-hidden": "true" });
     group.innerHTML = parts.join("");
     svg.insertBefore(group, handle);
     placeHandle();
@@ -115,20 +118,12 @@
   };
 
   // MARK: - The shuttle
-  const handle = document.createElementNS("http://www.w3.org/2000/svg", "g");
-  handle.setAttribute("class", "handle");
-  handle.setAttribute("tabindex", "0");
-  handle.setAttribute("role", "slider");
-  handle.setAttribute("aria-label", "Time of day");
-  handle.setAttribute("aria-valuemin", "0");
-  handle.setAttribute("aria-valuemax", String(END));
+  const handle = make("g", { class: "handle", tabindex: 0, role: "slider", "aria-label": "Time of day", "aria-valuemin": 0, "aria-valuemax": END });
   handle.innerHTML = `<g class="body">
     <path class="boat" d="M-74 0C-52 -25 -30 -27 0 -27S52 -25 74 0C52 25 30 27 0 27S-52 25 -74 0Z" fill="#f5e6c8"/>
-    <g fill="none" stroke-width="3">${S.dark.slice(0, 4).map((color, i) => `<path d="M-56 ${-4.500 + i * 3}H-38M38 ${-4.500 + i * 3}H56" stroke="${["#d9263e", "#f46036", "#f9b233", "#2a9d8f"][i]}"/>`).join("")}</g>
+    <g fill="none" stroke-width="3">${S.light.slice(0, 4).map((color, i) => `<path d="M-56 ${-4.5 + i * 3}H-38M38 ${-4.5 + i * 3}H56" stroke="${color}"/>`).join("")}</g>
     <text class="now" y="8"></text><rect x="-90" y="-46" width="180" height="92" fill="transparent"/></g>`;
-  const string = document.createElementNS("http://www.w3.org/2000/svg", "path");
-  string.setAttribute("stroke", "#fff6e6");
-  string.setAttribute("stroke-width", "2");
+  const string = make("path", { stroke: "#fff6e6", "stroke-width": 2 });
   svg.append(string, handle);
   const placeHandle = () => {
     const a = along(minute);
@@ -157,9 +152,9 @@
     const needs = of("waits");
     const works = of("works");
     const done = of("done");
-    const line = (one, art, word) => `<div class="line ${one.kind}">${art}<span>${one.session.name}</span><time>${one.since < 1 ? "now" : `${Math.round(one.since)}m`}</time><small>${word} · ${one.session.folder}<i style="background:${S.dark[one.session.thread]}"></i></small></div>`;
+    const line = (one, art, word) => `<div class="line ${one.kind}">${art}<span>${one.session.name}</span><time>${one.since < 1 ? "now" : `${Math.round(one.since)}m`}</time><small>${word} · ${one.session.folder}<span style="background:${S.dark[one.session.thread]}"></span></small></div>`;
     const group = (name, items, art, word) => (items.length ? `<div class="group-head"><h4 aria-level="3">${name}</h4><span>${items.length}</span></div>${items.map((one) => line(one, art, word)).join("")}` : "");
-    const weave = icon('<path d="M1 8c2.300-6 4.700-6 7 0s4.700 6 7 0" stroke="#ff7a45"/><path d="M1 8c2.300 6 4.700 6 7 0s4.700-6 7 0" stroke="#3dbfae"/>', 16, 2);
+    const weave = icon('<path d="M1 8c2.3-6 4.7-6 7 0s4.7 6 7 0" stroke="#ff7a45"/><path d="M1 8c2.3 6 4.7 6 7 0s4.7-6 7 0" stroke="#3dbfae"/>', 16, 2);
     list.innerHTML = group("Needs you", needs, symbol("shield"), "Needs approval") + group("Working", works, weave, "Working") + group("Finished", done, symbol("finished"), "Finished");
 
     const time = clock(minute);
