@@ -59,10 +59,10 @@
   <section class="reason" id="why">
     <div class="wrap">
       <div class="reason-head">
-        <h2>I wanted something in&nbsp;between</h2>
+        <h2>Something in between</h2>
         <div class="letter">
-          <p>The Claude Code and Codex desktop apps are a pleasure to use. I just couldn’t accept how much of my Mac they take to run a coding agent. The terminal is light, but I don’t want to spend my day in one.</p>
-          <p>So I made Shuttle. It keeps what I’d miss from a desktop app: diffs I can read, approvals I can answer with a key, and a list of what needs me. It skips most of the rest.</p>
+          <p>The Claude Code and Codex desktop apps are a pleasure to use. They just use a lot of system resources and are large apps that focus on features beyond just coding. The terminal is lighter, but it's not fun to work all day in one.</p>
+          <p>So I made Shuttle. It keeps the proper GUI elements from the desktop apps but slimmed down to focus on coding.</p>
           <p class="from">Chris</p>
         </div>
       </div>
@@ -83,7 +83,7 @@
         <div class="weigh-row" data-memory="1943 1521" data-processor="30.1 29.3"><span class="who">Codex app</span><span class="track"><span class="amount" style="width:100.0%"><i class="its" style="flex-grow:1521"></i><i class="agent" style="flex-grow:422"></i></span><span class="value">1.9 GB</span></span></div>
         <div class="weigh-row" data-memory="637 196" data-processor="13.2 8.9"><span class="who">Terminal</span><span class="track"><span class="amount" style="width:32.8%"><i class="its" style="flex-grow:196"></i><i class="agent" style="flex-grow:441"></i></span><span class="value">640 MB</span></span></div>
         <div class="weigh-row is-ours" data-memory="511 119" data-processor="1.5 0.7"><span class="who">Shuttle</span><span class="track"><span class="amount" style="width:26.3%"><i class="its" style="flex-grow:119"></i><i class="agent" style="flex-grow:392"></i></span><span class="value">510 MB</span></span></div>
-        <p class="weigh-note">Medians of three runs on December 26, 2026, on an M5 Mac with 16 GB. Each setup did the same task in the same folder, and the numbers count every process it started, my MCP servers included. While a reply streams, Shuttle isn’t the lightest: it takes 12% to 19% of a core, and Terminal takes 8% to 9%.</p>
+        <p class="weigh-note">Medians of three runs on an M5 Mac with 16 GB. Each setup did the same task in the same folder, and the numbers count every process it started with some MCP servers included. While a reply streams, Shuttle uses slightly more processor than the terminal.</p>
         <details>
           <summary>All the numbers</summary>
           <div class="scroll" tabindex="0" role="region" aria-label="All the numbers"><table>
@@ -97,7 +97,6 @@
             <tr><th scope="row">Shuttle, Codex</th><td>510 MB</td><td>120 MB</td><td>1.5%</td><td>12%</td><td>0.1%</td></tr>
             </tbody>
           </table></div>
-          <p class="weigh-note">Claude app 20.3155.1, Codex app 26.1218.51550, Terminal 2.15, Shuttle 0.1.0. The Claude app and Terminal ran Opus 5.6 at high effort, Shuttle at medium. Codex ran GPT-6.3 Astra everywhere. The Claude app sometimes kept a spare agent ready, which isn’t counted. The Claude and Codex apps do more than run a coding agent, and all of it is counted.</p>
         </details>
       </div>
     </div>
