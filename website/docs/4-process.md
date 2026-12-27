@@ -67,6 +67,8 @@ This is the part of the process that improved the site most.
 
 ![The window, with the app's own icons and title bar](images/window-5.png)
 
+**The next day** he went through the page as a visitor. His reason for making Shuttle was buried, so it became the second section, with numbers measured that evening. The cloth, the sound and the hint in the ribbon went, because he had to ask what each was for. And the demo stopped inventing things: Shuttle has no suggested prompts, so the page doesn't either. The list is in the [design direction](3-direction.md).
+
 ## Decisions worth remembering
 
 | Decision | Why | What it costs |
@@ -75,7 +77,7 @@ This is the part of the process that improved the site most.
 | Rebuild the window in the page | Trying beats reading | Two versions of the interface to keep in step |
 | "Don't lose the thread." | Only Shuttle can own it | On its own it could belong to a chat app, so the line under it has to do the explaining |
 | Say who it's wrong for | It earns trust, and saves bad downloads | A few clicks |
-| Show 20% CPU beside 0.6% | One without the other would mislead | A less impressive number |
+| Say where Terminal beats Shuttle | A comparison that only flatters isn't believed | A less impressive chart |
 | Three pages, no more | Each extra page needs upkeep | No comparison pages for search engines to find |
 | Follow the Mac's light or dark setting | The app does | Every color twice, every check twice |
 | Real SF Symbols | They look right | A license question before publishing |
@@ -107,6 +109,6 @@ And the biggest lesson is about who is looking. The reviewers made the site bett
 - **Decisions only Chris can make:** price, whether the source is public, an Intel version, and who stands behind Shuttle.
 - **The SF Symbols license**, and each vendor's rules for apps that drive their command line tools.
 - **Real devices.** The phone layout was tested in a simulated phone, not on one.
-- **Narrow laptop windows.** Between about 1080 and 1200 wide, on a short screen, the Allow button sits just below the fold.
+- **Short screens.** The Allow button can sit below the fold. The number keys wait until it is in view.
 - **A review of the current version.** The design reviews came before the coding examples, the new title bar and the final icons. Codex read the code of the final version, not its design.
 - **Lasting tests.** 57 checks click through the page, but the scripts for them were temporary and aren't in the repository.

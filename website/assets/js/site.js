@@ -5,14 +5,6 @@
 
   // MARK: - Header
   const bar = document.querySelector("[data-bar]");
-  all("[data-sound]").forEach((button) => {
-    button.innerHTML = `<span class="off">${symbol("soundOff")}</span><span class="on">${symbol("soundOn")}</span>`;
-    button.addEventListener("click", () => {
-      S.sound.isOn = !S.sound.isOn;
-      button.setAttribute("aria-pressed", String(S.sound.isOn));
-      [4, 3, 2, 1, 0].forEach((thread, i) => setTimeout(() => { S.pluck(thread, 0.9); if (S.sound.isOn) S.emit("nudge", { thread, force: 4 }); }, i * 90));
-    });
-  });
   const menu = document.querySelector("[data-menu]");
   if (menu) {
     menu.innerHTML = symbol("menu");
@@ -59,7 +51,6 @@
       const done = await S.copyText(box.querySelector("code").textContent);
       button.innerHTML = symbol(done ? "copied" : "notCopied");
       button.setAttribute("aria-label", done ? "Copied" : "Copy didn’t work");
-      if (done) S.weave(2, "plain", "You copied a command");
       setTimeout(() => { button.innerHTML = symbol("copy"); button.setAttribute("aria-label", "Copy the command"); }, 1600);
     });
   });
@@ -72,14 +63,4 @@
     all("[data-for]").forEach((entry) => { entry.hidden = agent !== "both" && entry.dataset.for !== "both" && entry.dataset.for !== agent; });
     all("[data-date]").forEach((date) => { date.hidden = !date.querySelector("[data-for]:not([hidden])"); });
   });
-
-  // MARK: - Reading weaves too
-  const labels = { yours: [4, "You read what it runs"], agents: [3, "You compared both agents"], start: [2, "You read the three steps"], changes: [1, "You read what’s new"], setup: [0, "You read the setup"] };
-  const reader = new IntersectionObserver((entries) => entries.forEach((entry) => {
-    if (!entry.isIntersecting) return;
-    const found = labels[entry.target.dataset.weave];
-    if (found) S.weave(found[0], "plain", found[1], true);
-    reader.unobserve(entry.target);
-  }), { rootMargin: "-45% 0px -45%" });
-  all("[data-weave]").forEach((section) => reader.observe(section));
 })();

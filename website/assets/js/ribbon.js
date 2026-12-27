@@ -47,10 +47,6 @@
     const left = isPhone ? width * 0.42 : isTablet ? width - 78 : Math.max(width * 0.68, 660 + band / 2 + radius);
     const right = isPhone ? width - radius - 12 : Math.max(left, Math.min(width - radius - band / 2 - 8, app.right - box.left - 40));
 
-    const cue = document.querySelector("[data-cue]");
-    cue.style.left = `${left + 44 - cue.parentElement.getBoundingClientRect().left + box.left}px`;
-    cue.style.top = `${top + radius - cue.offsetHeight / 2}px`;
-
     const path = [];
     const line = (x0, y0, x1, y1) => {
       const parts = Math.max(2, Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 6));
@@ -171,15 +167,11 @@
     frame = requestAnimationFrame(tick);
   };
 
-  const push = (thread, i, force, isTouch = true) => {
+  const push = (thread, i, force) => {
     if (S.still.matches) return;
     for (let k = -9; k <= 9; k++) {
       const at = i + k;
       if (at > 0 && at < COUNT - 1) speed[thread][at] += force * Math.exp(-(k * k) / 18);
-    }
-    if (isTouch) {
-      S.pluck(thread, Math.abs(force) / 5);
-      S.weave(thread, "twill", "You plucked a thread", true);
     }
     wake();
   };
@@ -219,7 +211,7 @@
   new IntersectionObserver(([entry]) => { isSeen = entry.isIntersecting; if (isSeen) wake(); }).observe(canvas);
   S.on("theme", wake);
   S.on("working", (threads) => { working = new Set(threads); wake(); });
-  S.on("nudge", ({ thread, force }) => push(thread, Math.round(COUNT * 0.24), force, false));
+  S.on("nudge", ({ thread, force }) => push(thread, Math.round(COUNT * 0.24), force));
   startedAt = performance.now() + 120;
   addEventListener("load", () => { lay(); new ResizeObserver(() => requestAnimationFrame(lay)).observe(hero); });
 })();

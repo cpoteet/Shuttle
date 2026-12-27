@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Shuttle: a Mac app for Claude Code and Codex</title>
-<meta name="description" content="One Mac app for all your Claude Code and Codex sessions. When one needs you, read the diff and answer with one keypress.">
+<meta name="description" content="A small, native Mac app for Claude Code and Codex. The good parts of a desktop app, without the weight. When a session needs you, answer with one keypress.">
 <meta name="color-scheme" content="light dark">
 <meta name="theme-color" media="(prefers-color-scheme: light)" content="#fff5e2">
 <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#212f49">
@@ -23,14 +23,13 @@
       <span>Shuttle</span>
     </a>
     <nav id="menu" aria-label="Main">
+      <a href="#why">Why Shuttle</a>
       <a href="#agents">Both agents</a>
       <a href="whats-new.html">What’s new</a>
       <a href="setup.html">Setup</a>
     </nav>
     <div class="tools">
       <a class="button small" href="setup.html#download" data-download data-bar-download><span>Download</span></a>
-      <a class="swatch" href="#cloth" data-swatch hidden></a>
-      <button class="icon-button" data-sound aria-pressed="false" aria-label="Sound" title="Sound"></button>
       <button class="icon-button menu-button" data-menu aria-expanded="false" aria-controls="menu" aria-label="Menu"></button>
     </div>
   </div>
@@ -42,14 +41,12 @@
     <div class="wrap">
       <div class="pitch">
         <h1>Don’t lose the&nbsp;thread.</h1>
-        <p class="lead">One Mac app for all your Claude Code and Codex sessions. When one needs you, read the diff and answer with one keypress.</p>
+        <p class="lead">A small, native Mac app for Claude Code and Codex. The good parts of a desktop app, without the weight. When a session needs you, answer with one keypress.</p>
         <div class="act">
           <a class="button" href="setup.html#download" data-download data-main-download><span>Download for Mac</span></a>
-          <p class="needs">For Apple silicon and macOS 15 or later. Needs <a href="setup.html">Claude Code or Codex from Homebrew</a>.</p>
+          <p class="needs">For Apple silicon and macOS 15 or later. Needs <a href="#start">Claude Code or Codex from Homebrew</a>.</p>
         </div>
       </div>
-
-      <p class="cue" data-cue>This window works.<br>Press <kbd>1</kbd> to allow.</p>
 
       <div class="window" data-window role="group" aria-label="A working copy of Shuttle with made-up projects">
         <noscript><p class="noscript">With scripts on, this is a working copy of Shuttle: two sessions wait for your answer, two are working and one has finished.</p></noscript>
@@ -59,12 +56,59 @@
     </div>
   </section>
 
-  <section class="day" id="afternoon" data-weave="day">
+  <section class="reason" id="why">
+    <div class="wrap">
+      <div class="reason-head">
+        <h2>I wanted something in&nbsp;between</h2>
+        <div class="letter">
+          <p>The Claude Code and Codex desktop apps are a pleasure to use. I just couldn’t accept how much of my Mac they take to run a coding agent. The terminal is light, but I don’t want to spend my day in one.</p>
+          <p>So I made Shuttle. It keeps what I’d miss from a desktop app: diffs I can read, approvals I can answer with a key, and a list of what needs me. It skips most of the rest.</p>
+          <p class="from">Chris</p>
+        </div>
+      </div>
+      <div class="weigh">
+        <div class="weigh-head">
+          <h3 data-weigh-title>Memory in use while the agent waits on a tool</h3>
+          <div class="segmented" role="radiogroup" aria-label="What to compare" data-weigh-pick>
+            <button type="button" role="radio" aria-checked="true" data-value="memory">Memory</button>
+            <button type="button" role="radio" aria-checked="false" data-value="processor" tabindex="-1">Processor</button>
+          </div>
+        </div>
+        <p class="weigh-key"><span class="is-ours"><i class="its"></i>Shuttle</span><span><i class="its"></i>Another app</span><span><i class="agent"></i>The agent and its tools, inside either</span></p>
+        <h4>Running Claude Code</h4>
+        <div class="weigh-row" data-memory="1245 1087" data-processor="16.6 15.7"><span class="who">Claude app</span><span class="track"><span class="amount" style="width:64.1%"><i class="its" style="flex-grow:1087"></i><i class="agent" style="flex-grow:158"></i></span><span class="value">1.2 GB</span></span></div>
+        <div class="weigh-row" data-memory="285 166" data-processor="8.5 4.6"><span class="who">Terminal</span><span class="track"><span class="amount" style="width:14.7%"><i class="its" style="flex-grow:166"></i><i class="agent" style="flex-grow:120"></i></span><span class="value">290 MB</span></span></div>
+        <div class="weigh-row is-ours" data-memory="257 114" data-processor="1.4 0.7"><span class="who">Shuttle</span><span class="track"><span class="amount" style="width:13.2%"><i class="its" style="flex-grow:114"></i><i class="agent" style="flex-grow:143"></i></span><span class="value">260 MB</span></span></div>
+        <h4>Running Codex</h4>
+        <div class="weigh-row" data-memory="1943 1521" data-processor="30.1 29.3"><span class="who">Codex app</span><span class="track"><span class="amount" style="width:100.0%"><i class="its" style="flex-grow:1521"></i><i class="agent" style="flex-grow:422"></i></span><span class="value">1.9 GB</span></span></div>
+        <div class="weigh-row" data-memory="637 196" data-processor="13.2 8.9"><span class="who">Terminal</span><span class="track"><span class="amount" style="width:32.8%"><i class="its" style="flex-grow:196"></i><i class="agent" style="flex-grow:441"></i></span><span class="value">640 MB</span></span></div>
+        <div class="weigh-row is-ours" data-memory="511 119" data-processor="1.5 0.7"><span class="who">Shuttle</span><span class="track"><span class="amount" style="width:26.3%"><i class="its" style="flex-grow:119"></i><i class="agent" style="flex-grow:392"></i></span><span class="value">510 MB</span></span></div>
+        <p class="weigh-note">Medians of three runs on December 26, 2026, on an M5 Mac with 16 GB. Each setup did the same task in the same folder, and the numbers count every process it started, my MCP servers included. While a reply streams, Shuttle isn’t the lightest: it takes 12% to 19% of a core, and Terminal takes 8% to 9%.</p>
+        <details>
+          <summary>All the numbers</summary>
+          <div class="scroll" tabindex="0" role="region" aria-label="All the numbers"><table>
+            <thead><tr><th scope="col">Setup</th><th scope="col">Memory, everything</th><th scope="col">Memory, the app alone</th><th scope="col">Processor, waiting</th><th scope="col">Processor, reply streaming</th><th scope="col">Processor, idle</th></tr></thead>
+            <tbody>
+            <tr><th scope="row">Claude app, Claude Code</th><td>1.2 GB</td><td>1.1 GB</td><td>17%</td><td>43%</td><td>2.7%</td></tr>
+            <tr><th scope="row">Terminal, Claude Code</th><td>290 MB</td><td>170 MB</td><td>8.5%</td><td>8.2%</td><td>1.4%</td></tr>
+            <tr><th scope="row">Shuttle, Claude Code</th><td>260 MB</td><td>110 MB</td><td>1.4%</td><td>19%</td><td>1.1%</td></tr>
+            <tr><th scope="row">Codex app, Codex</th><td>1.9 GB</td><td>1.5 GB</td><td>30%</td><td>42%</td><td>5.5%</td></tr>
+            <tr><th scope="row">Terminal, Codex</th><td>640 MB</td><td>200 MB</td><td>13%</td><td>8.7%</td><td>0.1%</td></tr>
+            <tr><th scope="row">Shuttle, Codex</th><td>510 MB</td><td>120 MB</td><td>1.5%</td><td>12%</td><td>0.1%</td></tr>
+            </tbody>
+          </table></div>
+          <p class="weigh-note">Claude app 20.3155.1, Codex app 26.1218.51550, Terminal 2.15, Shuttle 0.1.0. The Claude app and Terminal ran Opus 5.6 at high effort, Shuttle at medium. Codex ran GPT-6.3 Astra everywhere. The Claude app sometimes kept a spare agent ready, which isn’t counted. The Claude and Codex apps do more than run a coding agent, and all of it is counted.</p>
+        </details>
+      </div>
+    </div>
+  </section>
+
+  <section class="day" id="afternoon">
     <div class="wrap">
       <div class="day-head">
         <h2>An afternoon with five&nbsp;sessions</h2>
         <div>
-          <p>Each thread is a session in a made-up afternoon. Agents ask before they install, push or delete, often while you’re elsewhere. Drag the shuttle to see what waited.</p>
+          <p>Picture a busy afternoon where each thread is a session. Agents ask before they install, push or delete, often while you’re elsewhere. Drag the shuttle to see what waited.</p>
           <div class="segmented" role="radiogroup" aria-label="How soon you answered" data-day-mode>
             <button type="button" role="radio" aria-checked="true" data-value="late">If you notice late</button>
             <button type="button" role="radio" aria-checked="false" data-value="soon" tabindex="-1">If you answer in two minutes</button>
@@ -80,50 +124,41 @@
     </div>
   </section>
 
-  <section class="yours" data-weave="yours">
+  <section class="yours">
     <div class="wrap">
       <h2>It runs what you already&nbsp;have</h2>
       <div class="facts">
         <p><strong>Your plan and your sign-in.</strong> Shuttle starts the <code>claude</code> and <code>codex</code> commands on your Mac. It has no account of its own.</p>
-        <p><strong>Your settings.</strong> Skills, plugins, MCP servers, <code>CLAUDE.md</code> and <code>AGENTS.md</code> load as they do in the terminal, because the same agent loads them.</p>
+        <p><strong>Your settings.</strong> Skills, plugins, MCP servers, <code>CLAUDE.md</code> and <code>AGENTS.md</code> load as they do in the terminal, because the same agent loads them. The one exception is plugin mods, which are made for Claude Code’s own interface.</p>
         <p><strong>Your sessions.</strong> Earlier ones are there the first time you open a project. Shuttle reads the agents’ own history, so if you stop using it, nothing is lost.</p>
         <p><strong>No analytics.</strong> Shuttle does ask Homebrew for newer versions of the agents, at most every six hours, and a diagram an agent draws may load an icon font from the web. The agents talk to Anthropic and OpenAI, as always.</p>
       </div>
     </div>
   </section>
 
-  <section class="agents" id="agents" data-weave="agents">
+  <section class="agents" id="agents">
     <div class="wrap">
       <div class="agents-head">
         <h2>Claude Code and Codex, same&nbsp;window</h2>
         <p>Pick one when you start a session. The cards, the keys and the panels stay the same.</p>
-        <p><strong>Why not Anthropic’s and OpenAI’s own apps?</strong> If you use one agent and like its app, stay there. Shuttle is for having both in one list, in a small Mac app that does less.</p>
+        <p><strong>Happy with one agent and its app?</strong> Stay there. Shuttle is for having both in one list, in an app that does less.</p>
       </div>
       <table>
         <thead><tr><th scope="col">Claude Code</th><th scope="col">Codex</th><td></td></tr></thead>
         <tbody>
           <tr><td class="has"><span>Yes</span></td><td class="has"><span>Yes</span></td><th scope="row">Approvals that show the exact command or diff</th></tr>
           <tr><td class="has"><span>Yes</span></td><td class="has"><span>Yes</span></td><th scope="row">Changed files, with the diff beside the session</th></tr>
-          <tr><td class="has"><span>Yes</span></td><td class="has"><span>Yes</span></td><th scope="row">Undo for the edits of a reply</th></tr>
+          <tr><td class="has"><span>Yes</span></td><td class="has"><span>Yes</span></td><th scope="row">Undo a reply’s edits</th></tr>
           <tr><td class="has"><span>Yes</span></td><td class="has"><span>Yes</span></td><th scope="row">Background tasks and plan limits</th></tr>
-          <tr><td class="has"><span>Yes</span></td><td class="has"><span>Yes</span></td><th scope="row">Side chat that adds nothing to the session</th></tr>
-          <tr><td class="has"><span>Yes</span></td><td class="has"><span>Yes</span></td><th scope="row">Pictures with your message. Claude Code also takes PDFs and other files</th></tr>
+          <tr><td class="has"><span>Yes</span></td><td class="has"><span>Yes</span></td><th scope="row">Side chat that stays out of the session’s context</th></tr>
+          <tr><td class="has"><span>Yes</span></td><td class="has"><span>Yes</span></td><th scope="row">Images in your message. Claude Code also takes PDFs and other files</th></tr>
           <tr><td class="has is-last"><span>Yes</span></td><td class="ends"><span>No</span></td><th scope="row">Sub-sessions that report back, with Claude Code only</th></tr>
         </tbody>
       </table>
     </div>
   </section>
 
-  <section class="light" data-weave="light">
-    <div class="field" data-field aria-hidden="true"></div>
-    <div class="wrap">
-      <h2>0.6% of one&nbsp;core</h2>
-      <p>That’s Shuttle while an agent waits on a tool. Each line is 0.6% of a core, and the orange one is Shuttle. While a reply streams in, it’s about 20%.</p>
-      <p class="fine">Measured on December 22, 2026, on an M5 Mac with 16 GB. The app is 17 MB, written in Swift, with no third-party packages.</p>
-    </div>
-  </section>
-
-  <section class="start" id="start" data-weave="start">
+  <section class="start" id="start">
     <div class="wrap">
       <div class="start-head">
         <h2>Three steps to a first&nbsp;reply</h2>
@@ -136,7 +171,7 @@
       <ol class="steps">
         <li>
           <h3>Install from Homebrew</h3>
-          <p>Shuttle only runs Homebrew’s copy, so it always knows which version it has.</p>
+          <p>Shuttle only runs Homebrew’s copy, so it always knows which version it has. Installed yours another way? Add this one too. They share your sign-in and sessions.</p>
           <div class="command" data-command="install"><code>brew install --cask claude-code@latest codex</code></div>
         </li>
         <li>
@@ -161,20 +196,6 @@
       </div>
     </div>
   </section>
-
-  <section class="end" id="cloth" data-end>
-    <div class="wrap">
-      <div>
-        <h2>This is what you&nbsp;wove</h2>
-        <p data-cloth-says>A shuttle carries thread back and forth until there’s cloth. This piece is made of what you did on this page.</p>
-      </div>
-      <div class="act">
-        <a class="button" href="setup.html#download" data-download><span>Download for Mac</span></a>
-        <button type="button" class="button quiet" data-cloth-save>Save it as a wallpaper</button>
-      </div>
-    </div>
-    <div class="cloth" data-cloth><canvas aria-hidden="true"></canvas><p class="cloth-tip" data-cloth-tip hidden></p></div>
-  </section>
 </main>
 
 <footer class="foot">
@@ -190,8 +211,7 @@
 <script src="assets/js/demo.js"></script>
 <script src="assets/js/app.js"></script>
 <script src="assets/js/day.js"></script>
-<script src="assets/js/field.js"></script>
-<script src="assets/js/cloth.js"></script>
+<script src="assets/js/weigh.js"></script>
 <script src="assets/js/site.js"></script>
 </body>
 </html>

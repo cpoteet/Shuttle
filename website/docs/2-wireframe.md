@@ -5,10 +5,10 @@
 ## Navigation
 
 ```
-S Shuttle            Both agents   What's new   Setup   [ Download ]
+S Shuttle     Why Shuttle   Both agents   What's new   Setup   [ Download ]
 ```
 
-- Three links and one button. "What's new" and "Setup" are there for current users, who should never need to read the home page.
+- Four links and one button. "What's new" and "Setup" are there for current users, who should never need to read the home page.
 - The header stays at the top. Its Download button appears once the opening's own button has left the screen, so there is only one big button in view.
 - On a phone the links fold into a menu.
 - The footer repeats the three links, the license, and that Shuttle is independent of Anthropic and OpenAI.
@@ -17,17 +17,16 @@ S Shuttle            Both agents   What's new   Setup   [ Download ]
 
 | Part | Size | What leads | Interaction |
 |---|---|---|---|
-| Opening | 1.2 screens | Headline, then the live window | The whole window works. Three small tasks under it suggest where to start |
+| Opening | 1.2 screens | Headline, then the live window | The whole window works. Four small tasks under it suggest where to start |
+| I wanted something in between | 1 screen | Chris's reason, then the comparison | Switch between memory and processor. Open all the numbers |
 | An afternoon with five sessions | 1 screen, dark | The five threads across the width | Drag the shuttle, or use the arrow keys. Switch between two versions of the day |
 | It runs what you already have | Medium, quiet | Short statements | None |
 | Claude Code and Codex, same window | Medium | A comparison table | None. It should read fast |
-| 0.6% of one core | A band | The field of threads | Touch a thread and it moves |
 | Three steps, not for you if | Medium, colored | Commands | Copy; choose which agent |
-| This is what you wove | 1 screen | The cloth | Save it as a wallpaper |
 
-The grey page was drawn before the second opinion on the strategy, which moved trust up and performance down. The table above is the order that was built.
+The grey page was drawn before the second opinion on the strategy, which moved trust up and performance down. The table above is the order on the site since 2026-12-26, when Chris moved the reason for Shuttle up and dropped the cloth.
 
-**Hierarchy.** Three parts are large: the opening, the afternoon, the cloth. The rest is smaller and quieter, so the page has a rhythm. The grey bands in the wireframe alternate evenly, which would be dull in color. The prototype groups them instead: one light opening, one dark block, one long light stretch, one colored end.
+**Hierarchy.** Three parts are large: the opening, the reason with its comparison, the afternoon. The rest is smaller and quieter, so the page has a rhythm. The grey bands in the wireframe alternate evenly, which would be dull in color. The prototype groups them instead: a light opening and reason, one dark block, one light stretch, one colored end.
 
 **First screen at 1440 by 900.** Headline, one sentence, button, requirements, and the top half of the window with "Needs you" and the start of the waiting card. Someone who never scrolls still sees what it is and that something is waiting.
 

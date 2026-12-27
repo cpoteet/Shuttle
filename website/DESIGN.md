@@ -173,7 +173,7 @@ components:
 
 **Creative North Star: "The Loom"**
 
-The page is a loom. The five stripes of the app's icon are its threads, and each one is a project in a working copy of the app. What you do in that window moves the threads. What you do on the site is woven into a piece of cloth at the end.
+The page is a loom. The five stripes of the app's icon are its threads, and each one is a project in a working copy of the app. What you do in that window moves the threads.
 
 This is not a new look. It is the look of the Shuttle app, made bigger for the web. The five stripes are as big as a painted wall. They sit on the icon's cream or, in dark, on its navy. Headings look like a painted sign, and the text stays quiet.
 
@@ -198,7 +198,7 @@ Warm paper, navy ink and five thread colors. The hex values above are for light.
 - `assets/css/site.css`: the colors on `:root`.
 - `assets/js/core.js`: the `light` and `dark` thread lists, for the drawings.
 
-The cloth, chart and thread drawings, and a few CSS rules, also contain hex values of their own. Search for the old value when a color changes. The copied colors matched the app on 2026-12-25.
+The afternoon and thread drawings, and a few CSS rules, also contain hex values of their own. Search for the old value when a color changes. The copied colors matched the app on 2026-12-25.
 
 ### Primary
 - **Navy** (`#1b3a57`, `#f5e6c8`): headings, buttons, icons and the picked choice. It turns cream in dark. Text on it is `#ffffff`, `#1b2436`.
@@ -230,7 +230,7 @@ The cloth, chart and thread drawings, and a few CSS rules, also contain hex valu
 ### Only on the website
 These are not in the app's palette.
 - **Cream ground** (`#fff5e2` to `#ffe9c8`, `#212f49` to `#131b2d`): behind the ribbon and at the top of the other pages, blended from top to bottom.
-- **Night field** (`#1b3a57`, `#0f1624`): the afternoon, the cloth and the footer. Headings on it are `#fff6e6`, text is `#d6dbe0`.
+- **Night field** (`#1b3a57`, `#0f1624`): the afternoon and the footer. Headings on it are `#fff6e6`, text is `#d6dbe0`.
 - **Gold field** (`#f9b233`, `#3b321c`): the setup steps and the keys. Headings on it are `#1b3a57`, `#ffc145`. Text is Ink.
 - **Command box** (`#fff8ea`, `#1f1a0f` on gold; `#fff8ea`, `#141924` on the other pages).
 
@@ -253,7 +253,7 @@ Tilt Warp is a sign painter's face with corners like cut vinyl. It comes in one 
 - **Display** (400, 52 to 96px, line height 0.96): one per page, the `h1`.
 - **Headline** (400, 34 to 56px, 1.02): section headings on the home page, and Keys.
 - **Page headline** (400, 28 to 38px, 1.02): dates and steps on the other pages.
-- **Small Tilt Warp** (400, 22 to 34px): the name in the header, the hint inside the ribbon, the afternoon's sentence, short headings.
+- **Small Tilt Warp** (400, 22 to 34px): the name in the header, the afternoon's sentence, short headings.
 - **Title** (700, 19px, 1.3): small headings in Figtree. Titles are 22px in the gold field and 21px in What's new.
 - **Lead** (400, 18 to 20px, 1.45): the sentence under the first headline.
 - **Body** (400, 18px, 1.55; 17px on phones): text, 30 to 36em wide at most.
@@ -268,17 +268,16 @@ In the window, text uses the Mac's system font at 11.5, 12.5, 13 and 15px. Its s
 
 ## Layout
 
-The content is at most 1308px wide, including a side margin of 18 to 64px (`--gutter`). Colored fields, the ribbon, the chart, the 167 threads and the cloth run to the edges of the screen.
+The content is at most 1308px wide, including a side margin of 18 to 64px (`--gutter`). Colored fields, the ribbon and the afternoon run to the edges of the screen.
 
 Most sections have two unequal columns, five parts to seven or seven to five, with 28 to 88px between them. Sections have 72 to 128px above and below. The night and gold fields have about 64 to 112px. The setup steps on the home page are three equal columns.
 
 The header is 64px high and stays at the top. On the home page its Download button appears once the main one has scrolled away.
 
 The page changes at these widths:
-- **1279px and below:** the hint inside the ribbon goes away.
 - **1079px and below:** the window's sidebar gets narrower and its right panel slides over the thread.
 - **860px and below:** two columns become one, and the steps stack.
-- **819px and below:** the header leaves out its first link, Both agents, to save room. On phones it is back, in the menu.
+- **819px and below:** the header leaves out Both agents to save room. On phones it is back, in the menu.
 - **699px and below:** the phone layout. The menu folds, body text is 17px, the window is one column and its sidebar slides in. Most controls in the window grow to 44px.
 
 ## Elevation & Depth
@@ -291,16 +290,14 @@ Light values. The dark ones are in `.impeccable/design.json`.
 - **Answer card** (`0 0 0 1px #e8dcc5, 0 8px 24px rgb(60 40 0 / .1)`): a card that needs you.
 - **Message box** (`0 0 0 1px #e8dcc5, 0 2px 8px rgb(60 40 0 / .06)`): at rest. With focus the line turns navy and is 1.5px wide.
 - **Menu** (`0 0 0 1px #e8dcc5, 0 12px 32px rgb(60 40 0 / .18)`): the model menu.
-- **Cloth label** (`0 6px 18px rgb(0 0 0 / .22)`): the note that follows the pointer on the cloth.
 
 ### Motion
 Movement starts fast and settles without a bounce: `cubic-bezier(.2, .8, .2, 1)`. The app's four times are used: 0.15s for small things, 0.2s for swaps, 0.32s for moves, and 0.42s for a sent message or a rearranged day. An answered card leaves in 0.2s, starting slowly.
 
-- **On arrival** the ribbon draws itself in about 1.4 seconds. The cloth weaves itself once, in 2 seconds, when you first reach it. Nothing else moves because you scroll.
+- **On arrival** the ribbon draws itself in about 1.4 seconds. Nothing else moves because you scroll.
 - **While a session works** the ribbon's thread for that project ripples, and the small weave in the window slides. When the work stops, they lie flat. A task's ring turns while the task runs.
 - **When you act** a card rises, a message flies up, a brushed thread swings and comes to rest.
-- **With Reduce Motion** the ribbon, the 167 threads and the cloth stand still, cards fade in 0.2s, the weave is drawn but does not move, and other changes happen at once.
-- **Sound** is off until you turn it on.
+- **With Reduce Motion** the ribbon stands still, cards fade in 0.2s, the weave is drawn but does not move, and other changes happen at once.
 
 ### Named Rules
 **The Working Thread Rule.** Movement that repeats means an agent is working. Nothing else on the site loops.
@@ -323,7 +320,6 @@ The key badges on the page are 8px. The page's stripes have cut ends, or run off
 Round, solid and calm.
 - **Shape:** a full pill, 52px high with 26px at the sides. The small one is 40px high with 18px at the sides.
 - **Main button:** navy with white text, or cream with dark text in dark mode and on the night field.
-- **Quiet button:** no fill, with a 1.5px line in its text color. It stands next to a main button.
 - **Hover and focus:** the five stripes slide in along the bottom edge, 5px high, in 0.32s.
 - **Pressed:** slightly darker.
 - **Icon button:** a 44px circle. It gets a faint tint on hover.
@@ -332,7 +328,7 @@ Round, solid and calm.
 A pill-shaped track with a filled pill that slides to your choice in 0.32s. Each choice is 44px high. The fill is navy, or cream on the night field. The arrow keys work. Use it for two or three short choices.
 
 ### Navigation
-The brand on the left, then links, Download, the cloth swatch, and sound. Links are 44px high with a faint tint on hover. The current page has a 3px orange underline. On phones the links drop down from a menu button. The swatch appears after the first thing you do, and shows your last six rows.
+The brand on the left, then links and Download. Links are 44px high with a faint tint on hover. The current page has a 3px orange underline. On phones the links drop down from a menu button.
 
 ### Command box
 One command and a copy button, in a 14px box that is 52px high. Long commands break only between words. After copying, the icon becomes a tick for 1.6 seconds. On the setup and What's new pages it has a thin line around it.
@@ -344,13 +340,15 @@ A white card with 20px corners that rises from the message box when a session ne
 White, with 26px corners. The round send button turns navy when there is something to send.
 
 ### The window
-A working copy of the app with made-up projects. It has the sidebar with Needs you, Working and Finished, the thread, the message box and a right panel. Copy what the app does. Don't invent parts the app doesn't have.
+A working copy of the app with made-up projects. It has the sidebar with Needs you, Working and Finished, the thread, the message box and a right panel. Copy what the app does. Don't invent parts the app doesn't have: an example is typed in a box, never offered as a button.
+
+The page speaks inside the window only through a **hint**: a gold pill in Figtree, on the Allow button and beside the example. It goes away once used. Under the window, four things to try lead to what a visitor would miss.
 
 ### The ribbon
 The five stripes at full size, in the shape of the icon's S. It comes in at the top right, turns behind the window and leaves at the left. Each stripe swings when you brush it.
 
-### The cloth
-Everything you do on the site adds a row, up to 24. The cloth repeats those rows. It is drawn in the light thread colors on cream in both modes. Point at a row to see what you did. It can be saved as a wallpaper.
+### The comparison
+Bars 20px high from one baseline, in two groups. Shuttle's part is the five stripes, another app's part is brown (`#85775a`, `#8592aa`), and the agent inside either is sand (`#d9c9a8`, `#465066`). The total stands at the end of the bar. A choice switches between memory and processor, and a table holds every number. How they were measured is in `docs/notes/performance-comparison-2026-12-26.md` in the main repository.
 
 ### Two agents, two threads
 The comparison is a list with one stripe per agent: orange for Claude Code, teal for Codex. A ring marks what works. A stripe that ends early means the agent doesn't have it. Screen readers get Yes or No.

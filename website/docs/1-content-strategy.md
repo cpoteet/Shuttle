@@ -1,10 +1,11 @@
 # Shuttle website: content strategy
 
-2026-12-25. Stage 1 of 3 (strategy, wireframe, prototype).
+2026-12-25, updated 2026-12-26. Stage 1 of 3 (strategy, wireframe, prototype).
 
 ## The short version
 
 - **Say one thing:** Shuttle puts the session that is waiting for you at the top, and you answer it with one key.
+- **Then say why it exists:** the desktop apps are pleasant but heavy, the terminal is light but a terminal, and Shuttle is in between. In Chris's own voice, with measured numbers.
 - **Prove it by letting people use it.** The opening is a working copy of the app, not a screenshot.
 - **One main page, two small ones:** Home, What's new, Setup.
 - **One action:** Download for Mac. On a phone it becomes "Send to my Mac", since nobody can install a Mac app there.
@@ -45,13 +46,13 @@ What to take from it:
 4. **Proof is logos and quotes.** Shuttle has neither, and must not imply them. It has something rarer: measured numbers with a written method.
 5. **Things to skip:** star counts, "trusted by", newsletter boxes, a pricing page with one price.
 
-The strongest rivals are the vendors' own apps, which are free with the plan. Shuttle's answer is both agents in one window, and a small native app that does less. It isn't "better than Claude Desktop".
+The strongest rivals are the vendors' own apps, which are free with the plan. Shuttle's answer is both agents in one window, and a small native app that does less and takes far less of the Mac. The page praises their interfaces and compares only what was measured.
 
 ## The message
 
 **Position.** Shuttle is a Mac app for people who already use Claude Code or Codex and lose track of which session is waiting. One window sorts the sessions you run in it into Needs you, Working and Finished. Sessions running in a terminal or in the vendors' apps aren't watched, and the page says so.
 
-**Headline.** *Don't lose the thread.* It is the everyday phrase for the problem, sessions are threads, and a shuttle is what carries thread. The sentence under it does the explaining: *One Mac app for all your Claude Code and Codex sessions. When one needs you, read the diff and answer with one keypress.*
+**Headline.** *Don't lose the thread.* It is the everyday phrase for the problem, sessions are threads, and a shuttle is what carries thread. The sentence under it does the explaining: *A small, native Mac app for Claude Code and Codex. The good parts of a desktop app, without the weight. When a session needs you, answer with one keypress.*
 
 Other headlines considered: "Know which one needs you" (clear, less memorable; used lower down), "One calm window for Claude Code and Codex" (any rival could say it).
 
@@ -59,7 +60,7 @@ Other headlines considered: "Know which one needs you" (clear, less memorable; u
 
 ## Which features lead
 
-Ranked by how much each supports the one message, not by how hard it was to build.
+Ranked by how much each supports the one message, not by how hard it was to build. Lightness is ranked as a feature here, but it is also the reason Shuttle exists, so it has its own section near the top.
 
 | Rank | Feature | What we say | Where |
 |---|---|---|---|
@@ -69,7 +70,7 @@ Ranked by how much each supports the one message, not by how hard it was to buil
 | 4 | Changed files, diffs, Undo | See what a reply changed and take it back | Opening demo |
 | 5 | Background tasks and plan usage | What is still running, and how much plan is left | Opening demo |
 | 6 | Mac notifications and the Dock count | You hear about it in another app too | Afternoon section |
-| 7 | Light on the Mac | 0.6% of one core while an agent waits on a tool, about 20% while a reply streams | A short band |
+| 7 | Light on the Mac | A fifth to a quarter of the memory of the desktop apps, about the same as Terminal, and more processor than Terminal while a reply streams | "I wanted something in between", second on the page |
 | 8 | Side chat, sub-sessions, no-folder sessions | For people who are already interested | "Also in the window" and What's new |
 
 Left off the home page: slash command tabs, folder order, title generation, drawings, model refresh. They are good, and they belong in What's new.
@@ -81,15 +82,14 @@ Each part answers the next question a new visitor has.
 | # | Part | Question it answers | Evidence |
 |---|---|---|---|
 | 1 | **Opening** with the live window | What is it? | The app, working, with something waiting for your answer |
-| 2 | **An afternoon with five sessions** | When would I need this? | Drag a shuttle through a sample day and see what waited, and for how long. Then see the same day answered sooner |
-| 3 | **It runs what you already have** | Can I trust it, and can I leave? | The CLIs' own sign-in, history, settings and tools. No account, no analytics. What it does ask the network for |
-| 4 | **Claude Code and Codex, same window** | Does it work with mine, and why not the vendor's app? | A short table with the gap left in, and a straight answer about the vendors' apps |
-| 5 | **0.6% of one core**, one of 167 threads | What does it cost my machine? | One number, its exact condition, and the less flattering one beside it |
+| 2 | **I wanted something in between** | Why does this exist, and what does it cost my machine? | Chris's reason, then the same task in the Claude app, the Codex app, Terminal and Shuttle, with the case where Shuttle isn't lightest |
+| 3 | **An afternoon with five sessions** | When would I need this? | Drag a shuttle through a sample day and see what waited, and for how long. Then see the same day answered sooner |
+| 4 | **It runs what you already have** | Can I trust it, and can I leave? | The CLIs' own sign-in, history, settings and tools. No account, no analytics. What it does ask the network for |
+| 5 | **Claude Code and Codex, same window** | Does it work with mine? | A short table with the gap left in |
 | 6 | **Three steps, and not for you if** | What do I do? Is this the wrong tool? | Commands to copy, limits in plain words |
-| 7 | **Your cloth** | (a small reward) | What you did on the page, woven. Never in the way of Download |
 
 **Getting the download**
-- The button is in the opening, in the header once the opening has scrolled away, in the steps, and at the end. Same words every time.
+- The button is in the opening, in the header once the opening has scrolled away, and in the steps. Same words every time.
 - Requirements sit beside it: Apple silicon, macOS 15 or later, and Claude Code or Codex **from Homebrew**. Shuttle doesn't use a copy installed another way, and that surprises people.
 - No email field, no account, no pop-up.
 - Most drop-off will come *after* the click, when someone has no CLI installed. So the button leads to Setup, which starts the download and says what to do meanwhile.

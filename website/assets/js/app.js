@@ -53,6 +53,7 @@
   const byId = (id) => sessions.find((session) => session.id === id);
   const folderOf = (session) => folders.find((folder) => folder.id === session.folder);
   const tries = new Set();
+  const isTouch = matchMedia("(pointer: coarse)").matches;
 
   // MARK: - Frame
   host.innerHTML = `
@@ -75,7 +76,7 @@
         <div class="threads" data-threads></div>
         <div class="deck" data-deck></div>
         <form class="composer" data-composer>
-          <div class="box"><textarea rows="1" placeholder="Ask for a change" aria-label="Message" data-input></textarea><button class="send" type="submit" aria-label="Send">${symbol("send")}</button></div>
+          <div class="box"><textarea rows="1" placeholder="Ask for a change" aria-label="Message" data-input></textarea><em class="hint" aria-hidden="true">Press Return</em><button class="send" type="submit" aria-label="Send">${symbol("send")}</button></div>
           <div class="under"><span>${symbol("folder")}<span data-chip></span></span><span>${symbol("shield")}<span data-mode>Manual</span></span><button type="button" class="model" data-do="model" aria-haspopup="menu" aria-expanded="false"><span data-model></span>${symbol("down")}</button></div>
           <div class="menu" role="menu" data-menu-panel hidden></div>
         </form>
@@ -218,7 +219,6 @@
         row.classList.add("is-undone");
         session.stats.add -= total.reduce((sum, file) => sum + file.add, 0);
         session.stats.cut -= total.reduce((sum, file) => sum + file.cut, 0);
-        S.weave(folderOf(session).thread, "back", "You took a change back");
         S.emit("nudge", { thread: folderOf(session).thread, force: -5 });
         finishTry("undo");
         say("The files are back to how they were before this reply.");
@@ -365,13 +365,11 @@
 
   // MARK: - What the cards lead to
   const allowEdit = (session, always) => {
-    S.weave(0, "plain", always ? "You allowed edits from here on" : "You read a diff and allowed it");
     if (always) session.mode = "Accept edits";
     renderBar();
     perform(session, runs.allowEdit);
   };
   const deny = async (session, note) => {
-    S.weave(0, "back", note ? "You denied an edit, with a note" : "You denied an edit");
     if (!note) {
       endPill(session);
       go(session, "idle");
@@ -386,7 +384,6 @@
     finish(session, { reply: `You denied the edit and wrote “${note.replaceAll("`", "")}”. In the app, Claude Code reads that and tries again. This copy can’t, so it stops here.` });
   };
   const answerLimit = (session, answer) => {
-    S.weave(2, "plain", "You answered a question");
     perform(session, runs.limit(answer));
   };
 
@@ -404,7 +401,7 @@
     box.innerHTML = `
       <div class="card-head" style="--mark:var(--t${card.thread})">${symbol(card.symbol)}<h4 aria-level="2">${card.title}</h4></div>
       ${card.file ? `<div class="change"><p class="change-head"><strong>${escape(files[card.file].name)}</strong><em class="add">+${files[card.file].add}</em><em class="cut">−${files[card.file].cut}</em></p><pre class="lines" tabindex="0" aria-label="The change">${diffLines(card.file)}</pre></div>` : `<p>${card.detail}</p>`}
-      <div class="choices">${card.choices.map((choice, i) => `<div class="choice${i === 0 && card.kind === "approval" ? " is-return" : ""}"><button data-choice="${i}"><kbd>${i + 1}</kbd><span>${choice.label}</span></button>${choice.isDeny ? `<button class="note-button" data-note aria-expanded="false" aria-label="Add a note">${symbol("note")}</button>` : ""}</div>${choice.isDeny ? '<div class="note" hidden><input type="text" placeholder="Tell Claude Code what to do differently" aria-label="Tell Claude Code what to do differently" maxlength="120"><button class="chip-button" data-note-send>Send</button></div>' : ""}`).join("")}</div>`;
+      <div class="choices">${card.choices.map((choice, i) => `<div class="choice${i === 0 && card.kind === "approval" ? " is-return" : ""}"><button data-choice="${i}"><kbd>${i + 1}</kbd><span>${choice.label}</span>${session.card === "edit" && i === 0 ? `<em class="hint" aria-hidden="true">This window works. ${isTouch ? "Tap it" : "Press 1"}</em>` : ""}</button>${choice.isDeny ? `<button class="note-button" data-note aria-expanded="false" aria-label="Add a note">${symbol("note")}</button>` : ""}</div>${choice.isDeny ? '<div class="note" hidden><input type="text" placeholder="Tell Claude Code what to do differently" aria-label="Tell Claude Code what to do differently" maxlength="120"><button class="chip-button" data-note-send>Send</button></div>' : ""}`).join("")}</div>`;
     deck.append(box);
   };
   let hasAnswered = false;
@@ -423,7 +420,6 @@
     if (isEdit) {
       finishTry("answer");
       hasAnswered = true;
-      document.querySelector("[data-cue]").classList.add("is-done");
     }
     S.emit("nudge", { thread: folderOf(session).thread, force: 5.5 });
     glide(() => { box.classList.add("sinks"); toEnd(session); });
@@ -468,11 +464,14 @@
       <section><h5 aria-level="3">Usage</h5><p class="quiet">Plan usage limits</p>${usage[agent].map(([name, percent, reset]) => `<div class="limit"><span>${name}</span><span>${percent}%</span><i><b style="width:${percent}%"></b></i><small>${reset}</small></div>`).join("")}</section>
       <section><p class="quiet">This session</p><dl>${stat("Tokens", stats.tokens)}${stat("Cache hit", stats.cache)}${stat("Active", stats.active)}${stat("Lines", `<em class="add">+${stats.add}</em> <em class="cut">−${stats.cut}</em>`)}</dl></section>`;
   };
+  const sideAnswer = () => sideAnswers[current.id] ?? ["What is this session about?", "It’s one you started on this page, so there isn’t much to tell yet."];
   const chatPanel = () => {
-    const [question, answer] = sideAnswers[current.id] ?? ["What is this session about?", "It’s one you started on this page, so there isn’t much to tell yet."];
-    return `<section class="chat"><p><strong>Ask about this conversation</strong></p><p class="quiet">Nothing is added to the main conversation.</p>${current.asked
-      ? `<div class="bubble">${question}</div><p class="chat-answer">${answer}</p>`
-      : `<button class="ask" data-ask>${question}</button>`}</section>`;
+    const asked = current.asked ?? [];
+    const draft = current.sideDraft ?? sideAnswer()[0];
+    return `<section class="chat">${asked.length
+      ? asked.map(([question, answer]) => `<div class="bubble">${escape(question)}</div><p class="chat-answer">${escape(answer)}</p>`).join("")
+      : '<p><strong>Ask about this conversation</strong></p><p class="quiet">Nothing is added to the main conversation.</p>'}</section>
+      <form class="side-box${draft.trim() ? " can-send" : ""}" data-side><textarea rows="2" placeholder="Ask a side question" aria-label="Side question">${escape(draft)}</textarea><button class="send" type="submit" aria-label="Ask">${symbol("send")}</button></form>`;
   };
   const diffPanel = (key) => `<section class="diff"><p class="path">${escape(files[key].name)}</p><pre class="lines">${diffLines(key)}</pre></section>`;
   // Text wraps once; what moves is the finished layout.
@@ -480,6 +479,7 @@
     const middle = () => { const box = $(".box").getBoundingClientRect(); return box.left + box.width / 2; };
     const before = middle();
     change();
+    fit();
     const by = before - middle();
     if (by && !S.still.matches) $(".stage").animate([{ transform: `translateX(${by}px)` }, { transform: "none" }], { duration: 320, easing: "cubic-bezier(.2,.8,.2,1)" });
   };
@@ -495,6 +495,7 @@
       host.classList.toggle("has-wide-panel", kind === "diff");
     });
     if (!isOpen) requestAnimationFrame(() => toEnd(current));
+    if (kind === "activity" && current.task && !current.task.isDone) finishTry("watch");
     renderBar();
   };
   const refreshActivity = () => { if (panel?.kind === "activity") panelBox.querySelector(".panel-body").innerHTML = activity(); };
@@ -508,12 +509,35 @@
     renderBar();
     if (hadFocus) (returnTo?.isConnected ? returnTo : input).focus({ preventScroll: true });
   };
-  const goBack = () => (panel?.from ? openPanel(panel.from) : closePanel());
-  panelBox.addEventListener("click", (event) => {
-    if (!event.target.closest("[data-ask]")) return;
-    current.asked = true;
-    S.weave(folderOf(current).thread, "twill", "You asked on the side");
+  let wasDismissed = false;
+  const dismiss = () => {
+    if (panel?.kind === "activity") wasDismissed = true;
+    closePanel();
+  };
+  const goBack = () => (panel?.from ? openPanel(panel.from) : dismiss());
+  const focusSide = () => { if (!isTouch) panelBox.querySelector("[data-side] textarea").focus({ preventScroll: true }); };
+  panelBox.addEventListener("input", (event) => {
+    const form = event.target.closest("[data-side]");
+    if (!form) return;
+    current.sideDraft = event.target.value;
+    form.classList.toggle("can-send", Boolean(event.target.value.trim()));
+  });
+  panelBox.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" || event.shiftKey || !event.target.matches("[data-side] textarea")) return;
+    event.preventDefault();
+    event.target.form.requestSubmit();
+  });
+  panelBox.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const text = event.target.querySelector("textarea").value.trim();
+    if (!text) return;
+    const [question, answer] = sideAnswer();
+    (current.asked ??= []).push([text, text === question ? answer : `This is a copy of Shuttle on a web page, so nothing was asked. In the app, ${agents[current.agent].name} would answer here, and the session would stay as it is.`]);
+    current.sideDraft = "";
     openPanel("chat");
+    focusSide();
+    const body = panelBox.querySelector(".panel-body");
+    body.scrollTop = body.scrollHeight;
   });
 
   // MARK: - Bar, menu and switching
@@ -551,16 +575,21 @@
     toEnd(session);
     if (panel) panel.kind === "diff" ? closePanel() : openPanel(panel.kind);
   };
+  const hasRoom = matchMedia("(min-width: 1080px)");
+  const pick = (session) => {
+    open(session);
+    if (session.state === "working" && hasRoom.matches && !panel && !wasDismissed) openPanel("activity");
+  };
   const newSession = () => {
     const blank = sessions.find((session) => session.isBlank);
-    const session = blank ?? { id: `new-${++made}`, folder: current.folder, agent: current.agent, title: "New session", state: "idle", since: now(), items: [], isBlank: true, stats: { tokens: "0", cache: "—", active: "0s", add: 0, cut: 0 } };
+    const session = blank ?? { id: `new-${++made}`, folder: current.folder, agent: current.agent, title: "New session", draft: example, state: "idle", since: now(), items: [], isBlank: true, stats: { tokens: "0", cache: "—", active: "0s", add: 0, cut: 0 } };
     if (!blank) sessions.push(session);
     if (!session.element) {
       elementOf(session);
       const folder = folderOf(session);
       const start = document.createElement("div");
       start.className = "greeting";
-      start.innerHTML = `<svg class="stripes" viewBox="-300 -345 600 690" aria-hidden="true">${document.querySelector(".brand .stripes").innerHTML}</svg><h4 aria-level="2">${folder.id === "none" ? "What do you want to work on?" : `What should we do in ${folder.name}?`}</h4><button class="ask" data-example>${example}</button>`;
+      start.innerHTML = `<svg class="stripes" viewBox="-300 -345 600 690" aria-hidden="true">${document.querySelector(".brand .stripes").innerHTML}</svg><h4 aria-level="2">${folder.id === "none" ? "What do you want to work on?" : `What should we do in ${folder.name}?`}</h4><p>${folder.id === "none" ? `No folder. ${agents[session.agent].name} asks where before it saves a file.` : `~/Projects/${folder.name}`}</p>`;
       session.column.append(start);
     }
     open(session);
@@ -630,7 +659,6 @@
     }
     const row = add(session, { user: text }, false);
     finishTry("send");
-    S.weave(folderOf(session).thread, "plain", "You sent a message");
     S.emit("nudge", { thread: folderOf(session).thread, force: 6 });
     if (session.state === "working" || session.card) {
       const label = document.createElement("small");
@@ -659,9 +687,14 @@
     startPill(session, ["Reading your message"]);
     renderSide();
     await wait(1900);
-    finish(session, { reply: `Nothing ran: this is a copy of Shuttle on a web page. In the app, ${agents[session.agent].name} would be reading \`${folderOf(session).name}\` by now. To see a whole run here, start a session and pick the example.` });
+    finish(session, { reply: `Nothing ran: this is a copy of Shuttle on a web page. In the app, ${agents[session.agent].name} would be reading \`${folderOf(session).name}\` by now. To see a whole run here, start a session and send the task that’s typed for you.` });
   };
-  const fit = () => { input.style.height = "auto"; input.style.height = `${Math.min(input.scrollHeight, 110)}px`; host.classList.toggle("can-send", Boolean(input.value.trim())); };
+  const fit = () => {
+    host.classList.toggle("can-send", Boolean(input.value.trim()));
+    host.classList.toggle("is-example", input.value === example);
+    input.style.height = "auto";
+    input.style.height = `${Math.min(input.scrollHeight, 110)}px`;
+  };
   input.addEventListener("input", fit);
   $("[data-composer]").addEventListener("submit", (event) => {
     event.preventDefault();
@@ -677,9 +710,8 @@
     const button = event.target.closest("button, [data-do]");
     if (!menu.hidden && !event.target.closest("[data-menu-panel], .model")) { menu.hidden = true; $(".model").setAttribute("aria-expanded", "false"); }
     if (!button) return;
-    if (button.dataset.open) return open(byId(button.dataset.open));
-    if ("example" in button.dataset) { input.focus({ preventScroll: true }); return send(example); }
-    if (button.dataset.file) { returnTo = button; S.weave(folderOf(current).thread, "twill", "You read a diff"); return openPanel("diff", button.dataset.file); }
+    if (button.dataset.open) return pick(byId(button.dataset.open));
+    if (button.dataset.file) { returnTo = button; return openPanel("diff", button.dataset.file); }
     const actions = {
       new: newSession,
       fold: () => {
@@ -693,9 +725,9 @@
       side: () => { const isOpen = host.classList.toggle("has-side"); $(".side-button").setAttribute("aria-expanded", String(isOpen)); },
       next: () => open(sessions.filter((s) => looks[s.state]?.needs && s !== current).sort((a, b) => order[a.state] - order[b.state] || a.since - b.since)[0]),
       clear: () => { sessions.forEach((s) => { if (s.state === "finished") s.state = "idle"; }); renderSide(); },
-      activity: () => { returnTo = button; panel?.kind === "activity" ? closePanel() : openPanel("activity"); },
-      chat: () => { returnTo = button; panel?.kind === "chat" ? closePanel() : openPanel("chat"); },
-      close: closePanel,
+      activity: () => { returnTo = button; panel?.kind === "activity" ? dismiss() : openPanel("activity"); },
+      chat: () => { returnTo = button; if (panel?.kind === "chat") return closePanel(); openPanel("chat"); focusSide(); },
+      close: dismiss,
       back: goBack,
       model: openMenu,
     };
@@ -707,11 +739,17 @@
   let isSeen = true;
   host.addEventListener("pointerenter", () => { isOver = true; });
   host.addEventListener("pointerleave", () => { isOver = false; });
+  const canSeeChoice = (index) => {
+    const box = deck.querySelector(`[data-choice="${index}"]`)?.getBoundingClientRect();
+    return Boolean(box) && box.top >= 64 && box.bottom <= innerHeight;
+  };
   document.addEventListener("keydown", (event) => {
     const active = document.activeElement;
     const isInside = host.contains(active);
     const isFree = active === document.body || !active;
-    if (!isInside && !(isFree && (isOver || (!hasAnswered && isSeen && /^[1-3]$/.test(event.key))))) return;
+    const isNumber = /^[1-9]$/.test(event.key);
+    const isMeant = isOver || (isNumber && !hasAnswered);
+    if (!isInside && !(isFree && isMeant)) return;
     if (event.metaKey || event.ctrlKey || event.altKey || event.repeat) return;
     const isNote = Boolean(active.closest?.(".note"));
     if (event.key === "Enter" && isNote && active.tagName === "INPUT") { event.preventDefault(); return sendNote(); }
@@ -729,7 +767,7 @@
       return $("[data-composer]").requestSubmit();
     }
     const isTyping = active.matches?.("input, textarea") && (active !== input || input.value);
-    if (current.card && !isTyping && /^[1-9]$/.test(event.key) && menu.hidden) { event.preventDefault(); choose(Number(event.key) - 1); }
+    if (current.card && !isTyping && isNumber && menu.hidden && canSeeChoice(Number(event.key) - 1)) { event.preventDefault(); choose(Number(event.key) - 1); }
   });
 
   const phone = matchMedia("(max-width: 699px)");
@@ -738,9 +776,10 @@
   // MARK: - Things to try
   const tryBox = document.querySelector("[data-tries]");
   const tryList = [
-    { id: "answer", text: "Allow the edit", hint: matchMedia("(pointer: coarse)").matches ? "Read the diff and tap Allow, or deny it with a note" : "Read the diff and press 1, or deny it with a note", go: () => { open(byId("refresh")); current.element.focus({ preventScroll: true }); } },
+    { id: "answer", text: "Allow the edit", hint: isTouch ? "Read the diff and tap Allow, or deny it with a note" : "Read the diff and press 1, or deny it with a note", go: () => { open(byId("refresh")); current.element.focus({ preventScroll: true }); } },
+    { id: "watch", text: "Watch tests run", hint: "Open the e2e session and its Activity panel", go: () => { open(byId("e2e")); openPanel("activity"); } },
     { id: "undo", text: "Take a change back", hint: "Open the invoice fix, read a diff, then Undo", go: () => open(byId("invoice")) },
-    { id: "send", text: "Hand it a task", hint: "Start a session and pick the example", go: () => newSession() },
+    { id: "send", text: "Hand it a task", hint: `A session opens with a task typed in. ${isTouch ? "Tap Send" : "Press Return"}`, go: () => newSession() },
   ];
   const renderTries = () => {
     tryBox.innerHTML = `<h2>Go on, it works <span>${tries.size} of ${tryList.length}</span></h2>${tryList.map((item) => `<button data-try="${item.id}" class="${tries.has(item.id) ? "is-done" : ""}"><span class="mark-open">${symbol("tryOpen")}</span><span class="mark-done">${symbol("tryDone")}</span><span><strong>${item.text}</strong><small>${tries.has(item.id) ? "Done" : item.hint}</small></span></button>`).join("")}`;
@@ -769,8 +808,9 @@
     seen += 1;
     sessions.forEach((session) => {
       if (session.state === "working" && session.pill) session.pill.querySelector("time").textContent = span(now() - session.pillStart);
-      if (session.task && !session.task.isDone) session.task.done = Math.min(session.task.total, session.task.done + 2);
-      if (session.endsIn && seen >= session.endsIn && session.state === "working") {
+      if (session.task && session === current) session.task.isWatched = true;
+      if (session.task?.isWatched && !session.task.isDone) session.task.done = Math.min(session.task.total, session.task.done + 2);
+      if (session.endsIn && (session.task ? session.task.done >= session.task.total : seen >= session.endsIn) && session.state === "working") {
         session.endsIn = 0;
         elementOf(session);
         finish(session, session.end);

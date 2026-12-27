@@ -526,11 +526,6 @@
         "name": "menu-dark",
         "value": "0 0 0 1px #343e51, 0 12px 32px rgb(0 0 0 / .45)",
         "purpose": "The model menu."
-      },
-      {
-        "name": "cloth-label",
-        "value": "0 6px 18px rgb(0 0 0 / .22)",
-        "purpose": "The note on the cloth, both modes."
       }
     ],
     "motion": [
@@ -547,7 +542,7 @@
       {
         "name": "quick",
         "value": ".15s",
-        "purpose": "Small things: the menu, the sound icon."
+        "purpose": "Small things: the menu."
       },
       {
         "name": "swap",
@@ -568,11 +563,6 @@
         "name": "ribbon-draw",
         "value": "1150ms per stripe, 45ms apart",
         "purpose": "The ribbon draws itself on arrival."
-      },
-      {
-        "name": "cloth-weave",
-        "value": "2000ms",
-        "purpose": "The cloth weaves itself once."
       },
       {
         "name": "weave-loop",
@@ -691,7 +681,7 @@
   ],
   "narrative": {
     "northStar": "The Loom",
-    "overview": "The page is a loom. The five stripes of the app's icon are its threads, and each one is a project in a working copy of the app. What you do in that window moves the threads. What you do on the site is woven into a piece of cloth at the end.\n\nThis is not a new look. It is the look of the Shuttle app, made bigger for the web. The five stripes are as big as a painted wall. They sit on the icon's cream or, in dark, on its navy. Headings look like a painted sign, and the text stays quiet.\n\nThe site has two layers. The page has its own type, sizes and buttons. The window is a copy of a Mac app and follows the app's. Don't mix the two sets of sizes.",
+    "overview": "The page is a loom. The five stripes of the app's icon are its threads, and each one is a project in a working copy of the app. What you do in that window moves the threads.\n\nThis is not a new look. It is the look of the Shuttle app, made bigger for the web. The five stripes are as big as a painted wall. They sit on the icon's cream or, in dark, on its navy. Headings look like a painted sign, and the text stays quiet.\n\nThe site has two layers. The page has its own type, sizes and buttons. The window is a copy of a Mac app and follows the app's. Don't mix the two sets of sizes.",
     "keyCharacteristics": [
       "Five flat stripes, always in the same order: red, orange, gold, teal, navy.",
       "Warm cream in light, deep navy in dark. Both are complete.",

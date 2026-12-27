@@ -17,10 +17,10 @@ delegated: static HTML, CSS and JavaScript with no dependencies and no build ste
 - **Not for:** people without either CLI, Windows or Linux users, teams looking for cloud agents.
 
 ## Product Purpose
-Shuttle is a native Mac window for the Claude Code and Codex command line tools: a sidebar of projects and sessions, a narrow reading thread, a message box and an Activity panel. It exists because the author's earlier app lost background work when a turn ended. The website succeeds when the right visitor downloads the app and gets to a first reply.
+Shuttle is a native Mac window for the Claude Code and Codex command line tools: a sidebar of projects and sessions, a narrow reading thread, a message box and an Activity panel. It exists because Chris likes the Claude Code and Codex desktop apps but not what they cost his Mac, and doesn't want to work in a terminal. Shuttle is the middle: light like a terminal, with the best parts of a desktop app. The website succeeds when the right visitor downloads the app and gets to a first reply.
 
 ## Positioning
-The name comes from the part of a loom that carries thread back and forth. Sessions are threads. One calm window says what needs you, what is working and what finished. Neighbors sell more agents at once; Shuttle sells knowing where you stand with them.
+The name comes from the part of a loom that carries thread back and forth. Sessions are threads. One calm window says what needs you, what is working and what finished. It stays out of the way until something needs you: light on the Mac is the first half of that, threads are the second. Neighbors sell more agents at once; Shuttle sells knowing where you stand with them.
 
 ## Operating Context
 Used beside an editor, a browser and a terminal, on the user's own machine, with the user's own plan or key through each vendor's own CLI. Claude Code and Codex must be installed with Homebrew and signed in.
@@ -39,6 +39,7 @@ Verified in code, specs or notes:
 - Shuttle never upgrades a CLI; it says when Homebrew has a newer one.
 - Native SwiftUI, no third-party dependencies, macOS 15 or later. The installed build is Apple silicon only and 17 MB.
 - Measured on an M5 with 16 GB: 0.6% of one core while an agent waits on a tool, 20.2% while one reply streams, 69 MB of memory with a project of 89 long sessions (`docs/notes/performance-2026-12-22.md`).
+- Measured against the Claude app, the Codex app and Terminal with the same task: `docs/notes/performance-comparison-2026-12-26.md`.
 - Knows the live state only of sessions it runs. Quitting ends their agents, after asking.
 - No account and no analytics in the code. Asks Homebrew's site for CLI versions at most every 6 hours.
 - Apache 2.0 license; includes code from Clarc.

@@ -173,13 +173,11 @@
     handle.setAttribute("aria-valuetext", says.textContent);
   };
 
-  let used = false;
   const move = (value) => {
     const next = Math.max(0, Math.min(END, value));
     slide += (next - minute) * 0.16;
     minute = next;
     draw();
-    if (!used) { used = true; S.weave(3, "twill", "You dragged an afternoon", true); }
   };
   const fromPointer = (event) => {
     const box = svg.getBoundingClientRect();
@@ -214,7 +212,6 @@
     mode = value;
     const from = share;
     const goal = mode === "soon" ? 1 : 0;
-    S.weave(goal ? 2 : 1, "back", goal ? "You answered in two minutes" : "You noticed late");
     if (S.still.matches) { share = goal; draw(); return; }
     const began = performance.now();
     const run = (time) => {

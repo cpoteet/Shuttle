@@ -23,20 +23,19 @@
       <span>Shuttle</span>
     </a>
     <nav id="menu" aria-label="Main">
+      <a href="index.html#why">Why Shuttle</a>
       <a href="index.html#agents">Both agents</a>
       <a href="whats-new.html" aria-current="page">What’s new</a>
       <a href="setup.html">Setup</a>
     </nav>
     <div class="tools">
       <a class="button small" href="setup.html#download" data-download data-bar-download><span>Download</span></a>
-      <a class="swatch" href="index.html#cloth" data-swatch hidden></a>
-      <button class="icon-button" data-sound aria-pressed="false" aria-label="Sound" title="Sound"></button>
       <button class="icon-button menu-button" data-menu aria-expanded="false" aria-controls="menu" aria-label="Menu"></button>
     </div>
   </div>
 </header>
 
-<main id="main" class="news" data-weave="changes">
+<main id="main" class="news">
   <div class="top">
     <div class="wrap">
       <h1>What’s new</h1>
@@ -55,11 +54,22 @@
     </div>
     <div class="dates">
       <section class="date" data-date>
+        <h2><time datetime="2026-12-26">December 26</time></h2>
+        <div class="entries">
+          <article data-for="both"><h3>See what was committed and pushed</h3><p>The line under an agent’s work ends with what it did in git, such as “Committed · Pushed to main”. What a subagent did counts too.</p></article>
+          <article data-for="claude"><h3>Saved sessions show their permission mode</h3><p>Reopen a session and its mode is there before you send anything. One you left in Plan comes back in Plan.</p><span class="only">Claude Code only</span></article>
+          <article data-for="both"><h3>One place for the permission mode</h3><p>It’s under the message box, and no longer in the + menu too. The + menu now takes the arrow keys and Return.</p></article>
+          <article data-for="claude"><h3>Plugin mods stay out</h3><p>Mods are written for Claude Code’s own interface, so Shuttle doesn’t run them. The rest of a plugin works as before: skills, commands, hooks and tool servers.</p><span class="only">Claude Code only</span></article>
+        </div>
+      </section>
+      <section class="date" data-date>
         <h2><time datetime="2026-12-25">December 25</time></h2>
         <div class="entries">
           <article data-for="claude"><h3>Sessions that start sessions</h3><p>Claude Code can start a sub-session, message it and hear back when it finishes. Sub-sessions fold under the one that started them, and what they say to each other shows in both sessions.</p><span class="only">Claude Code only</span></article>
           <article data-for="both"><h3>It opens ready to type</h3><p>Shuttle now starts with a new session in the last folder you used, with the agent you used last.</p></article>
           <article data-for="both"><h3>See at a glance when an agent is working</h3><p>The status line names the current step. It moves while the agent works and goes still when it’s your turn. Cards rise out of the message box, and a message flies up as you send it.</p></article>
+          <article data-for="both"><h3>Picking a command never sends it</h3><p>Return or a click fills the message box, so you can read or add to a slash command first. Return again sends it.</p></article>
+          <article data-for="both"><h3>Links say where they go</h3><p>The list of links from a session shows each page’s title and site, not the words an agent happened to link.</p></article>
         </div>
       </section>
       <section class="date" data-date>
@@ -121,7 +131,6 @@
 </footer>
 
 <script src="assets/js/symbols.js"></script>
-<script src="assets/js/cloth.js"></script>
 <script src="assets/js/site.js"></script>
 </body>
 </html>

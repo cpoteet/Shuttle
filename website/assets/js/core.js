@@ -1,9 +1,4 @@
 (() => {
-  const store = {
-    get(key) { try { return JSON.parse(localStorage.getItem(key)); } catch { return null; } },
-    set(key, value) { try { localStorage.setItem(key, JSON.stringify(value)); } catch {} },
-  };
-
   const listeners = {};
   const on = (name, fn) => (listeners[name] ??= []).push(fn);
   const emit = (name, detail) => (listeners[name] ?? []).forEach((fn) => fn(detail));
@@ -15,17 +10,6 @@
   const dark = ["#f04050", "#ff7a45", "#ffc145", "#3dbfae", "#f5e6c8"];
 
   const still = matchMedia("(prefers-reduced-motion: reduce)");
-
-  // MARK: - What the visitor did, one row of cloth each
-  const rows = store.get("shuttle-cloth") ?? [];
-  const weave = (color, pattern, label, once = false) => {
-    if (once && rows.some((row) => row.label === label)) return;
-    if (rows.at(-1)?.label === label) return;
-    rows.push({ color, pattern, label });
-    if (rows.length > 24) rows.shift();
-    store.set("shuttle-cloth", rows);
-    emit("weave", rows);
-  };
 
   const icon = (d, size = 14, width = 1.6) =>
     `<svg viewBox="0 0 16 16" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
@@ -75,33 +59,8 @@
     document.fonts?.ready.then(place);
   };
 
-  // MARK: - Plucked strings, off until asked for
-  const sound = { isOn: false, context: null };
-  const notes = [329.63, 293.66, 246.94, 220, 164.81];
-  const pluck = (thread, strength = 1) => {
-    if (!sound.isOn) return;
-    const context = (sound.context ??= new AudioContext());
-    context.resume();
-    const length = Math.round(context.sampleRate / notes[thread]);
-    const total = Math.round(context.sampleRate * 1.6);
-    const buffer = context.createBuffer(1, total, context.sampleRate);
-    const data = buffer.getChannelData(0);
-    for (let i = 0; i < length; i++) data[i] = Math.random() * 2 - 1;
-    for (let i = length; i < total; i++) data[i] = (data[i - length] + (data[i - length - 1] ?? 0)) * 0.4975;
-    const source = context.createBufferSource();
-    const gain = context.createGain();
-    const tone = context.createBiquadFilter();
-    tone.type = "lowpass";
-    tone.frequency.value = 2200;
-    source.buffer = buffer;
-    gain.gain.setValueAtTime(0.11 * Math.min(1, strength), context.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.0001, context.currentTime + 1.5);
-    source.connect(tone).connect(gain).connect(context.destination);
-    source.start();
-  };
-
   window.Shuttle = {
-    store, on, emit, still, rows, weave, icon, copyText, segmented, sound, pluck,
+    on, emit, still, icon, copyText, segmented,
     threads: () => (darkQuery.matches ? dark : light), light, dark,
   };
 })();

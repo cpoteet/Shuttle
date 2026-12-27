@@ -6,7 +6,7 @@
 
 - **THESIS:** The page is a loom. Each of the icon's five threads is a project in a working copy of the app, so what you do in the window happens to the threads. It refuses the category's page: "run more agents", a screenshot, a row of feature cards.
 - **OWN-WORLD:** Five flat stripes (red, orange, gold, teal, navy) at the scale of a painted wall, on the icon's cream or, in dark, its navy. Tilt Warp, a sign painter's face with cut-vinyl corners, for headings; Figtree to read. The app's own cards, pills and threads as the only components.
-- **STORY:** Something is waiting for you. Answer it. See how long things wait on an ordinary afternoon. Learn that it runs what you already have. Set it up. Take your cloth home.
+- **STORY:** Something is waiting for you. Answer it. Learn why this exists and what it saves your Mac. See how long things wait on an ordinary afternoon. Learn that it runs what you already have. Set it up.
 - **FIRST VIEWPORT:** Headline in two lines at the left, one sentence, Download with its requirements beside it. The ribbon enters at the top right, turns behind the live window, and leaves at the left edge. The window is 1180 wide and shows "Needs you" and the waiting card.
 - **FORM:** One continuous loom, derived from the product's name. The concept roll was skipped. Impeccable won't roll before Chris answers whether to share usage data, he was away, and the answer isn't mine to give. So the structure was derived by hand, from the app and the market reading.
 - **FINISH:** "unreviewed and undocumented is unfinished; this build ends with the finish review, the verdict, DESIGN.md, and every shipping raster carrying its provenance"
@@ -26,12 +26,11 @@
 
 The app has a rule: movement that repeats means an agent is working, and nothing else. The site keeps it.
 
-- **One entrance.** The ribbon draws itself, as it does in the app. Nothing else animates in, and nothing follows the scroll position. The one exception is the cloth, which weaves itself once when you first reach it.
+- **One entrance.** The ribbon draws itself, as it does in the app. Nothing else animates in, and nothing follows the scroll position.
 - **Weaving** happens only while a session in the demo works.
 - **Everything else answers you:** a card rises, a message flies, a string you brush swings and settles, a day rearranges itself.
 - The app's timings: 0.15, 0.2, 0.32 and 0.42 seconds, starting fast and settling without a bounce.
 - With Reduce Motion the ribbon stands still, cards fade, and the weave is drawn but doesn't move.
-- Sound is off until asked for.
 
 ## Risks I'm taking on purpose
 
@@ -84,8 +83,21 @@ My own finds: Safari's engine cut slits into the ribbon's bends (now drawn as cu
 
 `assets/js/demo.js` holds all of it, so the examples can change without touching the window.
 
+## What Chris changed on December 26
+
+This replaces what the sections above say about the cloth, the sound, the hint in the ribbon and the 167 threads.
+
+| He said | Now |
+|---|---|
+| Why I made this is buried | "I wanted something in between" comes right after the opening, in his voice, with a measured comparison |
+| I don't understand the weaving | The cloth, its swatch in the header and the recording behind it are gone. A thread means a session, and nothing else |
+| Why is there a mute icon? | The sound is gone. The ribbon still swings when brushed |
+| "Press 1" points at something below the fold | The hint is on the Allow button. The number keys work only while the choices are in view |
+| Nobody sees the Activity panel | It opens with either working session where there is room, until the visitor closes it. "Watch tests run" leads there |
+| Shuttle doesn't suggest prompts | The example is typed in the message box, and in the side chat, as a user would |
+
 ## Icons
 
 Every icon on the site is one of Apple's SF Symbols, inside the window at the app's own sizes and weights. `swift scripts/export-symbols.swift` writes them to `assets/js/symbols.js` and needs poppler (`brew install poppler`). The method comes from Quill: SwiftUI draws each symbol into a PDF, where it stays vector, and what lies behind another shape is cut away as geometry. The S marks, the weaves and the dashed circle of a step that hasn't started are Shuttle's own drawings, as in the app.
 
-**Before publishing:** Chris will settle whether Apple's license covers this (2026-12-25). It allows the symbols in mock-ups of Mac software, which the window is. The site's own buttons (sound, menu, copy, the "Go on, it works" circles) are the harder case; they stand together under "The site's own buttons" in the script.
+**Before publishing:** Chris will settle whether Apple's license covers this (2026-12-25). It allows the symbols in mock-ups of Mac software, which the window is. The site's own buttons (menu, copy, the "Go on, it works" circles) are the harder case; they stand together under "The site's own buttons" in the script.
