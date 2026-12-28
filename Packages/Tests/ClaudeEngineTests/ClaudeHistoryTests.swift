@@ -1,5 +1,6 @@
 import Foundation
-import ShuttleCore
+@testable import ShuttleCore
+import Synchronization
 import Testing
 @testable import ClaudeEngine
 
@@ -84,9 +85,10 @@ import Testing
         }.first
     }
 
-    @Test func historyDirectoriesAreTheConfirmedOnesElseTheRoot() async throws {
+    @Test func historyDirectoriesAreTheConfirmedOnesElseTheRootAndItsOwn() async throws {
         try await Self.withRoot { root in
-            #expect(Self.engine(root).historyDirectories(for: Self.fixtureFolder) == [root])
+            #expect(Self.engine(root).historyDirectories(for: Self.fixtureFolder)
+                == [root, root.appendingPathComponent(Self.fixtureDirectory, isDirectory: true)])
             let file = try Self.write(try Self.fixture(), root: root)
             #expect(Self.engine(root).historyDirectories(for: Self.fixtureFolder)
                 .map(\.standardizedFileURL.path) == [file.deletingLastPathComponent().standardizedFileURL.path])
@@ -607,6 +609,71 @@ import Testing
         }
     }
 
+    /// The CLI moves a session's file when the session changes folders; its first lines keep the folder it began in.
+    private static func movedSession(from start: String, to end: String) throws -> String {
+        try fixture(cwd: start) + #"{"type":"mode","cwd":"\#(end)"}"# + "\n"
+    }
+
+    @Test func sessionInAWorktreeStaysWithItsProject() async throws {
+        let worktree = "/tmp/a/.claude/worktrees/w"
+        let trashed = Mutex<[String]>([])
+        try await Self.withRoot { root in
+            try Self.write(try Self.fixture(cwd: "/tmp/a"), directory: "-tmp-a", root: root)
+            try Self.write(try Self.movedSession(from: "/tmp/a", to: worktree), id: Self.otherID,
+                           directory: "-tmp-a--claude-worktrees-w", root: root)
+            let engine = Self.engine(root) { file in trashed.withLock { $0.append(file.lastPathComponent) } }
+            let project = URL(fileURLWithPath: "/tmp/a")
+            #expect(Set(try await engine.sessions(in: project).map(\.id)) == [Self.sessionID, Self.otherID])
+            #expect(!(try await engine.history(of: Self.otherID, in: project)).isEmpty)
+            #expect(Set(engine.historyDirectories(for: project).map(\.lastPathComponent))
+                == ["-tmp-a", "-tmp-a--claude-worktrees-w"])
+            try await engine.deleteSession(Self.otherID, in: project)
+            #expect(trashed.withLock { $0 } == [Self.otherID + ".jsonl"])
+        }
+    }
+
+    @Test func sessionMovedToAnotherProjectStaysWithItsFirst() async throws {
+        let moved = "2d2d2d2d-2222-4333-8444-555566667777"
+        let noCWD = "1c1c1c1c-2222-4333-8444-555566667777"
+        try await Self.withRoot { root in
+            try Self.write(try Self.fixture(cwd: "/tmp/a"), directory: "-tmp-a", root: root)
+            try Self.write(try Self.fixture(cwd: "/tmp/b"), id: Self.otherID, directory: "-tmp-b", root: root)
+            try Self.write(try Self.movedSession(from: "/tmp/a", to: "/tmp/b"), id: moved, directory: "-tmp-b",
+                           root: root)
+            try Self.write(#"{"type":"custom-title","customTitle":"No cwd"}"# + "\n", id: noCWD, directory: "-tmp-b",
+                           root: root)
+            let engine = Self.engine(root)
+            #expect(Set(try await engine.sessions(in: URL(fileURLWithPath: "/tmp/a")).map(\.id))
+                == [Self.sessionID, moved])
+            #expect(Set(try await engine.sessions(in: URL(fileURLWithPath: "/tmp/b")).map(\.id))
+                == [Self.otherID, noCWD])
+        }
+    }
+
+    /// The moved session makes the first project watch the second one's directory too.
+    @Test func firstSessionShowsWhereAnotherProjectsSessionMoved() async throws {
+        try await Self.withRoot { root in
+            let projects = root.appendingPathComponent("projects", isDirectory: true)
+            try Self.write(try Self.fixture(cwd: "/tmp/a"), directory: "-tmp-a", root: projects)
+            try Self.write(try Self.movedSession(from: "/tmp/a", to: "/tmp/b"), directory: "-tmp-b", root: projects)
+            let workspace = Workspace(engines: [Self.engine(projects)],
+                                      storage: root.appendingPathComponent("storage", isDirectory: true),
+                                      sleep: { _ in try await Task.sleep(for: .milliseconds(50)) })
+            _ = workspace.addProject(URL(fileURLWithPath: "/tmp/a"))
+            let second = workspace.addProject(URL(fileURLWithPath: "/tmp/b"))
+            workspace.startWatchingHistory(streamingEvents: false)
+            await workspace.refresh()
+            await workspace.historyDirectoriesResolved()
+
+            let file = try Self.write(try Self.fixture(cwd: "/tmp/b"), id: Self.otherID, directory: "-tmp-b",
+                                      root: projects)
+            await workspace.historyChanged(paths: [HistoryWatcher.canonicalPath(file)])
+            for refresh in workspace.pendingHistoryRefreshes { await refresh.value }
+            #expect(workspace.sessions[second.id]?.map(\.ref.sessionID) == [Self.otherID])
+            workspace.terminateAllNow()
+        }
+    }
+
     @Test func noHistoryListsNothing() async throws {
         try await Self.withRoot { root in
             try Self.write(try Self.fixture(), root: root)
@@ -671,8 +738,9 @@ import Testing
         try await Self.withRoot { root in
             let trashed = root.appendingPathComponent("Trash", isDirectory: true)
             try FileManager.default.createDirectory(at: trashed, withIntermediateDirectories: true)
-            let file = try Self.write(try Self.fixture(), root: root)
-            try Self.write(try Self.fixture(), id: Self.otherID, root: root)
+            let projects = root.appendingPathComponent("projects", isDirectory: true)
+            let file = try Self.write(try Self.fixture(), root: projects)
+            try Self.write(try Self.fixture(), id: Self.otherID, root: projects)
             let directory = file.deletingLastPathComponent()
             let subagents = directory.appendingPathComponent(Self.sessionID + "/subagents", isDirectory: true)
             try FileManager.default.createDirectory(at: subagents, withIntermediateDirectories: true)
@@ -681,7 +749,7 @@ import Testing
                                                     withIntermediateDirectories: true)
             try Data("keep".utf8).write(to: directory.appendingPathComponent("notes.txt"))
 
-            let engine = Self.engine(root) { url in
+            let engine = Self.engine(projects) { url in
                 try FileManager.default.moveItem(at: url, to: trashed.appendingPathComponent(url.lastPathComponent))
             }
             #expect(try await engine.sessions(in: Self.fixtureFolder).count == 2)

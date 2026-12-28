@@ -25,18 +25,21 @@ enum ClaudeProjectDirectory {
         root.appendingPathComponent(candidateName(for: folder), isDirectory: true)
     }
 
-    /// The directories under `root` where at least one session ran in `folder`.
+    /// The directories under `root` holding at least one session that began in `folder`.
     static func directories(for folder: URL, root: URL) -> [URL] {
         directories(for: folder, among: subdirectories(of: root)).map(\.url)
     }
 
     private static func directories(for folder: URL, among all: [Directory]) -> [Directory] {
         let path = folder.standardizedFileURL.path
-        let candidate = candidateName(for: folder)
-        let named = all.filter { $0.name == candidate || $0.name.hasPrefix(candidate + ".") }
-        let confirmed = named.filter { recordedFolders(in: $0).contains(path) }
-        if !confirmed.isEmpty { return confirmed }
         return all.filter { recordedFolders(in: $0).contains(path) }
+    }
+
+    /// Those the CLI writes the folder's new sessions to; the others only hold sessions that moved there.
+    private static func ownDirectories(of folder: URL, among counted: [Directory]) -> [Directory] {
+        let candidate = candidateName(for: folder)
+        let named = counted.filter { $0.name == candidate || $0.name.hasPrefix(candidate + ".") }
+        return named.isEmpty ? counted : named
     }
 
     /// Its name and path are read once: `URL` works each out anew every time.
@@ -55,7 +58,7 @@ enum ClaudeProjectDirectory {
         var stamp: FileStamp { FileStamp(modified: modified, size: size) }
     }
 
-    /// The folder's `<uuid>.jsonl` files, newest first within each directory. A file without a `cwd` counts.
+    /// The folder's `<uuid>.jsonl` files, newest first within each directory. One without a `cwd` counts in its own.
     static func sessionFiles(for folder: URL, root: URL) -> [SessionFile] {
         sessionFiles(for: folder, among: subdirectories(of: root))
     }
@@ -63,9 +66,12 @@ enum ClaudeProjectDirectory {
     /// `all` is `subdirectories(of:)`, read once for several folders.
     static func sessionFiles(for folder: URL, among all: [Directory]) -> [SessionFile] {
         let path = folder.standardizedFileURL.path
-        return directories(for: folder, among: all).flatMap { directory in
-            jsonlFiles(in: directory.url).filter { file in
-                UUID(uuidString: file.id) != nil && (recordedFolder(of: file) ?? path) == path
+        let counted = directories(for: folder, among: all)
+        let own = Set(ownDirectories(of: folder, among: counted).map(\.path))
+        return counted.flatMap { directory in
+            let unrecorded = own.contains(directory.path) ? path : nil
+            return jsonlFiles(in: directory.url).filter { file in
+                UUID(uuidString: file.id) != nil && (recordedFolder(of: file) ?? unrecorded) == path
             }
         }
     }

@@ -124,6 +124,7 @@ feature is tested on sessions recorded from older versions and nothing looks at 
 | Artifacts, sent files in Outputs and drawings: tested on the shapes of saved Claude app sessions, since `-p` offers no such tool | | |
 | Saved history: list, read, resume, the time a message was sent | Recent history | `historyMatchesTheLiveThread`, `resumeContinuesHistory` |
 | Searching conversations: reads saved history as above, and nothing else from the CLI | Recent history | |
+| A session that entered a worktree stays with its project (the CLI moves its file; the first `cwd` stays) | | `aSessionInAWorktreeStaysListed` |
 | Messages removed by a rewind stay out of saved history (`parentUuid`) | | `messagesRemovedByARewindStayAway` (through `--resume-session-at`; `/rewind` itself is recorded only) |
 | Sub-sessions the desktop app started, folded under their parent (its own files, not the CLI's) | Recent history (`DesktopFilesTests`, a warning only) | |
 | A refused call still marked after reopening (`permissionDecision` on the saved line): not checked, free or live | | |

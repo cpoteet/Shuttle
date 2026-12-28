@@ -2414,14 +2414,16 @@ The CLI writes each session to `<projectsRoot>/<directory>/<session id>.jsonl` (
 UTF-16 unit of the NFC path that is not an ASCII letter or digit becomes `-` (`/tmp/a b.c` → `-tmp-a-b-c`), as a
 JavaScript `[^a-zA-Z0-9]` replace would do. The name is lossy (`/tmp/a/b/c` gives the same name), so a name only
 nominates. Each `.jsonl` records its folder as the `cwd` of its first line that has one (read from its first 100
-lines). A directory counts when it is named `<candidate>` or `<candidate>.<suffix>` and at least one of its files
-records the folder. When no named directory counts, every directory under the root gets the same test, which finds
-folders whose name the CLI formed differently from the guess (other characters, a shortened long path). Two folders
-with the same name can share a directory, so within a counted directory only the files that record the folder are
-its sessions; a file with no `cwd` yet (its first lines still being written) counts for every folder its directory
-counts for. A file's `cwd` is cached by its modification date and size, and a directory's set of `cwd`s by the
-directory's modification date (a new session file changes it); neither is cached while a file has no `cwd`, so it is
-looked at again. Several directories may count, and their sessions merge; a session id found in more than one is
+lines). A directory counts when at least one of its files records the folder, whatever its name. That finds folders
+whose name the CLI formed differently from the guess (other characters, a shortened long path), and sessions that
+moved: when a session changes folders, as with Claude's `EnterWorktree`, the CLI moves its file to the new folder's
+directory, and moves it back when the session returns. The first `cwd` stays the folder it began in, so a moved session
+stays with the project it began in, and the CLI resumes it from there by its id. Two folders can share a directory, so
+within a counted directory only the files that record the folder are its sessions. A file with no `cwd` yet (its first
+lines still being written) counts for every folder that counts the directory as its own: one named `<candidate>` or
+`<candidate>.<suffix>`, or any counted one when none is. A file's `cwd` is cached by its modification date and size,
+and a directory's set of `cwd`s by the directory's modification date (a new session file changes it); neither is cached
+while a file has no `cwd`, so it is looked at again. Several directories may count, and their sessions merge; a session id found in more than one is
 listed once, from its newest file. History and delete look an id up among the same files, so one folder can never
 load or delete another folder's session.
 
@@ -2444,6 +2446,8 @@ hands out autoreleased data that piled up to 1 GB over a project of 89 long sess
 directories are read once per listing, with their names, and kept by the root's modification date: `URL` works out
 `lastPathComponent` anew on every call, and sorting 328 directories by it was four fifths of a listing. `BytePattern`
 (`memmem`) stands in for `Data.range(of:)`, and `JSONLines.forEachLine(in:)` for `Data.split`, for the same reason.
+Every directory is asked which folders it holds, from a cache checked by its modification date. Measured 2026-12-27,
+optimized, 1,881 files in 465 directories and four folders: 85 ms for the first look, 3 ms for a repeat.
 
 An untitled session whose first message was removed by a [rewind](#rewound-messages) is named after the first message
 still there, as far as those 400 lines show the rewind.
@@ -3173,7 +3177,8 @@ Sessions started in a terminal or another app appear without a relaunch. The app
 `Workspace.startWatchingHistory()` when it makes the workspace and `stopWatchingHistory()` when it quits.
 
 **Directories.** Each engine names the folders whose changes may change a project's session list
-(`historyDirectories(for:)`; Claude: the folder's confirmed history directories, else the projects root). That call
+(`historyDirectories(for:)`; Claude: the folder's confirmed history directories, else the projects root and the
+directory its first session would go to, which another project watches too when one of its sessions moved there). That call
 reads the disk, so the workspace resolves it off the main actor, at start, when a project is added, and for each engine
 as it answers a refresh (a project's first session turns "the root" into a confirmed directory). The directories are
 kept per project and engine. Resolutions run one
@@ -3190,9 +3195,9 @@ are ignored.
 
 **Which projects.** Only the engine whose directory holds a changed path is asked again. Within one engine, the path
 belongs to the projects owning the deepest watched directory that holds it.
-A write in a confirmed directory refreshes only the projects that confirmed it; a path under the projects root in no
-confirmed directory refreshes the projects that have none yet (whose directory is the root); anything else refreshes
-nothing. An engine that keeps all sessions in one directory names it for every project, so a change there refreshes them
+A write in a confirmed directory refreshes only the projects that watch it, more than one when a session moved there; a
+path under the projects root in no confirmed directory refreshes the projects that have none yet (which watch the root);
+anything else refreshes nothing. An engine that keeps all sessions in one directory names it for every project, so a change there refreshes them
 all, in one call. A change that arrives while directories are being resolved waits for them.
 
 **Coalescing.** The first change for an engine with no refresh pending starts a 2 s wait; later changes add their
@@ -3206,10 +3211,6 @@ generation check (a stale listing cannot bring back a deleted row), the same reb
 overrides stay), and it never touches `selection`. The list is reassigned only when it differs, so the sidebar is not
 invalidated every 2 s while nothing changed. The rename sheet holds its own copy of the row, so a refresh never
 resets it.
-
-**Known gap.** Two folders whose history directory names collide (the CLI's naming is lossy) can share a directory.
-If one has confirmed it and the other has no session yet, the other's first session written there refreshes only the
-first; it appears on the next full refresh (a turn ending, a delete or a relaunch).
 
 ## Undo
 

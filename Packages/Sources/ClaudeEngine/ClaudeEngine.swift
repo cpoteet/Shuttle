@@ -218,7 +218,9 @@ public struct ClaudeEngine: AgentEngine {
 
     public func historyDirectories(for folder: URL) -> [URL] {
         let directories = ClaudeProjectDirectory.directories(for: folder, root: projectsRoot)
-        return directories.isEmpty ? [projectsRoot] : directories
+        guard directories.isEmpty else { return directories }
+        // See docs/notes/implementation-notes.md#refreshing-the-sidebar
+        return [projectsRoot, ClaudeProjectDirectory.projectDirectory(for: folder, root: projectsRoot)]
     }
 
     public func companionRecords() async -> CompanionRecords { desktopSessions.records() }

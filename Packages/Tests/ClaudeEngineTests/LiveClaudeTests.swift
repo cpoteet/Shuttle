@@ -732,6 +732,27 @@ import UniformTypeIdentifiers
     }
 
     @Test(.enabled(if: enabled), .timeLimit(.minutes(3)))
+    func aSessionInAWorktreeStaysListed() async throws {
+        var sessionID: String?
+        try await withLiveSession("worktree", run: "p3-live", mode: "auto",
+                                  extraArguments: ["--allowedTools", "EnterWorktree"]) { session, log, folder in
+            try Self.makeRepository(in: folder)
+            let turn = try await Self.runTurn(session, log, "Use the EnterWorktree tool with the name probe. "
+                + "Then reply with exactly: entered", decide: Self.unexpected)
+            #expect(turn.outcome == .completed)
+            sessionID = log.events.lazy.compactMap { if case .sessionStarted(let id, _) = $0 { id } else { nil } }.first
+        }
+        let id = try #require(sessionID)
+        let folder = Self.scratchFolder(run: "p3-live", "worktree")
+        let file = try #require(ClaudeProjectDirectory.sessionFiles(for: folder, root: ClaudeEngine.defaultProjectsRoot)
+            .first { $0.id == id })
+        let directory = file.url.deletingLastPathComponent().lastPathComponent
+        print("LIVE| the worktree session is saved in \(directory)")
+        #expect(directory != ClaudeProjectDirectory.candidateName(for: folder), "the CLI no longer moves the file")
+        #expect(try await ClaudeEngine(executableOverride: Self.executable).sessions(in: folder).contains { $0.id == id })
+    }
+
+    @Test(.enabled(if: enabled), .timeLimit(.minutes(3)))
     func messagesRemovedByARewindStayAway() async throws {
         var sessionID: String?
         try await withLiveSession("rewind", run: "p3-live", mode: "auto") { session, log, _ in
