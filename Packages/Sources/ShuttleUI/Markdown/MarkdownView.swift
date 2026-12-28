@@ -1,4 +1,4 @@
-// Copied from Clarc (https://github.com/ttnear/Clarc), Packages/Sources/ClarcChatKit/MarkdownView.swift, Apache License 2.0. Changed: Shuttle theme, public MarkdownView wrapper, no theme-change cache reset, no font scaling, links only to the web, mail and files, pictures and players for files.
+// Copied from Clarc (https://github.com/ttnear/Clarc), Packages/Sources/ClarcChatKit/MarkdownView.swift, Apache License 2.0. Changed: Shuttle theme, public MarkdownView wrapper, no theme-change cache reset, no font scaling, links only to the web, mail and files, pictures and players for files, code blocks know their end.
 
 import SwiftUI
 
@@ -129,9 +129,9 @@ struct MarkdownContentView: View {
             }
 
             switch block {
-            case .codeBlock(let lang, let code):
+            case .codeBlock(let lang, let code, let isClosed):
                 flush()
-                groups.append(.codeBlock(language: lang, code: code))
+                groups.append(.codeBlock(language: lang, code: code, isClosed: isClosed))
 
             case .table(let headers, let rows, let alignments):
                 flush()
@@ -323,7 +323,7 @@ struct MarkdownContentView: View {
 
         // A fence still open at the end is a code block being streamed.
         if openFence != nil {
-            blocks.append(.codeBlock(language: codeLanguage, code: codeLines.joined(separator: "\n")))
+            blocks.append(.codeBlock(language: codeLanguage, code: codeLines.joined(separator: "\n"), isClosed: false))
         } else {
             flushText()
         }
@@ -476,8 +476,8 @@ private struct RenderGroupView: View, Equatable {
             .textSelection(.enabled)
         case .blockquote(let attrStr):
             BlockquoteView(content: attrStr)
-        case .codeBlock(let language, let code):
-            CodeBlockView(language: language, code: code)
+        case .codeBlock(let language, let code, let isClosed):
+            CodeBlockView(language: language, code: code, isClosed: isClosed)
                 .padding(.vertical, 3)
         case .table(let headers, let rows, let alignments):
             MarkdownTableView(headers: headers, rows: rows, alignments: alignments)
@@ -499,7 +499,7 @@ private struct RenderGroupView: View, Equatable {
 nonisolated enum MarkdownBlock: Equatable {
     case heading(level: Int, content: String)
     case text(String)
-    case codeBlock(language: String, code: String)
+    case codeBlock(language: String, code: String, isClosed: Bool = true)
     case unorderedListItem(indent: String, content: String)
     case orderedListItem(indent: String, number: Int, content: String)
     case blockquote(content: String)
@@ -526,7 +526,7 @@ nonisolated enum RenderGroup: Equatable {
     case listItem(indent: Int, marker: String, text: AttributedString)
     case attributedText(AttributedString)
     case blockquote(AttributedString)
-    case codeBlock(language: String, code: String)
+    case codeBlock(language: String, code: String, isClosed: Bool = true)
     case table(headers: [String], rows: [[String]], alignments: [TextAlignment])
     case horizontalRule
     case media(title: String, destination: String)

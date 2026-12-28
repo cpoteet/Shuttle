@@ -56,6 +56,11 @@ public struct DetailPanel: View {
             FileDiffView(change: change)
         case .sideChat:
             sideChat
+        case .command(let run):
+            VStack(spacing: 0) {
+                TaskOutputPanel(loader: loader(of: run, in: entry)) { _, _ in }
+                CommandFooter(run: run)
+            }
         }
     }
 
@@ -80,6 +85,12 @@ public struct DetailPanel: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             if case .task(let task) = entry.detail {
                 RefreshButton(loader: loader(of: task, in: entry))
+            }
+            if case .command(let run) = entry.detail, run.isRunning {
+                Button("Stop", action: run.stop)
+                    .buttonStyle(ActivityLinkButtonStyle())
+                    .disabled(run.isStopping)
+                    .padding(.horizontal, 6)
             }
             if entry.detail == .sideChat, let chat = sideChat?.chat, !chat.entries.isEmpty {
                 Button("Clear") { chat.clear() }
@@ -123,6 +134,9 @@ public struct DetailPanel: View {
         case .sideChat:
             Text("Side chat")
                 .font(.heading(TypeSize.reading))
+        case .command(let run):
+            Text(verbatim: run.command)
+                .font(.system(size: TypeSize.code, weight: .semibold, design: .monospaced))
         }
     }
 
@@ -153,6 +167,8 @@ public struct DetailPanel: View {
             }
         case .sideChat:
             Text("Beside the main conversation")
+        case .command(let run):
+            CommandStatusLine(run: run)
         }
     }
 
@@ -171,6 +187,13 @@ public struct DetailPanel: View {
     private func loader(of task: TaskItem, in entry: PanelDetails.Entry) -> TaskOutputLoader {
         loaders.loader(for: entry.id) {
             TaskOutputPanel.loader(task: task, currentTask: { currentTask(task.id) }, loadTranscript: loadTranscript)
+        }
+    }
+
+    private func loader(of run: CommandRun, in entry: PanelDetails.Entry) -> TaskOutputLoader {
+        loaders.loader(for: entry.id) {
+            TaskOutputPanel.loader(task: run.task, currentTask: { run.task }, loadTranscript: { _ in nil },
+                                   keepsBlankLines: true)
         }
     }
 

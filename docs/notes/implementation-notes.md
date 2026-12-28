@@ -150,7 +150,8 @@ belong to another process.
 `AppDelegate.applicationShouldTerminate` asks first when `Workspace.runningWorkCount` is above zero: "2 tasks still
 running. Quit and stop them?" (one: "1 task still running. Quit and stop it?"), with "Quit" as the default button and
 "Cancel", which returns `.terminateCancel`. The count covers every session the workspace holds, not only the shown
-one, and a running turn counts as one task. With nothing running the app quits without asking.
+one, a running turn counts as one task, and so does a [command from a reply](#commands-from-a-reply). With nothing
+running the app quits without asking.
 
 `AppDelegate.applicationWillTerminate` stops the idle check and calls `Workspace.terminateAllNow()`, which calls
 `terminateNow()` on every controller the workspace holds. Closing the window closes no session, and a quit does not wait
@@ -4408,6 +4409,41 @@ session model) in odd-sized chunks and checks that each capture ends with no tur
 fixture that legitimately ends mid-work goes in `exceptions`, with its reason and the exact leftover state (the turn
 open and the task ids still running), rather than loosening the check. The test also requires a minimum number of
 captures, so a lost resource bundle cannot pass with nothing to replay.
+
+## Commands from a reply
+
+Design: `docs/superpowers/specs/2026-12-28-run-commands-design.md`.
+
+- **Which blocks.** `AgentCommand` decides from the label and the code; the interface knows a fence is closed by
+  `MarkdownBlock.codeBlock`'s `isClosed`. A block still open, in a streaming reply or one that was stopped, may hold
+  half a command ("rm -rf /a" of "rm -rf /a/b"), so it never gets Run. A closed block of one line wraps, so nothing of
+  a command is out of view; a line over 2,000 bytes scrolls as before and gets no Run.
+- **`CommandRunner`** reaches the code blocks through the environment, set around the thread and the detail panel.
+  `TaskOutputPanel` and thinking take it away again. It is a class that the modifier makes once: a new value would
+  redraw every code block. Only `CommandButtons` reads the runs, so a run that starts or ends lays out no text.
+- **`CommandRuns`** belongs to the app, since a session's view goes when another is selected. It keeps the last run of
+  each command by session, in memory. The runs are not in the session's model: they aren't the agent's work, so they
+  count for no idle time or status.
+- **The shell** is `/bin/zsh -il`, so PATH, aliases and functions are the user's. The command is an argument of a fixed
+  script that sends its own output to the log and then calls `eval`: nothing is quoted into the script, what the init
+  files print stays out of the log, and a syntax error is reported in it (as a second line of the script it was lost).
+  `interactivecomments` is set because an interactive shell takes `#` for a word.
+- **No input.** Stdin is `/dev/null`, so a command that asks ends or fails at once ("sudo: a terminal is required").
+- **Stop** sends SIGHUP to the process group, since an interactive zsh ignores SIGTERM and would go on with the next
+  command of `a; b`. The shell can be gone while a program that ignores the hang-up goes on (`nohup`, seen with a real
+  server), so Stop waits for the whole group, kills what is left after 2 s, and only then says "Stopped". While the group
+  has a member its id can't be given to another process. Quitting does the same, but waits at most half a second. Of a
+  command that ended by itself nothing is stopped: what it left in the background (`server &`) goes on.
+- **In Activity** a command shows under "Your commands" while it runs, since its block can go before it does: clearing a
+  side chat or editing an earlier message removes it.
+- **Logs** are in `Command Output` in the app's Application Support folder, removed at quit and at the next launch. A
+  log has no size limit while its command runs; the panel reads only the last 256 KB, and keeps blank lines,
+  which it leaves out of an agent's logs.
+- **The label** comes from the agent, so `AgentInstructions.shellCommands` asks for it. It also asks for
+  steps that need each other on one line, since every run is a new shell: before, both agents gave `cd Packages` and
+  `swift test` as two blocks. It is sent like
+  [the one about files](#telling-the-agent-what-a-reply-can-show). Without it 85 of 380 one-line blocks in Claude's
+  history that were labeled `bash` or nothing had no label (December 28, 2026).
 
 ## Activity panel
 

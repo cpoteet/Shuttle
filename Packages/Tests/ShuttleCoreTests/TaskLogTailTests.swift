@@ -18,6 +18,18 @@ struct TaskLogTailTests {
         try handle.write(contentsOf: Data(text.utf8))
     }
 
+    @Test func blankLinesStayWhenAskedFor() throws {
+        try Self.withFile { url in
+            func lines(_ text: String) -> [String]? {
+                try? Data(text.utf8).write(to: url)
+                return TaskLogTail.lines(of: url, maxBytes: 4_096, count: .max, keepsBlankLines: true)
+            }
+            #expect(lines("a\n\n  \nb\n") == ["a", "", "  ", "b"])
+            #expect(lines("10%\r20%\n\n") == ["20%", ""])
+            #expect(lines("") == [])
+        }
+    }
+
     @Test func lastLinesOfGrowingFile() throws {
         try Self.withFile { url in
             try Data("one\ntwo\nthree\n".utf8).write(to: url)

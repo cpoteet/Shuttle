@@ -9,6 +9,7 @@ struct MainWindow: View {
     let notices: InAppNotices
     let intake: AttachmentIntake
     let drafts: ComposerDrafts
+    let commands: CommandRuns
     let search: SessionSearch
     /// Owned by the app delegate: a window's `nextResponder` doesn't retain it.
     let pasteFallback: ComposerPasteFallback
@@ -80,7 +81,7 @@ struct MainWindow: View {
     private var detail: some View {
         if let shown, workspace.selection != nil {
             SessionDetail(workspace: workspace, notices: notices, ref: shown.ref, controller: shown.controller,
-                          density: density, drafts: drafts, details: details, intake: intake,
+                          density: density, drafts: drafts, commands: commands, details: details, intake: intake,
                           engines: workspace.engineDescriptors, isLeaving: shown.ref != workspace.selection,
                           hidesThread: isSwitchSlow, fadesIn: shown.fadesIn, ribbon: ribbon)
                 .id(shown.ref)
@@ -185,6 +186,7 @@ private struct SessionDetail: View {
     let controller: SessionController
     let density: ThreadDensity
     let drafts: ComposerDrafts
+    let commands: CommandRuns
     let details: PanelDetails
     let intake: AttachmentIntake
     let engines: [EngineDescriptor]
@@ -209,6 +211,10 @@ private struct SessionDetail: View {
 
     private var hasNoFolder: Bool { workspace.isNoFolder(ref) }
 
+    private var commandFolder: URL {
+        hasNoFolder ? FileManager.default.homeDirectoryForCurrentUser : controller.request.folder
+    }
+
     private var isStart: Bool { !workspace.hasSavedHistory(ref) }
 
     private var catalog: EngineCatalog {
@@ -225,6 +231,7 @@ private struct SessionDetail: View {
                        otherSessions: otherSessions, isStart: isStart, forks: forks, edit: drafts.edit(for: draftKey),
                        intake: intake, target: workspace.threadTarget.flatMap { $0.ref == ref ? $0 : nil },
                        onTarget: workspace.wentTo)
+                .runsCommands(commands, showingIn: details, session: draftKey, folder: commandFolder)
                 .fadesUnderTitle()
                 .overlay {
                     StartSlot(isStart: isStart, isSessionLeaving: isLeaving, place: workspace.folderPlace(of: ref),
@@ -246,6 +253,7 @@ private struct SessionDetail: View {
                             sideChat: SideChatPanel(chat: controller.sideChat, note: sideChatNote, onAddToChat: addToChat,
                                                     onContinue: continueSideChat),
                             onClose: closePanel)
+                    .runsCommands(commands, showingIn: details, session: draftKey, folder: commandFolder, isInPanel: true)
                     .disabled(isLeaving)
             }
         }
@@ -289,7 +297,8 @@ private struct SessionDetail: View {
         ActivityPanel(model: model, usage: usage,
                       reportsBackgroundTasks: capabilities?.reportsBackgroundTasks ?? true,
                       canStop: capabilities?.canStopTasks ?? false, focusedTaskID: $focusedTaskID,
-                      onStop: stopTask, onOpen: { details.show(.task($0)) }, onClose: closePanel)
+                      onStop: stopTask, onOpen: { details.show(.task($0)) }, onClose: closePanel,
+                      commands: RunningCommands(runs: commands, session: draftKey) { details.show(.command($0)) })
     }
 
     private var usage: [AgentUsage] {

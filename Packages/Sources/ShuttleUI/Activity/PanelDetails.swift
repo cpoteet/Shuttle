@@ -6,6 +6,7 @@ public enum PanelDetail: Equatable {
     case task(TaskItem)
     case file(FileChange, folder: URL)
     case sideChat
+    case command(CommandRun)
 }
 
 // See docs/notes/implementation-notes.md#detail-panel

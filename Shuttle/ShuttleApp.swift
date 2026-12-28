@@ -37,7 +37,8 @@ private struct MainWindowRoot: View {
 
     var body: some View {
         MainWindow(workspace: appDelegate.workspace, notices: appDelegate.notices, intake: appDelegate.intake,
-                   drafts: appDelegate.drafts, search: appDelegate.search, pasteFallback: appDelegate.pasteFallback)
+                   drafts: appDelegate.drafts, commands: appDelegate.commands, search: appDelegate.search,
+                   pasteFallback: appDelegate.pasteFallback)
             .onAppear {
                 appDelegate.openMainWindow = { openWindow(id: AppDelegate.mainWindowID) }
             }
@@ -96,6 +97,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let drift: DriftRecorder
     let intake: AttachmentIntake
     let drafts: ComposerDrafts
+    let commands: CommandRuns
     let search: SessionSearch
     let pasteFallback = ComposerPasteFallback()
     var openMainWindow: (() -> Void)?
@@ -129,8 +131,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         drafts = ComposerDrafts(file: storage.appending(path: "drafts.json"), intake: intake) { [workspace] in
             workspace.startPlace(ofSession: $0)
         }
+        commands = CommandRuns(logs: storage.appending(path: "Command Output", directoryHint: .isDirectory))
         super.init()
-        workspace.onDeleted = { [drafts] in drafts.discard($0.sessionID) }
+        workspace.onDeleted = { [drafts, commands] in
+            drafts.discard($0.sessionID)
+            commands.discard(session: $0.sessionID)
+        }
         workspace.startWatchingHistory()
         Task { await workspace.refreshCatalogs() }
     }
@@ -175,7 +181,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        let running = workspace.runningWorkCount
+        let running = workspace.runningWorkCount + commands.runningCount
         guard running > 0 else { return .terminateNow }
         let alert = NSAlert()
         alert.messageText = running == 1
@@ -192,6 +198,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         workspace.stopIdleShutdown()
         workspace.stopWatchingHistory()
         workspace.terminateAllNow()
+        commands.terminateAllNow()
         drift.flush()
     }
 

@@ -9,7 +9,7 @@ import Testing
                          "--include-partial-messages", "--thinking-display", "summarized", "--replay-user-messages"]
     private static let noMods = ["--managed-settings", #"{"pluginConfigs":{"cc-plugin-sec-default@builtin":"#
         + #"{"options":{"allowManagedModsOnly":true}}}}"#]
-    private let prompt = ["--permission-prompt-tool", "stdio", "--append-system-prompt", AgentInstructions.shownFiles]
+    private let prompt = ["--permission-prompt-tool", "stdio", "--append-system-prompt", AgentInstructions.replies]
         + noMods + ["--allow-dangerously-skip-permissions"]
 
     @Test func newSessionWithDefaults() {
@@ -111,7 +111,7 @@ import Testing
 
     private func noFolder(_ mode: String) -> [String] {
         ["--permission-mode", mode, "--permission-prompt-tool", "stdio",
-         "--append-system-prompt", ClaudeNoFolder.instruction + "\n\n" + AgentInstructions.shownFiles]
+         "--append-system-prompt", ClaudeNoFolder.instruction + "\n\n" + AgentInstructions.replies]
             + Self.noMods + ["--settings", #"{"permissions":{"allow":["WebSearch","WebFetch"]}}"#]
     }
 
@@ -147,6 +147,18 @@ import Testing
             each time the conversation is shown, so never delete, move or overwrite a file you showed, also when you \
             clean up temporary files later, unless the user asks for it.
             """)
+    }
+
+    @Test func theShellCommandsInstructionIsTheTestedOne() {
+        #expect(AgentInstructions.shellCommands == """
+            When you give the user a shell command to run themselves, put it in a code block of its own labeled bash, \
+            on one line, without a prompt sign, comments or output. The app shows a button that runs it in a new \
+            shell that starts in the session's folder, so nothing carries over from one block to the next. A block \
+            with only cd, export or an activate script therefore does nothing: join it with && to every command that \
+            needs it. Independent commands each get their own block. Label a block that is not such a command, for \
+            example output, with its own language or text, never bash.
+            """)
+        #expect(AgentInstructions.replies == AgentInstructions.shownFiles + "\n\n" + AgentInstructions.shellCommands)
     }
 
     @Test func theNoFolderInstructionIsTheTestedOne() {

@@ -8,15 +8,16 @@ struct TaskOutputPanel: View {
 
     static func loader(task: TaskItem, currentTask: @escaping () -> TaskItem?,
                        loadTranscript: @escaping (TaskOutput) async -> SessionController?,
-                       logInterval: Duration = .seconds(1)) -> TaskOutputLoader {
+                       logInterval: Duration = .seconds(1), keepsBlankLines: Bool = false) -> TaskOutputLoader {
         TaskOutputLoader(currentOutput: { currentTask()?.output ?? task.output },
                          isRunning: { currentTask()?.status == .running }, loadTranscript: loadTranscript,
-                         logInterval: logInterval)
+                         logInterval: logInterval, keepsBlankLines: keepsBlankLines)
     }
 
     var body: some View {
-        TaskOutputContentView(content: loader.content, onReaderAway: { loader.readerIsAway = $0 },
-                              onOpenFile: onOpenFile)
+        TaskOutputContentView(content: loader.content, isRunning: { loader.source.isRunning },
+                              onReaderAway: { loader.readerIsAway = $0 }, onOpenFile: onOpenFile)
+            .environment(\.commandRunner, nil)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .modifier(RunsLoader(loader: loader))
     }
@@ -67,7 +68,10 @@ private struct RunsLoader: ViewModifier {
 struct TaskOutputContentView: View {
     static let unavailableText = "The output is no longer available."
 
+    static func emptyText(isRunning: Bool) -> String { isRunning ? "No output yet." : "No output." }
+
     let content: TaskOutputLoader.Content
+    var isRunning: () -> Bool = { false }
     var onReaderAway: (Bool) -> Void = { _ in }
     var onOpenFile: (FileChange, URL) -> Void = { _, _ in }
 
@@ -77,6 +81,8 @@ struct TaskOutputContentView: View {
             ProgressView()
                 .controlSize(.small)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+        case .log(""):
+            PanelNote { Self.emptyText(isRunning: isRunning()) }
         case .log(let text):
             TaskLogView(text: text, onReaderAway: onReaderAway)
         case .transcript(let controller):
@@ -86,11 +92,19 @@ struct TaskOutputContentView: View {
                     onReaderAway(isAway)
                 }
         case .unavailable:
-            Text(verbatim: Self.unavailableText)
-                .font(.system(size: TypeSize.body))
-                .foregroundStyle(ActivityPalette.secondary)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            PanelNote { Self.unavailableText }
         }
+    }
+}
+
+private struct PanelNote: View {
+    let text: () -> String
+
+    var body: some View {
+        Text(verbatim: text())
+            .font(.system(size: TypeSize.body))
+            .foregroundStyle(ActivityPalette.secondary)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
@@ -205,14 +219,17 @@ final class TaskOutputLoader {
     private let isRunning: () -> Bool
     private let loadTranscript: (TaskOutput) async -> SessionController?
     private let logInterval: Duration
+    private let keepsBlankLines: Bool
 
     /// `currentOutput` is read at every load, since the engine may replace a row's output while the detail is open.
     init(currentOutput: @escaping () -> TaskOutput?, isRunning: @escaping () -> Bool,
-         loadTranscript: @escaping (TaskOutput) async -> SessionController?, logInterval: Duration = .seconds(1)) {
+         loadTranscript: @escaping (TaskOutput) async -> SessionController?, logInterval: Duration = .seconds(1),
+         keepsBlankLines: Bool = false) {
         self.currentOutput = currentOutput
         self.isRunning = isRunning
         self.loadTranscript = loadTranscript
         self.logInterval = logInterval
+        self.keepsBlankLines = keepsBlankLines
     }
 
     convenience init(output: TaskOutput?, isRunning: @escaping () -> Bool,
@@ -253,7 +270,7 @@ final class TaskOutputLoader {
         case nil:
             content = .unavailable
         case .log(let url):
-            let log = await Self.readLog(url)
+            let log = await Self.readLog(url, keepsBlankLines: keepsBlankLines)
             guard load == lastLoad else { return }
             show(log)
         case .transcript?, .conversation?:
@@ -286,9 +303,10 @@ final class TaskOutputLoader {
         }
     }
 
-    @concurrent nonisolated private static func readLog(_ url: URL) async -> Log? {
+    @concurrent nonisolated private static func readLog(_ url: URL, keepsBlankLines: Bool) async -> Log? {
         let maxBytes = 262_144
-        guard let lines = TaskLogTail.lines(of: url, maxBytes: maxBytes, count: .max) else { return nil }
+        guard let lines = TaskLogTail.lines(of: url, maxBytes: maxBytes, count: .max,
+                                            keepsBlankLines: keepsBlankLines) else { return nil }
         let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
         return Log(text: lines.joined(separator: "\n"), lacksItsStart: size > maxBytes)
     }

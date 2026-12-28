@@ -25,7 +25,7 @@ enum ClaudeArguments {
         // See docs/notes/implementation-notes.md#approvals
         arguments += ["--permission-prompt-tool", "stdio"]
         arguments += ["--append-system-prompt", AgentInstructions.joined(
-            [request.hasNoFolder ? ClaudeNoFolder.instruction : nil, AgentInstructions.shownFiles])]
+            [request.hasNoFolder ? ClaudeNoFolder.instruction : nil, AgentInstructions.replies])]
         arguments += noMods
         guard !request.hasNoFolder else { return arguments + ClaudeNoFolder.launchArguments + extra }
         arguments += ["--allow-dangerously-skip-permissions"]

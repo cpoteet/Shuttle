@@ -163,7 +163,7 @@ import Testing
         let method = resume == nil ? "thread/start" : "thread/resume"
         let opening = try #require(await servers.written().joined().first { $0["method"]?.stringValue == method })
         #expect(opening["params"]?["developerInstructions"]
-            == .string((own.map { $0 + "\n\n" } ?? "") + AgentInstructions.shownFiles))
+            == .string((own.map { $0 + "\n\n" } ?? "") + AgentInstructions.replies))
     }
 
     // MARK: - Reading the file
@@ -509,7 +509,7 @@ import Testing
 
     private static let asking: [String: JSONValue] = [
         "sandbox": "read-only", "approvalPolicy": "on-request", "approvalsReviewer": "user",
-        "developerInstructions": .string(CodexNoFolder.instruction + "\n\n" + AgentInstructions.shownFiles),
+        "developerInstructions": .string(CodexNoFolder.instruction + "\n\n" + AgentInstructions.replies),
     ]
 
     private static func noFolderOpening(_ resume: String?) -> JSONValue {

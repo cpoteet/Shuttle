@@ -22,7 +22,7 @@ public enum ApprovalNotice {
         let reason = detail.flatMap { isBlank($0) ? nil : $0 }
         let rest = [reason, request.requester.map(ApprovalLook.askedBy)].compactMap { $0 }
         let text = ([command] + rest).joined(separator: "\n")
-        guard text.unicodeScalars.allSatisfy(isVisible) else { return nil }
+        guard text.unicodeScalars.allSatisfy({ $0 == "\n" || $0.isPlainlyVisible }) else { return nil }
         let commandWidths = lineWidths(of: command)
         let widths = commandWidths + rest.flatMap(lineWidths)
         guard widths.count <= lineCount, widths.allSatisfy({ $0 <= lineWidth + trailingSpace }) else { return nil }
@@ -41,16 +41,6 @@ public enum ApprovalNotice {
 
     private static func isBlank(_ text: String) -> Bool {
         text.allSatisfy(\.isWhitespace)
-    }
-
-    private static func isVisible(_ scalar: Unicode.Scalar) -> Bool {
-        if scalar == "\n" || scalar == " " { return true }
-        if scalar.properties.isDefaultIgnorableCodePoint { return false }
-        return switch scalar.properties.generalCategory {
-        case .control, .format, .lineSeparator, .paragraphSeparator, .spaceSeparator, .privateUse, .surrogate,
-             .unassigned: false
-        default: true
-        }
     }
 
     private static func lineWidths(of text: String) -> [Double] {

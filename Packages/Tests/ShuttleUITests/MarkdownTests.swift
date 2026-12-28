@@ -11,7 +11,7 @@ struct MarkdownTests {
         let source = "  ````md\r\n\r\n```\r\n\r\n  ````\r\n~~~swift\nlet x = 1"
         #expect(MarkdownContentView.parseBlocks(from: source) == [
             .codeBlock(language: "md", code: "\n```\n"),
-            .codeBlock(language: "swift", code: "let x = 1")
+            .codeBlock(language: "swift", code: "let x = 1", isClosed: false)
         ])
     }
 
@@ -43,11 +43,11 @@ struct MarkdownTests {
         #expect(MarkdownContentView.parseBlocks(from: source) == [
             .text("Here is the change:"),
             .spacer,
-            .codeBlock(language: "swift", code: "let x = 1\nfunc run() {")
+            .codeBlock(language: "swift", code: "let x = 1\nfunc run() {", isClosed: false)
         ])
         let groups = MarkdownContentView(text: source, cacheResult: false).groups
         let last = try #require(groups.last)
-        guard case .codeBlock(let language, let code) = last else {
+        guard case .codeBlock(let language, let code, _) = last else {
             Issue.record("Expected a code block, got \(last)")
             return
         }

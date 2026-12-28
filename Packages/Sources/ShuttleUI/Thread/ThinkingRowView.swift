@@ -61,6 +61,7 @@ struct ThinkingRowView: View {
                 .fill(ShuttleTheme.hairline)
                 .frame(width: 2)
             MarkdownView(text, isStreaming: isThinking)
+                .environment(\.commandRunner, nil)
                 .foregroundStyle(ShuttleTheme.secondaryText)
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)

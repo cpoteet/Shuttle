@@ -20,7 +20,7 @@ struct SyntaxHighlighterTests {
 
     @Test func streamedStringEndingInAnEscapeKeepsItsText() {
         for streamed in ["```swift\nlet s = \"abc\\", "```py\nx = 'y\\"] {
-            guard case .codeBlock(let language, let code) = MarkdownContentView.parseBlocks(from: streamed).last else {
+            guard case .codeBlock(let language, let code, _) = MarkdownContentView.parseBlocks(from: streamed).last else {
                 Issue.record("expected an open code block")
                 continue
             }

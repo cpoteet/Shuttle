@@ -2,7 +2,7 @@ import Foundation
 
 // See docs/notes/implementation-notes.md#activity-panel
 public enum TaskLogTail {
-    public static func lines(of url: URL, maxBytes: Int, count: Int) -> [String]? {
+    public static func lines(of url: URL, maxBytes: Int, count: Int, keepsBlankLines: Bool = false) -> [String]? {
         guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
         defer { try? handle.close() }
         guard let end = try? handle.seekToEnd() else { return nil }
@@ -20,8 +20,11 @@ public enum TaskLogTail {
             cutLine = first != UInt8(ascii: "\n")
             data = data.dropFirst()
         }
-        var shown = data.split(separator: UInt8(ascii: "\n"), omittingEmptySubsequences: false).map { bytes in
+        if keepsBlankLines, data.last == UInt8(ascii: "\n") { data = data.dropLast() }
+        guard !data.isEmpty else { return [] }
+        var shown: [String?] = data.split(separator: UInt8(ascii: "\n"), omittingEmptySubsequences: false).map { bytes in
             let redrawn = bytes.split(separator: UInt8(ascii: "\r")).last.map { String(decoding: $0, as: UTF8.self) }
+            if keepsBlankLines { return redrawn ?? "" }
             return redrawn.flatMap { $0.allSatisfy(\.isWhitespace) ? nil : $0 }
         }
         if cutLine, shown.dropFirst().contains(where: { $0 != nil }) { shown.removeFirst() }

@@ -33,6 +33,7 @@ public struct ActivityPanel: View {
     private let onStop: (String) -> Void
     private let onOpen: (TaskItem) -> Void
     private let onClose: () -> Void
+    private let commands: RunningCommands?
 
     @AppStorage("activity.checklist.collapsed") private var checklistCollapsed = false
     @AppStorage("activity.tasks.collapsed") private var tasksCollapsed = false
@@ -42,7 +43,9 @@ public struct ActivityPanel: View {
 
     public init(model: SessionModel, usage: [AgentUsage], reportsBackgroundTasks: Bool, canStop: Bool,
                 focusedTaskID: Binding<String?>, onStop: @escaping (String) -> Void,
-                onOpen: @escaping (TaskItem) -> Void, onClose: @escaping () -> Void) {
+                onOpen: @escaping (TaskItem) -> Void, onClose: @escaping () -> Void,
+                commands: RunningCommands? = nil) {
+        self.commands = commands
         self.model = model
         self.usage = usage
         self.reportsBackgroundTasks = reportsBackgroundTasks
@@ -66,6 +69,7 @@ public struct ActivityPanel: View {
                             ActivitySectionDivider()
                         }
                         OutputsSection(model: model)
+                        commands
                         TaskSections(groups: ActivityTaskGroups(tasks: model.tasks),
                                      reportsTasks: reportsBackgroundTasks, canStop: canStop,
                                      stoppingIDs: model.stoppingTaskIDs, highlightedID: highlightedTaskID,
