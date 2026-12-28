@@ -11,7 +11,9 @@ struct InAppNoticesTests {
     private let project = UUID()
     private let reply = SessionNotice.replyFinished(failed: false, followsTask: false)
     private let failure = SessionNotice.replyFinished(failed: true, followsTask: false)
-    private let approval = SessionNotice.waiting(isQuestion: false)
+    private let approval = SessionNotice.waiting(ApprovalRequest(
+        id: "r", toolCallID: nil,
+        kind: .tool(name: "Run", summary: "ls", detail: nil, sessionRule: nil, switchMode: nil)))
 
     private func makeNotices() -> InAppNotices {
         let sleeper = sleeper
@@ -48,7 +50,7 @@ struct InAppNoticesTests {
     @Test func whatEachNoticeShows() {
         let cases: [(SessionNotice, lit: Bool, pill: Bool)] = [
             (reply, true, false), (failure, true, true), (approval, true, true),
-            (.waiting(isQuestion: true), true, true),
+            (.waiting(ApprovalRequest(id: "q", toolCallID: nil, kind: .questions([]))), true, true),
             (.taskFinished(title: "Build", failed: false), false, false),
             (.taskFinished(title: "Build", failed: true), false, false),
         ]
@@ -173,12 +175,13 @@ struct NoticePillTests {
         defer { workspace.terminateAllNow() }
         let project = workspace.addProject(storage.appendingPathComponent("one"))
         let ref = workspace.newSession(in: project.id, engine: EngineID(rawValue: "one"))
-        await workspace.controller(for: ref).model.apply(.approvalRequested(ApprovalRequest(
+        let request = ApprovalRequest(
             id: "r", toolCallID: nil,
-            kind: .tool(name: "Run", summary: "ls", detail: nil, sessionRule: nil, switchMode: nil))))
+            kind: .tool(name: "Run", summary: "ls", detail: nil, sessionRule: nil, switchMode: nil))
+        await workspace.controller(for: ref).model.apply(.approvalRequested(request))
         let notices = InAppNotices()
         notices.show(SessionNoticeEvent(ref: ref, sessionTitle: "New session", agentName: "One",
-                                        notice: .waiting(isQuestion: false)),
+                                        notice: .waiting(request)),
                      status: .approval, viewed: nil, isInFront: true, choices: NoticeChoices())
         workspace.rename(ref, to: "Release notes")
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 80), styleMask: [.titled],

@@ -349,6 +349,9 @@ The page speaks inside the window only through a **hint**: a gold pill in Figtre
 ### The ribbon
 The five stripes at full size, in the shape of the icon's S. It comes in at the top right, turns behind the window and leaves at the left. Each stripe swings when you brush it.
 
+### The afternoon and its Mac
+Five threads on the night field, woven up to the shuttle you drag. Under them, a corner of a Mac: a menu bar, your notes, a Dock with grey tiles and Shuttle's icon, and notifications at the top right. Copy macOS for the notification and the app for its Shuttle window. Options shows when you point at a notification, and always on touch screens. Don't draw other companies' icons.
+
 ### The comparison
 Bars 20px high from one baseline, in two groups. Shuttle's part is the five stripes, another app's part is brown (`#85775a`, `#8592aa`), and the agent inside either is sand (`#d9c9a8`, `#465066`). The total stands at the end of the bar. A choice switches between memory and processor, and a table holds every number. How they were measured is in `docs/notes/performance-comparison-2026-12-26.md` in the main repository.
 

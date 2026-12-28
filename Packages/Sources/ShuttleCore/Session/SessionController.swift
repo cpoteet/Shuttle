@@ -1658,8 +1658,7 @@ public final class SessionController {
             return [.taskFinished(title: row.description, failed: row.status == .failed)]
         case .approvalRequested(let request):
             guard seenApprovalIDs.insert(request.id).inserted else { return [] }
-            if case .questions = request.kind { return [.waiting(isQuestion: true)] }
-            return [.waiting(isQuestion: false)]
+            return [.waiting(request)]
         default:
             return []
         }

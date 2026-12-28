@@ -96,6 +96,17 @@ This replaces what the sections above say about the cloth, the sound, the hint i
 | Nobody sees the Activity panel | It opens with either working session where there is room, until the visitor closes it. "Watch tests run" leads there |
 | Shuttle doesn't suggest prompts | The example is typed in the message box, and in the side chat, as a user would |
 
+## What changed on December 28
+
+Chris liked how the afternoon looked but doubted that it helped anyone new. It argued that waiting is bad, which its
+visitors know, and its list repeated the opening. The threads stay. Under them there is now a corner of a Mac, where you
+write release notes while the agents work:
+
+- A session that stops sends a notification. A short command is answered there, and an edit opens Shuttle.
+- Ignoring them stalls all five sessions, which replaces the switch between a late and a prompt day.
+- Notifications look and behave as macOS 27.3 showed them, with Allow and Deny under Options. One difference: they stay
+  on screen until answered.
+
 ## Icons
 
 Every icon on the site is one of Apple's SF Symbols, inside the window at the app's own sizes and weights. `swift scripts/export-symbols.swift` writes them to `assets/js/symbols.js` and needs poppler (`brew install poppler`). The method comes from Quill: SwiftUI draws each symbol into a PDF, where it stays vector, and what lies behind another shape is cut away as geometry. The S marks, the weaves and the dashed circle of a step that hasn't started are Shuttle's own drawings, as in the app.

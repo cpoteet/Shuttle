@@ -99,7 +99,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let search: SessionSearch
     let pasteFallback = ComposerPasteFallback()
     var openMainWindow: (() -> Void)?
-    let notifications = NotificationService()
+    let notifications: NotificationService
     let notices = InAppNotices()
     private lazy var dockBadge = DockBadge(workspace: workspace)
     private let launchDate = Date()
@@ -123,6 +123,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         workspace = Workspace(engines: [ClaudeEngine(drift: drift), CodexEngine(drift: drift)], storage: storage,
                               drift: drift, releases: HomebrewReleases())
         #endif
+        notifications = NotificationService(workspace: workspace)
         search = SessionSearch(workspace: workspace, file: storage.appending(path: "search.sqlite"))
         intake = AttachmentIntake(store: storage.appending(path: "Attachments", directoryHint: .isDirectory))
         drafts = ComposerDrafts(file: storage.appending(path: "drafts.json"), intake: intake) { [workspace] in
@@ -187,6 +188,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         drafts.saveNow()
+        notifications.withdrawWaits()
         workspace.stopIdleShutdown()
         workspace.stopWatchingHistory()
         workspace.terminateAllNow()

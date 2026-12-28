@@ -114,10 +114,12 @@ public struct ApprovalRequest: Sendable, Equatable, Identifiable {
     public let link: URL?
     /// Whether a no can say what to do instead.
     public let takesNote: Bool
+    /// Text for a command that already runs, not a command.
+    public let isInput: Bool
 
     public init(id: String, toolCallID: String?, kind: Kind, requester: String? = nil, toolKind: ToolKind? = nil,
                 files: [String] = [], changes: [ProposedChange] = [], place: SavePlace? = nil, link: URL? = nil,
-                takesNote: Bool = true) {
+                takesNote: Bool = true, isInput: Bool = false) {
         self.id = id
         self.toolCallID = toolCallID
         self.kind = kind
@@ -128,6 +130,7 @@ public struct ApprovalRequest: Sendable, Equatable, Identifiable {
         self.place = place
         self.link = link
         self.takesNote = takesNote
+        self.isInput = isInput
     }
 }
 

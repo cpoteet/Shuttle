@@ -69,7 +69,7 @@ Ranked by how much each supports the one message, not by how hard it was to buil
 | 3 | Both agents in one window | Same window, same keys, with the differences stated | Its own section |
 | 4 | Changed files, diffs, Undo | See what a reply changed and take it back | Opening demo |
 | 5 | Background tasks and plan usage | What is still running, and how much plan is left | Opening demo |
-| 6 | Mac notifications and the Dock count | You hear about it in another app too | Afternoon section |
+| 6 | Mac notifications, answers from them, and the Dock count | You can work on something else, and Shuttle gets hold of you | "Go work on something else" |
 | 7 | Light on the Mac | A fifth to a quarter of the memory of the desktop apps, about the same as Terminal, and more processor than Terminal while a reply streams | "Something in between", second on the page |
 | 8 | Side chat, sub-sessions, no-folder sessions | For people who are already interested | "Also in the window" and What's new |
 
@@ -83,7 +83,7 @@ Each part answers the next question a new visitor has.
 |---|---|---|---|
 | 1 | **Opening** with the live window | What is it? | The app, working, with something waiting for your answer |
 | 2 | **Something in between** | Why does this exist, and what does it cost my machine? | The reason, then the same task in the Claude app, the Codex app, Terminal and Shuttle, with the case where Shuttle isn't lightest |
-| 3 | **An afternoon with five sessions** | When would I need this? | Drag a shuttle through a sample day and see what waited, and for how long. Then see the same day answered sooner |
+| 3 | **Go work on something else** | Do I have to watch it? | Drag a shuttle through an afternoon. When a session stops, a notification appears over your notes. Answer it there, or let Shuttle open, or ignore it and see the wait grow |
 | 4 | **It runs what you already have** | Can I trust it, and can I leave? | The CLIs' own sign-in, history, settings and tools. No account, no analytics. What it does ask the network for |
 | 5 | **Claude Code and Codex, same window** | Does it work with mine? | A short table with the gap left in |
 | 6 | **Three steps, and not for you if** | What do I do? Is this the wrong tool? | Commands to copy, limits in plain words |

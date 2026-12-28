@@ -31,7 +31,8 @@ public enum NoFolderApprovals {
         }
         return ApprovalRequest(id: request.id, toolCallID: request.toolCallID, kind: kind,
                                requester: request.requester, toolKind: request.toolKind, files: request.files,
-                               changes: request.changes.map { full($0, in: ownFolder.path) }, place: place, link: request.link, takesNote: request.takesNote)
+                               changes: request.changes.map { full($0, in: ownFolder.path) }, place: place,
+                               link: request.link, takesNote: request.takesNote, isInput: request.isInput)
     }
 
     private static func full(_ change: ProposedChange, in folder: String) -> ProposedChange {

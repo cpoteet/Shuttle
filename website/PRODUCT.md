@@ -30,6 +30,7 @@ Verified in code, specs or notes:
 - Claude Code and Codex in one window; one agent per session.
 - Status area: Needs you, Working, Finished. A pill says when another session needs you.
 - Approval, question and plan cards rise from the message box; digits, Return and Esc answer them; Deny can carry a note.
+- A short command can be allowed or denied from its Mac notification, under Options. Everything else opens Shuttle at the session.
 - Activity panel: background tasks with elapsed time, output and stop; plan usage limits; per-session tokens, cache hit, active time, lines.
 - Changed files card with diffs and Undo per reply. Undo does not restore files changed by commands.
 - Side chat: ask about a session without adding to it.

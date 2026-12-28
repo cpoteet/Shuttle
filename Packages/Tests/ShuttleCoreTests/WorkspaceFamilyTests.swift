@@ -177,7 +177,7 @@ struct WorkspaceFamilyTests {
         #expect(card.kind == .subSession(title: "Child", brief: "Do it", model: nil))
         #expect(workspace.status(of: parent) == .approval)
         #expect(workspace.hostedController(for: parent)?.canSuspend == false)
-        #expect(bench.notices.map(\.notice) == [.waiting(isQuestion: false)])
+        #expect(bench.notices.map(\.notice) == [.waiting(card)])
         #expect(workspace.children(of: parent).isEmpty)
 
         await workspace.hostedController(for: parent)?.respond(to: card.id, with: .allow)

@@ -280,17 +280,6 @@
 .tries .is-done .mark-open { opacity: 0; }
 .tries .is-done .mark-done { opacity: 1; transform: none; }
 
-/* The sample list beside the afternoon */
-
-.day-list .group-head { color: #b0ab9f; font: 600 13px/1.4 ui-rounded, system-ui, sans-serif; padding: 7px 8px 3px; }
-.day-list .group-head h4 { margin: 0 auto 0 0; font: inherit; }
-.day-list .line { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; gap: 0 8px; padding: 5px 8px; font: 400 15px/1.35 system-ui, sans-serif; color: #f4ecdc; }
-.day-list .line svg { margin: 2px auto 0; }
-.day-list .line small { grid-column: 2 / -1; font-size: 13px; color: #b0ab9f; }
-.day-list .waits svg { color: #ee8f54; } .day-list .done svg { color: #5cba84; }
-.day-list small span { display: inline-block; width: 18px; height: 4px; margin: 0 0 3px 8px; border-radius: 4px; }
-.day-list time { color: #b0ab9f; font-variant-numeric: tabular-nums; }
-
 @media (max-width: 1399px) {
   .has-wide-panel .under > span { display: none; }
 }

@@ -318,8 +318,8 @@ from live events the controller applies, never from a history load, and never wh
   `taskUpdated` or `taskFinished`; the title is the row's description. A foreground row, a row the user asked to stop
   (in `stoppingTaskIDs` before the event), a row ending as `stopped` or `ended` (a list, the session's end) and a row
   an event creates already finished give none.
-- `waiting(isQuestion:)`: an approval id the controller has not seen since it opened the current process;
-  `isQuestion` is true for the questions kind. An update of a pending request, or the same id again after it was
+- `waiting(ApprovalRequest)`: an approval id the controller has not seen since it opened the current process, with the
+  request as the card gets it. An update of a pending request, or the same id again after it was
   answered, gives none.
 
 The controller reports every notice; `NoticeChoices.wants` decides which the user hears, from the two switches.
@@ -4071,7 +4071,8 @@ switches in Settings allow (`NoticeGate`, see [Session notices](#session-notices
 notice arrives; the switches are read from user defaults each time, and an unset one is on. The title is the session's
 title; the body is "<agent> finished." or "<agent> stopped with an error." for a reply, "Finished: <task>" or "Failed:
 <task>" for a background task ("background task" when it has no title), and "<agent> needs your approval." or "<agent>
-has a question." for a wait. Each has its own identifier, so a task notice and a reply notice that fire together both
+has a question." for a wait, which can carry an answer (see
+[Answers from a notification](#answers-from-a-notification)). Each has its own identifier, so a task notice and a reply notice that fire together both
 show.
 
 `NoticeQueue` delivers them one after another, since each needs two answers from the notification center and side by
@@ -4087,6 +4088,34 @@ before each delivery and whenever the Settings window becomes active, which cove
 listed, so one deleted since is not reopened as an empty thread. On a cold launch its agent may not have listed the
 project yet: the ref then waits, and that agent's first listing of the project selects it if it is there. Another
 session selected meanwhile drops the waiting ref; [the start page](#the-start-page) and a cleared selection do not.
+
+## Answers from a notification
+
+A wait's notification goes as soon as its request is answered, withdrawn or changed, or its process ends. When the
+request is a command short enough to judge there, it also has Allow and Deny, which macOS shows under Options.
+
+**Which request.** Codex numbers its requests from 0 in each process, so an id alone could match a later request.
+`NoticeAnswers` keeps, per notification, the session, the whole request as shown and the controller's `openCount`, in
+memory only. An answer goes on only while that process still waits with an equal request, and through
+`SessionController.respond`, so the rules for sessions without a folder hold. One observation covers all entries, and
+none runs without them. Quitting removes the notifications of waits; the next launch removes any a crash left. A button
+on one that is left finds no entry and does nothing.
+
+**What fits.** `ApprovalNotice.body(for:)` gives the command, the reason and who asked, or nil when one of them wouldn't
+show in full. Seen on macOS 27.3 (2026-12-28): with a subtitle there are three lines of body, about 270 pt wide in the
+13 pt system font, and widths measured here match within 1.3 pt. Under the pointer the Options
+button covers the last line from about 195 pt on, whichever line that is, and fades the one above from about 180 pt on.
+So empty lines, which macOS keeps, go under the text until the command is clear of both, and the reason too where there
+is room. A command of several lines gets no buttons, since its second line would read as the reason. Neither does text
+for a command that already runs (`isInput`), characters nobody can see (tabs, zero-width and direction marks, other
+spaces, whatever Unicode calls default-ignorable) or a line padded with spaces. With previews off in System Settings the
+text is hidden, so there are none.
+
+Apple's documentation says that `%` in a body must be doubled. macOS 27.3 shows `%`, `%%` and `\n` as sent, so nothing
+is escaped.
+
+Allow is the card's plain Allow, and Deny its bare Deny, which also stops the reply. Both ask for an unlocked Mac
+(`authenticationRequired`), and neither brings Shuttle forward.
 
 ## Live CLI tests
 

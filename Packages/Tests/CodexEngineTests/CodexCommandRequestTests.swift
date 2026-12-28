@@ -110,5 +110,7 @@ import Testing
                                    detail: "Codex wants to type this into a command that is still running.\n"
                                        + "It goes to: terminal 7",
                                    sessionRule: "this exact input", switchMode: nil))
+        #expect(card.isInput)
+        #expect(try !Self.card(["command": "git push"]).isInput)
     }
 }

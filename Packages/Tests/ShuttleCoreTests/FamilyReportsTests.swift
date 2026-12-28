@@ -139,14 +139,15 @@ struct FamilyReportsTests {
 
     @Test func aWaitingApprovalSendsNoReport() async {
         let (parent, child) = await family()
-        bench.play(child, [.turnStarted(.agent), .approvalRequested(ApprovalRequest(
-            id: "a", toolCallID: nil, kind: .tool(name: "Run", summary: "ls", detail: nil, sessionRule: nil,
-                                                  switchMode: nil)))])
+        let request = ApprovalRequest(id: "a", toolCallID: nil,
+                                      kind: .tool(name: "Run", summary: "ls", detail: nil, sessionRule: nil,
+                                                  switchMode: nil))
+        bench.play(child, [.turnStarted(.agent), .approvalRequested(request)])
         bench.clock.advance(3600)
         workspace.sendOverdueReports()
         await bench.settle()
         #expect(bench.reports(parent).isEmpty)
-        #expect(bench.notices.map(\.notice) == [.waiting(isQuestion: false)])
+        #expect(bench.notices.map(\.notice) == [.waiting(request)])
         workspace.terminateAllNow()
     }
 

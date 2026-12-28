@@ -11,6 +11,6 @@ Open `index.html` in a browser. There is no build step and nothing to install.
 | `docs/4-process.md` | How the site came to be, the decisions, and a reflection |
 | `PRODUCT.md`, `DESIGN.md` | Product facts and design system, in Impeccable's format |
 
-Scripts: `ribbon.js` the opening's threads, `app.js` the working window, `demo.js` its made-up repos, sessions and runs, `symbols.js` its icons (written by `scripts/export-symbols.swift`), `day.js` the afternoon, `weigh.js` the comparison with other apps, `core.js` and `site.js` what the pages share.
+Scripts: `ribbon.js` the opening's threads, `app.js` the working window, `demo.js` its made-up repos, sessions and runs, `symbols.js` its icons (written by `scripts/export-symbols.swift`), `day.js` the afternoon and the Mac beside it, `weigh.js` the comparison with other apps, `core.js` and `site.js` what the pages share.
 
 Fonts: Tilt Warp and Figtree, both under the SIL Open Font License, in `assets/fonts`.

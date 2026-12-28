@@ -24,6 +24,10 @@ struct SessionNoticeTests {
         ]))
     }
 
+    private func plan(_ id: String) -> ApprovalRequest {
+        ApprovalRequest(id: id, toolCallID: nil, kind: .plan(text: "Plan", approvals: []))
+    }
+
     private func tool(_ id: String) -> ApprovalRequest {
         ApprovalRequest(id: id, toolCallID: nil,
                         kind: .tool(name: "Run", summary: "ls", detail: nil, sessionRule: nil, switchMode: nil))
@@ -42,8 +46,7 @@ struct SessionNoticeTests {
         session.emit(.approvalRequested(tool("a1")))
         session.emit(.approvalRequested(tool("a1")))
         session.emit(.approvalRequested(question("q1")))
-        session.emit(.approvalRequested(ApprovalRequest(id: "p1", toolCallID: nil,
-                                                        kind: .plan(text: "Plan", approvals: []))))
+        session.emit(.approvalRequested(plan("p1")))
         await waitFor { log.notices.count >= 7 }
         try? await Task.sleep(for: .milliseconds(20))
         #expect(log.notices == [
@@ -51,9 +54,9 @@ struct SessionNoticeTests {
             .replyFinished(failed: true, followsTask: false),
             .taskFinished(title: "Build the app", failed: false),
             .taskFinished(title: "Run the linter", failed: true),
-            .waiting(isQuestion: false),
-            .waiting(isQuestion: true),
-            .waiting(isQuestion: false),
+            .waiting(tool("a1")),
+            .waiting(question("q1")),
+            .waiting(plan("p1")),
         ])
         await controller.close()
     }
@@ -190,8 +193,8 @@ struct SessionNoticeTests {
         let table: [(SessionNotice, both: Bool, repliesOnly: Bool, tasksOnly: Bool)] = [
             (.taskFinished(title: "Build", failed: false), true, false, true),
             (.taskFinished(title: "Build", failed: true), true, false, true),
-            (.waiting(isQuestion: false), true, false, true),
-            (.waiting(isQuestion: true), true, false, true),
+            (.waiting(tool("a1")), true, false, true),
+            (.waiting(question("q1")), true, false, true),
             (.replyFinished(failed: false, followsTask: false), true, true, false),
             (.replyFinished(failed: true, followsTask: false), true, true, false),
             (.replyFinished(failed: false, followsTask: true), false, true, false),
@@ -219,7 +222,7 @@ struct SessionNoticeTests {
 
     @Test func nothingIsPostedWhileTheAppIsInFront() {
         let gate = NoticeGate()
-        for notice in [Self.task, Self.followUp, Self.reply, .waiting(isQuestion: false)] {
+        for notice in [Self.task, Self.followUp, Self.reply, .waiting(tool("a1"))] {
             #expect(!gate.posts(Self.event(notice), isAppActive: true, choices: NoticeChoices()))
         }
     }
@@ -290,7 +293,7 @@ struct SessionNoticeTests {
         session.emit(.approvalRequested(tool("a2")))
         await waitFor { log.notices.count == 2 }
         try? await Task.sleep(for: .milliseconds(20))
-        #expect(log.notices == [.waiting(isQuestion: false), .waiting(isQuestion: false)])
+        #expect(log.notices == [.waiting(tool("a1")), .waiting(tool("a2"))])
         await controller.close()
     }
 
@@ -309,7 +312,7 @@ struct SessionNoticeTests {
         resumed.emit(.turnStarted(.user))
         resumed.emit(.approvalRequested(tool("a1")))
         await waitFor { log.notices.count == 2 }
-        #expect(log.notices == [.waiting(isQuestion: false), .waiting(isQuestion: false)])
+        #expect(log.notices == [.waiting(tool("a1")), .waiting(tool("a1"))])
         await controller.close()
     }
 

@@ -6,17 +6,19 @@ import ShuttleCore
 struct CodexCommandRequest {
     let kind: ApprovalRequest.Kind
     let toolKind: ToolKind
+    let isInput: Bool
 
     init(_ params: JSONValue, commandsByProcess: [String: String]) {
         let reason = params["reason"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
         let command = params["command"]?.stringValue ?? ""
+        isInput = params["networkApprovalContext"]?["host"]?.stringValue == nil && params["kind"] == "writeStdin"
         if let network = params["networkApprovalContext"], let host = network["host"]?.stringValue {
             let address = network["protocol"]?.stringValue.map { "\($0)://\(host)" } ?? host
             toolKind = .other
             kind = .tool(name: "Network access", summary: address,
                          detail: reason ?? "A command wants to connect to this host.", sessionRule: "this host",
                          switchMode: nil)
-        } else if params["kind"] == "writeStdin" {
+        } else if isInput {
             let input = Self.input(in: command)
             let target = input.process.map { "\nIt goes to: \(commandsByProcess[$0] ?? "terminal \($0)")" } ?? ""
             toolKind = .command

@@ -98,23 +98,19 @@
   </section>
 
   <section class="day" id="afternoon">
-    <div class="wrap">
-      <div class="day-head">
-        <h2>An afternoon with five&nbsp;sessions</h2>
-        <div>
-          <p>Picture a busy afternoon where each thread is a session. Agents ask before they install, push or delete, often while you’re elsewhere. Drag the shuttle to see what waited.</p>
-          <div class="segmented" role="radiogroup" aria-label="How soon you answered" data-day-mode>
-            <button type="button" role="radio" aria-checked="true" data-value="late">If you notice late</button>
-            <button type="button" role="radio" aria-checked="false" data-value="soon" tabindex="-1">If you answer in two minutes</button>
-          </div>
-        </div>
-      </div>
-      <p class="day-says" data-day-says></p>
+    <div class="wrap day-head">
+      <h2>Go work on something&nbsp;else</h2>
+      <p>Each thread is a session. It weaves while the agent works, and goes flat when the agent has to ask you something. Drag the shuttle through the afternoon and see how Shuttle gets hold of you.</p>
     </div>
     <div class="day-chart" data-day-chart></div>
     <div class="wrap day-now">
-      <div class="day-list" data-day-list></div>
-      <p class="day-note">In Shuttle, what waits is at the top of the sidebar. When you’re in another app, macOS notifies you and the Dock icon keeps count. It covers the sessions you run in Shuttle, not ones in a terminal.</p>
+      <div class="day-words">
+        <p class="day-says" data-day-says></p>
+        <p class="day-hint" data-day-hint></p>
+        <p class="day-total" data-day-total></p>
+        <p class="day-note">Answer a short command right from its notification. Anything longer, or an edit, opens Shuttle at that session. The Dock icon counts what’s waiting, and a notification you miss stays in Notification Center. This covers the sessions you run in Shuttle, not ones in a terminal.</p>
+      </div>
+      <div class="desk" data-desk></div>
     </div>
   </section>
 

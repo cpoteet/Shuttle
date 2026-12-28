@@ -685,11 +685,13 @@ struct CodexEventMapper {
         var files: [String] = []
         var proposed: [ProposedChange] = []
         var link: URL?
+        var isInput = false
         switch method {
         case "item/commandExecution/requestApproval":
             let request = CodexCommandRequest(params, commandsByProcess: commandsByProcess)
             toolKind = request.toolKind
             kind = request.kind
+            isInput = request.isInput
             pending[id] = .command(rpcID: rpcID)
         case "item/fileChange/requestApproval":
             let started = child.map { children[$0]?.fileChangeItems ?? strangers[$0] ?? [:] } ?? fileChangeItems
@@ -736,7 +738,8 @@ struct CodexEventMapper {
         if child == nil { itemOfRequest[id] = itemID }
         return [.approvalRequested(ApprovalRequest(id: id, toolCallID: child == nil ? itemID : nil, kind: kind,
                                                    requester: child.map { children[$0]?.name ?? "a subagent" },
-                                                   toolKind: toolKind, files: files, changes: proposed, link: link))]
+                                                   toolKind: toolKind, files: files, changes: proposed, link: link,
+                                                   isInput: isInput))]
     }
 
     static let writingCoverage = "Allow lets Codex write there without asking again for the rest of this reply, "

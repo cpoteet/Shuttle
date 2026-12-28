@@ -5,7 +5,7 @@ public enum SessionNotice: Sendable, Equatable {
     /// `followsTask`: the agent wrote it on its own after a background task's notice.
     case replyFinished(failed: Bool, followsTask: Bool)
     case taskFinished(title: String, failed: Bool)
-    case waiting(isQuestion: Bool)
+    case waiting(ApprovalRequest)
 }
 
 // See docs/notes/implementation-notes.md#session-notices

@@ -21,7 +21,7 @@ S Shuttle                                   What's new   Setup   [ Download ]
 |---|---|---|---|
 | Opening | 1.2 screens | Headline, then the live window | The whole window works. Four small tasks under it suggest where to start |
 | Something in between | 1 screen | The reason, then the comparison | Switch between memory and processor. Open all the numbers |
-| An afternoon with five sessions | 1 screen, dark | The five threads across the width | Drag the shuttle, or use the arrow keys. Switch between two versions of the day |
+| Go work on something else (was: An afternoon with five sessions) | 1.3 screens, dark | The five threads across the width, and a corner of a Mac under them | Drag the shuttle, or use the arrow keys. Answer from the notification, or in Shuttle |
 | It runs what you already have | Medium, quiet | Short statements | None |
 | Claude Code and Codex, same window | Medium | A comparison table | None. It should read fast |
 | Three steps, not for you if | Medium, colored | Commands | Copy; choose which agent |
@@ -37,7 +37,7 @@ The grey page was drawn before the second opinion on the strategy, which moved t
 | | Desktop, 1080 and up | Tablet, 700 to 1080 | Phone, under 700 |
 |---|---|---|---|
 | Live window | Sidebar, thread, Activity on request | Sidebar and thread. Activity slides over | One column. A strip at the top says what needs you and opens the list. The waiting card is in view without scrolling |
-| Afternoon | Time runs left to right | Same | Time runs downward, so a thumb can drag it and each hour has room |
+| Afternoon | Time runs left to right | Same | The same since December 28, so that the Mac fits right under the threads |
 | Comparison | Table beside its heading | Same | Heading, then the same three-column table |
 | Steps | Three across | Three across | One below the other |
 | Main button | Download for Mac | Same | **Send to my Mac**: opens the share sheet, or copies the link |

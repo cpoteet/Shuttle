@@ -39,7 +39,7 @@ Five ideas carry the design.
 |---|---|
 | The ribbon at the size of a painted wall | You remember the page, and the threads react to what you do in the window |
 | A window that works | You approve something within seconds of arriving |
-| An afternoon with five sessions | You see what waiting costs, without a claim about productivity |
+| Go work on something else | You see how Shuttle reaches you in another app, and cause the waiting yourself |
 | Two threads for two agents | You see at a glance what works with both, and the one thing that doesn't |
 | The cloth | What you did on the page becomes something you can keep |
 
