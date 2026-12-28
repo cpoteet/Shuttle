@@ -23,6 +23,15 @@
       },
       "emailSent": false,
       "items": []
+    },
+    {
+      "date": "2026-12-28",
+      "covered": {
+        "claude": null,
+        "codex": null
+      },
+      "emailSent": false,
+      "items": []
     }
   ]
 }
