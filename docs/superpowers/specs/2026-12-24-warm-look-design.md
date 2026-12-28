@@ -21,7 +21,8 @@ The warmth comes from Shuttle's own icon, five retro threads (red, orange, gold,
 ## Non-goals
 
 - Changing what any screen, card, menu or key does.
-- A theme picker. There is one look, in light and dark.
+- A theme picker. There is one look, in light and dark. (Choosing between those two came later:
+  `2026-12-27-settings-redesign-design.md`.)
 - Duet's colors, fonts, mascot or launch animation; bubbles around replies.
 - The ⌘K switcher from the earlier mockups. It is a feature of its own.
 

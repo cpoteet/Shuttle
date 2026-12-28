@@ -12,7 +12,8 @@ This page is the routine for each update. Why the checks are built the way they 
   Shuttle meets changes sooner.
 - The Claude desktop app keeps its own copy at `~/.local/bin/claude`. Shuttle never uses it. It is first on
   your shell's `PATH`, so a bare `claude` in a terminal is that copy, not Shuttle's.
-- Settings shows the copy in use under each agent's name, for example "Claude Code 2.1.352 · Homebrew · Tested".
+- Settings shows the copy in use in each agent's pane, under "Command line tool", for example "Claude Code 2.1.352" and
+  "Homebrew · Tested".
 - When Homebrew has a newer version, the bottom of the sidebar and Settings say so, for example "Claude Code 2.1.355 is
   available", with a button that copies the upgrade command. Shuttle asks Homebrew's public site at most every 6 hours
   and never upgrades by itself. The routine below still comes first.

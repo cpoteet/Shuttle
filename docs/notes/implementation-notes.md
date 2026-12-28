@@ -1816,15 +1816,30 @@ is forgotten when the popover closes.
 
 ## Settings
 
-One page, 520 pt wide, in two groups: "Messages" (a block per agent, then "Show tool activity") and "Notifications".
-`SettingsView` takes one `AgentSettings` per agent (choices, advisory, [update](#update-notice), the line about its CLI,
-a closure that stores a change) and names no agent, model or mode itself. With two agents of four rows each it is about
-755 pt high, and about 860 with an advisory and the blocked-notifications row; an update adds about 45. With every row
-it is 949 pt. Given less height, the form scrolls.
+A sidebar of 208 pt and one open pane: Appearance, Notifications, then one per agent. The spec is
+`docs/superpowers/specs/2026-12-27-settings-redesign-design.md`. `SettingsView` takes one `AgentSettings` per agent
+(choices, logo, advisory, [update](#update-notice), the line about its CLI, a closure that stores a change) and names no
+agent, model or mode itself. `SettingsPaneRow.all` makes the sidebar's rows and their signs from the same values, so a
+notice shows there whichever pane is open. The app holds the open pane until it quits; one whose agent is gone shows
+Appearance.
+
+The arrow keys move from the pane stored at that moment, not the one the sidebar was last drawn with: two quick
+presses come before the next drawing, and the second would be lost. The open row is a paler gold while the sidebar
+doesn't have the focus, when the arrows don't move it.
+
+A choice (`ChoiceMenu`) is a menu around an inline picker, because a picker's own label can't shorten in the middle or
+turn quiet while nothing is chosen. No test opens one: a real menu's event loop can go on under the tests after it.
+`SegmentedChoice` is drawn in the palette; VoiceOver gets a real segmented picker in its place. `ThemePicture` draws a
+small window in a theme's own colors by setting `colorScheme` for each half.
+
+**Logos.** Each engine module holds its agent's logo as SVG text (`ClaudeLogo`, `CodexLogo`) and gives it in
+`EngineDescriptor.logo`, so the interface names no agent. The shapes come from the vendors' own apps. `AgentLogo` reads
+one with `NSImage` when it is first drawn and keeps it as a template image, which takes the color of the text around it.
+An agent without a logo, or with one that can't be read, gets the `terminal` symbol.
 
 `AgentDefaultsItems` decides what each picker lists. The first row is always the nil value, so choosing it stores
-nothing. It names the value in effect, "Opus 5.6 (Claude’s current default)", by the model's name in the catalog or
-its id, or reads "Set by Claude" while that value isn't known. The other rows follow what a new session would be sent,
+nothing. It names the value in effect, "Default (Opus 5.6)", by the model's name in the catalog or its id, or reads
+"Default" while that value isn't known. The other rows follow what a new session would be sent,
 so the page never offers a choice that would be dropped:
 
 - **Effort** lists the chosen model's levels, by `effortLevels(forModel:)`. With no model chosen, or one the catalog
@@ -1858,11 +1873,13 @@ window calls it in its body, so a catalog, an advisory or a stored default chang
 saved by `setDefaults` as it is made. "Show tool activity" is the same stored value as the View menu's.
 The notification switches are stored under `NoticeStorage`'s keys; unset means on.
 
-**Window.** `SettingsRoot` is a `Settings` scene (⌘, or the sidebar's row), titled "Settings". `FittedHeight` gives the
-page its own height, up to what the window's screen has room for, whatever height it is offered; the scene then makes
-that both the minimum and the maximum, so the window can't be resized. When the page grows while open (an advisory
-arrives, a mode's summary shows), SwiftUI keeps the window's top edge and lets the bottom run off the screen, so after
-each resize the window is moved up onto its screen (`WindowFit`).
+**Window.** `SettingsRoot` is a `Settings` scene (⌘, or the sidebar's row), titled "Settings" and always 800 × 628 pt,
+or as high as its screen has room for; then the pane scrolls. 628 fits an agent with an advisory, an update and
+unrecognized messages. The sidebar reaches up behind the window's buttons. Tried on macOS 27.3, that takes all of these:
+the full-size content style, a transparent title bar, a title removed from the toolbar (SwiftUI shows it again when only
+the window hides it), and a hidden toolbar background, without which a dark band covers the title area. The page ignores
+the safe area inside a fixed frame that is a title bar lower than the window; with a frame of the full height the window
+came out 32 pt too high.
 
 **In tests.** `ScratchDefaults` names its suite by a path in the temporary folder. A plain name puts a file in
 `~/Library/Preferences` that can't be cleaned up from the test: the system writes a deleted one back seconds later.
@@ -3621,7 +3638,7 @@ a cancelled `--version` answers nothing.
 ## Update notice
 
 "Claude Code 2.1.355 is available", with a Copy button for the upgrade command, stands at the top of the sidebar's
-foot and in the agent's Settings section (`UpdateRow`). Shuttle never upgrades anything itself.
+foot (`UpdateRow`) and in the agent's pane in Settings. Shuttle never upgrades anything itself.
 
 **What is asked.** `HomebrewReleases` gets one public page per CLI that Homebrew installed,
 `https://formulae.brew.sh/api/cask/<name>.json` or `/api/formula/<name>.json`, and reads a cask's `version` or a
@@ -4589,7 +4606,7 @@ All of Shuttle's own colors are in `ActivityPalette` (`Theme/Palette.swift`), a 
 whole look can change there. They come from the app's icon and its five threads
 (`thread(_:)`); the spec is `docs/superpowers/specs/2026-12-24-warm-look-design.md`. The large surfaces are cream; gold
 is for what is selected and for what the user said. `ShuttleTheme` names the ones the thread, the message box and
-the cards use. No view uses `windowBackgroundColor` or `textBackgroundColor`; Settings, sheets and alerts stay the
+the cards use. No view uses `windowBackgroundColor` or `textBackgroundColor`; sheets and alerts stay the
 system's.
 
 `PaletteTests` holds the table of pairs: each color, every surface it sits on and the contrast it needs, measured with
@@ -4623,11 +4640,23 @@ and 2:1. A new color or a new surface for an old one belongs in that table.
 - **Code colors** come from Clarc; the light keyword, comment, attribute and string colors are darker than there, same
   hue.
 
+## Light, dark and system
+
+`AppTheme` is one stored value, `appearance`: `light`, `dark` or `system`, which is also what unset or unknown means.
+`apply()` sets it as `NSApp.appearance`, nil for System. The palette, the code colors and the system's own controls all
+resolve by appearance, so no view knows the setting. The app applies it before its first window exists, so none opens in
+the wrong look, and `SettingsRoot` again when the choice changes.
+
+The search window and the menus are panels of their own. They take their window's own `appearance`, which in the app is
+nil, and so follow `NSApp` while they are open. With its `effectiveAppearance` they would keep the look they opened in.
+Tests set an appearance on the window, and the panels take that.
+
 ## Corners and type
 
 `Corner` and `TypeSize` (`Theme/Shapes.swift`, `Theme/Type.swift`) hold the only corners and text sizes: 6, 10, 14 and
-20 with 26 for the message box, and 11.5, 12.5, 13 and 15 with 28 for the greeting and 13 for code. Buttons and chips
-are capsules. `Font.heading` is SF Rounded and goes on folder names, panel headings, card titles and the greeting;
+20 with 26 for the message box, and 11.5, 12.5, 13 and 15 with 20 for a pane's name in Settings, 28 for
+the greeting and 13 for code. Buttons and chips are capsules. `Font.heading` is SF Rounded and goes on folder names,
+panel headings, card titles, a pane's name and the greeting;
 nothing read at length uses it. `Font.symbol` is for SF Symbols, whose size belongs to the drawing. `ThemeTests` lists
 any literal radius or size in the views; the few allowed ones are bars and marks up to 8 pt. The headings in a reply
 (21, 18, 16) are a list in `MarkdownView`. The log in a running task's card is 11.5, not 13: that card is narrow.

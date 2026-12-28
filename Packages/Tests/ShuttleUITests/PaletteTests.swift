@@ -97,6 +97,9 @@ import Testing
     static let sidebarRow = panel.with("sidebar row under the pointer", ComposerLook.hoverFill)
     static let foundWords = box.with("words found", ActivityPalette.selected)
     static let bubble = window.with("sent message bubble", ShuttleTheme.bubble)
+    static let segments = [ActivityPalette.track, ActivityPalette.segment]
+        .map { Surface(name: "segmented control", layers: [$0]) }
+    static let settingsNotice = window.with("notice in Settings", ActivityPalette.taskChip)
     static let hoveredChip = window.with("hovered task chip", ActivityPalette.taskChip.opacity(0.8))
 
     static let panelRow = panel.with("panel transcript row", ShuttleTheme.rowBackground)
@@ -160,6 +163,11 @@ import Testing
         Pair("text on Return's choice", ActivityPalette.text, on: [returnChoice, hoveredReturnChoice], text),
         Pair("secondary on Return's choice", ActivityPalette.secondary, on: [returnChoice], text),
         Pair("Return's key badge", ShuttleTheme.accent, on: [returnChoice, hoveredReturnChoice], muted),
+        Pair("segmented control", ActivityPalette.text, on: segments, text),
+        Pair("notice in Settings", ActivityPalette.text, on: [settingsNotice], text),
+        Pair("warning sign", ActivityPalette.warning, on: [settingsNotice, panel, sidebarRow], muted),
+        Pair("settings symbol", ActivityPalette.secondary, on: [panel, sidebarRow], muted),
+        Pair("update sign", ActivityPalette.link, on: [panel, sidebarRow], muted),
         Pair("white glyph", .white, on: [ActivityPalette.completed, ActivityPalette.failed, ActivityPalette.muted]
             .map { Surface(name: "status dot", layers: [$0]) }, muted),
 

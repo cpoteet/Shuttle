@@ -19,7 +19,8 @@ public struct CodexEngine: AgentEngine {
         bundledCatalog: EngineCatalog(current: [], more: [], commands: CodexCatalog.commandTable),
         deletedHistoryNote: "It is archived in Codex, where it can be restored.",
         sideChatNote: "It's told to answer only from what was said here. It could still read files, "
-            + "but it runs in a read-only sandbox.")
+            + "but it runs in a read-only sandbox.",
+        logo: CodexLogo.logo)
 
     private let locator: CLILocator
     private let executableOverride: URL?

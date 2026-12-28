@@ -125,11 +125,12 @@ public struct EngineDescriptor: Sendable, Equatable {
     public let companionApp: CompanionApp?
     /// What a side chat knows and can do.
     public let sideChatNote: String
+    public let logo: EngineLogo?
 
     public init(id: EngineID, displayName: String, cliName: String, capabilities: EngineCapabilities,
                 bundledCatalog: EngineCatalog, usagePageURL: URL? = nil,
                 deletedHistoryNote: String = "Its history moves to the Trash.", companionApp: CompanionApp? = nil,
-                sideChatNote: String = "") {
+                sideChatNote: String = "", logo: EngineLogo? = nil) {
         self.id = id
         self.displayName = displayName
         self.cliName = cliName
@@ -139,6 +140,7 @@ public struct EngineDescriptor: Sendable, Equatable {
         self.deletedHistoryNote = deletedHistoryNote
         self.companionApp = companionApp
         self.sideChatNote = sideChatNote
+        self.logo = logo
     }
 }
 

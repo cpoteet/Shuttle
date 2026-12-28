@@ -55,7 +55,7 @@ public struct ClaudeEngine: AgentEngine {
             hasSubSessions: true, canGoBack: true),
         bundledCatalog: ClaudeBundledCatalog.catalog, usagePageURL: URL(string: "https://claude.ai/settings/usage"),
         companionApp: CompanionApp(name: "Claude Desktop", sessionLinkPrefix: "claude://resume?session="),
-        sideChatNote: "It knows what was said here, but can't open files or run anything.")
+        sideChatNote: "It knows what was said here, but can't open files or run anything.", logo: ClaudeLogo.logo)
 
     private let locator: CLILocator
     private let executableOverride: URL?

@@ -51,7 +51,7 @@ public nonisolated struct AgentDefaultsItems: Sendable, Equatable {
         let isKnown = Self.hasModels(catalog)
 
         func unset(_ valueInEffect: String?) -> String {
-            valueInEffect.map { "\($0) (\(name)’s current default)" } ?? "Set by \(name)"
+            valueInEffect.map { "Default (\($0))" } ?? "Default"
         }
         func choices(_ listed: [Choice], inEffect: String?, saved: String?,
                      savedTitle: (String) -> String = { $0 }) -> [Choice] {
@@ -89,6 +89,10 @@ public nonisolated struct AgentDefaultsItems: Sendable, Equatable {
             changed.effort = nil
         }
         return changed
+    }
+
+    public static func title<Value>(of value: Value?, in choices: [Option<Value>]) -> String {
+        choices.first { $0.value == value }?.title ?? ""
     }
 
     private static func hasModels(_ catalog: EngineCatalog) -> Bool {

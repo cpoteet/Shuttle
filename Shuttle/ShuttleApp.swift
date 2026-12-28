@@ -8,6 +8,7 @@ import SwiftUI
 @main
 struct ShuttleApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+    @State private var settingsPane = SettingsPane.appearance
 
     init() {
         // See docs/notes/implementation-notes.md#window-restoration-is-off
@@ -23,7 +24,8 @@ struct ShuttleApp: App {
         .commands { ShuttleCommands(search: appDelegate.search) }
 
         Settings {
-            SettingsRoot(workspace: appDelegate.workspace, notifications: appDelegate.notifications)
+            SettingsRoot(workspace: appDelegate.workspace, notifications: appDelegate.notifications,
+                         pane: $settingsPane)
         }
     }
 }
@@ -133,6 +135,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillFinishLaunching(_ notification: Notification) {
+        AppTheme.stored(in: .standard).apply()
         #if !SHUTTLE_PERF
         notifications.install()
         notifications.onOpen = { [weak self] ref in self?.open(ref) }

@@ -47,13 +47,13 @@ import Testing
 
     @Test func unsetComesFirst() {
         let items = Self.items()
-        let unset = Row(value: nil, title: "Set by Agent One")
+        let unset = Row(value: nil, title: "Default")
         #expect(items.models == [unset, Row(value: "a", title: "Model A"), Row(value: "b", title: "Model B")])
         #expect(items.moreModels == [Row(value: "old", title: "Model OLD")])
         #expect(items.efforts.first == unset)
         #expect(items.permissionModes == [unset, Row(value: "ask", title: "Ask first"),
                                           Row(value: "edit", title: "Edit freely")])
-        #expect(items.fastChoices.map(\.title) == ["Set by Agent One", "On", "Off"])
+        #expect(items.fastChoices.map(\.title) == ["Default", "On", "Off"])
         #expect(items.fastChoices.map(\.value) == [nil, true, false])
         #expect(items.selectedModel == nil && items.modeSummary == nil)
     }
@@ -63,31 +63,31 @@ import Testing
                                        fastMode: false)
         let manual = PermissionModeOption(id: "default", name: "Manual", summary: "Asks before edits")
         let items = Self.claudeItems(inEffect: inEffect, mode: manual)
-        #expect(items.models.first == Row(value: nil, title: "Opus 5.6 (Claude’s current default)"))
-        #expect(items.efforts.first == Row(value: nil, title: "Medium (Claude’s current default)"))
-        #expect(items.fastChoices.first?.title == "Off (Claude’s current default)")
+        #expect(items.models.first == Row(value: nil, title: "Default (Opus 5.6)"))
+        #expect(items.efforts.first == Row(value: nil, title: "Default (Medium)"))
+        #expect(items.fastChoices.first?.title == "Default (Off)")
         #expect(items.fastChoices.map(\.value) == [nil, true, false])
-        #expect(items.permissionModes.first == Row(value: nil, title: "Manual (Claude’s current default)"))
+        #expect(items.permissionModes.first == Row(value: nil, title: "Default (Manual)"))
 
         let fast = Self.claudeItems(inEffect: SessionDefaults(fastMode: true))
-        #expect(fast.fastChoices.first?.title == "On (Claude’s current default)")
-        #expect(fast.models.first?.title == "Set by Claude")
-        #expect(fast.efforts.first?.title == "Set by Claude")
-        #expect(fast.permissionModes.first?.title == "Set by Claude")
+        #expect(fast.fastChoices.first?.title == "Default (On)")
+        #expect(fast.models.first?.title == "Default")
+        #expect(fast.efforts.first?.title == "Default")
+        #expect(fast.permissionModes.first?.title == "Default")
     }
 
     @Test func unsetRowsWithoutAReading() {
         let items = Self.claudeItems(inEffect: nil)
-        #expect(items.models.first == Row(value: nil, title: "Set by Claude"))
-        #expect(items.efforts.first == Row(value: nil, title: "Set by Claude"))
-        #expect(items.fastChoices.map(\.title) == ["Set by Claude", "On", "Off"])
-        #expect(items.permissionModes.first == Row(value: nil, title: "Set by Claude"))
+        #expect(items.models.first == Row(value: nil, title: "Default"))
+        #expect(items.efforts.first == Row(value: nil, title: "Default"))
+        #expect(items.fastChoices.map(\.title) == ["Default", "On", "Off"])
+        #expect(items.permissionModes.first == Row(value: nil, title: "Default"))
     }
 
     @Test func aModelTheCatalogLacksShowsItsID() {
         let items = Self.claudeItems(inEffect: SessionDefaults(model: "claude-new-1", permissionMode: "new-mode"))
-        #expect(items.models.first == Row(value: nil, title: "claude-new-1 (Claude’s current default)"))
-        #expect(items.permissionModes.first == Row(value: nil, title: "new-mode (Claude’s current default)"))
+        #expect(items.models.first == Row(value: nil, title: "Default (claude-new-1)"))
+        #expect(items.permissionModes.first == Row(value: nil, title: "Default (new-mode)"))
     }
 
     @Test func theValueInEffectIsNotAChoice() {
@@ -103,7 +103,7 @@ import Testing
 
     @Test func effortsFollowTheModel() {
         #expect(Self.items(AgentDefaults(model: "a")).efforts.map(\.title)
-            == ["Set by Agent One", "Low", "High", "Extra high"])
+            == ["Default", "Low", "High", "Extra high"])
         #expect(Self.items(AgentDefaults(model: "old")).efforts.map(\.value) == [nil, "low"])
     }
 
@@ -129,13 +129,13 @@ import Testing
     @Test func savedValuesReadPlainBeforeTheCatalogArrives() {
         let saved = AgentDefaults(model: "a", effort: "xhigh", permissionMode: "own")
         let items = Self.items(saved, catalog: .empty)
-        #expect(items.models.map(\.title) == ["Set by Agent One", "a"])
+        #expect(items.models.map(\.title) == ["Default", "a"])
         #expect(items.moreModels.isEmpty)
-        #expect(items.efforts.map(\.title) == ["Set by Agent One", "Extra high"])
-        #expect(items.permissionModes.map(\.title) == ["Set by Agent One", "Ask first", "Edit freely", "own"])
+        #expect(items.efforts.map(\.title) == ["Default", "Extra high"])
+        #expect(items.permissionModes.map(\.title) == ["Default", "Ask first", "Edit freely", "own"])
         #expect(Self.items(saved, catalog: .empty, modes: []).permissionModes.map(\.title)
-            == ["Set by Agent One", "own"])
-        #expect(Self.items(catalog: .empty, modes: []).models.map(\.title) == ["Set by Agent One"])
+            == ["Default", "own"])
+        #expect(Self.items(catalog: .empty, modes: []).models.map(\.title) == ["Default"])
     }
 
     @Test func aModelSavedByItsReportedIDSelectsItsRow() {
@@ -158,6 +158,23 @@ import Testing
                 }
             }
         }
+    }
+
+    @Test func theShownWordsAreTheChoices() {
+        let inEffect = SessionDefaults(model: "claude-opus-5-6", effort: "medium")
+        let unset = Self.claudeItems(inEffect: inEffect)
+        #expect(AgentDefaultsItems.title(of: unset.selectedModel, in: unset.models) == "Default (Opus 5.6)")
+        for model in [nil, "a", "vendor-a-1", "old", "gone"] {
+            for effort in [nil, "low", "max"] {
+                let items = Self.items(AgentDefaults(model: model, effort: effort))
+                let listed = items.models + items.moreModels
+                #expect(AgentDefaultsItems.title(of: items.selectedModel, in: listed)
+                    == listed.first { $0.value == items.selectedModel }?.title)
+                #expect(!AgentDefaultsItems.title(of: effort, in: items.efforts).isEmpty)
+            }
+        }
+        #expect(AgentDefaultsItems.title(of: true, in: Self.items().fastChoices) == "On")
+        #expect(AgentDefaultsItems.title(of: "nowhere", in: Self.items().efforts).isEmpty)
     }
 
     // MARK: - Changes
@@ -265,16 +282,27 @@ import Testing
         let workspace = Workspace(engines: engines, storage: storage)
         await workspace.refreshCatalogs()
         #expect(AgentSettings.all(in: workspace).map(\.items.models.first?.title)
-            == ["Set by Agent one", "Set by Agent two"])
+            == ["Default", "Default"])
 
         await workspace.refreshDefaultsInEffect()
         let items = AgentSettings.all(in: workspace).map(\.items)
-        #expect(items[0].models.first?.title == "Model A (Agent one’s current default)")
-        #expect(items[0].efforts.first?.title == "Extra high (Agent one’s current default)")
-        #expect(items[0].fastChoices.first?.title == "Off (Agent one’s current default)")
+        #expect(items[0].models.first?.title == "Default (Model A)")
+        #expect(items[0].efforts.first?.title == "Default (Extra high)")
+        #expect(items[0].fastChoices.first?.title == "Default (Off)")
         #expect(items[0].permissionModes.map(\.title)
-            == ["Your own (Agent one’s current default)", "Ask first", "Edit freely"])
-        #expect(items[1].permissionModes.first?.title == "Named by the engine (Agent two’s current default)")
+            == ["Default (Your own)", "Ask first", "Edit freely"])
+        #expect(items[1].permissionModes.first?.title == "Default (Named by the engine)")
+    }
+
+    @Test func theLogoComesFromItsEngine() {
+        let storage = FileManager.default.temporaryDirectory.appendingPathComponent("shuttle-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: storage) }
+        let logo = EngineLogo(svg: "<svg/>")
+        let engines = [SettingsFakeEngine(id: "one", name: "Agent One", builtInModes: Self.modes, supportsFast: true,
+                                          reported: nil, advisory: nil, logo: logo),
+                       SettingsFakeEngine(id: "two", name: "Agent Two", builtInModes: Self.modes, supportsFast: true,
+                                          reported: nil, advisory: nil)]
+        #expect(AgentSettings.all(in: Workspace(engines: engines, storage: storage)).map(\.logo) == [logo, nil])
     }
 
     @Test func driftShowsForItsOwnAgent() {
@@ -319,28 +347,37 @@ import Testing
         #expect(AgentSettings.all(in: workspace).map(\.update?.text) == [nil, "Agent Two 1.1.0 is available"])
     }
 
-    // MARK: - Window
+    // MARK: - The agent's pane
 
-    @Test func pageTakesItsOwnHeightUpToTheScreen() {
-        let agents = Self.agents(AgentDefaults(model: "a"), AgentDefaults(), advisory: Self.advisory)
-        let page = SettingsView(agents: agents, notificationsBlocked: true, onOpenSystemSettings: {})
-        func size(limit: CGFloat, offered: CGFloat) -> CGSize {
-            NSHostingController(rootView: FittedHeight(limit: limit) { page })
-                .sizeThatFits(in: CGSize(width: 520, height: offered))
-        }
-        let natural = size(limit: 2000, offered: 300)
-        #expect(natural.width == 520 && natural.height > 600 && natural.height < 1000)
-        #expect(size(limit: 2000, offered: 1800) == natural)
-        #expect(size(limit: 500, offered: 1800) == CGSize(width: 520, height: 500))
+    @Test func theInstallationIsTwoLines() {
+        let agents = Self.agents(AgentDefaults(), AgentDefaults(), advisory: nil)
+        #expect(agents.map(\.productLine) == ["Agent One 2.1.360", "Agent Two 0.179.0"])
+        #expect(agents.map(\.statusLine)
+            == ["Homebrew · Newer than the last tested version (2.1.352)", "Homebrew · Tested"])
+        let bare = AgentSettings(id: EngineID(rawValue: "x"), items: Self.items(), advisory: nil, set: { _ in })
+        #expect(bare.productLine == nil && bare.statusLine == nil)
     }
 
-    @Test func aWindowThatGrewIsMovedUpOntoItsScreen() {
-        let screen = CGRect(x: 0, y: 64, width: 1470, height: 858)
-        let inside = CGRect(x: 475, y: 93, width: 520, height: 541)
-        #expect(WindowFit.frame(inside, in: screen) == inside)
-        #expect(WindowFit.frame(CGRect(x: 475, y: -100, width: 520, height: 800), in: screen)
-            == CGRect(x: 475, y: 64, width: 520, height: 800))
-        #expect(WindowFit.frame(CGRect(x: 475, y: -100, width: 520, height: 900), in: screen).maxY == screen.maxY)
+    private static func height(of agent: AgentSettings, width: CGFloat = 592) -> CGFloat {
+        NSHostingController(rootView: AgentPane(agent: agent))
+            .sizeThatFits(in: CGSize(width: width, height: 10_000)).height
+    }
+
+    @Test func theFullestPaneFits() {
+        let full = Self.agents(AgentDefaults(model: "a", effort: "xhigh", permissionMode: "edit", fastMode: true),
+                               AgentDefaults(), advisory: Self.advisory)
+        let height = Self.height(of: full[0])
+        #expect(height > 500 && height <= 628, "\(height)")
+    }
+
+    @Test func aLongValueLeavesItsLabelWhole() {
+        func pane(_ mode: String) -> AgentSettings {
+            Self.agents(AgentDefaults(model: "a", permissionMode: mode), AgentDefaults(), advisory: nil)[0]
+        }
+        let long = pane(String(repeating: "permission-", count: 11))
+        #expect(Self.height(of: long) == Self.height(of: pane("own")))
+        #expect(NSHostingController(rootView: AgentPane(agent: long))
+            .sizeThatFits(in: CGSize(width: 592, height: 10_000)).width == 592)
     }
 
     // MARK: - Renders
@@ -381,32 +418,17 @@ import Testing
                               AgentDefaults(model: "saved-model"), advisory: nil, secondCatalog: .empty)
         let plain = Self.agents(AgentDefaults(model: "a", permissionMode: "edit"), AgentDefaults(permissionMode: "ask"),
                                 advisory: nil)
-        let height = try await Self.render("settings") {
-            SettingsView(agents: plain, notificationsBlocked: false, onOpenSystemSettings: {})
+        func page(_ agents: [AgentSettings], _ pane: SettingsPane, blocked: Bool = false) -> some View {
+            SettingsView(agents: agents, notificationsBlocked: blocked, onOpenSystemSettings: {}, pane: .constant(pane))
+                .frame(width: 800, height: 628)
         }
-        #expect(height > 400 && height <= 770)
-        try await Self.render("settings-warnings") {
-            SettingsView(agents: full, notificationsBlocked: true, onOpenSystemSettings: {})
-        }
-        let small = NSHostingController(rootView: SettingsView(agents: full, notificationsBlocked: true,
-                                                               onOpenSystemSettings: {}))
-            .sizeThatFits(in: CGSize(width: 520, height: 500))
-        #expect(small == CGSize(width: 520, height: 500))
-        let inEffect = SessionDefaults(model: "vendor-a-1", effort: "xhigh", permissionMode: "own", fastMode: false)
-        let custom = PermissionModeOption(id: "own", name: "Custom (from config)", summary: "", isReportedOnly: true)
-        let named = ["Agent One", "Agent Two"].map { name in
-            AgentSettings(id: EngineID(rawValue: name),
-                          items: AgentDefaultsItems(name: name, catalog: Self.catalog, modes: Self.modes,
-                                                    supportsFast: true, defaults: AgentDefaults(), inEffect: inEffect,
-                                                    modeInEffect: custom),
-                          advisory: nil, set: { _ in })
-        }
-        try await Self.render("settings-in-effect") {
-            SettingsView(agents: named, notificationsBlocked: false, onOpenSystemSettings: {})
-        }
-        try await Self.render("settings-unavailable") {
-            SettingsView(agents: odd, notificationsBlocked: false, onOpenSystemSettings: {})
-        }
+        let one = SettingsPane.agent(EngineID(rawValue: "one")), two = SettingsPane.agent(EngineID(rawValue: "two"))
+        try await Self.render("settings-appearance") { page(plain, .appearance) }
+        try await Self.render("settings-notifications") { page(full, .notifications, blocked: true) }
+        try await Self.render("settings-agent") { page(plain, one) }
+        try await Self.render("settings-agent-full") { page(full, one) }
+        try await Self.render("settings-agent-unavailable") { page(odd, one) }
+        try await Self.render("settings-agent-second") { page(odd, two) }
         try await Self.render("sidebar-foot") {
             SidebarFooter(advisories: [Self.advisory], onAddProject: {}, onSettings: {}).frame(width: 256)
         }
@@ -481,7 +503,8 @@ private struct SettingsFakeEngine: AgentEngine {
     let inEffect: SessionDefaults?
 
     init(id: String, name: String, builtInModes: [PermissionModeOption], supportsFast: Bool, reported: EngineCatalog?,
-         advisory: String?, installed: EngineInstallation? = nil, inEffect: SessionDefaults? = nil) {
+         advisory: String?, installed: EngineInstallation? = nil, inEffect: SessionDefaults? = nil,
+         logo: EngineLogo? = nil) {
         self.installed = installed
         self.inEffect = inEffect
         descriptor = EngineDescriptor(
@@ -491,7 +514,7 @@ private struct SettingsFakeEngine: AgentEngine {
                                              canUndoFiles: false, permissionModes: builtInModes,
                                              supportsFastMode: supportsFast, attachmentKinds: [],
                                              addsFoldersInPlace: false),
-            bundledCatalog: .empty)
+            bundledCatalog: .empty, logo: logo)
         self.reported = reported
         sentence = advisory
     }

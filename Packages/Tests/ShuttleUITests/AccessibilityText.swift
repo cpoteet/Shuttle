@@ -26,6 +26,25 @@ enum AccessibilityText {
         return texts
     }
 
+    /// How many elements VoiceOver reads as `name`, by label, title or value.
+    static func elements(named name: String, in view: NSView) async throws -> Int {
+        readers += 1
+        if readers == 1 { setAssistive(true) }
+        defer {
+            readers -= 1
+            if readers == 0 { setAssistive(false) }
+        }
+        try await Task.sleep(for: .milliseconds(200))
+        return elements(named: name, under: view)
+    }
+
+    private static func elements(named name: String, under element: NSObject) -> Int {
+        let isNamed = ["accessibilityLabel", "accessibilityTitle", "accessibilityValue"]
+            .contains { value($0, of: element) as? String == name }
+        return (isNamed ? 1 : 0) + ((value("accessibilityChildren", of: element) as? [NSObject]) ?? [])
+            .reduce(0) { $0 + elements(named: name, under: $1) }
+    }
+
     /// Presses the button VoiceOver reads as `label`; false when there is none.
     static func press(_ label: String, in view: NSView) async throws -> Bool {
         readers += 1

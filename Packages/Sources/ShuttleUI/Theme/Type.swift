@@ -6,6 +6,8 @@ nonisolated enum TypeSize {
     static let detail: CGFloat = 12.5
     static let body: CGFloat = 13
     static let reading: CGFloat = 15
+    /// A pane's name in Settings.
+    static let title: CGFloat = 20
     static let greeting: CGFloat = 28
     static let code: CGFloat = 13
 }

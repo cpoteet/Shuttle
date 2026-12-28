@@ -34,6 +34,8 @@ nonisolated enum ActivityPalette {
     static let taskChip = dynamic(0xFCEFCF, 0x373326)
     /// A row in the sidebar that just changed.
     static let lit = taskChip
+    /// Behind the small windows that show the themes.
+    static let desk = dynamic(0xFFE9C8, 0x101520)
     static let logBox = dynamic(0xF8F3E8, 0x141924)
     static let hover = tint(0.07, 0.08)
     static let sidebarHover = dynamic(0xF3EAD6, 0x2D3547)
@@ -54,6 +56,8 @@ nonisolated enum ActivityPalette {
     static let headerRule = outline
     static let divider = outline
     static let track = dynamic(0xEEE3CC, 0x374155)
+    /// The chosen part of a segmented control, on `track`.
+    static let segment = dynamic(0xFFFFFF, 0x4A566C)
     static let spinnerTrack = dynamic(0xE3D8C0, 0x465066)
 
     // MARK: - Text and status

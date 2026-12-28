@@ -305,7 +305,7 @@ final class MenuPanelController {
         panel.backgroundColor = .clear
         panel.hasShadow = true
         panel.hidesOnDeactivate = true
-        panel.appearance = parent.effectiveAppearance
+        panel.appearance = parent.appearance
         panel.contentView = hosting
         self.panel = panel
         self.hosting = hosting

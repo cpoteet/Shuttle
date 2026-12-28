@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import ShuttleCore
 import Synchronization
@@ -394,6 +395,11 @@ import Testing
         }
     }
 
+    @Test func theLogoCanBeRead() throws {
+        let image = try #require(NSImage(data: Data(CodexLogo.logo.svg.utf8)))
+        #expect(image.isValid && image.size.width == image.size.height && image.size.width > 0)
+    }
+
     @Test func descriptorFlags() {
         let engine = CodexEngine(codexHome: Self.home)
         let descriptor = engine.descriptor
@@ -402,6 +408,7 @@ import Testing
         #expect(descriptor.displayName == "Codex")
         #expect(descriptor.cliName == "codex")
         #expect(descriptor.usagePageURL == nil)
+        #expect(descriptor.logo == CodexLogo.logo)
         #expect(descriptor.deletedHistoryNote == "It is archived in Codex, where it can be restored.")
         #expect(descriptor.bundledCatalog.current.isEmpty && descriptor.bundledCatalog.more.isEmpty)
         #expect(descriptor.bundledCatalog.commands == CodexCatalog.commandTable)

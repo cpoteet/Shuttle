@@ -119,6 +119,15 @@ private struct SavedSessions: AgentEngine {
         func escape() { key("\u{1B}", code: 53) }
     }
 
+    @Test(arguments: [nil, NSAppearance.Name.aqua])
+    func itTakesItsWindowsOwnAppearance(_ name: NSAppearance.Name?) async throws {
+        let shown = await Shown()
+        defer { shown.close() }
+        shown.window.appearance = name.flatMap(NSAppearance.init(named:))
+        try await shown.open()
+        #expect(shown.panel?.appearance?.name == name)
+    }
+
     @Test func arrowsChooseAndReturnOpensAtTheMessage() async throws {
         let shown = await Shown()
         defer { shown.close() }

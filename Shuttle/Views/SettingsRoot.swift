@@ -7,51 +7,53 @@ import SwiftUI
 struct SettingsRoot: View {
     let workspace: Workspace
     let notifications: NotificationService
+    @Binding var pane: SettingsPane
 
     @Environment(\.appearsActive) private var appearsActive
+    @AppStorage(AppTheme.storageKey) private var theme = AppTheme.defaultValue
     @State private var notificationsBlocked = false
-    @State private var heightLimit = Self.heightLimit(on: .main)
+    @State private var height = Self.height(on: .main)
     @State private var host = WindowHost()
 
+    private static let titleHeight = NSWindow.frameRect(forContentRect: .zero, styleMask: .titled).height
+
     var body: some View {
-        FittedHeight(limit: heightLimit) {
-            SettingsView(agents: AgentSettings.all(in: workspace), notificationsBlocked: notificationsBlocked,
-                         onOpenSystemSettings: notifications.openSystemSettings)
-        }
-        .navigationTitle("Settings")
-        .background(WindowReader { host.window = $0 })
-        .task(id: appearsActive) {
-            heightLimit = Self.heightLimit(on: host.window?.screen ?? .main)
-            workspace.refreshDrift()
-            notificationsBlocked = await notifications.areBlocked()
-            async let installations: Void = workspace.refreshInstallations()
-            if appearsActive { await workspace.refreshDefaultsInEffect() }
-            await installations
-        }
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResizeNotification)) { note in
-            if host.isWindow(of: note) { host.moveOntoScreen() }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didChangeScreenNotification)) { note in
-            if host.isWindow(of: note) { heightLimit = Self.heightLimit(on: host.window?.screen) }
-        }
+        SettingsView(agents: AgentSettings.all(in: workspace), notificationsBlocked: notificationsBlocked,
+                     onOpenSystemSettings: notifications.openSystemSettings, pane: $pane)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .ignoresSafeArea(.container, edges: .top)
+            .frame(width: SettingsView.size.width, height: height - Self.titleHeight)
+            .navigationTitle("Settings")
+            .toolbar(removing: .title)
+            .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+            .background(WindowReader(onWindow: prepare))
+            .onChange(of: theme) { theme.apply() }
+            .task(id: appearsActive) {
+                height = Self.height(on: host.window?.screen ?? .main)
+                workspace.refreshDrift()
+                notificationsBlocked = await notifications.areBlocked()
+                async let installations: Void = workspace.refreshInstallations()
+                if appearsActive { await workspace.refreshDefaultsInEffect() }
+                await installations
+            }
+            .onReceive(NotificationCenter.default.publisher(for: NSWindow.didChangeScreenNotification)) { note in
+                if let window = host.window, note.object as? NSWindow === window {
+                    height = Self.height(on: window.screen)
+                }
+            }
     }
 
-    private static func heightLimit(on screen: NSScreen?) -> CGFloat {
-        guard let screen else { return 640 }
-        return NSWindow.contentRect(forFrameRect: screen.visibleFrame, styleMask: .titled).height
+    private func prepare(_ window: NSWindow) {
+        host.window = window
+        window.styleMask.insert(.fullSizeContentView)
+        window.titlebarAppearsTransparent = true
+    }
+
+    private static func height(on screen: NSScreen?) -> CGFloat {
+        min(SettingsView.size.height, screen?.visibleFrame.height ?? .infinity)
     }
 }
 
 private final class WindowHost {
     weak var window: NSWindow?
-
-    func isWindow(of note: Notification) -> Bool {
-        window != nil && note.object as? NSWindow === window
-    }
-
-    func moveOntoScreen() {
-        guard let window, let visible = window.screen?.visibleFrame else { return }
-        let fitted = WindowFit.frame(window.frame, in: visible)
-        if fitted != window.frame { window.setFrameOrigin(fitted.origin) }
-    }
 }

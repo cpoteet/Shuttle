@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import ShuttleCore
 import Synchronization
@@ -706,7 +707,12 @@ func withTempFolder<T>(_ body: (URL) async throws -> T) async throws -> T {
                                                               companionApp: CompanionApp(
                                                                   name: "Claude Desktop",
                                                                   sessionLinkPrefix: "claude://resume?session="),
-            sideChatNote: "It knows what was said here, but can't open files or run anything."))
+            sideChatNote: "It knows what was said here, but can't open files or run anything.", logo: ClaudeLogo.logo))
+    }
+
+    @Test func theLogoCanBeRead() throws {
+        let image = try #require(NSImage(data: Data(ClaudeLogo.logo.svg.utf8)))
+        #expect(image.isValid && image.size.width == image.size.height && image.size.width > 0)
     }
 
     @Test func overrideIsInstalled() async {

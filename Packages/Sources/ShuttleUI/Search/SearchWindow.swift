@@ -200,7 +200,7 @@ final class SearchPanel {
         panel.backgroundColor = .clear
         panel.hasShadow = true
         panel.hidesOnDeactivate = false
-        panel.appearance = parent.effectiveAppearance
+        panel.appearance = parent.appearance
         panel.setAccessibilityLabel("Search Sessions")
         panel.contentView = hosting
         self.panel = panel

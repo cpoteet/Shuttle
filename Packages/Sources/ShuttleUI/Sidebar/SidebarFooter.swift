@@ -1,4 +1,3 @@
-import AppKit
 import ShuttleCore
 import SwiftUI
 
@@ -72,9 +71,6 @@ public struct SidebarFooter: View {
 struct UpdateRow: View {
     let update: CLIUpdate
 
-    @State private var copies = 0
-    @State private var isCopied = false
-
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Image(systemName: "arrow.down.circle")
@@ -86,27 +82,9 @@ struct UpdateRow: View {
                 .lineLimit(3)
                 .help(Text(verbatim: update.text))
             Spacer(minLength: 0)
-            Button(action: copy) {
-                ZStack {
-                    Text("Copied").opacity(isCopied ? 1 : 0)
-                    Text("Copy").opacity(isCopied ? 0 : 1)
-                }
-            }
-            .help(Text(verbatim: update.command))
-            .accessibilityLabel(isCopied ? "Copied" : "Copy")
+            CopyButton(title: "Copy", text: update.command)
+                .help(Text(verbatim: update.command))
         }
-        .task(id: copies) {
-            guard isCopied else { return }
-            try? await Task.sleep(for: .seconds(2))
-            if !Task.isCancelled { isCopied = false }
-        }
-    }
-
-    private func copy() {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(update.command, forType: .string)
-        isCopied = true
-        copies += 1
     }
 }
 

@@ -31,7 +31,8 @@ extension AgentSettings {
                                            })
             let installation = workspace.installations[engine.id]
             let drift = workspace.driftEntries.filter { $0.engine == engine.id.rawValue }
-            return AgentSettings(id: engine.id, items: items, advisory: workspace.advisories[engine.id],
+            return AgentSettings(id: engine.id, items: items, logo: engine.logo,
+                                 advisory: workspace.advisories[engine.id],
                                  installation: installation?.summary, installationPath: installation?.path,
                                  update: updates.first { $0.id == engine.id },
                                  drift: DriftEntry.summary(drift),
