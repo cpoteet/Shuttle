@@ -32,7 +32,7 @@ Verified in code, specs or notes:
 - Approval, question and plan cards rise from the message box; digits, Return and Esc answer them; Deny can carry a note.
 - A short command can be allowed or denied from its Mac notification, under Options. Everything else opens Shuttle at the session.
 - Activity panel: background tasks with elapsed time, output and stop; plan usage limits; per-session tokens, cache hit, active time, lines.
-- Changed files card with diffs and Undo per reply. Undo does not restore files changed by commands.
+- Changed files card with diffs. A terminal icon marks files changed by commands. There is no undo.
 - Side chat: ask about a session without adding to it.
 - Sub-sessions (Claude Code only): start, steer and hear back.
 - Sessions without a folder; Shuttle asks where before anything is saved.

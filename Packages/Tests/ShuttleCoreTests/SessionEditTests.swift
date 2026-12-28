@@ -11,8 +11,6 @@ private final class EditSession: LiveSession {
     private let past = Mutex<[UUID]>([])
     private let results = Mutex<[WentBack]>([])
     let goBackGate = Gate()
-    let preview = Mutex(FileUndo(canUndo: true, files: [], error: nil))
-    let restores = Mutex(true)
 
     init() { (events, continuation) = AsyncStream.makeStream() }
 
@@ -31,11 +29,6 @@ private final class EditSession: LiveSession {
     func perform(_ control: SessionControl) async throws {
         note("\(control)")
         if control == .interrupt { emit(.turnFinished(.ended(.interrupted))) }
-    }
-    func undoFiles(before messageID: UUID, preview isPreview: Bool) async throws -> FileUndo {
-        note(isPreview ? "preview" : "restore")
-        if isPreview { return preview.withLock { $0 } }
-        return FileUndo(canUndo: restores.withLock { $0 }, files: [], error: "The disk is full.")
     }
     func goBack(before messageID: UUID, past later: [UUID]) async throws -> WentBack {
         note("back")
@@ -66,7 +59,7 @@ private struct EditEngine: AgentEngine {
     var descriptor: EngineDescriptor {
         EngineDescriptor(id: .fake, displayName: "Fake", cliName: "fake", capabilities: EngineCapabilities(
             acceptsInputMidTurn: true, canInterrupt: true, canStopTasks: true, changesModelInPlace: true,
-            changesEffortInPlace: true, canUndoFiles: true, permissionModes: [], supportsFastMode: false,
+            changesEffortInPlace: true, permissionModes: [], supportsFastMode: false,
             attachmentKinds: [], addsFoldersInPlace: false, canGoBack: canGoBack), bundledCatalog: .empty)
     }
     func availability() async -> EngineAvailability { .missing(cliName: "fake") }
@@ -193,6 +186,7 @@ private struct EditEngine: AgentEngine {
         session.goBackGate.hold()
         let editing = Task { await controller.resend(ids[1], text: "better") }
         await waitUntil { session.goBackGate.waiting == 1 }
+        #expect(controller.isBusy)
         let sending = Task { await controller.send("and this") }
         await waitUntil { Self.texts(controller.model).last == "and this" }
         session.goBackGate.release()
@@ -249,76 +243,15 @@ private struct EditEngine: AgentEngine {
         #expect(session.log.isEmpty)
     }
 
-    // MARK: - Files
-
-    private func changedFile() throws -> URL {
+    @Test(.timeLimit(.minutes(1)))
+    func filesStayAsTheyAre() async throws {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("shuttle-edit-\(UUID()).txt")
         try Data("changed".utf8).write(to: file)
-        session.preview.withLock { $0 = FileUndo(canUndo: true, files: [file.path], error: nil) }
-        return file
-    }
-
-    @Test(.timeLimit(.minutes(1)))
-    func filesStayUnlessAskedFor() async throws {
-        let file = try changedFile()
+        defer { try? FileManager.default.removeItem(at: file) }
         let controller = await controller(edits: file.path)
-        #expect(controller.filesToUndo(from: ids[0]) == [file.path])
-        #expect(controller.filesToUndo(from: ids[2]).isEmpty)
         #expect(await controller.resend(ids[0], text: "x") == .sent)
         #expect(session.log == ["back", "send x"])
-        await controller.close()
-    }
-
-    @Test(.timeLimit(.minutes(1)))
-    func filesGoBackBeforeTheConversationOnceConfirmed() async throws {
-        let file = try changedFile()
-        let controller = await controller(edits: file.path)
-        // From history, so Shuttle can't tell whether the file changed since.
-        guard case .mustConfirm(let plan) = await controller.resend(ids[0], text: "x", undoing: true) else {
-            Issue.record("did not ask")
-            return
-        }
-        #expect(plan.files == [file.path] && !plan.isKnown)
-        #expect(session.log == ["preview"] && controller.model.turns.count == 3)
-
-        try Data("changed again".utf8).write(to: file)
-        guard case .mustConfirm(let fresh) = await controller.resend(ids[0], text: "x", undoing: true, confirmed: plan)
-        else {
-            Issue.record("did not ask again")
-            return
-        }
-        #expect(await controller.resend(ids[0], text: "x", undoing: true, confirmed: fresh) == .sent)
-        #expect(session.log == ["preview", "preview", "preview", "restore", "back", "send x"])
-        await controller.close()
-    }
-
-    @Test(.timeLimit(.minutes(1)))
-    func aFileOnlyTheAgentChangedNeedsNoQuestion() async throws {
-        let file = try changedFile()
-        let controller = await controller()
-        await controller.send("four")
-        await waitUntil { controller.model.isTurnRunning }
-        session.emit(.toolCall(ToolCall(id: "live", name: "Edit", kind: .edit, summary: "", filePath: file.path)))
-        session.emit(.toolResult(ToolResult(toolCallID: "live", isError: false,
-                                            fileChange: FileChange(path: file.path, isNewFile: false, hunks: []))))
-        session.emit(.turnFinished(.ended()))
-        await waitUntil { controller.model.turns.last?.outcome == .completed }
-        let four = try #require(controller.model.turns.last?.userMessageID)
-        #expect(await controller.resend(four, text: "4", undoing: true) == .sent)
-        #expect(session.log == ["send four", "preview", "restore", "back", "send 4"])
-        await controller.close()
-    }
-
-    @Test(.timeLimit(.minutes(1)))
-    func aFailedRestoreGoesNoFurther() async throws {
-        let file = try changedFile()
-        session.restores.withLock { $0 = false }
-        let controller = await controller(edits: file.path)
-        guard case .mustConfirm(let plan) = await controller.resend(ids[0], text: "x", undoing: true) else { return }
-        #expect(await controller.resend(ids[0], text: "x", undoing: true, confirmed: plan)
-            == .failed("The disk is full."))
-        #expect(session.log.last == "restore" && controller.model.turns.count == 3)
-        #expect(controller.model.lastError == nil)
+        #expect(try String(contentsOf: file, encoding: .utf8) == "changed")
         await controller.close()
     }
 

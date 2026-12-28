@@ -10,14 +10,12 @@ private final class WorkspaceLiveSession: LiveSession {
     private let terminations = Mutex(0)
     private let closes = Mutex(0)
     private let holdsClose: Bool
-    private let canUndo: Bool
     private let heldClose = Mutex<CheckedContinuation<Void, Never>?>(nil)
 
     /// `holdsClose`: `close()` waits until `terminateNow()`.
-    init(holdsClose: Bool = false, canUndo: Bool = false) {
+    init(holdsClose: Bool = false) {
         (events, continuation) = AsyncStream.makeStream()
         self.holdsClose = holdsClose
-        self.canUndo = canUndo
     }
 
     var sent: [String] { inputs.withLock { $0 } }
@@ -30,9 +28,6 @@ private final class WorkspaceLiveSession: LiveSession {
     func send(_ input: UserInput) async throws { inputs.withLock { $0.append(input.text) } }
     func perform(_ control: SessionControl) async throws {}
     func respond(to requestID: String, with decision: ApprovalDecision) async throws {}
-    func undoFiles(before messageID: UUID, preview: Bool) async throws -> FileUndo {
-        FileUndo(canUndo: canUndo, files: [], error: nil)
-    }
     func close() async {
         closes.withLock { $0 += 1 }
         if holdsClose {
@@ -87,12 +82,12 @@ private final class WorkspaceEngine: AgentEngine {
     let descriptor: EngineDescriptor
     private let state = Mutex(State())
 
-    init(canUndoFiles: Bool = false, bundledCatalog: EngineCatalog = .empty) {
+    init(bundledCatalog: EngineCatalog = .empty) {
         descriptor = EngineDescriptor(
             id: .fake, displayName: "Fake", cliName: "fake",
             capabilities: EngineCapabilities(acceptsInputMidTurn: false, canInterrupt: false, canStopTasks: false,
                                              changesModelInPlace: false, changesEffortInPlace: false,
-                                             canUndoFiles: canUndoFiles, permissionModes: [],
+                                             permissionModes: [],
                                              supportsFastMode: false, attachmentKinds: [], addsFoldersInPlace: false),
             bundledCatalog: bundledCatalog)
     }
@@ -158,8 +153,7 @@ private final class WorkspaceEngine: AgentEngine {
 
     func open(_ request: SessionRequest) async throws -> any LiveSession {
         if state.withLock({ $0.failsOpens }) { throw OpenRefused() }
-        let session = WorkspaceLiveSession(holdsClose: state.withLock { $0.holdsCloses },
-                                           canUndo: descriptor.capabilities.canUndoFiles)
+        let session = WorkspaceLiveSession(holdsClose: state.withLock { $0.holdsCloses })
         state.withLock {
             $0.requests.append(request)
             $0.opened.append(session)
@@ -871,57 +865,6 @@ final class WorkspaceTests {
         #expect(Set(rows.map(\.id)).count == rows.count)
         #expect(workspace.sessions[b.id]?.map(\.ref.sessionID) == [shared])
         workspace.terminateAllNow()
-    }
-
-    @Test func undoneRepliesSurviveAReloadUntilDeleted() async throws {
-        let undoEngine = WorkspaceEngine(canUndoFiles: true)
-        let (id, first, second, untouched) = (newID(), UUID(), UUID(), UUID())
-        undoEngine.list(id, title: "Edits", in: folderA)
-        undoEngine.setHistory(Self.editTurn(first, "/p/a") + Self.editTurn(second, "/p/b")
-                                  + Self.editTurn(untouched, nil), of: id)
-        let reload = { Workspace(engines: [undoEngine], storage: self.storage) }
-        let workspace = reload()
-        let project = workspace.addProject(folderA)
-        await workspace.refresh()
-        let ref = SessionRef(engine: .fake, sessionID: id, projectID: project.id)
-        workspace.selection = ref
-        let controller = await workspace.controller(for: ref)
-        let plan = await controller.planUndo(turnID: "turn-1")
-        #expect(await controller.undo(plan) == .restored)
-        #expect(controller.model.turns.map(\.isUndone) == [true, true, false])
-        workspace.terminateAllNow()
-
-        let reloaded = reload()
-        await reloaded.refresh()
-        let fromHistory = await reloaded.controller(for: ref)
-        #expect(fromHistory.model.turns.map(\.isUndone) == [true, true, false])
-        #expect(fromHistory.undoAvailability(turnID: "turn-1") == .undone)
-        await fromHistory.start()
-        #expect(undoEngine.requests.last?.undoneMessageIDs == [first, second])
-
-        for copy in [reloaded.newSession(like: ref), try #require(reloaded.changeFolder(of: ref, to: folderB).ref)] {
-            let fresh = await reloaded.controller(for: copy)
-            await fresh.startOrWaitForOpen()
-            let request = undoEngine.requests.first { $0.newSessionID == copy.sessionID }
-            #expect(request?.undoneMessageIDs == [])
-            #expect(fresh.request.undoneMessageIDs.isEmpty)
-        }
-
-        try await reloaded.delete(ref)
-        undoEngine.list(id, title: "Edits", in: folderA)
-        let afterDelete = reload()
-        await afterDelete.refresh()
-        #expect(await afterDelete.controller(for: ref).model.turns.map(\.isUndone) == [false, false, false])
-    }
-
-    private static func editTurn(_ messageID: UUID, _ path: String?) -> [HistoryEntry] {
-        var events: [EngineEvent] = [.turnStarted(.user), .userMessage(id: messageID, delivery: .started)]
-        if let path {
-            let call = ToolCall(id: "edit-\(messageID)", name: "Edit", kind: .edit, summary: path, filePath: path)
-            let change = FileChange(path: path, isNewFile: false, hunks: [])
-            events += [.toolCall(call), .toolResult(ToolResult(toolCallID: call.id, isError: false, fileChange: change))]
-        }
-        return [.userMessage(UserMessage(id: messageID, text: "edit"))] + events.map(HistoryEntry.event)
     }
 
     @Test func failedDeleteKeepsTheSession() async throws {

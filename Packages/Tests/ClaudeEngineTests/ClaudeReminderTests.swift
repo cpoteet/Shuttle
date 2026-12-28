@@ -211,7 +211,7 @@ import Testing
         #expect(try Self.title([PeerLines.user(text)]) == "Draw <three> beds.")
     }
 
-    @Test func aBriefIsAnUndoPoint() throws {
+    @Test func aBriefOpensTheAgentsTurn() throws {
         let text = SessionEnvelope.brief("Draw the beds.", parentID: PeerLines.parentID, parentTitle: "Plan")
         let id = try #require(UUID(uuidString: Self.messageID))
         let entries = try Self.entries([PeerLines.user(text, uuid: Self.messageID), PeerLines.reply("ok")])

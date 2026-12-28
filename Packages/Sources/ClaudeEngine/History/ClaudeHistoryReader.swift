@@ -208,7 +208,7 @@ struct ClaudeHistoryReader {
                     mapper.received($0, text: head.userText ?? "", id: head.uuid, at: head.timestamp)
                 } ?? []))
                 startTurn(.agent, at: head.timestamp)
-                if !news.isEmpty, head.peer == nil { noteUndoPoint(head.uuid) }
+                if !news.isEmpty, head.peer == nil { noteOpeningMessage(head.uuid) }
                 releaseCompaction()
             case .brief(let text, let parent):
                 let parent = parent ?? startedBy
@@ -216,7 +216,7 @@ struct ClaudeHistoryReader {
                                                       name: parent?.title ?? ClaudePeers.unknownName,
                                                       sessionID: parent?.id, text: text, at: head.timestamp)])
                 startTurn(.agent, at: head.timestamp)
-                noteUndoPoint(head.uuid)
+                noteOpeningMessage(head.uuid)
                 releaseCompaction()
             case .toolResults:
                 mapThroughMapper(data, at: head.timestamp)
@@ -381,7 +381,7 @@ struct ClaudeHistoryReader {
         chipTarget = nil
     }
 
-    private mutating func noteUndoPoint(_ uuid: String?) {
+    private mutating func noteOpeningMessage(_ uuid: String?) {
         guard let id = uuid.flatMap(UUID.init(uuidString:)) else { return }
         entries.append(.event(.userMessage(id: id, delivery: .startedForAgent)))
     }

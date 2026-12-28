@@ -20,7 +20,7 @@ private final class ActivityFakeEngine: AgentEngine {
         id: .fake, displayName: "Fake", cliName: "fake",
         capabilities: EngineCapabilities(acceptsInputMidTurn: false, canInterrupt: true, canStopTasks: true,
                                          changesModelInPlace: false, changesEffortInPlace: false,
-                                         canUndoFiles: false, permissionModes: [], supportsFastMode: false,
+                                         permissionModes: [], supportsFastMode: false,
                                          attachmentKinds: [], addsFoldersInPlace: false, opensAhead: true),
         bundledCatalog: .empty, companionApp: CompanionApp(name: "Other App", sessionLinkPrefix: "other://open?id="))
     private let state = Mutex(State())

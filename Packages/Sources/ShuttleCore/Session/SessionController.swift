@@ -87,10 +87,6 @@ public final class SessionController {
     // See docs/notes/implementation-notes.md#send-order
     private var openFailure: String?
     private var closeFinished = false
-    /// By turn id, then path; see docs/notes/implementation-notes.md#undo
-    private var fileHashes: [String: [String: Task<Data?, Never>]] = [:]
-    /// After a successful undo: the user message ids of every turn now undone.
-    public var onUndone: (([UUID]) -> Void)?
     /// Messages left the thread because of an edit.
     var onWentBack: (() -> Void)?
     /// The first text, thinking or tool call after a message.
@@ -134,7 +130,7 @@ public final class SessionController {
     let now: @Sendable () -> Date
     /// Creation, then each send, control, approval reply and applied event.
     public private(set) var lastActivityAt: Date
-    /// Shows entries only: closed from the start, nothing to undo.
+    /// Shows entries only: closed from the start.
     public private(set) var isReadOnly = false
 
     /// `drainTimeout` bounds how long `close()` waits for the last events after the session's own close.
@@ -147,7 +143,7 @@ public final class SessionController {
         self.flushInterval = flushInterval
         self.now = now
         lastActivityAt = now()
-        self.model = SessionModel(now: now)
+        self.model = SessionModel(folder: request.folder, now: now)
         model.canSend = true
         showRequestedSettings()
     }
@@ -236,7 +232,6 @@ public final class SessionController {
         showResumeSettings()
         lastReported = ReportedSettings()
         let engine = engine
-        opened.undoneMessageIDs = undoneMessageIDs
         if !opened.hasNoFolder, let family = family?() {
             opened.familyRole = family.role
             opened.name = family.name
@@ -342,8 +337,8 @@ public final class SessionController {
         }
     }
 
-    /// `undone`: message ids from `onUndone`; see docs/notes/implementation-notes.md#session-controller-lifecycle
-    public func loadHistory(undone: Set<UUID> = []) async {
+    // See docs/notes/implementation-notes.md#session-controller-lifecycle
+    public func loadHistory() async {
         guard let sessionID = shownSessionID, isIdle, model.items.isEmpty else { return }
         model.sessionID = request.resumeSessionID
         do {
@@ -356,7 +351,6 @@ public final class SessionController {
             if request.resumeSessionID == nil, let end = request.copyEndsBefore { model.remove(from: end) }
             if request.copyEndsBefore != nil, !model.hasItems { request.copiedSessionID = nil }
             historyModel = model.model
-            model.markUndone(messageIDs: undone)
             showRequestedSettings()
         } catch {
             guard isIdle else { return }
@@ -1047,116 +1041,9 @@ public final class SessionController {
         FolderPath.key(a) == FolderPath.key(b)
     }
 
-    // MARK: - Undo
-
-    /// nil when the turn changed no files.
-    public func undoAvailability(turnID: String) -> UndoAvailability? {
-        guard !isReadOnly, let turn = model.turn(id: turnID) else { return nil }
-        guard !model.changedFiles(of: turn).isEmpty else {
-            return ChangedFiles.shown(model.items(of: turn)).isEmpty ? nil : .onlyCommands
-        }
-        if !engine.descriptor.capabilities.canUndoFiles { return .unsupported }
-        if turn.isUndone { return .undone }
-        guard let anchor = model.undoAnchor(of: turn) else { return .noUndoPoint }
-        if model.isTurnRunning { return .running }
-        return anchor.id == turn.id ? .available : .availableFromEarlierReply
-    }
-
-    /// The turn an undo of `turnID` rewinds to and its message, when that undo can start now.
-    private func readyUndoAnchor(turnID: String) -> (turn: TurnRecord, messageID: UUID)? {
-        guard let turn = model.turn(id: turnID), let anchor = model.undoAnchor(of: turn),
-              let messageID = anchor.userMessageID else { return nil }
-        switch undoAvailability(turnID: turnID) {
-        case .available, .availableFromEarlierReply: return (anchor, messageID)
-        default: return nil
-        }
-    }
-
-    /// Starts an idle session to ask the agent what the undo would restore.
-    public func planUndo(turnID: String) async -> UndoPlan {
-        let turnCount = model.turns.count
-        guard let (anchor, messageID) = readyUndoAnchor(turnID: turnID),
-              let first = model.turns.firstIndex(where: { $0.id == anchor.id }),
-              let last = model.turns.firstIndex(where: { $0.id == turnID }) else {
-            return UndoPlan(turnID: turnID, refusal: undoRefusal(turnID: turnID), turnCount: turnCount)
-        }
-        if let blocker = undoBlocker {
-            return UndoPlan(turnID: turnID, refusal: blocker, turnCount: turnCount)
-        }
-        return await planUndo(turnID: turnID, anchor: anchor, messageID: messageID, covering: first...last,
-                              turnCount: turnCount)
-    }
-
-    /// Whatever else changed since the covered turns counts as someone else's.
-    func planUndo(turnID: String, anchor: TurnRecord, messageID: UUID, covering range: ClosedRange<Int>,
-                  turnCount: Int) async -> UndoPlan {
-        let covered = model.turns[range]
-        let own = Self.unique(covered.flatMap { model.changedFiles(of: $0).map(\.path) })
-        await startOrWaitForOpen()
-        guard let session = liveSession else {
-            return UndoPlan(turnID: turnID, refusal: noSessionText, turnCount: turnCount)
-        }
-        workInFlight += 1
-        defer { workInFlight -= 1 }
-        do {
-            let preview = try await session.undoFiles(before: messageID, preview: true)
-            guard preview.canUndo else {
-                return UndoPlan(turnID: turnID, refusal: preview.error ?? "These changes can't be undone.",
-                                turnCount: turnCount)
-            }
-            let recorded = await recordedHashes(turnIDs: covered.map(\.id))
-            let current = await UndoCheck.hashes(of: preview.files + own.filter { !preview.files.contains($0) })
-            let check = UndoCheck.changedSince(preview: preview.files, own: own, recorded: recorded, current: current)
-            let undoesEarlierReply = anchor.id != turnID
-            return UndoPlan(turnID: turnID, files: preview.files, changedSince: check.paths, isKnown: check.known,
-                            mustAsk: undoesEarlierReply || !check.known || !check.paths.isEmpty, error: nil,
-                            turnCount: turnCount, anchorTurnID: anchor.id, contents: current)
-        } catch {
-            return UndoPlan(turnID: turnID, refusal: Self.describe(error), turnCount: turnCount)
-        }
-    }
-
-    /// Plans again first; see docs/notes/implementation-notes.md#undo
-    public func undo(_ plan: UndoPlan) async -> UndoResult {
-        if let error = plan.error { return undoFailed(error) }
-        let fresh = await planUndo(turnID: plan.turnID)
-        if let error = fresh.error { return undoFailed(error) }
-        guard plan.stillHolds(against: fresh), model.turns.count == plan.turnCount else { return .changed(fresh) }
-        guard let (anchor, messageID) = readyUndoAnchor(turnID: plan.turnID), anchor.id == plan.anchorTurnID else {
-            return undoFailed(undoRefusal(turnID: plan.turnID))
-        }
-        if let blocker = undoBlocker { return undoFailed(blocker) }
-        return await restoreFiles(plan, before: messageID)
-    }
-
-    /// `plan` still holds.
-    func restoreFiles(_ plan: UndoPlan, before messageID: UUID) async -> UndoResult {
-        guard let session = liveSession else { return undoFailed(noSessionText) }
-        rewindsInFlight += 1
-        defer { rewindsInFlight -= 1 }
-        let rewind = Task { try await session.undoFiles(before: messageID, preview: false) }
-        chain { _ = await rewind.result }
-        do {
-            let result = try await rewind.value
-            guard result.canUndo else { return undoFailed(result.error ?? "These changes can't be undone.") }
-            model.markUndone(from: plan.anchorTurnID, before: plan.turnCount)
-            onUndone?(model.turns.filter(\.isUndone).compactMap(\.userMessageID))
-            return .restored
-        } catch {
-            report(error)
-            return .failed
-        }
-    }
-
-    static func unique(_ paths: [String]) -> [String] {
-        var seen: Set<String> = []
-        return paths.filter { seen.insert($0).inserted }
-    }
-
     // MARK: - Editing
 
     var canGoBack: Bool { engine.descriptor.capabilities.canGoBack }
-    var canUndoFiles: Bool { engine.descriptor.capabilities.canUndoFiles }
     var stopsSubagents: Bool { engine.descriptor.capabilities.interruptStopsSubagents }
 
     var waitingIDs: Set<UUID> { Set((waitingMessages + queuedWhileOpening).map(\.id)) }
@@ -1174,11 +1061,6 @@ public final class SessionController {
         awaitsReply = true
         unanswered.insert(input.id)
         await deliver(input)
-    }
-
-    func forget(_ turnIDs: [String]) {
-        for id in turnIDs { fileHashes[id] = nil }
-        onWentBack?()
     }
 
     // MARK: - Forks
@@ -1208,64 +1090,8 @@ public final class SessionController {
         var errorDescription: String? { "The original was edited since, so this fork can’t open. Fork it again." }
     }
 
-    private var undoneMessageIDs: Set<UUID> {
-        Set(model.turns.filter(\.isUndone).compactMap(\.userMessageID))
-    }
-
-    /// Keeps an error that explains the session's end.
-    private func undoFailed(_ text: String) -> UndoResult {
-        if !(sessionEnded || isClosed) || model.lastError == nil { model.apply(.failure(message: text)) }
-        return .failed
-    }
-
-    private func undoRefusal(turnID: String) -> String {
-        switch undoAvailability(turnID: turnID) {
-        case nil: "This reply changed no files."
-        case .unsupported: "This agent can't undo file changes."
-        case .onlyCommands: "Undo doesn't restore changes made by commands."
-        case .undone: "This reply was already undone."
-        case .noUndoPoint: "The agent started this reply before any message, so it has no undo point."
-        case .running: "Wait for the current reply to finish, then undo."
-        case .available, .availableFromEarlierReply: "This reply can't be undone."
-        }
-    }
-
-    /// Why an undo the turn allows can't start now.
-    private var undoBlocker: String? {
-        if rewindsInFlight > 0 { return "Another undo is still restoring files." }
-        if !waitingMessages.isEmpty { return "Wait for your message to be sent, then undo." }
-        if !queuedWhileOpening.isEmpty {
-            return openFailure == nil ? "Wait for your message to be sent, then undo."
-                : "A message is still waiting to be sent. Send again to deliver it, then undo."
-        }
-        return nil
-    }
-
     var noSessionText: String {
         openFailure ?? (isClosed ? "This session is closed." : "The session has ended.")
-    }
-
-    private func recordFileHash(_ path: String, turnID: String) {
-        fileHashes[turnID, default: [:]][path] = Task { await UndoCheck.hashes(of: [path])[path] ?? nil }
-    }
-
-    /// nil when no file change of the turn was seen live.
-    func recordedHashes(turnID: String) async -> [String: Data]? {
-        await recordedHashes(turnIDs: [turnID])
-    }
-
-    /// A later turn's hash of a path wins; nil when none of the turns had a file change seen live.
-    private func recordedHashes(turnIDs: [String]) async -> [String: Data]? {
-        var hashes: [String: Data]?
-        for turnID in turnIDs {
-            guard let tasks = fileHashes[turnID] else { continue }
-            var merged = hashes ?? [:]
-            for (path, task) in tasks {
-                merged[path] = await task.value
-            }
-            hashes = merged
-        }
-        return hashes
     }
 
     var liveSession: (any LiveSession)? {
@@ -1589,9 +1415,6 @@ public final class SessionController {
             default: break
             }
             if let reported = reportedChange(event) { changeRequest(to: reported) }
-            if case .toolResult(let result) = event, let change = result.fileChange, let turnID = model.openTurnID {
-                recordFileHash(change.path, turnID: turnID)
-            }
         }
         if model.tasks != tasks { onTasksChanged?() }
     }

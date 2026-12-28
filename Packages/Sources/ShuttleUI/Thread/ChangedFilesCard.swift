@@ -4,16 +4,6 @@ import SwiftUI
 struct ChangedFilesCard: View {
     let files: [FileChange]
     let folder: URL
-    let agentName: String
-    /// nil: no undo here at all, as in a read-only thread.
-    let availability: UndoAvailability?
-    let ranCommands: Bool
-    /// This card's undo is being planned or sent.
-    let isUndoing: Bool
-    /// Any undo in the thread is in flight.
-    let undoLocked: Bool
-    let error: String?
-    let onUndo: () -> Void
     let onOpen: (FileChange) -> Void
 
     /// A longer list shows its first few files until it is opened.
@@ -32,19 +22,14 @@ struct ChangedFilesCard: View {
                 fileRow(file)
             }
             if files.count > Self.mostFilesShownWhole { showMoreRow }
-            footnotes
         }
         .clipShape(ShuttleTheme.cardShape)
         .overlay(ShuttleTheme.cardShape.strokeBorder(ShuttleTheme.hairline, lineWidth: 0.5))
     }
 
-    /// Deleted files come after the others, and files in a temporary folder last.
+    /// Deleted files come after the others.
     var orderedFiles: [FileChange] {
-        let isInTemporaryFolder = FilePaths.isTemporary(folder.path)
-        func rank(_ file: FileChange) -> Int {
-            !isInTemporaryFolder && FilePaths.isTemporary(file.path) ? 2 : file.isDeleted ? 1 : 0
-        }
-        return (0...2).flatMap { place in files.filter { rank($0) == place } }
+        files.filter { !$0.isDeleted } + files.filter(\.isDeleted)
     }
 
     func shownFiles(all: Bool) -> [FileChange] {
@@ -79,7 +64,6 @@ struct ChangedFilesCard: View {
                 LineCounts(added: files.reduce(0) { $0 + $1.added }, removed: files.reduce(0) { $0 + $1.removed })
             }
             Spacer()
-            undoControl
         }
         .frame(minHeight: 26)
         .padding(.leading, 14)
@@ -87,23 +71,6 @@ struct ChangedFilesCard: View {
         .padding(.vertical, 5)
         .background(ShuttleTheme.rowBackground)
         .overlay(alignment: .bottom) { Hairline() }
-    }
-
-    @ViewBuilder
-    private var undoControl: some View {
-        if offersUndo {
-            HStack(spacing: 6) {
-                if isUndoing { ProgressView().controlSize(.mini) }
-                Button("Undo", action: onUndo)
-                    .controlSize(.small)
-                    .disabled(availability == .running || undoLocked)
-                    .help(availability == .running ? "Wait for the current reply to finish, then undo." : "")
-            }
-        } else if availability == .undone {
-            Text("Undone")
-                .font(.system(size: TypeSize.detail))
-                .foregroundStyle(ShuttleTheme.secondaryText)
-        }
     }
 
     private func fileRow(_ file: FileChange) -> some View {
@@ -144,62 +111,6 @@ struct ChangedFilesCard: View {
         .buttonStyle(.plain)
         .help(FilePaths.display(file.path, in: folder))
     }
-
-    @ViewBuilder
-    private var footnotes: some View {
-        let lines = footnoteLines
-        if !lines.isEmpty {
-            VStack(alignment: .leading, spacing: 4) {
-                ForEach(lines, id: \.text) { line in
-                    Text(verbatim: line.text)
-                        .foregroundStyle(line.isError ? ShuttleTheme.error : ShuttleTheme.secondaryText)
-                        .textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            .font(.system(size: TypeSize.small))
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 8)
-            .overlay(alignment: .top) { Hairline() }
-        }
-    }
-
-    var offersUndo: Bool {
-        switch availability {
-        case .available, .availableFromEarlierReply, .running: true
-        case .undone, .noUndoPoint, .unsupported, .onlyCommands, nil: false
-        }
-    }
-
-    var footnoteLines: [(text: String, isError: Bool)] {
-        var lines: [(text: String, isError: Bool)] = []
-        switch availability {
-        case .availableFromEarlierReply:
-            lines.append(("\(agentName) started this reply, so Undo also restores files the reply before it changed.",
-                          false))
-        case .noUndoPoint:
-            lines.append(("\(agentName) started this reply before any message of yours, so it can't be undone.", false))
-        default:
-            break
-        }
-        if let commandLine { lines.append((commandLine, false)) }
-        if let error { lines.append((error, true)) }
-        return lines
-    }
-
-    private var commandLine: String? {
-        switch availability {
-        case nil, .unsupported: nil
-        case .onlyCommands: "Commands made these changes, so they can't be undone here."
-        default:
-            if files.contains(where: \.isFromCommand) {
-                "Undo doesn't restore files changed by commands (terminal icon)."
-            } else {
-                ranCommands ? "Changes made by commands to other files aren't undone." : nil
-            }
-        }
-    }
 }
 
 nonisolated enum FilePaths {
@@ -209,10 +120,6 @@ nonisolated enum FilePaths {
         let prefix = root.hasSuffix("/") ? root : root + "/"
         if path.hasPrefix(prefix) { return String(path.dropFirst(prefix.count)) }
         return (path as NSString).abbreviatingWithTildeInPath
-    }
-
-    static func isTemporary(_ path: String) -> Bool {
-        ["/tmp/", "/private/tmp/", "/var/folders/", "/private/var/folders/"].contains { path.hasPrefix($0) }
     }
 
     static func abbreviated(_ file: URL) -> String {

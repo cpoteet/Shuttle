@@ -238,7 +238,6 @@ public final class Workspace {
     // See docs/notes/implementation-notes.md#session-titles
     @ObservationIgnored var generatedTitles: [String: String]
     @ObservationIgnored var titlesGivenUp: Set<String>
-    @ObservationIgnored private var undone: [String: Set<UUID>]
     /// No entry until the engine has listed the project; see docs/notes/implementation-notes.md#workspace
     var summaries: [ListingKey: [SessionSummary]] = [:]
     private var controllers: [SessionKey: Hosted] = [:]
@@ -326,7 +325,6 @@ public final class Workspace {
         marks = state.marks
         news = SessionNews(state, now: now())
         links = state.links
-        undone = state.undone.mapValues(Set.init)
         sessionSettings = state.sessionSettings
         sessionDefaults = state.defaults
         recentFolders = state.recentFolders.filter { folder in !own.contains { Self.sameText($0, folder) } }
@@ -472,10 +470,8 @@ public final class Workspace {
         let controller = SessionController(engine: agent, request: request, now: now)
         controller.copyEnd = copyEnd
         observe(controller, ref: new)
-        let undoneMessages = undone[ref.sessionID] ?? []
-        undone[new.sessionID] = undone[ref.sessionID]
         let historyLoaded = Task {
-            await controller.loadHistory(undone: undoneMessages)
+            await controller.loadHistory()
             loaded(new, controller)
             controller.beginStart()
         }
@@ -608,11 +604,10 @@ public final class Workspace {
             return controller
         }
         observe(controller, ref: ref)
-        let undoneMessages = undone[ref.sessionID] ?? []
         restoringTasks.insert(SessionKey(ref))
         let store = activityStore
         let historyLoaded = Task {
-            await controller.loadHistory(undone: undoneMessages)
+            await controller.loadHistory()
             controller.model.restoreTasks(await store.tasks(of: ref.sessionID))
             self.tasksRestored(controller, ref: ref)
         }
@@ -721,7 +716,6 @@ public final class Workspace {
         generatedTitles[ref.sessionID] = nil
         titlesGivenUp.remove(ref.sessionID)
         marks[ref.sessionID] = nil
-        undone[ref.sessionID] = nil
         sessionSettings[ref.sessionID] = nil
         forgetLinks(of: ref)
         aliases[ref.sessionID] = nil
@@ -1059,7 +1053,6 @@ public final class Workspace {
         generatedTitles[ref.sessionID] = nil
         titlesGivenUp.remove(ref.sessionID)
         marks[ref.sessionID] = nil
-        undone[ref.sessionID] = nil
         sessionSettings[ref.sessionID] = nil
         forgetLinks(of: ref)
         aliases[ref.sessionID] = nil
@@ -1078,11 +1071,6 @@ public final class Workspace {
         }
         controller.model.catalog = catalog(for: ref.engine, folder: controller.request.folder)
         observeFamily(controller, ref: ref)
-        controller.onUndone = { [weak self] messageIDs in
-            guard let self else { return }
-            undone[sessionID, default: []].formUnion(messageIDs)
-            save()
-        }
         controller.onWentBack = { [weak self, weak controller] in
             if let controller { self?.noteForkEnd(of: ref, in: controller) }
         }
@@ -1330,7 +1318,7 @@ public final class Workspace {
                                hostedIn projectID: UUID) async -> SessionController {
         let request = SessionRequest(folder: folder, resumeSessionID: agentSessionID(of: ref))
         let controller = SessionController(engine: agent, request: landed(request, as: ref), now: now)
-        await controller.loadHistory(undone: undone[ref.sessionID] ?? [])
+        await controller.loadHistory()
         controller.beginClose()
         let name = sections.first { $0.id == projectID }?.name ?? "another project"
         controller.model.apply(.failure(message: "This session is open in \(name). Continue it there."))
@@ -1409,7 +1397,6 @@ public final class Workspace {
         state.links = links
         state.waitingReports = waitingReports
         state.owedReports = owedReports
-        state.undone = undone.mapValues { $0.sorted { $0.uuidString < $1.uuidString } }
         state.sessionSettings = sessionSettings
         state.defaults = sessionDefaults
         state.recentFolders = recentFolders
@@ -1462,7 +1449,7 @@ private struct UnavailableEngine: AgentEngine {
             id: id, displayName: id.rawValue, cliName: id.rawValue,
             capabilities: EngineCapabilities(acceptsInputMidTurn: false, canInterrupt: false, canStopTasks: false,
                                              changesModelInPlace: false, changesEffortInPlace: false,
-                                             canUndoFiles: false, permissionModes: [], supportsFastMode: false,
+                                             permissionModes: [], supportsFastMode: false,
                                              attachmentKinds: [], addsFoldersInPlace: false),
             bundledCatalog: .empty)
     }

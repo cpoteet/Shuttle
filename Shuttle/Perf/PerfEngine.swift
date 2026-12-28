@@ -12,7 +12,7 @@ nonisolated struct PerfEngine: AgentEngine {
     let descriptor = EngineDescriptor(
         id: PerfEngine.id, displayName: "Perf", cliName: "perf",
         capabilities: EngineCapabilities(acceptsInputMidTurn: true, canInterrupt: true, canStopTasks: false,
-                                         changesModelInPlace: false, changesEffortInPlace: false, canUndoFiles: false,
+                                         changesModelInPlace: false, changesEffortInPlace: false,
                                          permissionModes: [], supportsFastMode: false, attachmentKinds: [],
                                          addsFoldersInPlace: false),
         bundledCatalog: .empty)
@@ -107,9 +107,6 @@ nonisolated final class PerfLiveSession: LiveSession {
 
     func perform(_ control: SessionControl) async throws {}
     func respond(to requestID: String, with decision: ApprovalDecision) async throws {}
-    func undoFiles(before messageID: UUID, preview: Bool) async throws -> FileUndo {
-        FileUndo(canUndo: false, files: [], error: nil)
-    }
 
     func close() async { terminateNow() }
 

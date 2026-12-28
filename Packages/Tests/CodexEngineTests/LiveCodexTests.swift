@@ -246,42 +246,6 @@ import UniformTypeIdentifiers
         }
     }
 
-    @Test(.enabled(if: LiveCodex.enabled), .timeLimit(.minutes(4)))
-    func liveUndoRestoresPatch() async throws {
-        let original = (1...12).map { "line \($0)\n" }.joined()
-        try await LiveCodex.withSession("undo", mode: CodexModes.workspace, files: ["long.txt": original]) { live in
-            func read(_ name: String) -> String? {
-                try? String(contentsOf: live.folder.appendingPathComponent(name), encoding: .utf8)
-            }
-            let rule = " Use only the apply_patch tool, no shell command, then reply with the single word done."
-            let middle = UserInput(text: "Create new.txt with the one line hello, and in long.txt change the line "
-                + "\"line 6\" to \"LINE SIX\"." + rule)
-            #expect(try await LiveCodex.runTurn(live, middle).compactMap(\.turnFinished).first?.outcome == .completed)
-            let afterMiddle = original.replacingOccurrences(of: "line 6\n", with: "LINE SIX\n")
-            try #require(read("long.txt") == afterMiddle && read("new.txt") == "hello\n")
-
-            let end = UserInput(text: "In long.txt change the last line, \"line 12\", to \"LINE TWELVE\" and add the "
-                + "line \"line 13\" after it." + rule)
-            #expect(try await LiveCodex.runTurn(live, end).compactMap(\.turnFinished).first?.outcome == .completed)
-            try #require(read("long.txt") == afterMiddle.replacingOccurrences(of: "line 12\n",
-                                                                              with: "LINE TWELVE\nline 13\n"))
-            for item in live.wire.completedItems("fileChange") {
-                print("LIVE[undo]| \(String(decoding: FixtureReplay.encode(item["changes"] ?? .null), as: UTF8.self))")
-            }
-
-            let last = try await live.session.undoFiles(before: end.id, preview: false)
-            #expect(last.canUndo, "\(last)")
-            #expect(read("long.txt") == afterMiddle)
-            let preview = try await live.session.undoFiles(before: middle.id, preview: true)
-            #expect(preview.canUndo && preview.files.count == 2, "\(preview)")
-            #expect(read("long.txt") == afterMiddle)
-            let all = try await live.session.undoFiles(before: middle.id, preview: false)
-            #expect(all.canUndo, "\(all)")
-            #expect(read("long.txt") == original)
-            #expect(read("new.txt") == nil)
-        }
-    }
-
     @Test(.enabled(if: LiveCodex.enabled), .timeLimit(.minutes(3)))
     func liveClientIDSurvivesHistory() async throws {
         try await LiveCodex.withSession("clientid", mode: CodexModes.readOnly) { live in

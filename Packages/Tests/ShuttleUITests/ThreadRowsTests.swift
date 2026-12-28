@@ -98,7 +98,7 @@ struct ThreadRowsTests {
             .work(turnID: "turn-1", summary: folded, items: [Self.thinking, Self.read, Self.edit, Self.bash],
                   isRunning: false, startedAt: Self.epoch),
             .item(Self.answer),
-            .changedFiles(turnID: "turn-1", files: [Self.change], ranCommands: true),
+            .changedFiles(turnID: "turn-1", files: [Self.change]),
         ])
         let summary = try #require(work(rows).first).summary
         #expect(summary.reads == 1)
@@ -136,7 +136,7 @@ struct ThreadRowsTests {
             .item(Self.edit),
             .item(Self.bash),
             .item(Self.answer),
-            .changedFiles(turnID: "turn-1", files: [Self.change], ranCommands: true),
+            .changedFiles(turnID: "turn-1", files: [Self.change]),
         ])
     }
 
@@ -160,7 +160,7 @@ struct ThreadRowsTests {
             .item(Self.failedBash),
             .item(Self.answer),
         ])
-        #expect(rows.last == .changedFiles(turnID: "turn-1", files: [Self.change], ranCommands: true))
+        #expect(rows.last == .changedFiles(turnID: "turn-1", files: [Self.change]))
         #expect(rows.count == 7)
     }
 
@@ -309,11 +309,11 @@ struct ThreadRowsTests {
     @Test func changedFilesInEveryDensity() {
         for density in ThreadDensity.allCases {
             #expect(ThreadRows.build(model: finishedTurn, density: density).last
-                == .changedFiles(turnID: "turn-1", files: [Self.change], ranCommands: true), "\(density)")
+                == .changedFiles(turnID: "turn-1", files: [Self.change]), "\(density)")
         }
     }
 
-    @Test func cardsCarryWhetherTheTurnRanCommands() {
+    @Test func eachTurnHasItsOwnStart() {
         let start = Date(timeIntervalSince1970: 100)
         let clock = TestClock(Self.epoch)
         let timed = SessionModel(now: { clock.now })
@@ -325,10 +325,6 @@ struct ThreadRowsTests {
                                          result: Self.ok("e2", change: Self.change))
         userTurn(timed, secondMessage, "Again", [secondEdit, Self.failedBash])
         let rows = ThreadRows.build(model: timed, density: .summary)
-        let cards = rows.compactMap { row -> Bool? in
-            if case .changedFiles(_, _, let ranCommands) = row { ranCommands } else { nil }
-        }
-        #expect(cards == [false, true])
         let starts = rows.compactMap { row -> Date? in
             if case .work(_, _, _, _, let startedAt) = row { startedAt } else { nil }
         }
@@ -376,7 +372,7 @@ struct ThreadRowsTests {
             .work(turnID: "turn-1", summary: WorkSummary(items: [Self.read, Self.edit], durationMs: 5_000),
                   items: [Self.read, Self.edit], isRunning: false, startedAt: Self.epoch),
             .item(Self.answer),
-            .changedFiles(turnID: "turn-1", files: [Self.change], ranCommands: false),
+            .changedFiles(turnID: "turn-1", files: [Self.change]),
             .user(id: secondMessage, text: "Thanks", isQueued: false),
             .item(simple),
         ])
@@ -397,7 +393,7 @@ struct ThreadRowsTests {
             .work(turnID: "turn-1", summary: WorkSummary(items: [Self.bash, Self.edit], durationMs: nil),
                   items: [Self.bash, Self.edit], isRunning: false, startedAt: Self.epoch),
             .item(Self.answer),
-            .changedFiles(turnID: "turn-1", files: [Self.change], ranCommands: true),
+            .changedFiles(turnID: "turn-1", files: [Self.change]),
         ])
     }
 
@@ -551,14 +547,14 @@ struct ThreadRowsTests {
             .item(Self.read),
             .item(Self.edit),
             .item(Self.answer),
-            .changedFiles(turnID: "turn-1", files: [Self.change], ranCommands: false),
+            .changedFiles(turnID: "turn-1", files: [Self.change]),
         ])
         #expect(ThreadRows.build(model: model, density: .summary) == [
             .user(id: firstMessage, text: "Fix it", isQueued: false),
             .work(turnID: "turn-1", summary: WorkSummary(items: [Self.read, Self.edit], durationMs: 5_000),
                   items: [Self.read, Self.edit], isRunning: false, startedAt: Self.epoch),
             .item(Self.answer),
-            .changedFiles(turnID: "turn-1", files: [Self.change], ranCommands: false),
+            .changedFiles(turnID: "turn-1", files: [Self.change]),
         ])
     }
 
@@ -617,7 +613,7 @@ struct ThreadRowsTests {
             .item(lint),
             .item(Self.answer),
             chips,
-            .changedFiles(turnID: "turn-1", files: [Self.change], ranCommands: true),
+            .changedFiles(turnID: "turn-1", files: [Self.change]),
             .user(id: secondMessage, text: "Thanks", isQueued: false),
             .item(thanks),
         ])
@@ -626,7 +622,7 @@ struct ThreadRowsTests {
             #expect(rows.filter { if case .taskChips = $0 { true } else { false } } == [chips], "\(density)")
             let index = rows.firstIndex(of: chips) ?? rows.endIndex
             #expect(rows.dropFirst(index + 1).first
-                == .changedFiles(turnID: "turn-1", files: [Self.change], ranCommands: true), "\(density)")
+                == .changedFiles(turnID: "turn-1", files: [Self.change]), "\(density)")
         }
         #expect(chips.id == "tasks-turn-1")
     }
@@ -655,9 +651,28 @@ struct ThreadRowsTests {
         }
     }
 
+    // MARK: - Scratch files
+
+    @Test func scratchFilesGetNoCardAndNoCount() {
+        let scratch = FileChange(path: "/private/tmp/scratchpad/spike.swift", isNewFile: true, hunks: Self.change.hunks)
+        let write = ThreadItem.tool(call: ToolCall(id: "w", name: "Write", kind: .edit, summary: "spike.swift"),
+                                    result: ToolResult(toolCallID: "w", isError: false, fileChange: scratch))
+        func rows(_ items: [ThreadItem]) -> [ThreadRow] {
+            ThreadRows.build(model: model { model in
+                userTurn(model, firstMessage, "Try it", items + [Self.answer])
+                model.apply(Self.finished(5_000))
+            }, density: .summary)
+        }
+        #expect(!rows([write]).contains { if case .changedFiles = $0 { true } else { false } })
+        #expect(work(rows([write])).first?.summary.headline == "Worked 5s")
+        #expect(rows([write, Self.edit]).last
+            == .changedFiles(turnID: "turn-1", files: [Self.change]))
+        #expect(work(rows([write, Self.edit])).first?.summary.edited == [Self.change])
+    }
+
     // MARK: - Read-only
 
-    @Test func readOnlyChangedFilesHasNoUndo() {
+    @Test func aReadOnlyThreadShowsItsChangedFiles() {
         let folder = URL(fileURLWithPath: "/p")
         let entries: [HistoryEntry] = [
             .userMessage(UserMessage(id: firstMessage, text: "Fix it")),
@@ -670,14 +685,7 @@ struct ThreadRowsTests {
                                  tasksRoot: URL(fileURLWithPath: "/nonexistent")),
             folder: folder, entries: entries)
         #expect(ThreadRows.build(model: controller.model, density: .summary).last
-            == .changedFiles(turnID: "turn-1", files: [Self.change], ranCommands: true))
-        let availability = controller.undoAvailability(turnID: "turn-1")
-        #expect(availability == nil)
-        let card = ChangedFilesCard(files: [Self.change], folder: folder, agentName: controller.agentName,
-                                    availability: availability, ranCommands: true, isUndoing: false,
-                                    undoLocked: false, error: nil, onUndo: {}, onOpen: { _ in })
-        #expect(!card.offersUndo)
-        #expect(card.footnoteLines.isEmpty)
+            == .changedFiles(turnID: "turn-1", files: [Self.change]))
     }
 
     @Test func densityStorage() {

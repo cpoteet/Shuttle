@@ -413,7 +413,7 @@ import Testing
         #expect(descriptor.bundledCatalog.current.isEmpty && descriptor.bundledCatalog.more.isEmpty)
         #expect(descriptor.bundledCatalog.commands == CodexCatalog.commandTable)
         #expect([capabilities.acceptsInputMidTurn, capabilities.canInterrupt, capabilities.canStopTasks,
-                 capabilities.changesModelInPlace, capabilities.changesEffortInPlace, capabilities.canUndoFiles,
+                 capabilities.changesModelInPlace, capabilities.changesEffortInPlace,
                  capabilities.supportsFastMode, capabilities.addsFoldersInPlace, capabilities.reportsBackgroundTasks,
                  capabilities.reportsPlanUsage, capabilities.assignsSessionIDs].allSatisfy { $0 })
         #expect(capabilities.attachmentKinds == [.image])

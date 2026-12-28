@@ -666,8 +666,6 @@ struct SessionModelTests {
         #expect(turn.itemIDs == ["thinking-m#0", "assistant-m#1", "tool-t1"])
         #expect(turn.durationMs == 2000)
         #expect(turn.outcome == .completed)
-        #expect(turn.isUndone == false)
-        #expect(model.turn(id: "turn-1") == turn)
         #expect(model.turn(containingItem: "tool-t1") == turn)
         #expect(model.turn(containingItem: u.uuidString) == nil)
         #expect(model.items(of: turn).map(\.id) == turn.itemIDs)
@@ -765,6 +763,22 @@ struct SessionModelTests {
         model.apply(.toolCall(ToolCall(id: "d", name: "Bash", kind: .command, summary: "y")))
         model.apply(.toolResult(ToolResult(toolCallID: "d", isError: false, commandChanges: [change])))
         #expect(model.stats.linesAdded == 10 && model.stats.linesRemoved == 4)
+    }
+
+    @Test func scratchFilesDoNotCountInTheStats() {
+        let model = SessionModel(folder: URL(fileURLWithPath: "/p"))
+        func change(_ path: String, _ added: Int) -> FileChange {
+            FileChange(path: path, isNewFile: false, hunks: [], lineCount: .totals(added: added, removed: 1))
+        }
+        model.apply(.turnStarted(.user))
+        for (id, path) in [("a", "/p/a"), ("b", "/private/tmp/claude/scratchpad/b")] {
+            model.apply(.toolCall(ToolCall(id: id, name: "Edit", kind: .edit, summary: "x")))
+            model.apply(.toolResult(ToolResult(toolCallID: id, isError: false, fileChange: change(path, 5))))
+        }
+        #expect(model.stats.linesAdded == 5 && model.stats.linesRemoved == 1)
+        model.apply(.commandChanges(toolCallID: "b", files: [change("/tmp/b", 40), change("/p/c", 2)]))
+        model.apply(.commandChanges(toolCallID: "b", files: [change("/tmp/b", 90), change("/p/c", 3)]))
+        #expect(model.stats.linesAdded == 8 && model.stats.linesRemoved == 2)
     }
 
     @Test func aSubagentsGitActionsJoinTheCallThatStartedIt() {
@@ -879,13 +893,11 @@ struct SessionModelTests {
         let model = SessionModel()
         let start = ContinuousClock.now
         model.loadHistory(entries)
-        model.markUndone(from: "turn-1", before: model.turns.count)
         let collected = model.turns.map { model.changedFiles(of: $0).count }
         let elapsed = ContinuousClock.now - start
         #expect(model.items.count == turnCount * (1 + 3 * toolsPerTurn))
         #expect(model.items.allSatisfy { if case .tool(_, nil) = $0 { false } else { true } })
         #expect(collected == Array(repeating: toolsPerTurn, count: turnCount))
-        #expect(model.turns.allSatisfy { $0.isUndone })
         #expect(elapsed < .seconds(1), "\(elapsed)")
     }
 

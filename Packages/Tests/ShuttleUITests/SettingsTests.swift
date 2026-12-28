@@ -511,7 +511,7 @@ private struct SettingsFakeEngine: AgentEngine {
             id: EngineID(rawValue: id), displayName: name, cliName: id,
             capabilities: EngineCapabilities(acceptsInputMidTurn: false, canInterrupt: false, canStopTasks: false,
                                              changesModelInPlace: false, changesEffortInPlace: false,
-                                             canUndoFiles: false, permissionModes: builtInModes,
+                                             permissionModes: builtInModes,
                                              supportsFastMode: supportsFast, attachmentKinds: [],
                                              addsFoldersInPlace: false),
             bundledCatalog: .empty, logo: logo)

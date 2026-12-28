@@ -140,15 +140,11 @@
 .window .reply code, .bubble code { padding: 1px 0; font-size: 13.5px; color: var(--link); }
 
 .files { border: 1px solid var(--a-line); border-radius: 14px; background: var(--a-card); overflow: hidden; }
-.files-head { display: flex; justify-content: space-between; align-items: center; padding: 5px 6px 5px 14px; border-bottom: 1px solid var(--a-line); font: 600 13px/1.4 ui-rounded, system-ui, sans-serif; }
-.window [data-undo] { min-height: 28px; padding: 0 10px; border-radius: 99px; font-family: system-ui, sans-serif; color: var(--link); }
-.window [data-undo]:hover { background: var(--a-hover); }
-.undone { min-height: 28px; padding: 5px 10px; color: var(--a-soft); font-weight: 500; outline: 0; }
+.files-head { display: flex; align-items: center; min-height: 38px; padding: 5px 14px; border-bottom: 1px solid var(--a-line); font: 600 13px/1.4 ui-rounded, system-ui, sans-serif; }
 .window .file { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 34px; padding: 0 14px; font-size: 12.5px; }
 .window .file:hover { background: var(--a-hover); }
 .file-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .file :is(.add, .cut) { font-variant-numeric: tabular-nums; }
-.is-undone .file span { text-decoration: line-through; opacity: .6; }
 
 .pill-row { display: flex; align-items: center; gap: 12px; }
 .pill { display: inline-flex; align-items: center; gap: 10px; min-height: 38px; min-width: 0; padding: 0 15px 0 12px; border-radius: 20px; background: var(--a-card); box-shadow: inset 0 0 0 1px var(--a-line); color: var(--a-soft); }
@@ -329,7 +325,7 @@
   .box textarea { height: 40px; padding: 9px 0; line-height: 1.38; }
   .panel, .has-wide-panel .panel { width: 100%; border-left: 0; }
   .window .panel .chip-button { min-width: 44px; min-height: 44px; }
-  .window [data-undo], .window .file { min-height: 44px; }
+  .window .file { min-height: 44px; }
   .greeting { padding-top: 34px; }
   .tries { grid-template-columns: minmax(0, 1fr); gap: 8px; }
 }

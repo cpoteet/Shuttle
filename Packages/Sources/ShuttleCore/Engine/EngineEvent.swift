@@ -57,7 +57,7 @@ public enum TurnOutcome: Sendable, Equatable {
 
 public enum MessageDelivery: Sendable, Equatable {
     case queued, started, completed
-    /// Shuttle sent it for another session: its turn is the agent's, and an undo can go back to it.
+    /// Shuttle sent it for another session: its turn is the agent's.
     case startedForAgent
 }
 

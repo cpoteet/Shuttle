@@ -23,13 +23,6 @@ enum ClaudeControl {
         return try requestLine(id: id, request: request)
     }
 
-    static func rewindFilesLine(id: String, userMessageID: UUID, preview: Bool) throws -> Data {
-        var request: [String: JSONValue] = ["subtype": "rewind_files",
-                                            "user_message_id": .string(userMessageID.uuidString.lowercased())]
-        if preview { request["dry_run"] = true }
-        return try requestLine(id: id, request: .object(request))
-    }
-
     static func rewindConversationLine(id: String, userMessageID: UUID) throws -> Data {
         try requestLine(id: id, request: ["subtype": "rewind_conversation",
                                           "target_message_uuid": .string(userMessageID.uuidString.lowercased())])
@@ -81,17 +74,6 @@ enum ClaudeControl {
         var line = try encoder.encode(envelope)
         line.append(0x0A)
         return line
-    }
-
-    // See docs/notes/implementation-notes.md#undo
-    static func fileUndo(from payload: JSONValue?, preview: Bool) -> FileUndo {
-        let canUndo = payload?["canRewind"]?.boolValue ?? (payload != nil && !preview)
-        guard canUndo else {
-            return FileUndo(canUndo: false, files: [],
-                            error: payload?["error"]?.stringValue ?? "Claude Code can't undo these changes.")
-        }
-        let files = preview ? (payload?["filesChanged"]?.arrayValue ?? []).compactMap(\.stringValue) : []
-        return FileUndo(canUndo: true, files: files, error: nil)
     }
 
     static func events(after control: SessionControl, payload: JSONValue?) -> [EngineEvent] {

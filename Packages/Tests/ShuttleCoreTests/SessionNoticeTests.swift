@@ -508,7 +508,6 @@ struct SessionNoticeTests {
         #expect(controller.model.turns.count == 1)
         #expect(!controller.canSend)
         #expect(!controller.mayHaveProcess)
-        #expect(controller.undoAvailability(turnID: "turn-1") == nil)
         #expect(!controller.canSuspend)
 
         await controller.send("more")

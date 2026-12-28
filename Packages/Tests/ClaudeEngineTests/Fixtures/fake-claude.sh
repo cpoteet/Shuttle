@@ -11,7 +11,7 @@ if [ -n "$FAKE_HOME_LOG" ]; then
     printf '%s\n' "$HOME" > "$FAKE_HOME_LOG"
 fi
 if [ -n "$FAKE_ENV_LOG" ]; then
-    printf '%s\n' "checkpointing=$CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING" "todos=$CLAUDE_CODE_ENABLE_TODO_TOOLS" "changes=$CLAUDE_CODE_BASH_EDIT_DIFF" > "$FAKE_ENV_LOG"
+    printf '%s\n' "todos=$CLAUDE_CODE_ENABLE_TODO_TOOLS" "changes=$CLAUDE_CODE_BASH_EDIT_DIFF" > "$FAKE_ENV_LOG"
 fi
 if [ -n "$FAKE_STDERR" ]; then
     echo "$FAKE_STDERR" >&2

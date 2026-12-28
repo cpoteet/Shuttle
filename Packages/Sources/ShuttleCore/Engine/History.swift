@@ -41,16 +41,3 @@ public enum HistoryEntry: Sendable, Equatable {
     case userMessage(UserMessage)
     case event(EngineEvent)
 }
-
-/// `files` lists what an undo would restore; it is empty after a real undo.
-public struct FileUndo: Sendable, Equatable {
-    public let canUndo: Bool
-    public let files: [String]
-    public let error: String?
-
-    public init(canUndo: Bool, files: [String], error: String?) {
-        self.canUndo = canUndo
-        self.files = files
-        self.error = error
-    }
-}

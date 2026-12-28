@@ -54,7 +54,7 @@ struct EngineContractTests {
     @Test func capabilityDefaultsKeepTodaysBehavior() {
         let capabilities = EngineCapabilities(acceptsInputMidTurn: false, canInterrupt: false, canStopTasks: false,
                                               changesModelInPlace: false, changesEffortInPlace: false,
-                                              canUndoFiles: false, permissionModes: [], supportsFastMode: false,
+                                              permissionModes: [], supportsFastMode: false,
                                               attachmentKinds: [], addsFoldersInPlace: false)
         #expect(capabilities.reportsBackgroundTasks == true)
         #expect(capabilities.reportsPlanUsage == true)
@@ -64,7 +64,7 @@ struct EngineContractTests {
     @Test func descriptorDeletedHistoryNoteDefaultsToTrash() {
         let capabilities = EngineCapabilities(acceptsInputMidTurn: false, canInterrupt: false, canStopTasks: false,
                                               changesModelInPlace: false, changesEffortInPlace: false,
-                                              canUndoFiles: false, permissionModes: [], supportsFastMode: false,
+                                              permissionModes: [], supportsFastMode: false,
                                               attachmentKinds: [], addsFoldersInPlace: false)
         let descriptor = EngineDescriptor(id: EngineID(rawValue: "fake"), displayName: "Fake", cliName: "fake",
                                           capabilities: capabilities, bundledCatalog: .empty)

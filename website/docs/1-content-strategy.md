@@ -79,7 +79,7 @@ Ranked by how much each supports the one message, not by how hard it was to buil
 | 1 | Status area, "needs you" pill | You can see what's waiting without opening each session | Opening, then its own section |
 | 2 | Approval cards with keys and notes | Answer with one keypress. Deny with a note | Opening demo |
 | 3 | Both agents in one window | Same window, same keys, with the differences stated | Its own section |
-| 4 | Changed files, diffs, Undo | See what a reply changed and take it back | Opening demo |
+| 4 | Changed files and diffs | See what a reply changed | Opening demo |
 | 5 | Background tasks and plan usage | What is still running, and how much plan is left | Opening demo |
 | 6 | Mac notifications, answers from them, and the Dock count | You can work on something else, and Shuttle gets hold of you | "Go work on something else" |
 | 7 | Light on the Mac | A fifth to a quarter of the memory of the desktop apps, about the same as Terminal, and more processor than Terminal while a reply streams | "Something in between", second on the page |
@@ -124,7 +124,6 @@ No user guide either. Visitors know the agents already, and the window explains 
 |---|---|
 | "Free" or "open source" | The code is Apache 2.0, but the repository is private and no price is decided |
 | "Nothing leaves your Mac" | The CLIs talk to their vendors, Shuttle asks Homebrew for new versions at most every six hours, and one view loads an icon font from the web. "No account, no analytics" is what the code supports |
-| "Undo anything" | Undo restores the agent's edits, not what commands changed |
 | "Works the same with both" | Sub-sessions are Claude Code only |
 | Quotes, user counts, logos | There are none |
 

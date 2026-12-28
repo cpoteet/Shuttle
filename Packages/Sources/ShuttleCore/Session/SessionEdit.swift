@@ -2,8 +2,6 @@ import Foundation
 
 public enum EditResult: Sendable, Equatable {
     case sent
-    /// Nothing went back yet: files changed since the agent's last edit, or Shuttle can't tell.
-    case mustConfirm(UndoPlan)
     case failed(String)
 }
 
@@ -32,16 +30,8 @@ extension SessionController {
         stopsSubagents ? tasks.filter { $0.kind != .subagent } : tasks
     }
 
-    /// What the agent's own edits changed since the message and Undo hasn't restored yet.
-    public func filesToUndo(from messageID: UUID) -> [String] {
-        guard canUndoFiles, let first = turnIndex(of: messageID) else { return [] }
-        return Self.unique(model.turns[first...].filter { !$0.isUndone }
-            .flatMap { model.changedFiles(of: $0).map(\.path) })
-    }
-
-    /// Stops a running reply, restores files when asked to, goes back to before the message and sends the new one.
-    public func resend(_ messageID: UUID, text: String, attachments: [Attachment] = [], undoing: Bool = false,
-                       confirmed: UndoPlan? = nil) async -> EditResult {
+    /// Stops a running reply, goes back to before the message and sends the new one. Files stay as they are.
+    public func resend(_ messageID: UUID, text: String, attachments: [Attachment] = []) async -> EditResult {
         guard canEdit(messageID) else { return .failed("This message can't be edited now.") }
         guard !hasUnsentMessages else {
             return .failed("Another message is still waiting to be sent. Send again to deliver it, then edit.")
@@ -52,7 +42,7 @@ extension SessionController {
             guard liveSession != nil else { return }
             rewindsInFlight += 1
             defer { rewindsInFlight -= 1 }
-            result = await goBack(before: messageID, undoing: undoing, confirmed: confirmed)
+            result = await goBack(before: messageID)
             guard case .sent = result else { return }
             await sendEdited(messageID, text: text, attachments: attachments)
         }.value
@@ -64,9 +54,8 @@ extension SessionController {
     }
 
     /// `.sent` when the conversation now ends before the message, which the thread still shows.
-    private func goBack(before messageID: UUID, undoing: Bool, confirmed: UndoPlan?) async -> EditResult {
+    private func goBack(before messageID: UUID) async -> EditResult {
         guard await stopReply() else { return .failed("The reply could not be stopped.") }
-        if undoing, let refusal = await undoFiles(from: messageID, confirmed: confirmed) { return refusal }
         guard let session = liveSession else { return .failed(noSessionText) }
         let back: WentBack
         do {
@@ -76,27 +65,11 @@ extension SessionController {
         }
         flushHeldEvents()
         if back.reached == messageID { return .sent }
-        if let reached = back.reached { forget(model.remove(from: reached, keeping: waitingIDs)) }
+        if let reached = back.reached {
+            model.remove(from: reached, keeping: waitingIDs)
+            onWentBack?()
+        }
         return .failed(back.problem ?? "\(agentName) did not go back to this message.")
-    }
-
-    /// nil once the files are as they were before the message.
-    private func undoFiles(from messageID: UUID, confirmed: UndoPlan?) async -> EditResult? {
-        guard !filesToUndo(from: messageID).isEmpty, let first = turnIndex(of: messageID) else { return nil }
-        let anchor = model.turns[first]
-        let plan = await planUndo(turnID: anchor.id, anchor: anchor, messageID: messageID,
-                                  covering: first...(model.turns.count - 1), turnCount: model.turns.count)
-        if let error = plan.error { return .failed(error) }
-        if plan.mustAsk, confirmed?.stillHolds(against: plan) != true { return .mustConfirm(plan) }
-        guard model.turns.count == plan.turnCount, !model.isTurnRunning else {
-            return .failed("\(agentName) started another reply meanwhile. Send again.")
-        }
-        let earlier = model.lastError
-        guard await restoreFiles(plan, before: messageID) == .restored else {
-            defer { model.lastError = earlier }
-            return .failed(model.lastError ?? "The files could not be restored.")
-        }
-        return nil
     }
 
     /// The message is sent from here, before any that waits for this edit to finish.
@@ -104,7 +77,8 @@ extension SessionController {
         let input = UserInput(text: text, attachments: attachments)
         let message = UserMessage(id: input.id, text: text, attachments: attachments, isCommand: isCommand(text),
                                   sentAt: now())
-        forget(model.remove(from: messageID, keeping: waitingIDs, replacedBy: message))
+        model.remove(from: messageID, keeping: waitingIDs, replacedBy: message)
+        onWentBack?()
         await deliverEdited(input)
     }
 

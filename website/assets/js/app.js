@@ -186,7 +186,7 @@
     return [`Worked ${time}`, edits.length && `Edited ${count(edits.length, "file")} +${sum("add")} −${sum("cut")}`, reads.length && `Read ${count(reads.length, "file")}`,
       commands.length && count(commands.length, "command"), searches.length && count(searches.length, "search", "searches")].filter(Boolean).join(" · ");
   };
-  const rowFor = (item, session) => {
+  const rowFor = (item) => {
     const row = document.createElement("div");
     if (item.user) {
       row.className = "bubble";
@@ -210,23 +210,7 @@
     } else if (item.files) {
       row.className = "files";
       const total = item.files.map((key) => files[key]);
-      row.innerHTML = `<div class="files-head"><span>${total.length === 1 ? "1 file changed" : `${total.length} files changed`}</span><button data-undo>Undo</button></div>${item.files.map((key) => `<button class="file" data-file="${key}">${symbol("doc")}<span class="file-name">${escape(files[key].name)}</span><span class="add">+${files[key].add}</span><span class="cut">−${files[key].cut}</span></button>`).join("")}`;
-      row.querySelector("[data-undo]").onclick = (event) => {
-        const button = event.currentTarget;
-        const done = document.createElement("span");
-        done.className = "undone";
-        done.tabIndex = -1;
-        done.textContent = "Undone";
-        button.replaceWith(done);
-        done.focus({ preventScroll: true });
-        row.classList.add("is-undone");
-        session.stats.add -= total.reduce((sum, file) => sum + file.add, 0);
-        session.stats.cut -= total.reduce((sum, file) => sum + file.cut, 0);
-        S.emit("nudge", { thread: folderOf(session).thread, force: -5 });
-        finishTry("undo");
-        say("The files are back to how they were before this reply.");
-        refreshActivity();
-      };
+      row.innerHTML = `<div class="files-head"><span>${total.length === 1 ? "1 file changed" : `${total.length} files changed`}</span></div>${item.files.map((key) => `<button class="file" data-file="${key}">${symbol("doc")}<span class="file-name">${escape(files[key].name)}</span><span class="add">+${files[key].add}</span><span class="cut">−${files[key].cut}</span></button>`).join("")}`;
     }
     return row;
   };
@@ -243,7 +227,7 @@
     element.append(column);
     session.element = element;
     session.column = column;
-    session.items.forEach((item) => column.append(rowFor(item, session)));
+    session.items.forEach((item) => column.append(rowFor(item)));
     if (session.state === "working") startPill(session, session.steps);
     if (session.card) waitPill(session);
     return element;
@@ -251,7 +235,7 @@
   const toEnd = (session) => { const box = session.element; if (box) box.scrollTop = box.scrollHeight; };
   const add = (session, item, isNew = true) => {
     session.items.push(item);
-    const row = rowFor(item, session);
+    const row = rowFor(item);
     if (isNew) row.classList.add("arrives");
     session.pill ? session.pill.before(row) : session.column.append(row);
     toEnd(session);
@@ -500,6 +484,7 @@
     });
     if (!isOpen) requestAnimationFrame(() => toEnd(current));
     if (kind === "activity" && current.task && !current.task.isDone) finishTry("watch");
+    if (kind === "diff") finishTry("diff");
     renderBar();
   };
   const refreshActivity = () => { if (panel?.kind === "activity") panelBox.querySelector(".panel-body").innerHTML = activity(); };
@@ -781,7 +766,7 @@
   const tryList = [
     { id: "answer", text: "Allow the edit", hint: isTouch ? "Read the diff and tap Allow, or deny it with a note" : "Read the diff and press 1, or deny it with a note", go: () => { open(byId("refresh")); current.element.focus({ preventScroll: true }); } },
     { id: "watch", text: "Watch tests run", hint: "Open the e2e session and its Activity panel", go: () => { open(byId("e2e")); openPanel("activity"); } },
-    { id: "undo", text: "Take a change back", hint: "Open the invoice fix, read a diff, then Undo", go: () => open(byId("invoice")) },
+    { id: "diff", text: "Read a change", hint: "Open the invoice fix, then the file it changed", go: () => open(byId("invoice")) },
     { id: "send", text: "Hand it a task", hint: `A session opens with a task typed in. ${isTouch ? "Tap Send" : "Press Return"}`, go: () => newSession() },
   ];
   const renderTries = () => {

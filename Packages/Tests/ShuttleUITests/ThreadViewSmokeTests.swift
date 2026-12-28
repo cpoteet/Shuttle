@@ -108,9 +108,9 @@ import Testing
                                                    folder: controller.request.folder,
                                                    expanded: expanded)).height > 0)
                 }
-            case .changedFiles(let turnID, let files, _):
-                let availability = controller.undoAvailability(turnID: turnID)
-                #expect(render(card(files, availability, folder: controller.request.folder)).height > 0)
+            case .changedFiles(_, let files):
+                #expect(render(ChangedFilesCard(files: files, folder: controller.request.folder,
+                                                onOpen: { _ in })).height > 0)
                 for file in files {
                     #expect(render(FileDiffView(change: file, rows: DiffRows.build(file.hunks)),
                                    width: 820).height > 0)
@@ -150,13 +150,6 @@ import Testing
         }
     }
 
-    private static func card(_ files: [FileChange], _ availability: UndoAvailability?, folder: URL,
-                             error: String? = nil, ranCommands: Bool = true, isUndoing: Bool = false) -> some View {
-        ChangedFilesCard(files: files, folder: folder, agentName: "Fake", availability: availability,
-                         ranCommands: ranCommands,
-                         isUndoing: isUndoing, undoLocked: isUndoing, error: error, onUndo: {}, onOpen: { _ in })
-    }
-
     // MARK: - History fixture
 
     @Test func historyThreadBuildsInEveryDensity() async throws {
@@ -168,20 +161,6 @@ import Testing
                 #expect(rows.contains { if case .changedFiles = $0 { true } else { false } }, "\(density)")
                 Self.renderRows(of: controller, density: density)
                 Self.host(ThreadView(controller: controller, density: density))
-            }
-        }
-    }
-
-    @Test func historyCardsOfferUndo() async throws {
-        try await Self.withProjectsRoot { root in
-            let controller = await Self.historyController(root: root)
-            let model = controller.model
-            let cards = ThreadRows.build(model: model, density: .summary).compactMap { row -> String? in
-                if case .changedFiles(let turnID, _, _) = row { turnID } else { nil }
-            }
-            #expect(!cards.isEmpty)
-            for turnID in cards {
-                #expect(controller.undoAvailability(turnID: turnID) == .available)
             }
         }
     }
@@ -203,7 +182,7 @@ import Testing
             Issue.record("expected a running work row")
             return
         }
-        #expect(model.turn(id: turnID)?.startedAt != nil)
+        #expect(model.turns.last?.id == turnID)
         #expect(items.contains { if case .tool(_, nil) = $0 { true } else { false } })
     }
 
@@ -249,18 +228,6 @@ import Testing
             DiffLine(kind: .added, text: "y"),
         ]),
     ])
-
-    @Test func cardBuildsForEveryAvailability() {
-        let folder = URL(fileURLWithPath: "/p")
-        let states: [UndoAvailability?] = [nil, .available, .availableFromEarlierReply, .running, .noUndoPoint, .undone,
-                                           .unsupported, .onlyCommands]
-        for state in states {
-            #expect(Self.render(Self.card([Self.change], state, folder: folder)).height > 0,
-                    "\(String(describing: state))")
-        }
-        #expect(Self.render(Self.card([Self.change], .available, folder: folder, error: "No checkpoint",
-                                      isUndoing: true)).height > 0)
-    }
 
     @Test func taskChipsBuild() {
         let start = Date(timeIntervalSince1970: 1_800_000_000)
@@ -594,79 +561,17 @@ import Testing
 
     // MARK: - Copy
 
-    @Test func undoConfirmationText() {
-        let folder = URL(fileURLWithPath: "/p")
-        func plan(_ changed: [String], isKnown: Bool, mustAsk: Bool) -> UndoPlan {
-            UndoPlan(turnID: "turn-1", files: ["/p/a.swift"], changedSince: changed, isKnown: isKnown,
-                     mustAsk: mustAsk, error: nil, turnCount: 1)
-        }
-        let unknown = "Shuttle can't tell whether these files changed since. "
-            + "Restore them to how they were before this reply?"
-        #expect(UndoFlow.confirmation(for: plan(["/p/a.swift", "/p/Sources/b.swift"], isKnown: true, mustAsk: true),
-                                      folder: folder)
-            == "These files changed after this reply: a.swift, Sources/b.swift. Undo restores them too.")
-        #expect(UndoFlow.confirmation(for: plan([], isKnown: false, mustAsk: true), folder: folder) == unknown)
-        #expect(UndoFlow.confirmation(for: plan(["/p/Sources/b.swift", "/p/c.swift"], isKnown: false, mustAsk: true),
-                                      folder: folder)
-            == "Shuttle can't tell whether this reply's files changed since. "
-            + "Later replies also changed: Sources/b.swift, c.swift. Undo restores them too.")
-        let anchored = UndoPlan(turnID: "turn-2", files: ["/p/a.swift", "/p/Sources/b.swift"], changedSince: [],
-                                isKnown: true, mustAsk: true, error: nil, turnCount: 2, anchorTurnID: "turn-1")
-        #expect(UndoFlow.confirmation(for: anchored, folder: folder)
-            == "Undo restores these files: a.swift, Sources/b.swift. "
-            + "This also restores files the reply before it changed.")
-        #expect(UndoFlow.confirmation(for: plan([], isKnown: true, mustAsk: false), folder: folder)
-            == "Restore these files to how they were before this reply?")
-    }
-
-    @Test func anchoredUndoConfirmationNamesFilesChangedSince() {
-        let folder = URL(fileURLWithPath: "/p")
-        func anchored(_ changed: [String], isKnown: Bool) -> UndoPlan {
-            UndoPlan(turnID: "turn-2", files: ["/p/a.swift", "/p/Sources/b.swift"], changedSince: changed,
-                     isKnown: isKnown, mustAsk: true, error: nil, turnCount: 2, anchorTurnID: "turn-1")
-        }
-        let restores = "Undo restores these files: a.swift, Sources/b.swift. "
-            + "This also restores files the reply before it changed."
-        #expect(UndoFlow.confirmation(for: anchored(["/p/Sources/b.swift"], isKnown: true), folder: folder)
-            == restores + " These changed after this reply: Sources/b.swift.")
-        #expect(UndoFlow.confirmation(for: anchored([], isKnown: false), folder: folder)
-            == restores + " Shuttle can't tell whether they changed since.")
-        #expect(UndoFlow.confirmation(for: anchored(["/p/Sources/b.swift"], isKnown: false), folder: folder)
-            == restores + " Shuttle can't tell whether they changed since. Later replies changed: Sources/b.swift.")
-    }
-
-    @Test func agentLinesNameTheEngine() {
-        func lines(_ availability: UndoAvailability) -> [String] {
-            ChangedFilesCard(files: [Self.change], folder: URL(fileURLWithPath: "/p"), agentName: "Fake",
-                             availability: availability, ranCommands: false, isUndoing: false, undoLocked: false,
-                             error: nil, onUndo: {}, onOpen: { _ in }).footnoteLines.map(\.text)
-        }
-        #expect(lines(.availableFromEarlierReply)
-            == ["Fake started this reply, so Undo also restores files the reply before it changed."])
-        #expect(lines(.noUndoPoint) == ["Fake started this reply before any message of yours, so it can't be undone."])
-        #expect(lines(.available) == [])
-    }
-
-    @Test func theCardTellsCommandsFromEdits() {
+    @Test func theCardMarksCommandsAndListsDeletedFilesLast() async throws {
         let command = FileChange(path: "/p/b.swift", isNewFile: false, isFromCommand: true, hunks: [],
                                  lineCount: .unknown)
-        let scratch = FileChange(path: "/tmp/rig/x.sh", isNewFile: true, hunks: [])
-        func card(_ files: [FileChange], _ availability: UndoAvailability?, folder: String = "/p") -> ChangedFilesCard {
-            ChangedFilesCard(files: files, folder: URL(fileURLWithPath: folder), agentName: "Fake",
-                             availability: availability, ranCommands: true, isUndoing: false, undoLocked: false,
-                             error: nil, onUndo: {}, onOpen: { _ in })
-        }
         let deleted = FileChange(path: "/p/old.swift", isNewFile: false, isDeleted: true, hunks: [])
-        #expect(card([scratch, deleted, Self.change, command], .available).orderedFiles
-            == [Self.change, command, deleted, scratch])
-        #expect(card([scratch, command], .available, folder: "/tmp/rig").orderedFiles == [scratch, command])
-        #expect(card([Self.change], .available).footnoteLines.map(\.text)
-            == ["Changes made by commands to other files aren't undone."])
-        #expect(card([Self.change, command], .available).footnoteLines.map(\.text)
-            == ["Undo doesn't restore files changed by commands (terminal icon)."])
-        #expect(card([command], .onlyCommands).footnoteLines.map(\.text)
-            == ["Commands made these changes, so they can't be undone here."])
-        #expect(!card([command], .onlyCommands).offersUndo && card([command], nil).footnoteLines.isEmpty)
+        let card = ChangedFilesCard(files: [deleted, Self.change, command], folder: URL(fileURLWithPath: "/p"),
+                                    onOpen: { _ in })
+        #expect(card.orderedFiles == [Self.change, command, deleted])
+        let host = NSHostingView(rootView: card.frame(width: 600))
+        host.frame = CGRect(origin: .zero, size: host.fittingSize)
+        let texts = try await AccessibilityText.read(in: host)
+        #expect(texts.filter { $0.contains("Changed by a command") }.count == 1, "\(texts)")
     }
 
     @Test func aLongListOfChangedFilesIsFolded() async throws {
@@ -675,9 +580,8 @@ import Testing
                 FileChange(path: "/p/f\(number).swift", isNewFile: false, hunks: [],
                            lineCount: .totals(added: 400, removed: number))
             }
-            return ChangedFilesCard(files: files, folder: URL(fileURLWithPath: "/p"), agentName: "Fake",
-                                    availability: nil, ranCommands: false, isUndoing: false, undoLocked: false,
-                                    error: nil, onUndo: {}, onOpen: { _ in })
+            return ChangedFilesCard(files: files, folder: URL(fileURLWithPath: "/p"),
+                                    onOpen: { _ in })
         }
         #expect(card(4).shownFiles(all: false).count == 4)
         #expect(card(47).shownFiles(all: false).map(\.path) == ["/p/f1.swift", "/p/f2.swift", "/p/f3.swift"])

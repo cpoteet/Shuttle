@@ -248,13 +248,13 @@ func withTempFolder<T>(_ body: (URL) async throws -> T) async throws -> T {
         try await withFakeSession(["FAKE_STDERR": "stop", "FAKE_ENV_LOG": "env.log"]) { _, log, folder in
             #expect(await log.waitUntilFinished())
             let written = try String(contentsOf: folder.appendingPathComponent("env.log"), encoding: .utf8)
-            #expect(written == "checkpointing=1\ntodos=1\nchanges=1\n")
+            #expect(written == "todos=1\nchanges=1\n")
         }
         try await withFakeSession(["FAKE_STDERR": "stop", "FAKE_ENV_LOG": "env.log",
                                    "CLAUDE_CODE_ENABLE_TODO_TOOLS": "0"]) { _, log, folder in
             #expect(await log.waitUntilFinished())
             let written = try String(contentsOf: folder.appendingPathComponent("env.log"), encoding: .utf8)
-            #expect(written == "checkpointing=1\ntodos=0\nchanges=1\n")
+            #expect(written == "todos=0\nchanges=1\n")
         }
     }
 
@@ -695,7 +695,7 @@ func withTempFolder<T>(_ body: (URL) async throws -> T) async throws -> T {
         ]
         let capabilities = EngineCapabilities(acceptsInputMidTurn: true, canInterrupt: true, canStopTasks: true,
                                               changesModelInPlace: true, changesEffortInPlace: true,
-                                              canUndoFiles: true, permissionModes: modes,
+                                              permissionModes: modes,
                                               modesWithoutAsking: ["bypassPermissions"], supportsFastMode: true,
                                               attachmentKinds: [.image, .document, .file], addsFoldersInPlace: true,
                                               noFolderModes: ["default", "plan"], opensAhead: true, canSendNow: true,

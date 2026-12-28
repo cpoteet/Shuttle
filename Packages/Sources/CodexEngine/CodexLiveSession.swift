@@ -14,7 +14,6 @@ actor CodexLiveSession: LiveSession {
     private let continuation: AsyncStream<EngineEvent>.Continuation
     private let threadID: String
     private let folder: URL
-    private let isResumed: Bool
     private let hasNoFolder: Bool
     private let instructions: String
     /// Set by `terminateNow()`: the exit it causes is not a failure.
@@ -28,10 +27,8 @@ actor CodexLiveSession: LiveSession {
     private var pending = CodexPendingSettings()
     /// Picks the server took but has not reported yet.
     private var unreported = CodexPendingSettings()
-    private var undo: CodexUndo
     /// nil without a folder of the user's.
     private var commandChanges: CodexCommandChanges?
-    private var hasReadHistory = false
     /// Plans and questions waiting for the user.
     private var openCards: [String: ApprovalRequest] = [:]
     /// Named by the answer that started it, until `turn/started` or `turn/completed` is read.
@@ -96,12 +93,10 @@ actor CodexLiveSession: LiveSession {
         self.cliVersion = cliVersion
         self.threadID = threadID
         self.folder = request.folder
-        self.isResumed = request.resumeSessionID != nil || request.copiedSessionID != nil
         self.hasNoFolder = request.hasNoFolder
         instructions = Self.instructions(request, lists)
         self.lists = lists
         mapper = CodexEventMapper(threadID: threadID, hasNoFolder: request.hasNoFolder)
-        undo = CodexUndo(undoneMessageIDs: request.undoneMessageIDs)
     }
 
     deinit {
@@ -684,21 +679,6 @@ actor CodexLiveSession: LiveSession {
         try checkIsRunning()
     }
 
-    // MARK: - Undo
-
-    // See docs/notes/implementation-notes.md#codex-undo
-    func undoFiles(before messageID: UUID, preview: Bool) async throws -> FileUndo {
-        try checkIsRunning()
-        if isResumed, !hasReadHistory, !undo.knows(messageID) {
-            let pages = try await connection.pages("thread/turns/list", [
-                "threadId": .string(threadID), "itemsView": "full", "sortDirection": "asc",
-            ])
-            if !hasReadHistory { undo.addHistory(pages.flatMap { $0["data"]?.arrayValue ?? [] }) }
-            hasReadHistory = true
-        }
-        return undo.undo(before: messageID, preview: preview, folder: folder.path)
-    }
-
     // See docs/notes/implementation-notes.md#forking-and-going-back
     func goBack(before messageID: UUID, past later: [UUID]) async throws -> WentBack {
         try checkIsRunning()
@@ -792,7 +772,6 @@ actor CodexLiveSession: LiveSession {
             completionsDuringStop[Self.itemID(params)] = item
         case .notification(let method, let params):
             let isMine = params["threadId"]?.stringValue == threadID
-            if isMine { recordForUndo(method, params) }
             if isMine { commandChanges?.note(method, params) }
             if isMine, method == "thread/settings/updated" { unreported = CodexPendingSettings() }
             emit(pending.replacing(in: mapper.map(item)))
@@ -824,12 +803,6 @@ actor CodexLiveSession: LiveSession {
 
     private static func itemID(_ params: JSONValue) -> String {
         params["item"]?["id"]?.stringValue ?? ""
-    }
-
-    private func recordForUndo(_ method: String, _ params: JSONValue) {
-        guard method == "item/started" || method == "item/completed", let item = params["item"],
-              let turnID = params["turnId"]?.stringValue else { return }
-        undo.note(item: item, turnID: turnID, completed: method == "item/completed")
     }
 
     private func turnCompleted(_ id: String?) {

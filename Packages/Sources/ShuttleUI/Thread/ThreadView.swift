@@ -1,4 +1,4 @@
-// Copied from Clarc (https://github.com/ttnear/Clarc), Packages/Sources/ClarcChatKit/MessageListView.swift, Apache License 2.0. Changed: rows from ThreadRows, Shuttle rows, footer and undo flow, no older-message fold, session fade, web preview or empty state.
+// Copied from Clarc (https://github.com/ttnear/Clarc), Packages/Sources/ClarcChatKit/MessageListView.swift, Apache License 2.0. Changed: rows from ThreadRows, Shuttle rows, footer, no older-message fold, session fade, web preview or empty state.
 
 import ShuttleCore
 import SwiftUI
@@ -26,7 +26,6 @@ public struct ThreadView: View {
     @State private var rowToggles = RowToggleRelay()
     @State private var imageRelay = ImageRelay()
     @State private var stackChoice = ThreadStackChoice()
-    @State private var undo = UndoFlow()
     @State private var shownImage: ShownImage?
     @State private var viewport = CGSize(width: 680, height: 520)
     @State private var ride = EndRide()
@@ -163,7 +162,6 @@ public struct ThreadView: View {
         }
         .onChange(of: ObjectIdentifier(controller)) {
             jump.cancel()
-            undo = UndoFlow()
             shownImage = nil
             scrollPosition = ScrollPosition(edge: .bottom)
             follow = ScrollFollow()
@@ -172,12 +170,6 @@ public struct ThreadView: View {
         .sheet(item: $shownImage) { shown in
             ImageViewer(attachment: shown.attachment, source: shown.source,
                         size: CGSize(width: max(420, viewport.width - 80), height: max(320, viewport.height - 60)))
-        }
-        .alert("Undo this reply?", isPresented: undo.isConfirmingBinding, presenting: undo.confirming) { plan in
-            Button("Undo", role: .destructive) { undo.confirm(plan, controller: controller) }
-            Button("Cancel", role: .cancel) { undo.cancel() }
-        } message: { plan in
-            Text(verbatim: UndoFlow.confirmation(for: plan, folder: controller.request.folder))
         }
     }
 
@@ -194,16 +186,15 @@ public struct ThreadView: View {
     private func rowView(_ row: ThreadRow, place: RowPlace, running: RunningTurn, isWaiting: Bool, canContinue: Bool,
                          flight: SendFlight?) -> some View {
         ThreadRowView(row: row, thread: ObjectIdentifier(controller), folder: controller.request.folder,
-                      agentName: controller.agentName, skillNames: skillNames,
+                      skillNames: skillNames,
                       isRunning: row.itemID.map(running.itemIDs.contains) ?? false, isWaiting: isWaiting,
                       streamingItemID: row.isRunningNow(running) ? running.streamingItemID : nil,
-                      undo: undoState(of: row), sendNow: sendNowState(of: row), flight: flight,
+                      sendNow: sendNowState(of: row), flight: flight,
                       folderThread: folderThread, isLinked: row.sessionLine.map(otherSessions.isLinked) ?? false,
                       isNew: row.sessionLine.map { "session-" + $0.id == model.newItemID } ?? false,
                       canContinue: canContinue, place: place, replyHover: replyHover, editor: editor,
                       actions: ThreadRowActions(bytes: bytes(of:), openImage: open, openFile: onOpenFile,
                                                 showTask: onShowTask,
-                                                undo: { undo.start(turnID: $0, controller: controller) },
                                                 allowBlocked: { id in Task { await controller.allowBlocked(id) } },
                                                 sendNow: { Task { await controller.sendNow() } },
                                                 otherSessions: otherSessions, edit: beginEdit,
@@ -255,12 +246,6 @@ public struct ThreadView: View {
     private func sendNowState(of row: ThreadRow) -> SendNowState? {
         guard case .user(_, _, _, _, isQueued: true, _) = row, controller.canSendNow else { return nil }
         return model.isSendingNow ? .sending : .offered
-    }
-
-    private func undoState(of row: ThreadRow) -> RowUndoState? {
-        guard case .changedFiles(let turnID, _, _) = row else { return nil }
-        return RowUndoState(availability: controller.undoAvailability(turnID: turnID),
-                            isUndoing: undo.busyTurnID == turnID, isLocked: undo.isBusy, error: undo.errors[turnID])
     }
 
     private func bytes(of attachment: ThreadAttachment) -> Data? {
@@ -384,19 +369,11 @@ public struct ThreadView: View {
 
 // MARK: - Rows
 
-private struct RowUndoState: Equatable {
-    let availability: UndoAvailability?
-    let isUndoing: Bool
-    let isLocked: Bool
-    let error: String?
-}
-
 private struct ThreadRowActions {
     let bytes: (ThreadAttachment) -> Data?
     let openImage: (ThreadAttachment) -> Void
     let openFile: (FileChange) -> Void
     let showTask: (String) -> Void
-    let undo: (String) -> Void
     let allowBlocked: (String) -> Void
     let sendNow: () -> Void
     let otherSessions: OtherSessions
@@ -452,12 +429,10 @@ private struct ThreadRowView: View, Equatable {
     let row: ThreadRow
     let thread: ObjectIdentifier
     let folder: URL
-    let agentName: String
     let skillNames: Set<String>
     let isRunning: Bool
     let isWaiting: Bool
     let streamingItemID: String?
-    let undo: RowUndoState?
     let sendNow: SendNowState?
     let flight: SendFlight?
     let folderThread: FolderThread
@@ -472,8 +447,8 @@ private struct ThreadRowView: View, Equatable {
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.row == rhs.row && lhs.thread == rhs.thread && lhs.isRunning == rhs.isRunning
             && lhs.isWaiting == rhs.isWaiting && lhs.streamingItemID == rhs.streamingItemID
-            && lhs.undo == rhs.undo && lhs.sendNow == rhs.sendNow && lhs.flight === rhs.flight
-            && lhs.folder == rhs.folder && lhs.agentName == rhs.agentName && lhs.skillNames == rhs.skillNames
+            && lhs.sendNow == rhs.sendNow && lhs.flight === rhs.flight
+            && lhs.folder == rhs.folder && lhs.skillNames == rhs.skillNames
             && lhs.folderThread == rhs.folderThread && lhs.isLinked == rhs.isLinked && lhs.isNew == rhs.isNew
             && lhs.canContinue == rhs.canContinue && lhs.place == rhs.place
     }
@@ -507,11 +482,8 @@ private struct ThreadRowView: View, Equatable {
         case .work(_, let summary, let items, let isRunning, let startedAt):
             WorkSummaryView(summary: summary, items: items, isRunning: isRunning, isWaiting: isWaiting,
                             streamingItemID: streamingItemID, startedAt: startedAt, folder: folder)
-        case .changedFiles(let turnID, let files, let ranCommands):
-            ChangedFilesCard(files: files, folder: folder, agentName: agentName, availability: undo?.availability,
-                             ranCommands: ranCommands, isUndoing: undo?.isUndoing ?? false,
-                             undoLocked: undo?.isLocked ?? false, error: undo?.error,
-                             onUndo: { actions.undo(turnID) }, onOpen: actions.openFile)
+        case .changedFiles(_, let files):
+            ChangedFilesCard(files: files, folder: folder, onOpen: actions.openFile)
         case .notice(let id, let kind, let text):
             NoticeRowView(kind: kind, text: text) { actions.allowBlocked(id.replacing(/^notice-/, with: "")) }
         case .commandOutput(_, let text):
@@ -874,113 +846,5 @@ extension [ThreadRow] {
             }
         }
         return nil
-    }
-}
-
-// MARK: - Undo
-
-/// Thread-wide, so a card that scrolls away and back cannot start a second rewind.
-@MainActor @Observable
-final class UndoFlow {
-    private enum Phase: Equatable {
-        case idle
-        case planning(String)
-        case confirming(UndoPlan)
-        case undoing(String)
-    }
-
-    private var phase = Phase.idle
-    private(set) var errors: [String: String] = [:]
-
-    var isBusy: Bool { phase != .idle }
-
-    var busyTurnID: String? {
-        switch phase {
-        case .idle: nil
-        case .planning(let id), .undoing(let id): id
-        case .confirming(let plan): plan.turnID
-        }
-    }
-
-    var confirming: UndoPlan? {
-        if case .confirming(let plan) = phase { plan } else { nil }
-    }
-
-    var isConfirmingBinding: Binding<Bool> {
-        Binding(get: { self.confirming != nil }, set: { shown in
-            if !shown, self.confirming != nil { self.phase = .idle }
-        })
-    }
-
-    func start(turnID: String, controller: SessionController) {
-        guard phase == .idle else { return }
-        phase = .planning(turnID)
-        errors[turnID] = nil
-        Task {
-            let plan = await controller.planUndo(turnID: turnID)
-            if let error = plan.error {
-                finish(turnID, error: error)
-            } else if plan.mustAsk {
-                phase = .confirming(plan)
-            } else {
-                await run(plan, controller: controller)
-            }
-        }
-    }
-
-    func confirm(_ plan: UndoPlan, controller: SessionController) {
-        phase = .undoing(plan.turnID)
-        Task { await run(plan, controller: controller) }
-    }
-
-    func cancel() {
-        if confirming != nil { phase = .idle }
-    }
-
-    private func run(_ plan: UndoPlan, controller: SessionController) async {
-        phase = .undoing(plan.turnID)
-        switch await controller.undo(plan) {
-        case .restored:
-            finish(plan.turnID, error: nil)
-        case .changed(let fresh):
-            if let error = fresh.error { finish(plan.turnID, error: error) } else { phase = .confirming(fresh) }
-        case .failed:
-            finish(plan.turnID, error: controller.model.lastError ?? "These changes couldn't be undone.")
-        }
-    }
-
-    private func finish(_ turnID: String, error: String?) {
-        errors[turnID] = error
-        phase = .idle
-    }
-
-    nonisolated static func confirmation(for plan: UndoPlan, folder: URL) -> String {
-        func names(_ paths: [String]) -> String {
-            paths.map { FilePaths.display($0, in: folder) }.joined(separator: ", ")
-        }
-        let alsoEarlier = "This also restores files the reply before it changed."
-        if plan.undoesEarlierReply {
-            var text = alsoEarlier
-            if !plan.files.isEmpty { text = "Undo restores these files: \(names(plan.files)). \(alsoEarlier)" }
-            if !plan.isKnown {
-                text += " Shuttle can't tell whether they changed since."
-                if !plan.changedSince.isEmpty { text += " Later replies changed: \(names(plan.changedSince))." }
-            } else if !plan.changedSince.isEmpty {
-                text += " These changed after this reply: \(names(plan.changedSince))."
-            }
-            return text
-        }
-        if !plan.isKnown {
-            if plan.changedSince.isEmpty {
-                return "Shuttle can't tell whether these files changed since. "
-                    + "Restore them to how they were before this reply?"
-            }
-            return "Shuttle can't tell whether this reply's files changed since. "
-                + "Later replies also changed: \(names(plan.changedSince)). Undo restores them too."
-        }
-        if !plan.changedSince.isEmpty {
-            return "These files changed after this reply: \(names(plan.changedSince)). Undo restores them too."
-        }
-        return "Restore these files to how they were before this reply?"
     }
 }

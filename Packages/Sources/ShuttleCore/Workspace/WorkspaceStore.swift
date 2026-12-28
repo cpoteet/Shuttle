@@ -54,8 +54,6 @@ struct WorkspaceState: Codable, Equatable {
     var noFolderIndex = 0
     /// By session id.
     var titles: [String: String] = [:]
-    /// By session id: the user message ids whose replies were undone.
-    var undone: [String: [UUID]] = [:]
     /// By session id.
     var sessionSettings: [String: SessionSettings] = [:]
     /// Newest first.
@@ -93,7 +91,6 @@ struct WorkspaceState: Codable, Equatable {
         projects = try container.decodeIfPresent([Project].self, forKey: .projects) ?? []
         noFolderIndex = (try? container.decodeIfPresent(Int.self, forKey: .noFolderIndex)) ?? 0
         titles = try container.decodeIfPresent([String: String].self, forKey: .titles) ?? [:]
-        undone = try container.decodeIfPresent([String: [UUID]].self, forKey: .undone) ?? [:]
         sessionSettings = try container.decodeIfPresent([String: SessionSettings].self, forKey: .sessionSettings) ?? [:]
         recentFolders = try container.decodeIfPresent([URL].self, forKey: .recentFolders) ?? []
         aliases = (try? container.decodeIfPresent([String: String].self, forKey: .aliases)) ?? [:]

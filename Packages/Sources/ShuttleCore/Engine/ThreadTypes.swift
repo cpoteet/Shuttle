@@ -63,7 +63,7 @@ public struct FileChange: Sendable, Equatable {
     public let path: String
     public let isNewFile: Bool
     public let isDeleted: Bool
-    /// Changed by a command, so the agent's own undo doesn't cover it.
+    /// Changed by a command and not by the agent's edit tools.
     public let isFromCommand: Bool
     public let hunks: [DiffHunk]
     public let lineCount: LineCount

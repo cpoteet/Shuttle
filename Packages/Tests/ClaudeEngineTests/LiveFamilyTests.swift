@@ -101,23 +101,6 @@ struct LiveFamilyTests {
         throw NotSeen(description: "\(what) didn't come in 90 s")
     }
 
-    /// What Shuttle sends for another session is a message to the CLI too, so its edits can be undone.
-    @Test(.enabled(if: LiveClaudeTests.enabled), .timeLimit(.minutes(3)))
-    func editsAfterABriefCanBeUndone() async throws {
-        try await withWorkspace("undo") { workspace, project in
-            let session = try await session(in: workspace, project)
-            await session.controller.setPermissionMode("acceptEdits")
-            #expect(await session.controller.deliver(brief: "Create the file note.txt here with the Write tool, holding the "
-                + "word plum. Then reply with the single word done.", from: "none", titled: "Parent"))
-            try await value("the edit") { settled(session.controller) ? true : nil }
-            let turn = try #require(session.controller.model.turns.last)
-            #expect(session.controller.undoAvailability(turnID: turn.id) == .available)
-            let plan = await session.controller.planUndo(turnID: turn.id)
-            #expect(plan.error == nil && plan.files.count == 1, "\(plan)")
-            print("LIVE family: a brief is an undo point")
-        }
-    }
-
     // MARK: - Setup
 
     private func session(in workspace: Workspace, _ project: Project) async throws

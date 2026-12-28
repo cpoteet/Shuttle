@@ -11,7 +11,7 @@ private struct SavedSessions: AgentEngine {
         EngineDescriptor(id: EngineID(rawValue: "saved"), displayName: "Agent", cliName: "agent",
                          capabilities: EngineCapabilities(
                             acceptsInputMidTurn: false, canInterrupt: false, canStopTasks: false,
-                            changesModelInPlace: false, changesEffortInPlace: false, canUndoFiles: false,
+                            changesModelInPlace: false, changesEffortInPlace: false,
                             permissionModes: [], supportsFastMode: false, attachmentKinds: [],
                             addsFoldersInPlace: false), bundledCatalog: .empty)
     }

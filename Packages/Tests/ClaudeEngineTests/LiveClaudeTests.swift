@@ -602,7 +602,7 @@ import UniformTypeIdentifiers
         }
     }
 
-    // MARK: - Thread, undo and history
+    // MARK: - Thread and history
 
     @Test(.enabled(if: enabled), .timeLimit(.minutes(3)))
     func streamsTextInPieces() async throws {
@@ -616,40 +616,6 @@ import UniformTypeIdentifiers
             print("LIVE| assistantText updates per row before turnFinished: \(updates)")
             #expect(updates.values.contains { $0 >= 5 }, "updates per row: \(updates)")
             #expect(turn.reply.split(whereSeparator: \.isWhitespace).count >= 100, "reply: \(turn.reply)")
-        }
-    }
-
-    @Test(.enabled(if: enabled), .timeLimit(.minutes(3)))
-    func undoRestoresAReplysFiles() async throws {
-        try await withLiveSession("undo", run: "p3-live", mode: "auto",
-                                  extraArguments: ["--allowedTools", "Read,Write,Edit"]) { session, log, folder in
-            let file = folder.appendingPathComponent("a.txt")
-            let one = try await Self.runTurn(session, log, "Use the Write tool to create the file a.txt containing "
-                + "exactly v1 and nothing else. Do not use the Bash tool. Then reply with the single word done.",
-                decide: Self.unexpected)
-            #expect(one.outcome == .completed)
-            let v1 = try String(contentsOf: file, encoding: .utf8)
-            #expect(v1.trimmingCharacters(in: .whitespacesAndNewlines) == "v1")
-
-            let two = try await Self.runTurn(session, log, "Use the Edit tool to change the content of a.txt from v1 "
-                + "to v2. Do not use the Bash tool. Then reply with the single word done.", decide: Self.unexpected)
-            #expect(two.outcome == .completed)
-            let kinds = two.events.compactMap { if case .toolCall(let call) = $0 { call.kind } else { nil } }
-            #expect(kinds.contains(.edit) && !kinds.contains(.command), "turn 2 tools: \(kinds)")
-            #expect(try String(contentsOf: file, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines) == "v2")
-
-            let preview = try await session.undoFiles(before: two.input.id, preview: true)
-            print("LIVE| undo preview: \(preview)")
-            #expect(preview.canUndo && preview.error == nil)
-            #expect(preview.files.count == 1 && preview.files.allSatisfy { $0.hasSuffix("/a.txt") || $0 == "a.txt" },
-                    "preview files: \(preview.files)")
-            #expect(try String(contentsOf: file, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines) == "v2",
-                    "the preview changed a.txt")
-
-            let undo = try await session.undoFiles(before: two.input.id, preview: false)
-            print("LIVE| undo: \(undo)")
-            #expect(undo.canUndo && undo.error == nil && undo.files.isEmpty)
-            #expect(try String(contentsOf: file, encoding: .utf8) == v1)
         }
     }
 
@@ -812,12 +778,11 @@ import UniformTypeIdentifiers
             #expect(try await !Self.reply(in: fork).contains("TANGERINE"), "a copied message can be edited")
             await fork.close()
 
-            #expect(await controller.filesToUndo(from: second).count == 1)
-            #expect(await controller.resend(second, text: question, undoing: true) == .sent)
+            #expect(await controller.resend(second, text: question) == .sent)
             let edited = try await Self.reply(in: controller)
             print("LIVE[fork-edit]| after the edit it knows: \(edited)")
             #expect(edited.contains("TANGERINE") && !edited.contains("WALNUT") && !edited.contains("PAPAYA"))
-            #expect(!FileManager.default.fileExists(atPath: file.path))
+            #expect(FileManager.default.fileExists(atPath: file.path))
         } catch {
             await controller.close()
             throw error

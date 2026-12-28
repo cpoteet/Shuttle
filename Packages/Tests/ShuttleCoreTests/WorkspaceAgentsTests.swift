@@ -41,9 +41,6 @@ final class AgentsFakeSession: LiveSession {
     }
     func perform(_ control: SessionControl) async throws { performed.withLock { $0.append(control) } }
     func respond(to requestID: String, with decision: ApprovalDecision) async throws {}
-    func undoFiles(before messageID: UUID, preview: Bool) async throws -> FileUndo {
-        FileUndo(canUndo: false, files: [], error: nil)
-    }
     func makeTitle(for message: String) async throws -> String? { try await titles.title(for: message) }
     func close() async {
         closes.withLock { $0 += 1 }
@@ -175,7 +172,7 @@ final class AgentsFakeEngine: AgentEngine {
             id: id, displayName: displayName, cliName: id.rawValue,
             capabilities: EngineCapabilities(acceptsInputMidTurn: false, canInterrupt: false, canStopTasks: false,
                                              changesModelInPlace: false, changesEffortInPlace: false,
-                                             canUndoFiles: false, permissionModes: [],
+                                             permissionModes: [],
                                              modesWithoutAsking: modesWithoutAsking, supportsFastMode: true,
                                              attachmentKinds: [], addsFoldersInPlace: false,
                                              assignsSessionIDs: assignsSessionIDs, noFolderModes: noFolderModes,
@@ -529,7 +526,6 @@ final class WorkspaceAgentsTests {
                                                startedAt: nil)))
         await waitUntil { controller.model.tasks.count == 1 }
         let messageID = UUID()
-        controller.onUndone?([messageID])
         await workspace.activityWritten()
         engine.list("agent-1", in: folderA)
         engine.setHistory(Self.editTurn(messageID), of: "agent-1")
@@ -543,7 +539,7 @@ final class WorkspaceAgentsTests {
         #expect(again.request.resumeSessionID == "agent-1")
         #expect(again.request.model == "chosen-model")
         #expect(again.model.tasks.map(\.id) == ["t1"])
-        #expect(again.model.turns.map(\.isUndone) == [true])
+        #expect(again.model.turns.map(\.userMessageID) == [messageID])
         reloaded.terminateAllNow()
     }
 

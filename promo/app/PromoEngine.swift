@@ -208,9 +208,6 @@ nonisolated final class PromoLiveSession: LiveSession {
     // MARK: - Unused
 
     func perform(_ control: SessionControl) async throws {}
-    func undoFiles(before messageID: UUID, preview: Bool) async throws -> FileUndo {
-        FileUndo(canUndo: false, files: [], error: nil)
-    }
     func close() async { terminateNow() }
     func terminateNow() {
         running.withLock { $0?.cancel() }

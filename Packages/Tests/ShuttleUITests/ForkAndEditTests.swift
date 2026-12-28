@@ -14,7 +14,7 @@ private struct SavedEngine: AgentEngine {
         EngineDescriptor(id: EngineID(rawValue: "saved"), displayName: "Agent", cliName: "agent",
                          capabilities: EngineCapabilities(
                             acceptsInputMidTurn: true, canInterrupt: true, canStopTasks: true, changesModelInPlace: true,
-                            changesEffortInPlace: true, canUndoFiles: true, permissionModes: [], supportsFastMode: false,
+                            changesEffortInPlace: true, permissionModes: [], supportsFastMode: false,
                             attachmentKinds: [], addsFoldersInPlace: false, canGoBack: true), bundledCatalog: .empty)
     }
     func availability() async -> EngineAvailability { .missing(cliName: "agent") }
@@ -186,19 +186,6 @@ private struct SavedEngine: AgentEngine {
         #expect(MessageEditText.running(isReplying: false, tasks: 0) == nil)
         #expect(MessageEditText.running(isReplying: true, tasks: 2)
             == "Sending stops the reply that is running. Background tasks go on and report here.")
-        #expect(MessageEditText.undo(files: 1) == "Also undo changes to 1 file")
-        #expect(MessageEditText.undo(files: 4) == "Also undo changes to 4 files")
-    }
-
-    @Test func aWarningNamesTheFiles() {
-        func plan(isKnown: Bool) -> UndoPlan {
-            UndoPlan(turnID: "t", files: ["/tmp/project/a.swift", "/tmp/project/b.swift"],
-                     changedSince: ["/tmp/project/b.swift"], isKnown: isKnown, mustAsk: true, error: nil, turnCount: 1)
-        }
-        let known = MessageEditText.warning(plan(isKnown: true), folder: Self.folder)
-        #expect(known.contains("b.swift") && !known.contains("a.swift"))
-        let unknown = MessageEditText.warning(plan(isKnown: false), folder: Self.folder)
-        #expect(unknown.contains("can’t tell") && unknown.contains("a.swift, b.swift"))
     }
 
     @Test(.timeLimit(.minutes(1)))
@@ -277,7 +264,6 @@ private struct SavedEngine: AgentEngine {
         let edit = MessageEdit()
         edit.begin(try #require(controller.model.message(Self.ids[1])))
         try await Self.picture("edit", ThreadView(controller: controller, density: .summary, forks: forks, edit: edit))
-        edit.undoesFiles = true
         await edit.send(to: controller, intake: nil)
         try await Self.picture("edit-failed", ThreadView(controller: controller, density: .summary, forks: forks,
                                                          edit: edit))

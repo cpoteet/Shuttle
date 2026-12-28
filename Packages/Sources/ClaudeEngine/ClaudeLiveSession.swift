@@ -245,14 +245,6 @@ actor ClaudeLiveSession: LiveSession {
         _ = try? await sendControl(.sendNow) { try ClaudeControl.requestLine(id: $0, .sendNow) }
     }
 
-    // See docs/notes/implementation-notes.md#undo
-    func undoFiles(before messageID: UUID, preview: Bool) async throws -> FileUndo {
-        let payload = try await sendControl(nil) {
-            try ClaudeControl.rewindFilesLine(id: $0, userMessageID: messageID, preview: preview)
-        }
-        return ClaudeControl.fileUndo(from: payload, preview: preview)
-    }
-
     // See docs/notes/implementation-notes.md#forking-and-going-back
     func goBack(before messageID: UUID, past later: [UUID]) async throws -> WentBack {
         var reached: UUID?

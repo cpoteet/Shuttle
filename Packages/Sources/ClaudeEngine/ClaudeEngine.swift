@@ -40,7 +40,7 @@ public struct ClaudeEngine: AgentEngine {
         id: .claude, displayName: "Claude Code", cliName: "claude",
         capabilities: EngineCapabilities(
             acceptsInputMidTurn: true, canInterrupt: true, canStopTasks: true,
-            changesModelInPlace: true, changesEffortInPlace: true, canUndoFiles: true,
+            changesModelInPlace: true, changesEffortInPlace: true,
             permissionModes: [
                 PermissionModeOption(id: "default", name: "Manual", summary: "Asks before edits and most commands"),
                 PermissionModeOption(id: "acceptEdits", name: "Accept edits",
@@ -153,7 +153,6 @@ public struct ClaudeEngine: AgentEngine {
     static func launchEnvironment(_ inherited: [String: String],
                                   purpose: ClaudeLiveSession.Purpose) -> [String: String] {
         var environment = inherited
-        environment["CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING"] = "1"
         environment["CLAUDE_CODE_ENABLE_TODO_TOOLS"] = "1"
         environment["CLAUDE_CODE_BASH_EDIT_DIFF"] = "1"
         // See docs/notes/implementation-notes.md#publishing-pages

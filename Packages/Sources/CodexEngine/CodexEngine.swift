@@ -11,7 +11,7 @@ public struct CodexEngine: AgentEngine {
         id: .codex, displayName: "Codex", cliName: "codex",
         capabilities: EngineCapabilities(
             acceptsInputMidTurn: true, canInterrupt: true, canStopTasks: true, changesModelInPlace: true,
-            changesEffortInPlace: true, canUndoFiles: true,
+            changesEffortInPlace: true,
             permissionModes: CodexModes.options(profiles: nil, collaborationModes: nil), supportsFastMode: true,
             attachmentKinds: [.image], addsFoldersInPlace: true, reportsBackgroundTasks: true, reportsPlanUsage: true,
             assignsSessionIDs: true, noFolderModes: CodexNoFolder.modes, savesCopiesAtOpen: true, canGoBack: true,

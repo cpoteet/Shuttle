@@ -7,10 +7,7 @@ public final class MessageEdit {
     public private(set) var messageID: UUID?
     private(set) var draft = ComposerDraft()
     private(set) var isSending = false
-    /// Files changed since the agent's edits, or may have: the next Send goes on.
-    private(set) var warning: UndoPlan?
     private(set) var problem: String?
-    var undoesFiles = false { didSet { warning = nil } }
 
     @ObservationIgnored var onClose: () -> Void = {}
 
@@ -22,7 +19,6 @@ public final class MessageEdit {
         draft = ComposerDraft()
         draft.text = message.text
         draft.append(message.attachments)
-        undoesFiles = false
         problem = nil
     }
 
@@ -33,7 +29,6 @@ public final class MessageEdit {
 
     private func close() {
         messageID = nil
-        warning = nil
         problem = nil
         onClose()
     }
@@ -61,10 +56,8 @@ public final class MessageEdit {
                 return
             }
         }
-        switch await controller.resend(messageID, text: text, attachments: attachments, undoing: undoesFiles,
-                                       confirmed: warning) {
+        switch await controller.resend(messageID, text: text, attachments: attachments) {
         case .sent: close()
-        case .mustConfirm(let plan): warning = plan
         case .failed(let reason): problem = reason
         }
     }
@@ -85,18 +78,5 @@ nonisolated enum MessageEditText {
         let background = tasks > 0 ? "Background tasks go on and report here." : nil
         let text = [reply, background].compactMap(\.self).joined(separator: " ")
         return text.isEmpty ? nil : text
-    }
-
-    static func undo(files: Int) -> String { "Also undo changes to \(files == 1 ? "1 file" : "\(files) files")" }
-
-    static func warning(_ plan: UndoPlan, folder: URL) -> String {
-        func names(_ paths: [String]) -> String {
-            paths.map { FilePaths.display($0, in: folder) }.joined(separator: ", ")
-        }
-        guard plan.isKnown else {
-            return "Shuttle can’t tell whether these files changed after the reply: \(names(plan.files)). "
-                + "Any later changes are undone too."
-        }
-        return "Changed after the reply: \(names(plan.changedSince)). Those changes are undone too."
     }
 }

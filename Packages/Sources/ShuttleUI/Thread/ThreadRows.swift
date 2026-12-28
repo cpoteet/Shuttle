@@ -8,7 +8,7 @@ public nonisolated enum ThreadRow: Identifiable, Equatable, Sendable {
               sentAt: Date? = nil)
     case item(ThreadItem)
     case work(turnID: String, summary: WorkSummary, items: [ThreadItem], isRunning: Bool, startedAt: Date)
-    case changedFiles(turnID: String, files: [FileChange], ranCommands: Bool)
+    case changedFiles(turnID: String, files: [FileChange])
     case notice(id: String, kind: NoticeKind, text: String)
     case commandOutput(id: String, text: String)
     case taskChips(turnID: String, chips: [TaskChip])
@@ -24,7 +24,7 @@ public nonisolated enum ThreadRow: Identifiable, Equatable, Sendable {
         case .user(let id, _, _, _, _, _): id.uuidString
         case .item(let item): item.id
         case .work(let turnID, _, let items, _, _): "work-" + turnID + "-" + (items.first?.id ?? "")
-        case .changedFiles(let turnID, _, _): "files-" + turnID
+        case .changedFiles(let turnID, _): "files-" + turnID
         case .notice(let id, _, _): id
         case .commandOutput(let id, _): id
         case .taskChips(let turnID, _): "tasks-" + turnID
@@ -100,7 +100,7 @@ public enum ThreadRows {
             if let toolCallID = task.toolCallID { chipsByToolCall[toolCallID, default: []].append(TaskChip(task)) }
         }
         let plans = model.turns.indices.map { index in
-            TurnPlan(turn: model.turns[index], items: itemsByTurn[index], density: density,
+            TurnPlan(turn: model.turns[index], items: itemsByTurn[index], folder: model.folder, density: density,
                      isRunning: index == model.turns.count - 1 && model.isTurnRunning
                          && model.turns[index].outcome == nil,
                      chipsByToolCall: chipsByToolCall)
@@ -146,8 +146,7 @@ public enum ThreadRows {
             guard seen[index] == itemsByTurn[index].count else { continue }
             if !plan.chips.isEmpty { rows.append(.taskChips(turnID: plan.turn.id, chips: plan.chips)) }
             if !plan.changedFiles.isEmpty {
-                rows.append(.changedFiles(turnID: plan.turn.id, files: plan.changedFiles,
-                                          ranCommands: plan.ranCommands))
+                rows.append(.changedFiles(turnID: plan.turn.id, files: plan.changedFiles))
             }
             let next = model.turns.indices[(index + 1)...]
                 .first { model.turns[$0].origin == .user || !itemsByTurn[$0].isEmpty }
@@ -207,17 +206,17 @@ private struct TurnPlan {
 
     let turn: TurnRecord
     let changedFiles: [FileChange]
-    let ranCommands: Bool
     let chips: [TaskChip]
+    private let folder: URL?
     private let isRunning: Bool
     private let dispositions: [String: Disposition]
 
-    init(turn: TurnRecord, items: [ThreadItem], density: ThreadDensity, isRunning: Bool,
+    init(turn: TurnRecord, items: [ThreadItem], folder: URL?, density: ThreadDensity, isRunning: Bool,
          chipsByToolCall: [String: [TaskChip]]) {
         self.turn = turn
+        self.folder = folder
         self.isRunning = isRunning
-        changedFiles = ChangedFiles.shown(items)
-        ranCommands = items.contains { if case .tool(let call, _) = $0 { call.kind == .command } else { false } }
+        changedFiles = ChangedFiles.shown(items, in: folder)
         chips = chipsByToolCall.isEmpty ? [] : items.flatMap { item -> [TaskChip] in
             if case .tool(let call, _) = item { chipsByToolCall[call.id] ?? [] } else { [] }
         }
@@ -230,7 +229,8 @@ private struct TurnPlan {
 
     /// The turn's time is all it knows, so only a row that holds all its work names it.
     func workRow(of items: [ThreadItem], isActive: Bool, isOnly: Bool) -> ThreadRow {
-        .work(turnID: turn.id, summary: WorkSummary(items: items, durationMs: isOnly ? turn.durationMs : nil),
+        .work(turnID: turn.id,
+              summary: WorkSummary(items: items, durationMs: isOnly ? turn.durationMs : nil, folder: folder),
               items: items, isRunning: isRunning && isActive, startedAt: turn.startedAt)
     }
 

@@ -1,5 +1,6 @@
 // Copied from Clarc (https://github.com/ttnear/Clarc), Packages/Sources/ClarcChatKit/TurnWorkSummary.swift, Apache License 2.0. Changed: counts by ToolKind, edits from FileChange, git actions, Shuttle headline.
 
+import Foundation
 import ShuttleCore
 
 public nonisolated struct WorkSummary: Equatable, Sendable {
@@ -30,7 +31,7 @@ public nonisolated struct WorkSummary: Equatable, Sendable {
     }
 
     /// Edit, question and plan calls add no count of their own; edits count through their `FileChange`.
-    public init(items: [ThreadItem], durationMs: Int?) {
+    public init(items: [ThreadItem], durationMs: Int?, folder: URL? = nil) {
         var readPaths: Set<String> = []
         var unnamedReads = 0
         var counts: [ToolKind: Int] = [:]
@@ -44,7 +45,8 @@ public nonisolated struct WorkSummary: Equatable, Sendable {
             if let result, result.isError || result.refusedBy != nil { failures += 1 }
             gitActions += (result?.gitActions ?? []) + call.subagentGitActions
         }
-        self.init(durationMs: durationMs, edited: ChangedFiles.collect(items), reads: readPaths.count + unnamedReads,
+        self.init(durationMs: durationMs, edited: ChangedFiles.collect(items, in: folder),
+                  reads: readPaths.count + unnamedReads,
                   commands: counts[.command] ?? 0, searches: counts[.search] ?? 0, fetches: counts[.fetch] ?? 0,
                   subagents: counts[.subagent] ?? 0, other: counts[.other] ?? 0, failures: failures,
                   gitActions: gitActions)

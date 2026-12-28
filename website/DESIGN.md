@@ -218,7 +218,7 @@ The afternoon and thread drawings, and a few CSS rules, also contain hex values 
 - **Ink** (`#26231d`, `#f4ecdc`): text.
 - **Soft ink** (`#5d564a`, `#c2bcaf`): second-rank text on the page. The window's own is `#686155`, `#b0ab9f`.
 - **Line** (`#e8dcc5`, `#343e51`): thin borders and rules.
-- **Link teal** (`#1b6b61`, `#6fd3c4`): links in text, and Undo.
+- **Link teal** (`#1b6b61`, `#6fd3c4`): links in text.
 
 ### Window states
 - **Selected** (`#f9dfa3`, `#54461f`): the open session and the choice you just made.

@@ -76,8 +76,8 @@ arrive before its waiter. A waiter is settled exactly once, by whichever comes f
 Settling removes the waiter, so a reply that comes later, or one whose id was never sent, is ignored. A `perform`
 during `close()` or after the end throws `sessionNotRunning` at once.
 
-`perform` and `undoFiles` share this path: the waiter resumes with the reply's `response` payload, which `perform`
-drops and `undoFiles` decodes. A waiter for `rewind_files` has no `SessionControl`, so its reply yields no event.
+`perform` and `goBack` share this path: the waiter resumes with the reply's `response` payload, which `perform` drops
+and `goBack` decodes. A waiter for `rewind_conversation` has no `SessionControl`, so its reply yields no event.
 The `interrupt` behind a deny that interrupts (see [Approvals](#approvals)) is queued with a waiter that no caller
 reads; it takes a `shuttle-<n>` id and yields events as any other control would. Fast mode asked for at launch is
 written as `shuttle-1` with no waiter at all (see [Opening a session](#opening-a-session)), so its reply is ignored.
@@ -178,9 +178,9 @@ back to idle, keeping its thread (see [Idle shutdown](#idle-shutdown)).
   ends, so an idle controller (a session shown from history, or one whose open failed) takes a send. A send after
   `close()` is recorded and shows "No live session to send to."
 - `beginStart()` is the synchronous part of `start()`: once it returns the controller is opening, so a session the
-  workspace just started never reads as idle. `startOrWaitForOpen()` starts an idle controller or waits for the open
-  in flight; a send while idle goes through it, and so does `planUndo` (which first refuses while a message is
-  unsent, so an undo never delivers it). `hasUnsentMessages` is true while messages wait in that queue.
+  workspace just started never reads as idle. `startOrWaitForOpen()` starts an idle controller or waits for the open in
+  flight; a send while idle goes through it, and so does an edit of an earlier message. `hasUnsentMessages` is true
+  while messages wait in that queue.
 - `onTurnEnded` fires whenever the model's running turn stops running: a turn's end, the session's end, or the
   stream's close-out. The workspace uses it to refresh the session list.
 - `onReplyStarted` fires for the first text, thinking or tool call after a send, whoever's turn it is in. A turn the
@@ -196,9 +196,9 @@ back to idle, keeping its thread (see [Idle shutdown](#idle-shutdown)).
   (or the stream's close-out) that changed `model.tasks`; `onPlanUsage` gets every `.planUsage` event.
 - `lastActivityAt` starts at creation and moves, by the injected `now`, on each send, control, setting change,
   approval reply and applied batch of events. History loading does not move it.
-- `readOnly(engine:folder:entries:)` makes a controller that shows the entries through the model's history load and
-  is closed at once: `canSend` false, a send shows "No live session to send to.", `isReadOnly` true, and
-  `undoAvailability` nil for every turn. It is for a transcript, which has no process to resume.
+- `readOnly(engine:folder:entries:)` makes a controller that shows the entries through the model's history load and is
+  closed at once: `canSend` false, a send shows "No live session to send to.", and `isReadOnly` true. It is for a
+  transcript, which has no process to resume.
 - The event loop holds the controller weakly. If the controller is released while its session still runs, the loop
   applies whatever the coalescer still holds and then every event as it comes (no flush timer survives the
   controller), so the session's end, or the stream's, still brings the model to rest: no turn left running, not
@@ -220,8 +220,8 @@ idle, so the next send resumes it. The workspace decides when (see [Workspace](#
 
 **When.** `canSuspend` is true only while the controller is open, its session has not ended, it is not busy (see
 [Workspace](#workspace): no running turn or task, no approval waiting, no message queued in the CLI or still
-unanswered, no rewind), and no work is waiting on the session: no chained delivery or setting change, no control,
-approval reply or undo preview in flight. `suspend()` checks this in the same main-actor step in which it moves to
+unanswered, no rewind), and no work is waiting on the session: no chained delivery or setting change, no control or
+approval reply in flight. `suspend()` checks this in the same main-actor step in which it moves to
 suspending, and otherwise returns false having changed nothing. A session that got a message but whose id is
 unknown (no reported id and none in the request) is never suspended, since nothing could resume it. "Got a message"
 means the engine's `send` returned: a send that threw (an attachment that could not be read throws before anything is
@@ -250,8 +250,8 @@ resume. The next send opens through the idle path, with every setting the reques
 process does not clear it) and queued as on an idle controller, and waits for the suspend; the same main-actor step that
 returns to idle starts the open when anything is queued, so each message is delivered exactly once, to the new session,
 in order. A send while suspending clears the error as a send while idle does. A setting change goes straight into the
-request, as when idle. Interrupt, stop task and approval replies do nothing (no session is open). `planUndo` waits for
-the suspend, then starts the session as it does from idle. `terminateNow()` still reaches the closing session; after the
+request, as when idle. Interrupt, stop task and approval replies do nothing (no session is open). An edit waits for the
+suspend, then starts the session as it does from idle. `terminateNow()` still reaches the closing session; after the
 suspend there is no process to stop.
 
 **The workspace half.** `Workspace.startIdleShutdown(after:checkEvery:)` runs a loop that sleeps `checkEvery` with the
@@ -291,7 +291,7 @@ or suspended session would wait for. So the message box calls `openAhead()` on e
 changes nothing the user sees. Claude adds one bookkeeping line (`cost-state`) to the session's file, no message, and
 the listing doesn't date by it. Codex doesn't say so, since resuming a thread there loads it in the server.
 
-Nobody asked for that process yet, so until a send, a setting, an undo or a side question (`isAhead`) nothing that goes
+Nobody asked for that process yet, so until a send, a setting, an edit or a side question (`isAhead`) nothing that goes
 wrong with it shows: an open that fails leaves the controller idle with no error, and a process that ends by itself is
 put away as a suspend is, with the session still ready for a send. Either way `gaveUpAhead` keeps the next keystrokes
 from trying again; the next send opens as always and shows what is wrong.
@@ -364,14 +364,14 @@ When an open fails, the queued messages stay queued. The next send records its m
 that open succeeds every queued message is delivered first, in order, so the thread never shows as sent a message
 the agent did not get. Until a message has been delivered, the open failure stays shown: sends while idle or
 opening after a failure keep `lastError`, and the first successful delivery clears it if it is still that
-failure's message. An open that succeeds with nothing queued (an undo starting the session) clears it at once.
+failure's message. An open that succeeds with nothing queued (an edit starting the session) clears it at once.
 
-A rewind (see [Undo](#undo)) joins the same chain: a message sent while it is in flight is recorded at once and
-delivered when the rewind has its answer, so the agent never gets a message whose turn the rewind could touch.
-Setting controls on an open session join it too (see
-[Controls before the first message](#controls-before-the-first-message)): a message sent after a setting waits for
-that setting's reply (at most the 30 s control timeout), so it never runs under the setting it replaced, such as a more
-permissive permission mode. The CLI answers controls mid-turn, so the wait is normally a moment.
+Going back to an earlier message (see [Forking and going back](#forking-and-going-back)) joins the same chain: a message
+sent while it is in flight is recorded at once and delivered when the agent has answered, so the agent never gets a
+message whose turn that could remove. Setting controls on an open session join it too (see [Controls before the first
+message](#controls-before-the-first-message)): a message sent after a setting waits for that setting's reply (at most
+the 30 s control timeout), so it never runs under the setting it replaced, such as a more permissive permission mode.
+The CLI answers controls mid-turn, so the wait is normally a moment.
 
 ## Sends after the session ended
 
@@ -454,7 +454,7 @@ The waiting work follows the session to its next process, in order and once:
   made meanwhile join the chain behind it instead of the queues for an ordinary open.
 - If the open fails, the waiting messages go to the front of the unsent messages and the waiting settings into the
   request, as after any failed open. A close drops them.
-- An undo is refused while a message waits here, as it is while one is queued for an open.
+- An edit is refused while a message is queued for an open.
 
 An idle controller shows the values its request sets (at creation and after loading history),
 leaving a value history showed when the request has none, so a resumed session's chip shows what it will launch
@@ -831,12 +831,12 @@ lists name the items behind the numbers (tools, files), titled by the engine.
 
 ## Session stats
 
-`SessionStats` counts the main thread only. Each `.turnFinished` adds its tokens and duration. A turn whose token
-counts the engine could not read (`TurnUsage.tokensKnown == false`) adds its duration but no tokens, and sets
+`SessionStats` counts the main thread only. Each `.turnFinished` adds its tokens and duration. A turn whose token counts
+the engine could not read (`TurnUsage.tokensKnown == false`) adds its duration but no tokens, and sets
 `stats.tokensKnown` to false for good, so the view can show "—" instead of an undercount. Lines are the sum of every
-tool result's file change, counted when a tool row gets its first result; a result replacing an earlier one for the
-same call adds nothing, and a result with no tool row counts nothing. Stats are never saved: a history load replays
-the same events, so it rebuilds them, and live turns add on top.
+tool result's file change, counted when a tool row gets its first result; a result replacing an earlier one for the same
+call adds nothing, and a result with no tool row counts nothing. [Scratch files](#scratch-files) are left out. Stats are
+never saved: a history load replays the same events, so it rebuilds them, and live turns add on top.
 
 ## Turn tracking
 
@@ -1016,9 +1016,8 @@ when the CLI takes the message up (checked with 2.1.358): after a running tool c
 `result` of a turn that only writes, and then with a `result` of its own.
 
 A message with `isFromUser` false opens an agent turn. When the CLI starts on it the mapper reports
-`startedForAgent`: `started` would tell the controller that the turn answers the user. The CLI saves the files' state
-before such a message as before any other, so the turn keeps its id and an undo can go back to it, live and from
-history.
+`startedForAgent`: `started` would tell the controller that the turn answers the user. The turn keeps the
+message's id, live and from history.
 
 ## Auto mode without its check
 
@@ -1899,11 +1898,10 @@ replayed line.
 
 ## CLI feature variables
 
-`ClaudeEngine.open` sets `CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING=1` (file checkpoints, for rewinding files) and
-`CLAUDE_CODE_ENABLE_TODO_TOOLS=1` (Claude's task checklist tools) in the CLI's environment. Both are off under `-p`
-otherwise (spike Q2, Q8). `CLAUDE_CODE_BASH_EDIT_DIFF=1` makes every Bash result say what the command changed (see
-[Changes made by commands](#changes-made-by-commands)); without it, in 2.1.357, Opus got the report and Haiku and Sonnet
-didn't. It adds 10 to 70 ms to a command. `CLAUDE_CODE_ARTIFACT=1` turns on artifacts (see
+`ClaudeEngine.open` sets `CLAUDE_CODE_ENABLE_TODO_TOOLS=1` (Claude's task checklist tools) in the CLI's environment.
+They are off under `-p` otherwise (spike Q8). `CLAUDE_CODE_BASH_EDIT_DIFF=1` makes every Bash result say what the
+command changed (see [Changes made by commands](#changes-made-by-commands)); without it, in 2.1.357, Opus got the report
+and Haiku and Sonnet didn't. It adds 10 to 70 ms to a command. `CLAUDE_CODE_ARTIFACT=1` turns on artifacts (see
 [Publishing pages](#publishing-pages)). `extraEnvironment` still wins over them.
 
 ## Publishing pages
@@ -1978,9 +1976,8 @@ row id) stays where it is and is not listed twice. User items never join a turn;
 through `userMessageID` instead. Items appended while no turn is open belong to none.
 
 `userMessageID` is set by the first `.userMessage(id, .started)` of a turn the user started. A message that joins a
-turn the agent started (after a background task, say) leaves it nil: the turn's earlier edits came before that
-message, so undoing "to before the message" would leave them in place while the card lists them. For a turn with a
-nil `userMessageID`, Undo rewinds to the nearest earlier turn that has one instead (see [Undo](#undo)).
+turn the agent started (after a background task, say) leaves it nil, since the turn didn't begin with
+that message.
 
 A turn's `outcome` and `durationMs` are nil while it runs. When the session ends, or a history load finishes, with a
 turn still open, that turn stops being open but keeps `outcome == nil`; nothing runs any more (`isTurnRunning` is
@@ -2001,7 +1998,7 @@ is unknown.
 notice looks its row up by id. The model keeps a dictionary from row id to index in `items`, filled on every append
 (the first item with an id keeps it, as a front-to-back search would). Items are only appended or replaced in place,
 never removed or reordered, and `items` is `private(set)`, so the indexes stay valid. `items(of:)` maps a turn's
-`itemIDs` through it, so `changedFiles(of:)` and `markUndone(from:)` cost the turn's size, not the thread's. Loading
+`itemIDs` through it, so `changedFiles(of:)` costs the turn's size, not the thread's. Loading
 18,200 rows (6,000 tool calls with results) took 34.7 s in a debug build with linear searches and takes about 35 ms
 with the index (`SessionModelTests.longHistoryLoadsQuickly`).
 
@@ -2167,10 +2164,6 @@ nowhere, failures included, so a turn whose only tools are checklist calls has n
 footer's working line instead). A turn with running background tasks gets a `.taskChips` row (`tasks-<turn id>`) after
 its last item and before its card; see [Task chips](#task-chips).
 
-A changed-files card whose availability is nil (a read-only thread, see
-[Detail panel](#detail-panel)) offers no Undo and shows none of the undo footnotes,
-also not the line about commands.
-
 While a turn runs without a work row, the thread's footer is a pill that says "Working", in every density: a model may
 send nothing to show for a long time, as when its thinking arrives whole at the end of a block. It counts from the same
 `startedAt` of the turn as a work row's pill, so the time doesn't jump when the work row takes over. See [The working
@@ -2236,17 +2229,31 @@ line after that and before the look began is new. So a line that arrives in fron
 ### Changes made by commands
 
 `ToolResult.commandChanges` holds what a command changed in the repository. `ChangedFiles.shown` merges it with the
-agent's own edits for the card; `ChangedFiles.collect`, which every undo path uses, takes the edits alone, since neither
-agent's undo restores what a command did. A row only commands touched has a terminal icon and `isFromCommand`. A file
-made and deleted within the turn is left out. When only commands changed files, availability is `.onlyCommands` and the
-card says why it has no Undo. Deleted files come after the others, and files in a
-temporary folder last, unless the session's own folder is in one. Of more
-than four files the card shows three and "Show N more"; the header has the lines of all of them.
+agent's own edits for the card; `ChangedFiles.collect` takes the edits alone, for the work line's "Edited". A row only
+commands touched has a terminal icon and `isFromCommand`. A file made and deleted within the turn is left out, and so
+are [scratch files](#scratch-files). Deleted files come after the others. Of more than four files the card shows three
+and "Show N more"; the header has the lines of all of them.
+
+**No undo.** Shuttle had one until December 28, 2026, on the card and in the editor of an earlier message. It went
+through the agents: Claude's file checkpoints and Codex's patches reversed, which know only what the edit tools changed.
+In Chris's Claude sessions of the two weeks before, that was 8% of the changed files. To take a change back, ask the
+agent or use git. A `workspace.json` from before may hold an `undone` list, which is ignored and goes with the next
+save.
 
 Claude reports the changes in `tool_use_result.bashEditDiff`, saved with the session: `files` has the diffs of at most
 five files, `changedFiles` every path, and `changedLines` (when it is there, parallel to `changedFiles`) the counts. A
 file without a diff shows its counts, or none when they are unknown, and says "No preview of this change". For Codex see
 [Codex command changes](#codex-command-changes).
+
+### Scratch files
+
+`ChangedFiles.isScratch` is true for a file in a temporary folder (`/tmp`, `/var/tmp`, `/var/folders`, with or without
+`/private`) that is not under the session's own folder. Agents write trial programs and scripts there, Claude in a
+scratchpad per session, and they are no part of the project. They get no row in the changed-files card, no card of their
+own, and don't count in the work line's "Edited" or the Activity panel's Lines. The step that wrote one still shows in
+the work details.
+
+Other files outside the session's folder still show: another project, the Desktop, the agent's memory.
 
 ### Git in the work line
 
@@ -2633,8 +2640,7 @@ dropped from the buffer only once they fill half of it.
 Going back to an earlier message (`/rewind` in the terminal, editing a message in the desktop app,
 `rewind_conversation`, `--resume-session-at`) removes nothing from the session's file. The next line just names an
 older line as its `parentUuid`. `ClaudeRewinds` finds what was left behind and the reader skips it, so the thread, the
-changed-files cards, the stats and a rebuilt checklist cover only what Claude still knows. Undo on a removed reply would
-fail anyway: after a resume the CLI has no checkpoint for it.
+changed-files cards, the stats and a rebuilt checklist cover only what Claude still knows.
 
 **The rule.** A line that starts a branch and names a parent that already has a line after it removes that line and all
 that follows from it, compactions included (a boundary names the line before it only in `logicalParentUuid`). One with
@@ -2775,7 +2781,7 @@ link.
 
 `Workspace` owns the projects, the sidebar's session list, title overrides, the selection, and every controller the
 app has made. `<storage>/workspace.json` holds the projects, title overrides by session id, by session
-id the user message ids whose replies were undone and the session's settings (see [Session
+id the session's settings (see [Session
 settings](#session-settings)), the recent folders, the agent-assigned ids (`aliases`, see [Agent-assigned session
 ids](#agent-assigned-session-ids)), the last-used engine (`lastUsedEngine`, see [One agent per
 session](#one-agent-per-session)), the project a message was last sent in (`lastUsedProject`), the defaults (see [Session defaults](#session-defaults)) and the generated titles
@@ -2832,13 +2838,13 @@ open in <project>. Continue it there." Delete and busy checks stay by session id
 UUID as `newSessionID` (history matches ids by exact string) and the engine's defaults (see [Session
 defaults](#session-defaults)), and starts the controller synchronously. `controller(for:)` returns the existing
 controller, after its history load if one is in flight, or makes one with `resumeSessionID` and loads its history;
-nothing starts until a send (or an undo), or the first typed character where the engine allows it (see [Opening while
+nothing starts until a send (or an edit), or the first typed character where the engine allows it (see [Opening while
 the user types](#opening-while-the-user-types)). A history controller that never started is closed and dropped when the
 selection moves away from it or its project is removed, so a view still holding it cannot start a process the workspace
 does not know; selecting it again loads it again. A suspended history controller is idle and unused again, so it is
 dropped the same way once its task list is written (see [Saved task lists](#saved-task-lists)). One whose open failed
 while it holds unsent messages is kept (it is not unused): the messages and the error stay until a send delivers them or
-the session is deleted. An open failure with nothing unsent (an undo's) is not kept; it was shown in the card. A started
+the session is deleted. An open failure with nothing unsent (an edit's) is not kept; the editor showed it. A started
 controller stays, and `terminateAllNow()` reaches it, until its session has ended and the engine lists the session: then
 `controller(for:)` closes it and returns a fresh history controller, so the thread can be resumed instead of answering
 "The session has ended." A session that ended before anything was saved keeps its ended controller. A ref whose project
@@ -2848,8 +2854,8 @@ available."
 **Running.** `isRunning` (the sidebar's dot) is true while the controller's model has a running turn or a running
 task; `isActive` also while a tool, plan or question card waits, its turn over or not (see [Session
 lists](#session-lists)).
-A controller is busy while it is running, an approval waits, the CLI holds a queued message, an undo's rewind
-is in flight, or a message it sent is still unanswered. A message is unanswered from `send` (also while the session
+A controller is busy while it is running, an approval waits, the CLI holds a queued message, an edit
+is going back, or a message it sent is still unanswered. A message is unanswered from `send` (also while the session
 opens, or after a failed open) until the model sees a delivery state for its id or any turn start; the session's
 end, its event stream finishing and a close clear them all. Unanswered messages count only while a process may
 exist, so a session whose open failed is not held busy. Without this, a message already written to the CLI would
@@ -3218,7 +3224,7 @@ time included.
 
 ## Agent-assigned session ids
 
-`SessionRef.sessionID` is Shuttle's id for the session's whole life: titles, settings, undo marks, saved task lists
+`SessionRef.sessionID` is Shuttle's id for the session's whole life: titles, settings, saved task lists
 and the selection stay keyed by it. An engine with `assignsSessionIDs` ignores `newSessionID` and reports its own id
 in `.sessionStarted`. When a hosted controller's live session reports an id different from its ref's, the workspace
 records it in `aliases` (Shuttle id to agent id) and saves; history replay never records one. A later report replaces
@@ -3285,97 +3291,6 @@ generation check (a stale listing cannot bring back a deleted row), the same reb
 overrides stay), and it never touches `selection`. The list is reassigned only when it differs, so the sidebar is not
 invalidated every 2 s while nothing changed. The rename sheet holds its own copy of the row, so a refresh never
 resets it.
-
-## Undo
-
-Undo restores the files a reply changed through Claude Code's own file checkpoints (`rewind_files`, spike Q11). A
-checkpoint is a point in time: rewinding to the user message that opened a reply restores every file changed since,
-later replies' changes included. Chris's decision (2026-12-19): Undo is offered on any reply, and when later replies
-or anyone else changed files since, a confirmation names them and Undo restores them too.
-
-**Anchor.** An undo rewinds to the message of its anchor turn (`SessionModel.undoAnchor`): the turn itself when it
-has a `userMessageID`, else the nearest earlier turn that has one. A reply the CLI started has no checkpoint of its
-own (spike Q11; see [Turns in the model](#turns-in-the-model)), and the reply before it may have changed nothing ("run
-the tests in the background and fix what fails": the follow-up does the edits), so rewinding to the message before
-it is the only way to restore its files. That rewind also restores whatever the replies in between changed.
-
-**Availability** (`SessionController.undoAvailability`), checked in this order: no button for a turn that changed no
-files (`ChangedFiles`); `unsupported` when the engine lacks `canUndoFiles`; `undone` once undone; `noUndoPoint` when
-no turn up to it has a `userMessageID`; `running` while any turn runs; `available` when the anchor is the turn
-itself; else `availableFromEarlierReply`. Both available cases may plan and undo; the enum stays agent-neutral.
-
-**Recorded hashes.** When a tool result with a file change arrives in an open turn, the controller hashes that file
-with SHA-256, off the main actor, and keeps the task by turn id and path for this controller's life; a later result
-for the same path in that turn replaces it. Hashing at the result, not at the turn's end, means an edit Chris makes
-while the reply is still running counts as a change since, instead of being baked into the recorded hash.
-`planUndo` awaits the tasks, so a plan made right after a result still sees them. The cost: a command in the same
-reply that changes the file after the tool did (Bash after Edit) also reads as changed, so Undo asks. A session
-loaded from history has no hashes.
-
-**Plan.** `planUndo` refuses a turn that is in neither available case without asking the engine. It also refuses,
-before opening anything, while another undo's rewind is in flight or while a message is unsent (queued while opening
-or after a failed open): opening would deliver that message before Chris confirmed anything. Then it starts an idle
-controller through `startOrWaitForOpen()` and asks for a preview (`rewind_files` with `dry_run`) at the anchor's
-message. The plan keeps `turnID` (the card that asked, which keys the view's progress and errors) and `anchorTurnID`;
-`undoesEarlierReply` is true when they differ. The plan's own files are those of every turn from the anchor through
-`turnID` (just the turn itself when it is its own anchor), and its recorded hashes are those turns' hashes merged, a
-later turn's winning for a path. `changedSince` is the preview's files that are not its own, in preview order, then
-its own files whose current hash differs from the recorded one: for an anchored plan, the files changed after this
-reply, not the earlier reply's own. A missing file, or an own file with no recorded hash, counts as changed. With no
-recorded hashes at all the state is unknown (`isKnown` false) and `mustAsk` is true. The plan also keeps `contents`,
-the hash of every file it names (preview and own) when it was made. A plan that undoes an earlier reply always asks.
-Otherwise `mustAsk` is true exactly when `changedSince` is not empty. A preview that cannot undo, a failed open, or an
-ended session gives a plan with `error` set and `isKnown` false.
-
-**Undo** (Ruling T6a). The confirmation can stay open for a while, and in that time a reply may start and finish (a
-background task reporting back) or Chris may edit a file. So `undo` refuses a plan with an error, then plans again:
-a fresh preview and fresh hashes. If the fresh plan's `files`, `changedSince` or `anchorTurnID` differ from the
-confirmed plan's, or the thread's turn count changed since the plan was made, nothing is rewound and `undo` returns
-`.changed(fresh)` so the view asks again. The comparison includes `contents`, so a file that changes again while the
-confirmation is open (already listed, now different again), or a later reply's file edited meanwhile, asks again
-too. Otherwise it checks availability, the anchor and the rewind lock once more, with no await before the rewind,
-and sends it. While the rewind awaits its answer it counts in `rewindsInFlight` (busy, so no delete; a second plan or
-undo is refused) and sits on the delivery chain (see [Send order](#send-order)). On success (`.restored`) it marks
-the anchor turn and every later turn with file changes undone, but only among the first `turnCount` turns
-(`SessionModel.markUndone(from:before:)`): a turn the agent started while the rewind was in flight was not in the
-confirmed plan and stays as it is. Later turns without changes stay as they are. A thrown error, or a reply with `canRewind` false, gives `.failed`,
-sets `lastError` and marks nothing; after the session's end, the error that explains the end stays (see
-[Sends after the session ended](#sends-after-the-session-ended)).
-
-**In the thread.** `ThreadView` reads `undoAvailability` once per card per render and keeps one `UndoFlow` for the
-whole thread, so only one plan or rewind is in flight at a time and every Undo button is disabled meanwhile; the state
-outlives a card that scrolls out of the lazy stack. A plan with an error shows it in the card. A plan that must ask
-opens a confirmation. A plan that undoes an earlier reply names every file the preview lists and adds "This also
-restores files the reply before it changed."; then, when it is known, the files changed after this reply
-(`changedSince`), or, when it is not, that Shuttle can't tell whether they changed since, and the later replies'
-files when there are any. Otherwise, when the plan is not `isKnown`, it says Shuttle can't tell
-whether this reply's own files changed (they may have changed unseen, so a list of them would be incomplete) and names
-`changedSince`, the later replies' files, when there are any; when it is known, it names `changedSince`. A card whose
-turn the agent started says so: with an anchor, that Undo also restores the reply before it; without one, that it
-can't be undone. The card names the agent through
-`SessionController.agentName`, the engine's display name, so ShuttleUI never names a CLI. `.changed(fresh)` always
-asks again with the fresh plan, also when it would not have to ask on its own. `.failed` shows `lastError` in the card.
-
-**After a relaunch.** History carries no undo marks, so the workspace keeps them: after a `.restored`,
-`SessionController.onUndone` reports the user message id of every turn now undone, and the workspace adds them to
-`workspace.json` under the session id. `loadHistory(undone:)` marks exactly the turns whose `userMessageID` is in
-that set; it does not re-run `markUndone(from:)`, which would also mark replies made after the undo. A turn the agent
-started has no message id, so after a relaunch it is not marked and offers Undo again from its anchor. Reading it as
-undone because its anchor is undone would be wrong for a reply the agent made after that undo, which the same ids
-cannot tell apart. The repeated Undo always asks and names the files, and a rewind to the same message restores only
-what differs from the checkpoint. Deleting the session forgets its ids.
-
-**Engines that keep their own undo.** At each open the controller puts the ids of the undone turns' messages (the ones
-`onUndone` reports) into the opening's `SessionRequest.undoneMessageIDs`. They are not part of the controller's own
-request, so they are never saved as a setting, reported by `onRequestChanged` or carried into a new session. An engine
-whose agent keeps checkpoints ignores them.
-
-**Claude wire.** `{"subtype":"rewind_files","user_message_id":<lowercase uuid>}` plus `"dry_run":true` for a
-preview; the real request carries no `dry_run` key. A preview reply `{canRewind, filesChanged, error}` maps to
-`FileUndo`; the real reply `{canRewind:true, skippedLinks}` maps to `canUndo` with no files. A missing `canRewind`
-counts as false for a preview and for a reply with no payload, so an odd reply never reads as restored. A control
-error throws `controlRejected`. Only Edit and Write changes are checkpointed: a file only a command created or changed
-is not restored (spike Q11). Paths are compared as the CLI wrote them.
 
 ## Message ids for split assistant lines
 
@@ -4136,10 +4051,9 @@ runs. Prompts name the exact command, and the tests check events and files, not 
 free-text answer must come back in the reply). Each session is closed in every path, and the CLI and every descendant
 seen before the close must be gone within 15 s; survivors are killed and fail the test.
 
-The thread, undo and history tests work the same way in `.superpowers/spikes/runs/p3-live-<name>`, in `auto` mode
+The thread and history tests work the same way in `.superpowers/spikes/runs/p3-live-<name>`, in `auto` mode
 with the tools they need allowed, and fail on any prompt. `streamsTextInPieces` needs at least five text updates for
-one row before the turn finishes. `undoRestoresAReplysFiles` writes `a.txt` = `v1` with Write, then `v2` with Edit
-(Bash is never asked for: only Edit and Write are checkpointed), previews undo to the second message, then undoes it.
+one row before the turn finishes.
 The history tests read the CLI's real history file for the scratch session they just made, through `sessions(in:)`
 and `history(of:in:)` on the scratch folder, after `close()`, when the file is complete; they never change or delete
 anything under `~/.claude`, so earlier runs' sessions stay listed. `historyMatchesTheLiveThread` builds the live model
@@ -4370,7 +4284,6 @@ What Shuttle takes for granted about the two CLIs, where it lives, and what noti
 | Codex takes `decline` for a command although `availableDecisions` lists only `accept`, `acceptWithExecpolicyAmendment` and `cancel`: the item ends as `declined`, the turn goes on, and a note steered into it is followed | `CodexLiveSession.respond` | Live `noFolderSaveElsewhere` |
 | A saved tool-result line carries the user's refusal as `permissionDecision` (`decision` `reject`, `source` `user_reject`) | `ClaudeTools.deniedByUser` | Nothing free or live; seen on 2.1.355. Without it a refused call shows as a failed one after a reopen |
 | Claude expands a path that starts with "~/" to the home folder, and the request already names it in full | `ClaudeApprovals.request` | Nothing; probed on 2.1.355 |
-| `CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING=1` turns on file undo | `ClaudeEngine.launchEnvironment` | Live `undoRestoresAReplysFiles` |
 | `CLAUDE_CODE_ENABLE_TODO_TOOLS=1` turns on the checklist tools | `ClaudeEngine.launchEnvironment` | Live `checklistAppears` |
 | `CLAUDE_CODE_ARTIFACT=1` turns on artifacts, and the server that publishes them is `claude-artifacts` | `ClaudeEngine.launchEnvironment`, `ClaudeTools.outputs` | Free `artifactsCanBePublished` |
 | Codex's Sites tools are on the `codex_apps` server, and a deployment answers with `status`, `title` and `url` | `CodexItems.publishedSite` | Free `sitesCanBePublished` |
@@ -4533,7 +4446,7 @@ the view's `.task`, so it ends when the detail closes or the session changes.
   while the reader is away and the file is longer than the panel shows, the loader holds back what it read and reads
   again when they return to the end.
 - **Transcript** (`.transcript`, a file, or `.conversation`, the agent's own id): `loadTranscript` returns a
-  read-only `SessionController` (closed from the start, nothing to undo: no composer, no Undo, no undo footnotes) and
+  read-only `SessionController` (closed from the start, no composer) and
   the panel shows it in a `ThreadView` in Full density, whose changed files are pushed on top of it.
   It is never read on a timer. It is read when the detail opens, when the row's output changes and once when the task
   ends: `TaskOutputLoader.source` holds the output and whether the task runs, and `.task(id:)` runs the loader again
@@ -4612,7 +4525,7 @@ added by itself after the reply comes along. A message sent during a reply began
 **Fork, Claude.** `--resume <id> --fork-session --resume-session-at <line>` copies up to a line of any kind.
 `ClaudeCutPoint` goes from the message up its `parentUuid`s to the last thing said, past the notes (`attachment` lines)
 in between. The first message has notes above it too, so "nothing said" and not "no parent" means there is nothing to
-copy. The fork keeps the ids of the lines, and file checkpoints work in it.
+copy. The fork keeps the ids of the lines.
 
 **Fork, Codex.** `thread/fork` with `lastTurnId`, the turn before the message's. `beforeTurnId` exists too, but only in
 the experimental schema. With nothing before the message both agents get a new session (`copiedSessionID` is dropped).
@@ -4635,17 +4548,16 @@ after it. In order:
 1. Stop the reply. Codex's subagents stop with it (`interruptStopsSubagents`), and the edit says so. Claude begins the
    messages that waited behind it as soon as it is stopped, so `stopReply` goes on until no turn runs and no message is
    on its way.
-2. Files, when asked for: the plan and the restore of [Undo](#undo), for all turns from the message on. First, since
-   Claude has no checkpoint left for a message it went back past. Files that changed after the agent's last edit, or
-   may have, come back as `.mustConfirm`; the next call passes the plan and goes on if it still holds.
-3. The conversation. If Claude stops halfway, the thread loses what Claude lost, and the edit fails.
-4. The new message.
+2. The conversation. If Claude stops halfway, the thread loses what Claude lost, and the edit fails.
+3. The new message.
+
+Files stay as they are.
 
 `SessionModel.remove(from:)` keeps three things that stand after the message: the end of an earlier reply the message
 was queued behind, messages still waiting for the edit, and a reply the agent has just begun, which came after the cut
 because neither agent goes back during a reply. Stats and context usage go back to what they were when the first removed
 turn began. The checklist does too when a removed turn changed it; history gives only its last state, so there it goes
-altogether. Turn ids are never given twice, since views and file hashes go by them.
+altogether. Turn ids are never given twice, since views go by them.
 
 **In the workspace.** A fork's `SessionLink` is that of a side chat (under its parent, owes no reports), as the desktop
 app's own forks are, with a `SessionFork`. `after` is the last copied message of the user's; the "Forked from" line goes
@@ -5086,39 +4998,6 @@ it, and a server that ended by itself is named with what it printed (`CodexError
   `terminateNow()` a non-zero exit is not a failure. When the server ends on its own the connection is closed too,
   because the end of its output does not stop the process.
 
-## Codex undo
-
-Codex can't restore files (`thread/revert` rewrites history only, spike C14), so `CodexUndo` reverses the patches. It
-keeps each completed `fileChange` item by turn, with the ids of the turn's user messages. Undo before a message
-reverses every change from that message's turn on, newest first, in memory; files are written only when every change
-could be reversed.
-
-- **Update:** each hunk's new lines must stand exactly where the diff put them; they are replaced by the old lines. A
-  hunk without context after its last change was made at the end of the file, so it must end there again: otherwise
-  `two` would match the start of `two three` and a deleted last line would come back twice.
-  Codex gave one context line on each side of a change in a longer file, and only the one before at the file's end
-  (`liveUndoRestoresPatch`).
-  Edits elsewhere in the file that keep the line numbers stay. A hunk is never looked for at another line: a repeated
-  block could be the wrong one. A moved file also goes back, if its old path is free (built from the schema; no
-  capture has a move).
-- **Add:** the file is removed only if its content is what Codex wrote. **Delete:** the file is written again only if
-  the path is free. It gets default permissions, since the item does not carry them.
-- **Already undone:** never guessed from a file's content, which can fit both a change and its absence. A live
-  session drops a turn's patches once it has undone them. A reopened one gets the undone messages' ids in its request
-  and leaves those turns' patches out of the history. It refuses, saying it can't tell, when an id is not in the
-  history at all, or when a turn with patches but no message of its own (an answered question) follows an undone one:
-  no id says whether it was undone too. Turns without patches in between change nothing, since Shuttle marks only
-  turns that changed files.
-- **Refusal:** when any change can't be reversed, nothing is written, in a preview or not: `canUndo` false, every file listed, and "These files
-  changed since: ...". A file the user put back by hand is refused as well. A preview that can undo lists only the files that would change, by the path the thread's rows
-  use.
-- **Writing** is in place, so permissions and symlinks stay. If one write fails, the files already written go back;
-  any that could not are named in the error.
-- **History:** a resumed session reads `thread/turns/list` (full items, oldest first, every page) once, at the first
-  undo to a message it has not seen live. A turn seen live keeps its live record.
-- **Not covered:** files that commands changed, and a subagent's own patches, which arrive on its thread. When either
-  touched the same lines, the undo refuses. An `add` over an existing file does not say what was there.
-
 ## Codex command changes
 
 Codex reports what its patches changed, in `fileChange` items and `turn/diff/updated`, and nothing of what a command
@@ -5316,7 +5195,7 @@ whoever gave it. `updatedAt` is in seconds.
 
 `history(of:in:)` is `thread/turns/list` with full items, oldest first, every page, through the live item mapping
 ("Codex events"). A user message's `clientId` comes back with the id Shuttle sent it with
-(`liveClientIDSurvivesHistory`), so undo marks of Codex sessions survive a relaunch; a message from another client
+(`liveClientIDSurvivesHistory`); a message from another client
 takes its item id. `transcript(.conversation(id))` reads a subagent's thread the same way; it can be read from a
 connection that never saw the parent.
 

@@ -46,9 +46,6 @@ private final class SideFakeSession: LiveSession {
     func send(_ input: UserInput) async throws {}
     func perform(_ control: SessionControl) async throws {}
     func respond(to requestID: String, with decision: ApprovalDecision) async throws {}
-    func undoFiles(before messageID: UUID, preview: Bool) async throws -> FileUndo {
-        FileUndo(canUndo: false, files: [], error: nil)
-    }
     func close() async {
         continuation.yield(.ended(exitCode: 0))
         continuation.finish()
@@ -67,7 +64,7 @@ private final class SideFakeEngine: AgentEngine {
     init(savesCopiesAtOpen: Bool = false, attachmentOnly: Bool = false) {
         descriptor = EngineDescriptor(id: .fake, displayName: "Fake", cliName: "fake", capabilities: EngineCapabilities(
             acceptsInputMidTurn: false, canInterrupt: false, canStopTasks: false, changesModelInPlace: false,
-            changesEffortInPlace: false, canUndoFiles: false, permissionModes: [], supportsFastMode: false,
+            changesEffortInPlace: false, permissionModes: [], supportsFastMode: false,
             attachmentKinds: [], addsFoldersInPlace: false, savesCopiesAtOpen: savesCopiesAtOpen),
             bundledCatalog: .empty)
         history = [.userMessage(UserMessage(id: UUID(), text: attachmentOnly ? "" : "Build it"))]

@@ -90,6 +90,7 @@ public struct TaskItem: Sendable, Equatable, Identifiable, Codable {
 /// Written only by `apply(_:)` and the methods `SessionController` calls.
 @MainActor @Observable
 public final class SessionModel {
+    public let folder: URL?
     public internal(set) var sessionID: String?
     public internal(set) var model: String?
     public internal(set) var permissionMode: String?
@@ -166,7 +167,8 @@ public final class SessionModel {
     }
 
     /// `now` dates a task's end when the engine did not report one; tests pass a fixed clock.
-    public init(now: @escaping @Sendable () -> Date = Date.init) {
+    public init(folder: URL? = nil, now: @escaping @Sendable () -> Date = Date.init) {
+        self.folder = folder
         self.now = now
     }
 
@@ -216,10 +218,6 @@ public final class SessionModel {
         }
     }
 
-    public func turn(id: String) -> TurnRecord? {
-        turns.first { $0.id == id }
-    }
-
     public func turn(containingItem itemID: String) -> TurnRecord? {
         turns.first { $0.itemIDs.contains(itemID) }
     }
@@ -253,12 +251,6 @@ public final class SessionModel {
 
     var openTurnID: String? {
         openTurnIndex.map { turns[$0].id }
-    }
-
-    /// The turn itself when it has a message, else the nearest earlier turn that has one.
-    func undoAnchor(of turn: TurnRecord) -> TurnRecord? {
-        guard let index = turns.firstIndex(where: { $0.id == turn.id }) else { return nil }
-        return turns[...index].last { $0.userMessageID != nil }
     }
 
     /// The turn that this message of the user's began; nil for one that joined a running turn.
@@ -295,10 +287,8 @@ public final class SessionModel {
     }
 
     // See docs/notes/implementation-notes.md#forking-and-going-back
-    @discardableResult
-    func remove(from messageID: UUID, keeping waiting: Set<UUID> = [], replacedBy message: UserMessage? = nil)
-        -> [String] {
-        guard let place = itemIndexes[messageID.uuidString] else { return [] }
+    func remove(from messageID: UUID, keeping waiting: Set<UUID> = [], replacedBy message: UserMessage? = nil) {
+        guard let place = itemIndexes[messageID.uuidString] else { return }
         let opens = turns.contains { $0.userMessageID == messageID }
         let firstGone = turns.firstIndex { turn in
             guard let opener = turn.userMessageID else { return false }
@@ -348,26 +338,10 @@ public final class SessionModel {
         }
         if let newItemID, itemIndexes[newItemID] == nil { self.newItemID = nil }
         if message != nil { lastError = nil }
-        return gone.map(\.id)
     }
 
     func changedFiles(of turn: TurnRecord) -> [FileChange] {
-        ChangedFiles.collect(items(of: turn))
-    }
-
-    /// The turn itself, and every later turn before `end` that changed files.
-    func markUndone(from turnID: String, before end: Int) {
-        guard let start = turns.firstIndex(where: { $0.id == turnID }), start < end else { return }
-        turns[start].isUndone = true
-        for index in (start + 1)..<min(end, turns.count) where !changedFiles(of: turns[index]).isEmpty {
-            turns[index].isUndone = true
-        }
-    }
-
-    func markUndone(messageIDs: Set<UUID>) {
-        for index in turns.indices where turns[index].userMessageID.map(messageIDs.contains) == true {
-            turns[index].isUndone = true
-        }
+        ChangedFiles.shown(items(of: turn), in: folder)
     }
 
     func seed(_ request: SessionRequest) {
@@ -709,8 +683,12 @@ public final class SessionModel {
     }
 
     private func countLines(of changes: [FileChange], replacing earlier: [FileChange] = []) {
-        stats.linesAdded += changes.reduce(0) { $0 + $1.added } - earlier.reduce(0) { $0 + $1.added }
-        stats.linesRemoved += changes.reduce(0) { $0 + $1.removed } - earlier.reduce(0) { $0 + $1.removed }
+        for (files, sign) in [(changes, 1), (earlier, -1)] {
+            for file in files where !ChangedFiles.isScratch(file.path, outside: folder) {
+                stats.linesAdded += sign * file.added
+                stats.linesRemoved += sign * file.removed
+            }
+        }
     }
 
     private func merge(_ snapshot: TaskSnapshot) {

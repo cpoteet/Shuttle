@@ -158,7 +158,7 @@ import Testing
             id: EngineID(rawValue: id), displayName: id.capitalized, cliName: id,
             capabilities: EngineCapabilities(acceptsInputMidTurn: false, canInterrupt: false, canStopTasks: false,
                                              changesModelInPlace: false, changesEffortInPlace: false,
-                                             canUndoFiles: false, permissionModes: [], supportsFastMode: false,
+                                             permissionModes: [], supportsFastMode: false,
                                              attachmentKinds: [], addsFoldersInPlace: false,
                                              reportsPlanUsage: reportsPlanUsage),
             bundledCatalog: .empty, usagePageURL: URL(string: "https://example.com/\(id)"))

@@ -24,7 +24,7 @@ private final class SearchedEngine: AgentEngine {
             id: EngineID(rawValue: name.lowercased()), displayName: name, cliName: name,
             capabilities: EngineCapabilities(acceptsInputMidTurn: false, canInterrupt: false, canStopTasks: false,
                                              changesModelInPlace: false, changesEffortInPlace: false,
-                                             canUndoFiles: false, permissionModes: [], supportsFastMode: false,
+                                             permissionModes: [], supportsFastMode: false,
                                              attachmentKinds: [], addsFoldersInPlace: false),
             bundledCatalog: .empty)
     }

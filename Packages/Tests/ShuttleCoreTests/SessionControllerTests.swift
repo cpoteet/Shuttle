@@ -5,7 +5,7 @@ import Testing
 
 private extension EngineCapabilities {
     static let fake = EngineCapabilities(acceptsInputMidTurn: false, canInterrupt: false, canStopTasks: false,
-                                         changesModelInPlace: false, changesEffortInPlace: false, canUndoFiles: false,
+                                         changesModelInPlace: false, changesEffortInPlace: false,
                                          permissionModes: [], supportsFastMode: false, attachmentKinds: [],
                                          addsFoldersInPlace: false)
 }
@@ -111,9 +111,6 @@ private final class FakeLiveSession: LiveSession {
             }
         }
         if let respondError { throw respondError }
-    }
-    func undoFiles(before messageID: UUID, preview: Bool) async throws -> FileUndo {
-        FileUndo(canUndo: false, files: [], error: nil)
     }
 
     func releaseResponse() {
@@ -272,9 +269,6 @@ private final class HangingSendSession: LiveSession {
 
     func terminateNow() {}
     func respond(to requestID: String, with decision: ApprovalDecision) async throws {}
-    func undoFiles(before messageID: UUID, preview: Bool) async throws -> FileUndo {
-        FileUndo(canUndo: false, files: [], error: nil)
-    }
 }
 
 /// `send` and `perform` hang until released, then throw, after the CLI has ended with its own error meanwhile.
@@ -323,9 +317,6 @@ private final class EndsWhileSendingSession: LiveSession {
 
     func terminateNow() {}
     func respond(to requestID: String, with decision: ApprovalDecision) async throws {}
-    func undoFiles(before messageID: UUID, preview: Bool) async throws -> FileUndo {
-        FileUndo(canUndo: false, files: [], error: nil)
-    }
 }
 
 /// Ignores the stdin close: `close()` waits for `terminateNow()`, or records a timeout after `grace`.
@@ -353,9 +344,6 @@ private final class StubbornSession: LiveSession {
     func send(_ input: UserInput) async throws {}
     func perform(_ control: SessionControl) async throws {}
     func respond(to requestID: String, with decision: ApprovalDecision) async throws {}
-    func undoFiles(before messageID: UUID, preview: Bool) async throws -> FileUndo {
-        FileUndo(canUndo: false, files: [], error: nil)
-    }
 
     func close() async {
         let grace = grace
@@ -437,7 +425,7 @@ private struct NoFolderEngine: HistorylessEngine {
     let descriptor = EngineDescriptor(
         id: .fake, displayName: "Fake", cliName: "fake",
         capabilities: EngineCapabilities(acceptsInputMidTurn: true, canInterrupt: true, canStopTasks: true,
-                                         changesModelInPlace: true, changesEffortInPlace: true, canUndoFiles: true,
+                                         changesModelInPlace: true, changesEffortInPlace: true,
                                          permissionModes: [], supportsFastMode: false, attachmentKinds: [],
                                          addsFoldersInPlace: true, noFolderModes: ["ask", "plan"]),
         bundledCatalog: .empty)
@@ -451,7 +439,7 @@ private struct SendNowEngine: HistorylessEngine {
     let descriptor = EngineDescriptor(
         id: .fake, displayName: "Fake", cliName: "fake",
         capabilities: EngineCapabilities(acceptsInputMidTurn: true, canInterrupt: true, canStopTasks: true,
-                                         changesModelInPlace: true, changesEffortInPlace: true, canUndoFiles: true,
+                                         changesModelInPlace: true, changesEffortInPlace: true,
                                          permissionModes: [], supportsFastMode: false, attachmentKinds: [],
                                          addsFoldersInPlace: true, canSendNow: true),
         bundledCatalog: .empty)

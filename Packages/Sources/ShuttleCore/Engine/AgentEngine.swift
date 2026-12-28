@@ -38,7 +38,6 @@ public struct EngineCapabilities: Sendable, Equatable {
     public let canStopTasks: Bool
     public let changesModelInPlace: Bool
     public let changesEffortInPlace: Bool
-    public let canUndoFiles: Bool
     /// Offered until the agent reports its own list (`EngineCatalog.permissionModes`).
     public let permissionModes: [PermissionModeOption]
     public let supportsFastMode: Bool
@@ -66,7 +65,7 @@ public struct EngineCapabilities: Sendable, Equatable {
     public let interruptStopsSubagents: Bool
 
     public init(acceptsInputMidTurn: Bool, canInterrupt: Bool, canStopTasks: Bool, changesModelInPlace: Bool,
-                changesEffortInPlace: Bool, canUndoFiles: Bool, permissionModes: [PermissionModeOption],
+                changesEffortInPlace: Bool, permissionModes: [PermissionModeOption],
                 modesWithoutAsking: Set<String> = [],
                 supportsFastMode: Bool, attachmentKinds: Set<Attachment.Kind>, addsFoldersInPlace: Bool,
                 reportsBackgroundTasks: Bool = true, reportsPlanUsage: Bool = true, assignsSessionIDs: Bool = false,
@@ -78,7 +77,6 @@ public struct EngineCapabilities: Sendable, Equatable {
         self.canStopTasks = canStopTasks
         self.changesModelInPlace = changesModelInPlace
         self.changesEffortInPlace = changesEffortInPlace
-        self.canUndoFiles = canUndoFiles
         self.permissionModes = permissionModes
         self.supportsFastMode = supportsFastMode
         self.attachmentKinds = attachmentKinds
@@ -170,8 +168,6 @@ public struct SessionRequest: Sendable, Equatable {
     public var extraFolders: [URL]
     /// Removed since the last open that carried this list, for engines whose sessions remember their folders.
     public var droppedFolders: [URL]
-    /// The user messages whose replies were undone, for engines that keep their own undo; set only while opening.
-    public var undoneMessageIDs: Set<UUID>
     /// `folder` is then only where the process runs.
     public var hasNoFolder: Bool
     /// nil gives the session nothing to do with others. Set only while opening.
@@ -182,7 +178,7 @@ public struct SessionRequest: Sendable, Equatable {
     public init(folder: URL, resumeSessionID: String? = nil, newSessionID: String? = nil, model: String? = nil,
                 effort: String? = nil, permissionMode: String? = nil, previousPermissionMode: String? = nil,
                 fastMode: Bool? = nil, extraFolders: [URL] = [], droppedFolders: [URL] = [],
-                shownPermissionMode: String? = nil, undoneMessageIDs: Set<UUID> = [], hasNoFolder: Bool = false,
+                shownPermissionMode: String? = nil, hasNoFolder: Bool = false,
                 copiedSessionID: String? = nil, copyEndsBefore: UUID? = nil, familyRole: FamilyRole? = nil,
                 name: String? = nil) {
         self.folder = folder
@@ -198,7 +194,6 @@ public struct SessionRequest: Sendable, Equatable {
         self.fastMode = fastMode
         self.extraFolders = extraFolders
         self.droppedFolders = droppedFolders
-        self.undoneMessageIDs = undoneMessageIDs
         self.hasNoFolder = hasNoFolder
         self.familyRole = familyRole
         self.name = name
@@ -324,8 +319,6 @@ public protocol LiveSession: AnyObject, Sendable {
     func send(_ input: UserInput) async throws
     func perform(_ control: SessionControl) async throws
     func respond(to requestID: String, with decision: ApprovalDecision) async throws
-    /// Restores files to how they were before the message; `preview` only lists them.
-    func undoFiles(before messageID: UUID, preview: Bool) async throws -> FileUndo
     /// Removes the message and all that follows, but restores no files. `later`: the messages after it, newest first.
     func goBack(before messageID: UUID, past later: [UUID]) async throws -> WentBack
     /// Names the session after `message` where the agent keeps its names; nil when it gave none.

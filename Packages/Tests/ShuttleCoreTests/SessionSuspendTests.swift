@@ -104,9 +104,6 @@ final class SuspendFakeSession: LiveSession {
         state.withLock { $0.responses.append(requestID) }
     }
 
-    func undoFiles(before messageID: UUID, preview: Bool) async throws -> FileUndo {
-        FileUndo(canUndo: false, files: [], error: nil)
-    }
 
     func close() async {
         let first = state.withLock { state -> Bool in
@@ -164,7 +161,7 @@ final class SuspendFakeEngine: AgentEngine {
             id: .fake, displayName: "Fake", cliName: "fake",
             capabilities: EngineCapabilities(acceptsInputMidTurn: false, canInterrupt: true, canStopTasks: true,
                                              changesModelInPlace: true, changesEffortInPlace: true,
-                                             canUndoFiles: false, permissionModes: [], supportsFastMode: false,
+                                             permissionModes: [], supportsFastMode: false,
                                              attachmentKinds: [], addsFoldersInPlace: true, opensAhead: opensAhead),
             bundledCatalog: .empty)
         self.holdsOpens = holdsOpens

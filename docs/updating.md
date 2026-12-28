@@ -40,7 +40,7 @@ This page is the routine for each update. Why the checks are built the way they 
    ```
 
 4. If it passes, sign-in, startup, the Codex methods and your saved history are fine, and you can keep working.
-   Then cover approvals, undo, background tasks and streaming with the live tests, and record the result:
+   Then cover approvals, background tasks and streaming with the live tests, and record the result:
 
    ```bash
    scripts/check-clis.sh --live --record-tested
@@ -104,7 +104,6 @@ feature is tested on sessions recorded from older versions and nothing looks at 
 | Background tasks: start, finish, stop, quit | | `backgroundTaskEndToEnd`, `stopTaskEndsABackgroundCommand`, `terminateNowStopsClaudeAndItsBackgroundCommand` |
 | Subagents | | `subagentRunsAsATask` |
 | Checklist | | `checklistAppears` |
-| Undoing a reply's file changes | | `undoRestoresAReplysFiles` |
 | Compacting | | `compactKeepsTheSessionGoing` |
 | A local command's output (`/context`) | | `localCommandIsOutput` |
 | A title for the session | `theTitleRequestIsAccepted` | `aSessionGetsATitle`, `noFolderSessionGetsATitle` |
@@ -156,7 +155,6 @@ notice for servers that failed or need a sign-in, and a switch to another model 
 | Settings: the value in effect | `defaultsInEffectAreReadable` | |
 | Streaming, the end of a turn, context usage | | `liveTurnStreamsAndFinishes` |
 | Interrupting, and background commands | | `liveInterruptLeavesTaskThenStop` |
-| Undo | | `liveUndoRestoresPatch` |
 | Compact and review | | `liveCompactAndReviewWaitForTheRunningTurn` |
 | Steering a running turn, also during a command | | `liveAnswerReachesTheRunningTurn`, `liveSteeringIsReadDuringACommand` |
 | Changed files card: what a command changed | | `liveCommandChangesAreFound` |

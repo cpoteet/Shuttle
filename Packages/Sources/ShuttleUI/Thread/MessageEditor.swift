@@ -36,24 +36,12 @@ struct MessageEditor: View {
     }
 
     private var notes: some View {
-        let files = controller.filesToUndo(from: messageID)
-        return VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: 5) {
             Text(verbatim: MessageEditText.replaces(later: controller.messageCount(after: messageID)))
             let tasks = controller.tasksGoingOn
             if let running = MessageEditText.running(isReplying: model.isTurnRunning, tasks: tasks.count,
                                                      stopsSubagents: tasks.stopsSubagents) {
                 Text(verbatim: running)
-            }
-            if !files.isEmpty {
-                Toggle(isOn: Bindable(edit).undoesFiles) {
-                    Text(verbatim: MessageEditText.undo(files: files.count)).foregroundStyle(ShuttleTheme.text)
-                }
-                .toggleStyle(.checkbox)
-                .help(files.map { FilePaths.display($0, in: controller.request.folder) }.joined(separator: "\n"))
-            }
-            if let warning = edit.warning {
-                Text(verbatim: MessageEditText.warning(warning, folder: controller.request.folder))
-                    .foregroundStyle(ShuttleTheme.warning)
             }
             if let problem = edit.problem ?? edit.draft.notice {
                 Text(verbatim: problem).foregroundStyle(ShuttleTheme.error)
@@ -69,7 +57,7 @@ struct MessageEditor: View {
             Spacer()
             if edit.isSending { ProgressView().controlSize(.small) }
             Button("Cancel", action: edit.cancel)
-            Button(edit.warning == nil ? "Send" : "Send Anyway", action: send)
+            Button("Send", action: send)
                 .buttonStyle(.borderedProminent)
                 .tint(ShuttleTheme.accent)
                 .disabled(!edit.canSend)
