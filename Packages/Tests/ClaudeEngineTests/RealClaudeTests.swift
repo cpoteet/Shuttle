@@ -367,6 +367,40 @@ struct RealClaudeTests {
         }
     }
 
+    private static func connectedTools(of name: String, in session: ClaudeLiveSession) async throws -> [String]? {
+        for _ in 0..<100 {
+            let status = try await session.sendControl(nil) {
+                try ClaudeControl.requestLine(id: $0, request: ["subtype": "mcp_status"])
+            }
+            if let server = status?["mcpServers"]?.arrayValue?.first(where: { $0["name"]?.stringValue == name }),
+               server["status"] == "connected" {
+                return (server["tools"]?.arrayValue ?? []).compactMap { $0["name"]?.stringValue }.sorted()
+            }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        return nil
+    }
+
+    /// Off under `-p` unless Shuttle's variable still turns them on.
+    @Test(.timeLimit(.minutes(2)))
+    func artifactsCanBePublished() async throws {
+        try await Self.withProject { project in
+            let request = SessionRequest(folder: project, model: "haiku")
+            let session = try #require(try await Self.engine.open(request) as? ClaudeLiveSession)
+            let result: Result<[String]?, any Error>
+            do {
+                result = .success(try await Self.connectedTools(of: "claude-artifacts", in: session))
+            } catch {
+                result = .failure(error)
+            }
+            await session.close()
+            let tools = Set(try #require(try result.get(), "the artifact server is missing or did not connect"))
+            let missing = Set(["create_from_type", "edit_version", "publish_files", "publish_version"]).subtracting(tools)
+            try #require(missing.isEmpty, "renamed or gone: \(missing.sorted())")
+            print("REAL CLI claude artifacts: the server is connected with \(tools.count) tools")
+        }
+    }
+
     /// What the CLI lists has come through `ClaudeFamilyTools`, so its handshake and its list were taken.
     @Test(.timeLimit(.minutes(2)))
     func shuttlesToolsAreConnected() async throws {
@@ -377,16 +411,7 @@ struct RealClaudeTests {
                 let session = try #require(try await Self.engine.open(request) as? ClaudeLiveSession)
                 var failure: (any Error)?
                 do {
-                    for _ in 0..<100 where listed[role] == nil {
-                        let status = try await session.sendControl(nil) {
-                            try ClaudeControl.requestLine(id: $0, request: ["subtype": "mcp_status"])
-                        }
-                        if let server = status?["mcpServers"]?.arrayValue?.first(where: { $0["name"] == "shuttle" }),
-                           server["status"] == "connected" {
-                            listed[role] = (server["tools"]?.arrayValue ?? []).compactMap { $0["name"]?.stringValue }.sorted()
-                        }
-                        try await Task.sleep(for: .milliseconds(100))
-                    }
+                    listed[role] = try await Self.connectedTools(of: "shuttle", in: session)
                     try await session.perform(.setName("Shuttle check, renamed"))
                 } catch {
                     failure = error

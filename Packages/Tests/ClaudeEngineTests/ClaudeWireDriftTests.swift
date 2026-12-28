@@ -65,6 +65,12 @@ import Testing
         }
     }
 
+    @Test func theListOfArtifactsIsIgnored() throws {
+        #expect(try Self.findings(["type": "system", "subtype": "session_metadata", "metadata": ["artifacts": [
+            ["url": "https://claude.ai/artifact/ExampleExampleExample1", "title": "Test page", "kind": "frame"],
+        ]]]).isEmpty)
+    }
+
     @Test func pingIsIgnored() throws {
         #expect(try Self.findings(["type": "stream_event", "event": ["type": "ping"]]).isEmpty)
     }

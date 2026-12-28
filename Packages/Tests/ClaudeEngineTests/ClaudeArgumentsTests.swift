@@ -157,4 +157,24 @@ import Testing
             reading files and changing files that already exist need no folder, so do those without asking where.
             """)
     }
+
+    // MARK: - Environment
+
+    @Test func sessionsAndTheCommandListGetArtifacts() {
+        for purpose in [ClaudeLiveSession.Purpose.session, .catalog, .defaults] {
+            #expect(ClaudeEngine.launchEnvironment([:], purpose: purpose)["CLAUDE_CODE_ARTIFACT"] == "1")
+        }
+    }
+
+    @Test func readingAModeStartsNoArtifactServer() {
+        let inherited = ["CLAUDE_CODE_ARTIFACT": "1"]
+        #expect(ClaudeEngine.launchEnvironment(inherited, purpose: .mode)["CLAUDE_CODE_ARTIFACT"] == nil)
+    }
+
+    @Test func theDesktopAppsMarkerIsDroppedAndTheRestKept() {
+        let inherited = ["CLAUDE_CODE_ENTRYPOINT": "claude-desktop", "HOME": "/Users/ann"]
+        let environment = ClaudeEngine.launchEnvironment(inherited, purpose: .session)
+        #expect(environment["CLAUDE_CODE_ENTRYPOINT"] == nil)
+        #expect(environment["HOME"] == "/Users/ann")
+    }
 }

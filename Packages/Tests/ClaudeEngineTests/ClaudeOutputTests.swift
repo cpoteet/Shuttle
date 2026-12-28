@@ -49,6 +49,16 @@ import Testing
             == [.page(url, title: "Gmail test")])
     }
 
+    /// From 2.1.358 under `-p`: the answer, then a note for Claude as a text of its own.
+    @Test func aNoteAfterTheAnswerHidesNoPage() throws {
+        let url = try #require(URL(string: Self.page))
+        let answer = #"{"read":"owner","seq":1,"slug":"s","title":"Test page","url":"\#(Self.page)"}"#
+        #expect(try Self.outputs("mcp__claude-artifacts__publish_files", input: [:], content: [
+            ["type": "text", "text": .string(answer)],
+            ["type": "text", "text": "When you tell the user, say you created or updated the artifact."],
+        ]) == [.page(url, title: "Test page")])
+    }
+
     @Test func lookingAnArtifactUpHandsNothingOver() throws {
         let answer = #"{"title":"Gmail test","url":"\#(Self.page)"}"#
         #expect(try Self.outputs("mcp__claude-artifacts__get_artifact", input: [:],

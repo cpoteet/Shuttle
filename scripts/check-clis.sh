@@ -196,12 +196,14 @@ REAL CLI claude running session|RealClaudeTests/aRunningSessionIsFound
 REAL CLI claude no folder|RealClaudeTests/aNoFolderSessionAsksAndAllowsTheWeb
 REAL CLI claude tool questions|RealClaudeTests/toolServerQuestionsAreAnswered
 REAL CLI claude family tools|RealClaudeTests/shuttlesToolsAreConnected
+REAL CLI claude artifacts|RealClaudeTests/artifactsCanBePublished
 REAL CLI claude mods|RealClaudeTests/modsAreBlockedAndTheRestOfTheirPluginIsNot
 REAL CLI codex catalog|RealCodexTests/catalogListsModelsModesAndCommands
 REAL CLI codex thread|RealCodexTests/aNewThreadReportsUsageAndTakesSettings
 REAL CLI codex defaults|RealCodexTests/defaultsInEffectAreReadable
 REAL CLI codex title thread|RealCodexTests/theTitleThreadIsIsolated
 REAL CLI codex no folder|RealCodexTests/aNoFolderThreadOpensReadOnly
+REAL CLI codex sites|RealCodexTests/sitesCanBePublished
 REAL CLI codex app requests|RealCodexTests/fullAccessLetsAppRequestsThrough
 REAL CLI codex reviewer|RealCodexTests/aProfileSaysWhoReviews
 REAL CLI codex instructions|RealCodexTests/theUsersInstructionsAreReadable

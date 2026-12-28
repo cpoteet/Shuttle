@@ -1855,7 +1855,32 @@ replayed line.
 `CLAUDE_CODE_ENABLE_TODO_TOOLS=1` (Claude's task checklist tools) in the CLI's environment. Both are off under `-p`
 otherwise (spike Q2, Q8). `CLAUDE_CODE_BASH_EDIT_DIFF=1` makes every Bash result say what the command changed (see
 [Changes made by commands](#changes-made-by-commands)); without it, in 2.1.357, Opus got the report and Haiku and Sonnet
-didn't. It adds 10 to 70 ms to a command. `extraEnvironment` still wins over them.
+didn't. It adds 10 to 70 ms to a command. `CLAUDE_CODE_ARTIFACT=1` turns on artifacts (see
+[Publishing pages](#publishing-pages)). `extraEnvironment` still wins over them.
+
+## Publishing pages
+
+Both agents can put a page on the web from Shuttle. Both start it private, and its address goes in Outputs.
+
+**Claude: artifacts.** Off by default under `-p`, whatever the plan or the settings say, until `CLAUDE_CODE_ARTIFACT=1`
+is set. Claude's documentation doesn't list the variable; the CLI's own text names it (2.1.358).
+
+- It brings the `Artifact` tool and a tool server, `claude-artifacts`, which publishes: Claude is told to use the server.
+  Publishing asks first in the modes that ask, and the card names the file and says that it uploads to claude.ai.
+- It also adds commands (`/design`, `/slides`, `/whiteboard`), so the launch that reads the command list sets it too.
+  The one that reads a saved session's mode doesn't: the server would start there despite `--strict-mcp-config`.
+- A new session starts with about 8,400 more tokens in its context. The servers take as long to connect as without it.
+- No tool can make a page public. The user does that with Share on the page.
+- A user who doesn't want it sets `"enableArtifact": false` in Claude's settings.
+- `CLAUDE_CODE_ENTRYPOINT=claude-desktop` hides the server: the desktop app brings one of its own. A Shuttle opened from
+  a shell of that app inherits it, so `ClaudeEngine.launchEnvironment` drops it.
+
+**Codex: Sites.** On without anything from Shuttle: the Sites plugin is installed by default, and `codex app-server`
+offers its tools through the `codex_apps` server, although OpenAI's documentation says to publish from ChatGPT. A site
+is up once a deployment says `succeeded`; `CodexItems.publishedSite` reads its `url` and `title` then, live and from
+saved history. `get_deployment_status` counts too, since a deployment can finish after the call that started it.
+Looking a site up (`get_site`, `list_sites`) hands nothing over. In Workspace, Codex asks before it commits, because
+the sandbox protects `.git`.
 
 ## Progress updates
 
@@ -2041,8 +2066,9 @@ the order it named them, since the finished thing usually comes first. It is the
   saved Claude threads of December 2026, 31% had a search title and 8% words in the address. Shuttle never loads the
   page to ask: a private one answers with its sign-in page, and the address alone could carry something out.
 - **`ToolResult.outputs`** is how an engine names what a tool handed over. Claude fills it for a published artifact
-  (`Artifact`, and the artifact server's publish tools) and for `SendUserFile`. Claude Code 2.1.357 offers neither to
-  `-p`; they come from sessions of the Claude app that Shuttle opens. Codex's tools give no lasting address.
+  (`Artifact`, and the artifact server's publish tools) and for `SendUserFile`, which `-p` doesn't offer: those come
+  from sessions of the Claude app that Shuttle opens. Codex fills it for a published site (see
+  [Publishing pages](#publishing-pages)).
 - **Sent files** (`ToolKind.sentFiles`, `SentFilesView`) stand in the thread like a generated image. The Claude app
   sends them from a temporary folder that is emptied within a day, and the session keeps only the path. Claude usually
   reads a picture before it sends it, so `ClaudeEventMapper` keeps its last look at each path and gives it along as the
@@ -3396,6 +3422,9 @@ A `control_request:<something>` or `request:<something>` in the record is the cu
 - `system:vcs_state_changed`: sent as a git command of Claude's commits, merges or pushes (`kind`, `cwd`, and
   sometimes `branch`). A branch switch, a reset, and git commands run outside Claude sent none. Shuttle finds these
   itself, see [Git in the work line](#git-in-the-work-line).
+- `system:session_metadata`: the artifacts of the session (`url`, `title`), sent as one is published. The publish tool's
+  result says the same and is saved, which this line isn't. An artifact a subagent published is in Outputs only when
+  the reply links it.
 - `stream:ping`: a sign of life while a reply is slow. Shuttle has no timeout on a silent reply for it to hold off.
 
 ## A list with no readable task is skipped
@@ -4262,8 +4291,10 @@ What Shuttle takes for granted about the two CLIs, where it lives, and what noti
 | Codex takes `decline` for a command although `availableDecisions` lists only `accept`, `acceptWithExecpolicyAmendment` and `cancel`: the item ends as `declined`, the turn goes on, and a note steered into it is followed | `CodexLiveSession.respond` | Live `noFolderSaveElsewhere` |
 | A saved tool-result line carries the user's refusal as `permissionDecision` (`decision` `reject`, `source` `user_reject`) | `ClaudeTools.deniedByUser` | Nothing free or live; seen on 2.1.355. Without it a refused call shows as a failed one after a reopen |
 | Claude expands a path that starts with "~/" to the home folder, and the request already names it in full | `ClaudeApprovals.request` | Nothing; probed on 2.1.355 |
-| `CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING=1` turns on file undo | `ClaudeEngine.launch` | Live `undoRestoresAReplysFiles` |
-| `CLAUDE_CODE_ENABLE_TODO_TOOLS=1` turns on the checklist tools | `ClaudeEngine.launch` | Live `checklistAppears` |
+| `CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING=1` turns on file undo | `ClaudeEngine.launchEnvironment` | Live `undoRestoresAReplysFiles` |
+| `CLAUDE_CODE_ENABLE_TODO_TOOLS=1` turns on the checklist tools | `ClaudeEngine.launchEnvironment` | Live `checklistAppears` |
+| `CLAUDE_CODE_ARTIFACT=1` turns on artifacts, and the server that publishes them is `claude-artifacts` | `ClaudeEngine.launchEnvironment`, `ClaudeTools.outputs` | Free `artifactsCanBePublished` |
+| Codex's Sites tools are on the `codex_apps` server, and a deployment answers with `status`, `title` and `url` | `CodexItems.publishedSite` | Free `sitesCanBePublished` |
 | The project's `CLAUDE.md` reaches the model | the CLI | Live `projectInstructionsAreLoaded` |
 | Versions before 2.1.345 lose auto mode on February 16, 2027 | `ClaudeVersion.oldestSupported` | `ClaudeVersionTests`; `autoModeDateStillAhead` fails from February 1, 2027 |
 | The command names and actions offered before a session reports its own | `ClaudeBundledCatalog` | Live `catalogArrivesBeforeFirstReply`, `localCommandIsOutput` |

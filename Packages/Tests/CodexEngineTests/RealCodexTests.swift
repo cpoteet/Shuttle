@@ -170,6 +170,21 @@ struct RealCodexTests {
         print("REAL CLI codex no folder: opens read-only and asking, also under Plan, instruction read")
     }
 
+    /// Lists only: a call would add a site to the account.
+    @Test(.timeLimit(.minutes(2)))
+    func sitesCanBePublished() async throws {
+        let answer = try await Self.withConnection { try await $0.request("mcpServerStatus/list", ["serverName": "codex_apps"]) }
+        let apps = try #require(answer["data"]?.arrayValue?.first { $0["name"] == "codex_apps" }, "no server for apps")
+        let tools = try #require(apps["tools"]?.objectValue)
+        try #require(tools["sites.create_site"] != nil, "the Sites plugin is missing or off")
+        for name in CodexItems.siteDeployments.sorted() {
+            let fields = try #require(tools[name]?["outputSchema"]?["properties"]?.objectValue, "\(name) is gone")
+            try #require(Set(["status", "title", "url"]).isSubset(of: fields.keys), "\(name) answers without its address")
+            try #require(fields["status"]?["enum"]?.arrayValue?.contains("succeeded") == true, "\(name): another status")
+        }
+        print("REAL CLI codex sites: \(tools.keys.count { $0.hasPrefix("sites.") }) tools, each deployment gives its address")
+    }
+
     /// Refused or read back as another mode, Full access would be unusable or shown as a custom one.
     @Test(.timeLimit(.minutes(2)))
     func fullAccessLetsAppRequestsThrough() async throws {

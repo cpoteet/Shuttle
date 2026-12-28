@@ -24,7 +24,7 @@ enum ClaudeWireDrift {
         "system:control_request_progress", "system:elicitation_complete", "system:hook_response", "system:hook_started",
         "system:informational",
         "system:model_refusal_no_fallback", "system:permission_check_status", "system:post_turn_summary",
-        "system:session_title_changed", "system:task_summary", "system:thinking_tokens",
+        "system:session_metadata", "system:session_title_changed", "system:task_summary", "system:thinking_tokens",
         "system:ui_invalidate", "system:ui_log", "system:ui_panes", "system:ui_status", "system:ui_toast",
         "system:vcs_state_changed",
         "block:advisor_tool_result", "block:document", "block:image", "block:server_tool_use",

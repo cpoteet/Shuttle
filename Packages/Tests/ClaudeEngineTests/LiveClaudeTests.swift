@@ -733,17 +733,18 @@ import UniformTypeIdentifiers
 
     @Test(.enabled(if: enabled), .timeLimit(.minutes(3)))
     func aSessionInAWorktreeStaysListed() async throws {
+        try Self.requireCleanEnvironment()
+        let folder = try Self.freshScratchFolder(run: "p3-live", "worktree")
+        try Self.makeRepository(in: folder)
         var sessionID: String?
-        try await withLiveSession("worktree", run: "p3-live", mode: "auto",
-                                  extraArguments: ["--allowedTools", "EnterWorktree"]) { session, log, folder in
-            try Self.makeRepository(in: folder)
+        try await withLiveSession("worktree", SessionRequest(folder: folder, model: "haiku", permissionMode: "auto"),
+                                  extraArguments: ["--allowedTools", "EnterWorktree"]) { session, log in
             let turn = try await Self.runTurn(session, log, "Use the EnterWorktree tool with the name probe. "
                 + "Then reply with exactly: entered", decide: Self.unexpected)
             #expect(turn.outcome == .completed)
             sessionID = log.events.lazy.compactMap { if case .sessionStarted(let id, _) = $0 { id } else { nil } }.first
         }
         let id = try #require(sessionID)
-        let folder = Self.scratchFolder(run: "p3-live", "worktree")
         let file = try #require(ClaudeProjectDirectory.sessionFiles(for: folder, root: ClaudeEngine.defaultProjectsRoot)
             .first { $0.id == id })
         let directory = file.url.deletingLastPathComponent().lastPathComponent

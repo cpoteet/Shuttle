@@ -108,7 +108,7 @@ enum CodexItems {
             let text = item["error"]?["message"]?.stringValue ?? item["error"]?.stringValue
                 ?? prettyJSON(result) ?? result?.stringValue
             return [ToolResult(toolCallID: id, isError: failed || item["error"].map { !$0.isNull } == true,
-                               text: capped(text), images: images)]
+                               text: capped(text), images: images, outputs: failed ? [] : publishedSite(item))]
         case "webSearch":
             return [ToolResult(toolCallID: id, isError: false,
                                pageTitles: ToolResult.pageTitles(in: item["results"]?.arrayValue ?? []))]
@@ -126,6 +126,20 @@ enum CodexItems {
         default:
             return []
         }
+    }
+
+    // See docs/notes/implementation-notes.md#publishing-pages
+    static let siteDeployments: Set = [
+        "sites.deploy_private_site_version", "sites.deploy_site_version", "sites.get_deployment_status",
+        "sites.save_version_and_deploy_private",
+    ]
+
+    private static func publishedSite(_ item: JSONValue) -> [ToolOutput] {
+        guard item["server"] == "codex_apps", let tool = item["tool"]?.stringValue, siteDeployments.contains(tool),
+              let deployment = item["result"]?["structuredContent"], deployment["status"] == "succeeded",
+              let url = deployment["url"]?.stringValue.flatMap(URL.init(string:)), url.scheme == "https"
+        else { return [] }
+        return [.page(url, title: deployment["title"]?.stringValue ?? "Site")]
     }
 
     // MARK: - Pictures

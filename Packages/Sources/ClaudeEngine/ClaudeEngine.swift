@@ -149,15 +149,24 @@ public struct ClaudeEngine: AgentEngine {
                                   testedVersion: ClaudeTestedVersion.version)
     }
 
+    // See docs/notes/implementation-notes.md#cli-feature-variables
+    static func launchEnvironment(_ inherited: [String: String],
+                                  purpose: ClaudeLiveSession.Purpose) -> [String: String] {
+        var environment = inherited
+        environment["CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING"] = "1"
+        environment["CLAUDE_CODE_ENABLE_TODO_TOOLS"] = "1"
+        environment["CLAUDE_CODE_BASH_EDIT_DIFF"] = "1"
+        // See docs/notes/implementation-notes.md#publishing-pages
+        environment["CLAUDE_CODE_ENTRYPOINT"] = nil
+        environment["CLAUDE_CODE_ARTIFACT"] = purpose == .mode ? nil : "1"
+        return environment
+    }
+
     private func launch(_ request: SessionRequest, purpose: ClaudeLiveSession.Purpose,
                         copyEndsAt cut: String? = nil) async throws
         -> ClaudeLiveSession {
         guard case .installed(let executable) = await availability() else { throw ClaudeEngineError.cliMissing }
-        var environment = await locator.environment()
-        // See docs/notes/implementation-notes.md#cli-feature-variables
-        environment["CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING"] = "1"
-        environment["CLAUDE_CODE_ENABLE_TODO_TOOLS"] = "1"
-        environment["CLAUDE_CODE_BASH_EDIT_DIFF"] = "1"
+        var environment = Self.launchEnvironment(await locator.environment(), purpose: purpose)
         let familyRole = ClaudeArguments.familyRole(of: request, purpose: purpose)
         // See docs/notes/implementation-notes.md#shuttles-tools
         if familyRole != nil { environment["CLAUDE_CODE_SDK_MCP_TOOL_IDLE_TIMEOUT"] = "0" }

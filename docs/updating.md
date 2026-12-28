@@ -121,7 +121,8 @@ feature is tested on sessions recorded from older versions and nothing looks at 
 | Attachments: image, file | | `imageIsSeen`, `aFileAttachmentIsRead` |
 | Pictures in tool results | | `aToolsPictureIsShown` |
 | Pictures in a reply (`--append-system-prompt`) | | `aPictureIsShownInTheReply` |
-| Artifacts, sent files in Outputs and drawings: tested on the shapes of saved Claude app sessions, since `-p` offers no such tool | | |
+| Artifacts (`CLAUDE_CODE_ARTIFACT`): the server that publishes them is connected. Publishing is not checked, since each run would leave a page in your account | `artifactsCanBePublished` | |
+| Sent files in Outputs and drawings: tested on the shapes of saved Claude app sessions, since `-p` offers no such tool | | |
 | Saved history: list, read, resume, the time a message was sent | Recent history | `historyMatchesTheLiveThread`, `resumeContinuesHistory` |
 | Searching conversations: reads saved history as above, and nothing else from the CLI | Recent history | |
 | A session that entered a worktree stays with its project (the CLI moves its file; the first `cwd` stays) | | `aSessionInAWorktreeStaysListed` |
@@ -164,6 +165,7 @@ notice for servers that failed or need a sign-in, and a switch to another model 
 | Command approvals: the exact command, and why it asks | Codex schema (`everyFieldOfACommandApprovalIsInTheSchema`) | `liveForcedDeleteSaysWhyItAsks` |
 | File approvals: what an edit would change | | `liveEditCardCarriesTheChange` |
 | Computer use: asking for an app, remembered for the session (needs the ChatGPT app) | Codex schema (`mcpServer/elicitation/request`) | `liveComputerUseAsksOnceForASession` |
+| Sites: the tools are there and a deployment gives its address. Publishing is not checked, since each run would leave a site in your account | `sitesCanBePublished` | |
 | Full access asks instead of refusing | `fullAccessLetsAppRequestsThrough` | |
 | A permission profile shows when Auto-review answers its approvals | `aProfileSaysWhoReviews` | |
 | Tool server questions: form, yes or no, link, and a no | `toolServerQuestionsAreAnswered` | |
