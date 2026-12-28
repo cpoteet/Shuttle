@@ -103,6 +103,84 @@ final class WorkspaceStartTests {
         relaunched.terminateAllNow()
     }
 
+    // MARK: - Where an unsent message goes back to
+
+    @Test func onlyASessionWithoutAMessageHasAStartPlace() async throws {
+        let workspace = makeWorkspace()
+        let project = workspace.addProject(folderA)
+        let unsent = workspace.newSession(in: project.id, engine: .otherFake)
+        let sent = await send(in: project.id, workspace)
+        let controller = await workspace.controller(for: sent)
+        for _ in 0..<1000 where controller.hasNothingSaved { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(workspace.startPlace(ofSession: unsent.sessionID)
+            == StartPlace(projectID: project.id, engine: .otherFake))
+        #expect(workspace.startPlace(ofSession: sent.sessionID) == nil)
+        #expect(workspace.startPlace(ofSession: "unknown") == nil)
+        workspace.terminateAllNow()
+    }
+
+    @Test func aStartOpensAtItsPlaceWithItsAgent() async throws {
+        let workspace = makeWorkspace()
+        let (a, b) = (workspace.addProject(folderA), workspace.addProject(folderB))
+        await send(in: a.id, workspace)
+        workspace.openStart(at: StartPlace(projectID: b.id, engine: .otherFake))
+        let start = try #require(workspace.selection)
+        #expect(start.projectID == b.id && start.engine == .otherFake)
+        #expect(workspace.isUnusedStart(start) && !workspace.needsFolder(start))
+        workspace.terminateAllNow()
+    }
+
+    @Test func aStartWithoutAFolderStaysWithoutOne() async throws {
+        let workspace = makeWorkspace()
+        let project = workspace.addProject(folderA)
+        await send(in: project.id, workspace)
+        let place = try #require(workspace.startPlace(
+            ofSession: workspace.newSession(in: Project.noFolderID, engine: .fake).sessionID))
+        workspace.openStart(at: place)
+        let start = try #require(workspace.selection)
+        #expect(workspace.isNoFolder(start) && !workspace.needsFolder(start))
+        workspace.terminateAllNow()
+    }
+
+    @Test func aStartThatStillNeededAFolderAsksAgain() throws {
+        let workspace = makeWorkspace()
+        let place = try #require(workspace.startPlace(ofSession: try openedStart(workspace).sessionID))
+        #expect(place.projectID == nil)
+        workspace.openStart(at: place)
+        #expect(workspace.needsFolder(try #require(workspace.selection)))
+        workspace.terminateAllNow()
+    }
+
+    @Test func aStartThatStillNeededAFolderAsksEvenWithAProjectToStartIn() async throws {
+        let workspace = makeWorkspace()
+        let place = try #require(workspace.startPlace(ofSession: try openedStart(workspace).sessionID))
+        await send(in: workspace.addProject(folderA).id, workspace)
+        #expect(workspace.startProject != nil)
+        workspace.openStart(at: place)
+        #expect(workspace.needsFolder(try #require(workspace.selection)))
+        workspace.terminateAllNow()
+    }
+
+    @Test func aSessionWhoseFirstMessageNeverArrivedStillHasAStartPlace() async {
+        let workspace = makeWorkspace()
+        let project = workspace.addProject(folderA)
+        engine.failOpens()
+        let ref = await send(in: project.id, workspace)
+        #expect(await workspace.controller(for: ref).hasUnsentMessages)
+        #expect(workspace.startPlace(ofSession: ref.sessionID) == StartPlace(projectID: project.id, engine: .fake))
+        workspace.terminateAllNow()
+    }
+
+    @Test func aStartWhoseProjectOrAgentIsGoneOpensWhereOneWould() async throws {
+        let workspace = makeWorkspace()
+        let project = workspace.addProject(folderA)
+        await send(in: project.id, workspace)
+        workspace.openStart(at: StartPlace(projectID: UUID(), engine: EngineID(rawValue: "gone")))
+        let start = try #require(workspace.selection)
+        #expect(start.projectID == project.id && start.engine == .fake)
+        workspace.terminateAllNow()
+    }
+
     // MARK: - Without a folder yet
 
     @Test func choosingAFolderSettlesIt() throws {

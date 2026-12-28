@@ -8,14 +8,100 @@ public final class ComposerDrafts {
     private var drafts: [String: ComposerDraft] = [:]
     private var edits: [String: MessageEdit] = [:]
 
-    public init() {}
+    // See docs/notes/implementation-notes.md#saved-drafts
+    private let store: DraftStore?
+    private let saveDelay: Duration
+    private let now: () -> Date
+    private let startPlace: (String) -> StartPlace?
+    private var waitingStart: (key: String, place: StartPlace, draft: ComposerDraft)?
+    private var nextSave: Task<Void, Never>?
+    private(set) var hasUnsavedChanges = false
+
+    /// Kept in memory only.
+    public init() {
+        store = nil
+        saveDelay = .zero
+        now = { Date() }
+        startPlace = { _ in nil }
+    }
+
+    /// `startPlace` tells where a session is that has no message yet.
+    public init(file: URL, intake: AttachmentIntake, saveDelay: Duration = .seconds(2),
+                now: @escaping () -> Date = { Date() }, startPlace: @escaping (String) -> StartPlace?) {
+        let store = DraftStore(file: file, intake: intake)
+        self.store = store
+        self.saveDelay = saveDelay
+        self.now = now
+        self.startPlace = startPlace
+        for (key, saved) in store.load(now: now()) {
+            let draft = ComposerDraft(saved)
+            follow(draft)
+            if let place = saved.start { waitingStart = (key, place, draft) } else { drafts[key] = draft }
+        }
+    }
 
     public func draft(for key: String) -> ComposerDraft {
         if let draft = drafts[key] { return draft }
         let draft = ComposerDraft()
+        follow(draft)
         drafts[key] = draft
         return draft
     }
+
+    // MARK: - Saving
+
+    /// Where to open the start page for a draft whose session is gone since the last launch.
+    public var start: StartPlace? { waitingStart?.place }
+
+    /// Gives that draft to the session opened for it.
+    public func openedStart(as key: String) {
+        guard let waiting = waitingStart else { return }
+        waitingStart = nil
+        drafts[key] = waiting.draft
+        noteChange()
+    }
+
+    public var filesInUse: [URL] {
+        (Array(drafts.values) + [waitingStart?.draft].compactMap(\.self))
+            .flatMap(\.attachments).compactMap(\.fileURL)
+    }
+
+    /// Returns once every draft is on disk.
+    public func saveNow() {
+        store?.saveNow(takeChanges())
+    }
+
+    private func follow(_ draft: ComposerDraft) {
+        guard store != nil else { return }
+        draft.onChange = { [weak self, weak draft] in
+            guard let self else { return }
+            draft?.changedAt = now()
+            noteChange()
+        }
+    }
+
+    private func noteChange() {
+        guard let store else { return }
+        hasUnsavedChanges = true
+        guard nextSave == nil else { return }
+        nextSave = Task { [weak self, saveDelay] in
+            try? await Task.sleep(for: saveDelay)
+            guard !Task.isCancelled, let self else { return }
+            store.save(takeChanges())
+        }
+    }
+
+    private func takeChanges() -> [String: SavedDraft] {
+        nextSave?.cancel()
+        nextSave = nil
+        hasUnsavedChanges = false
+        var saved: [String: SavedDraft] = [:]
+        for (key, draft) in drafts where !draft.isEmpty { saved[key] = draft.saved(start: startPlace(key)) }
+        if let waitingStart { saved[waitingStart.key] = waitingStart.draft.saved(start: waitingStart.place) }
+        return saved
+    }
+
+    // MARK: - Sessions
 
     /// The session's edit of an earlier message; when it closes, the message box takes the focus.
     public func edit(for key: String) -> MessageEdit {
@@ -32,7 +118,7 @@ public final class ComposerDrafts {
     }
 
     public func discard(_ key: String) {
-        drafts[key] = nil
+        if drafts.removeValue(forKey: key) != nil { noteChange() }
         edits[key] = nil
     }
 
@@ -40,6 +126,7 @@ public final class ComposerDrafts {
     public func move(from key: String, to newKey: String) {
         guard key != newKey, let draft = drafts.removeValue(forKey: key) else { return }
         drafts[newKey] = draft
+        noteChange()
     }
 }
 
@@ -52,7 +139,7 @@ public final class ComposerDraft {
     }
     /// In UTF-16 offsets, as the text view counts.
     public private(set) var selection = NSRange(location: 0, length: 0)
-    public private(set) var attachments: [Attachment] = []
+    public private(set) var attachments: [Attachment] = [] { didSet { onChange?() } }
     /// Why something could not be attached or sent; clears itself.
     public private(set) var notice: String?
     public internal(set) var pendingIntakes = 0
@@ -66,11 +153,26 @@ public final class ComposerDraft {
     /// Where the words start whose command list Escape closed.
     private var closedSlashes: Set<Int> = []
 
+    /// Runs when the text or the attachments changed.
+    @ObservationIgnored fileprivate var onChange: (() -> Void)?
+    @ObservationIgnored fileprivate var changedAt = Date()
+
     @ObservationIgnored private let noticeDuration: Duration
     @ObservationIgnored private var noticeGeneration = 0
 
     public init(noticeDuration: Duration = .seconds(4)) {
         self.noticeDuration = noticeDuration
+    }
+
+    fileprivate convenience init(_ saved: SavedDraft) {
+        self.init()
+        text = saved.text
+        attachments = saved.attachments
+        changedAt = saved.changedAt
+    }
+
+    fileprivate func saved(start: StartPlace?) -> SavedDraft {
+        SavedDraft(text: text, attachments: attachments, changedAt: changedAt, start: start)
     }
 
     public var isEmpty: Bool {
@@ -101,6 +203,7 @@ public final class ComposerDraft {
         content = text
         self.selection = selection
         isTyping = false
+        onChange?()
     }
 
     /// The "/word" the command list is for. See docs/notes/implementation-notes.md#composer

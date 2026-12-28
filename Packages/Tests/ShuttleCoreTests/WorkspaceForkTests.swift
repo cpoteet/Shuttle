@@ -76,6 +76,22 @@ final class WorkspaceForkTests {
         workspace.terminateAllNow()
     }
 
+    /// The agent has saved nothing of it until then, so its message goes back to a start page after a quit.
+    @Test(.timeLimit(.minutes(1)))
+    func aForkHasAStartPlaceUntilTheAgentHasItsFirstMessage() async throws {
+        let workspace = makeWorkspace()
+        let ref = try await original(in: workspace)
+        let (fork, _) = workspace.fork(ref, before: ids[1])
+        let controller = await workspace.controller(for: fork)
+        #expect(workspace.startPlace(ofSession: fork.sessionID)
+            == StartPlace(projectID: ref.projectID, engine: ref.engine))
+        await controller.send("another way")
+        await reply(to: controller, try #require(engine.opened.last))
+        #expect(workspace.startPlace(ofSession: fork.sessionID) == nil)
+        #expect(workspace.startPlace(ofSession: ref.sessionID) == nil)
+        workspace.terminateAllNow()
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func aForkOfTheWholeSessionHasAll() async throws {
         let workspace = makeWorkspace()

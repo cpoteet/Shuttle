@@ -117,7 +117,7 @@ private final class WorkspaceEngine: AgentEngine {
         state.withLock { $0.history[id] = entries }
     }
 
-    func failDeletes(_ failure: DeleteFailure) {
+    func failDeletes(_ failure: DeleteFailure?) {
         state.withLock { $0.deleteFailure = failure }
     }
 
@@ -441,6 +441,30 @@ final class WorkspaceTests {
         await waitUntil { controller.model.tasks.first?.status == .completed }
         #expect(!workspace.isRunning(ref))
         #expect(!workspace.isRunning(SessionRef(engine: .fake, sessionID: newID(), projectID: project.id)))
+        workspace.terminateAllNow()
+    }
+
+    @Test func onlyADeleteThatWorkedIsReported() async throws {
+        let id = newID()
+        engine.list(id, title: "Saved", in: folderA)
+        let workspace = makeWorkspace()
+        let project = workspace.addProject(folderA)
+        await workspace.refresh()
+        var deleted: [SessionRef] = []
+        workspace.onDeleted = { deleted.append($0) }
+        let ref = SessionRef(engine: .fake, sessionID: id, projectID: project.id)
+
+        let unsent = workspace.newSession(in: project.id, engine: .fake)
+        _ = workspace.changeFolder(of: unsent, to: folderB)
+        #expect(deleted.isEmpty, "its message moves to the new session")
+
+        engine.failDeletes(DeleteFailure(message: "no"))
+        await #expect(throws: DeleteFailure.self) { try await workspace.delete(ref) }
+        #expect(deleted.isEmpty)
+
+        engine.failDeletes(nil)
+        try await workspace.delete(ref)
+        #expect(deleted == [ref])
         workspace.terminateAllNow()
     }
 

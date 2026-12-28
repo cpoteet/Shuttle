@@ -197,6 +197,9 @@ public final class SessionController {
     /// A copy the agent has saved nothing of yet.
     var isUnsentCopy: Bool { request.copiedSessionID != nil && !hasDelivered && !isSavedCopy }
 
+    /// No message has reached the agent, also when one waits here because the agent couldn't open.
+    var hasNothingSaved: Bool { !hasDelivered && !isSavedCopy }
+
     private var isSavedCopy: Bool {
         request.copiedSessionID != nil && engine.descriptor.capabilities.savesCopiesAtOpen && model.sessionID != nil
     }

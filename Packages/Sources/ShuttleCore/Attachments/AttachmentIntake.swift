@@ -127,22 +127,32 @@ public struct AttachmentIntake: Sendable {
 
     // MARK: - Store
 
-    public func removeStoredFiles(olderThan date: Date) {
+    /// The attachment's own file, else one with its bytes; nil when it has neither.
+    public func storedFile(of attachment: Attachment) -> URL? {
+        if let url = attachment.fileURL { return url }
+        guard let data = attachment.data else { return nil }
+        let type = attachment.mediaType.flatMap { UTType(mimeType: $0) }
+        return save(data, name: attachment.id.uuidString, pathExtension: type?.preferredFilenameExtension ?? "bin")
+    }
+
+    public func removeStoredFiles(olderThan date: Date, keeping kept: [URL] = []) {
         let keys: [URLResourceKey] = [.isRegularFileKey, .contentModificationDateKey]
         guard let files = try? FileManager.default.contentsOfDirectory(at: store, includingPropertiesForKeys: keys)
         else { return }
-        for file in files {
+        let kept = Set(kept.map { $0.resolvingSymlinksInPath().path })
+        for file in files where !kept.contains(file.resolvingSymlinksInPath().path) {
             guard let values = try? file.resourceValues(forKeys: Set(keys)), values.isRegularFile == true,
                   let modified = values.contentModificationDate, modified < date else { continue }
             try? FileManager.default.removeItem(at: file)
         }
     }
 
-    private func save(_ data: Data, pathExtension: String) -> URL? {
+    /// A name that is taken already holds the same bytes.
+    private func save(_ data: Data, name: String = UUID().uuidString, pathExtension: String) -> URL? {
         do {
             try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
-            let url = store.appendingPathComponent(UUID().uuidString)
-                .appendingPathExtension(pathExtension).standardizedFileURL
+            let url = store.appendingPathComponent(name).appendingPathExtension(pathExtension).standardizedFileURL
+            if FileManager.default.fileExists(atPath: url.path) { return url }
             try data.write(to: url, options: .atomic)
             return url
         } catch {

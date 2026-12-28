@@ -409,6 +409,35 @@ final class AttachmentIntakeTests {
         #expect(files.fileExists(atPath: outside.path))
     }
 
+    @Test func removeStoredFilesSparesThoseInUse() throws {
+        let files = FileManager.default
+        try files.createDirectory(at: store, withIntermediateDirectories: true)
+        let (used, unused) = (store.appendingPathComponent("used.png"), store.appendingPathComponent("unused.png"))
+        for file in [used, unused] { try Data([1]).write(to: file) }
+
+        intake.removeStoredFiles(olderThan: .distantFuture, keeping: [used])
+
+        #expect(files.fileExists(atPath: used.path))
+        #expect(!files.fileExists(atPath: unused.path))
+    }
+
+    @Test func inlineBytesAreStoredOnce() throws {
+        let inline = Attachment(kind: .image, name: "image", mediaType: "image/png", fileURL: nil,
+                                data: Data([1, 2, 3]))
+        let url = try #require(intake.storedFile(of: inline))
+        #expect(try Data(contentsOf: url) == Data([1, 2, 3]))
+        #expect(url.pathExtension == "png")
+        #expect(intake.storedFile(of: inline) == url)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: store.path).count == 1)
+    }
+
+    @Test func aFileOfItsOwnIsNotStoredAgain() {
+        let file = root.appendingPathComponent("notes.md")
+        let attachment = Attachment(kind: .file, name: "notes.md", mediaType: nil, fileURL: file, data: nil)
+        #expect(intake.storedFile(of: attachment) == file)
+        #expect(!FileManager.default.fileExists(atPath: store.path))
+    }
+
     @Test func removeStoredFilesWithoutAStoreDoesNothing() {
         intake.removeStoredFiles(olderThan: Date())
         #expect(!FileManager.default.fileExists(atPath: store.path))

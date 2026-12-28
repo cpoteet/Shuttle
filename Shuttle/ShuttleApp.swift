@@ -35,7 +35,7 @@ private struct MainWindowRoot: View {
 
     var body: some View {
         MainWindow(workspace: appDelegate.workspace, notices: appDelegate.notices, intake: appDelegate.intake,
-                   search: appDelegate.search, pasteFallback: appDelegate.pasteFallback)
+                   drafts: appDelegate.drafts, search: appDelegate.search, pasteFallback: appDelegate.pasteFallback)
             .onAppear {
                 appDelegate.openMainWindow = { openWindow(id: AppDelegate.mainWindowID) }
             }
@@ -93,6 +93,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let workspace: Workspace
     private let drift: DriftRecorder
     let intake: AttachmentIntake
+    let drafts: ComposerDrafts
     let search: SessionSearch
     let pasteFallback = ComposerPasteFallback()
     var openMainWindow: (() -> Void)?
@@ -122,7 +123,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         #endif
         search = SessionSearch(workspace: workspace, file: storage.appending(path: "search.sqlite"))
         intake = AttachmentIntake(store: storage.appending(path: "Attachments", directoryHint: .isDirectory))
+        drafts = ComposerDrafts(file: storage.appending(path: "drafts.json"), intake: intake) { [workspace] in
+            workspace.startPlace(ofSession: $0)
+        }
         super.init()
+        workspace.onDeleted = { [drafts] in drafts.discard($0.sessionID) }
         workspace.startWatchingHistory()
         Task { await workspace.refreshCatalogs() }
     }
@@ -138,7 +143,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        intake.removeStoredFiles(olderThan: launchDate)
+        intake.removeStoredFiles(olderThan: launchDate, keeping: drafts.filesInUse)
         let configured = UserDefaults.standard.double(forKey: Self.idleShutdownKey)
         let seconds = configured > 0 ? configured : Self.defaultIdleShutdownSeconds
         workspace.startIdleShutdown(after: .seconds(seconds), checkEvery: .seconds(60))
@@ -178,6 +183,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        drafts.saveNow()
         workspace.stopIdleShutdown()
         workspace.stopWatchingHistory()
         workspace.terminateAllNow()

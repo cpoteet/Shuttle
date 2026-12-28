@@ -8,6 +8,7 @@ struct MainWindow: View {
     let workspace: Workspace
     let notices: InAppNotices
     let intake: AttachmentIntake
+    let drafts: ComposerDrafts
     let search: SessionSearch
     /// Owned by the app delegate: a window's `nextResponder` doesn't retain it.
     let pasteFallback: ComposerPasteFallback
@@ -19,7 +20,6 @@ struct MainWindow: View {
     /// See docs/notes/implementation-notes.md#switching-sessions
     @State private var isSwitchSlow = false
     @State private var reload = 0
-    @State private var drafts = ComposerDrafts()
     @State private var details = PanelDetails()
     @State private var ribbon = RibbonOnce()
     @State private var fullScreenTitle = FullScreenTitle()
@@ -68,7 +68,7 @@ struct MainWindow: View {
         .onChange(of: workspace.selection, initial: true) { old, selection in
             details.closeAll()
             if old != selection { search.closed() }
-            if let selection { notices.dismiss(selection) } else { workspace.openStart(in: old?.projectID) }
+            if let selection { notices.dismiss(selection) } else { openStart(after: old) }
             if let old, old != selection { leave(old) }
         }
         .task(id: LoadKey(ref: workspace.selection, reload: reload + workspace.controllerChanges)) {
@@ -114,6 +114,12 @@ struct MainWindow: View {
         return ComposerPasteTarget(draft: draft, intake: intake,
                                    onExtraFolder: folderIntake(for: shown.controller, draft: draft,
                                                                hasNoFolder: workspace.isNoFolder(shown.ref)).take)
+    }
+
+    private func openStart(after old: SessionRef?) {
+        guard let place = drafts.start else { return workspace.openStart(in: old?.projectID) }
+        workspace.openStart(at: place)
+        if let new = workspace.selection { drafts.openedStart(as: new.sessionID) }
     }
 
     private func leave(_ ref: SessionRef) {

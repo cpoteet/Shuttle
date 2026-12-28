@@ -1532,13 +1532,14 @@ id, name and order through both steps.
 
 `removeStoredFiles(olderThan:)` deletes the regular files directly in the store whose modification date is earlier
 than the given date. Folders, anything inside them and files elsewhere stay, and a missing store does nothing. A sweep
-at launch with the launch date removes files from earlier runs and keeps this run's.
+at launch with the launch date removes files from earlier runs and keeps this run's, and those a saved draft still has
+(`keeping:`, see [Saved drafts](#saved-drafts)).
 
 ## Composer
 
 `MessageBox` is generic over its + button and the bar below it. `ComposerBar` takes the folder chip, mode label,
 context meter and model chip as views; its string init shows plain chips until the menus fill them. Drafts live in
-`ComposerDrafts`, keyed by whatever the caller passes (a session id), in memory only; anything outside the box (the +
+`ComposerDrafts`, keyed by whatever the caller passes (a session id), and are saved (see [Saved drafts](#saved-drafts)); anything outside the box (the +
 menu, ⌘U, Edit > Paste) changes the same `ComposerDraft`. Intake and `prepareForSend` run off the main actor and
 write back to the draft they started from, so switching sessions mid-intake never lands an attachment elsewhere.
 
@@ -1653,6 +1654,35 @@ text view takes file and image drops itself, since an `NSTextView` otherwise ins
 enables Paste for an image-only pasteboard, which a plain-text view would refuse. The text view is rebuilt for each
 draft key, so typing never lands in the previous session's draft and undo stays per session. Its height is measured with
 TextKit at the proposed width, from 1 to 8 lines.
+
+
+## Saved drafts
+
+What is in the message box survives a quit, for every session and both agents. `ComposerDrafts` reads
+`<storage>/drafts.json` when the app delegate makes it and writes it through `DraftStore`: 2 s after the first change
+that isn't saved yet, so steady typing saves every 2 s and a keystroke costs a flag, and once more in
+`applicationWillTerminate`, which waits for the disk. A change is one of the text or the attachments; the cursor, the
+notice and the focus don't count. Encoding and writing run off the main actor. An edit of an earlier message has a
+draft of its own (`MessageEdit`) and isn't saved.
+
+**Attachments** are saved as paths. One that came with its bytes and no file (a forked message's image) gets a file in
+the attachment store first (`AttachmentIntake.storedFile`), named by its id so that later saves find it. The launch
+sweep spares every file a restored draft has. A file that is gone by then still shows, and Send says so.
+
+**A session whose agent never got a message** is gone after a quit, so its id leads nowhere. That includes one whose
+first message still waits because the agent couldn't open. Whether a draft is in one is
+settled when it is saved (`Workspace.startPlace(ofSession:)`), since at launch the agents haven't listed anything yet.
+A fork or copy counts until the agent has its first message, so what filled its box comes back too, without the copied
+conversation. Such a draft is saved with its project and agent. At launch only the one changed last is kept, and the first start page
+opens there (`openStart(at:)`) and takes it. No folder stays No folder, and one that still waited for a folder asks
+again, also when there is a project by then; a project or agent that is gone falls back to where a start page opens by itself. A session opened from a
+notification comes first: the draft then waits for the next start page and stays in the file until then.
+
+**A draft goes** when it is sent or emptied, when its session is deleted (`Workspace.onDeleted`), or when it hasn't
+changed for 30 days at a launch, which covers sessions deleted elsewhere. `onDeleted` runs only after a delete that
+worked. Removing a project closes its sessions, and what was typed in one its agent never got a message of goes with
+it. `forgetUnsaved` must not discard drafts: a change of folder or agent calls it before the window moves the draft
+to the new session. A file that can't be decoded is set aside as `drafts.json.unreadable`.
 
 ## Composer menus
 
@@ -3727,7 +3757,8 @@ a closed controller. The session list refreshes itself when any session's turn e
 Something is always selected while the window shows: whenever nothing is, the main window calls `Workspace.openStart`.
 That covers a launch, since the selection isn't saved, as well as deleting the open session, opening it in the companion
 app and removing its project. It takes the project of the session that was selected, if there still is one, else
-`startProject`: the project a message was last sent in, else the only one. A file from before `lastUsedProject` goes by
+`startProject`: the project a message was last sent in, else the only one. An unsent message from the last launch
+decides first (see [Saved drafts](#saved-drafts)). A file from before `lastUsedProject` goes by
 its newest recent folder. If the last project was removed and several are left, none is guessed.
 
 **Without a project** the session opens in No folder and its id goes into `folderless`, which `needsFolder` reads. It
@@ -3777,7 +3808,8 @@ pt minimum, so a card gets its natural height (a long plan up to 360 pt) and the
 views, so the detail itself never reads the streaming items. The composer is disabled while the controller can't send
 (closed, ended, or open in another project).
 
-**State.** `ComposerDrafts` lives in the window, keyed by session id, so a draft survives switching sessions. The open
+**State.** The app delegate owns `ComposerDrafts`, keyed by session id, so a draft survives switching sessions, a closed
+window and a quit (see [Saved drafts](#saved-drafts)). The open
 menu (`ComposerMenu?`) and the `ApprovalKeyRouter` live in the detail, which is rebuilt per session, so a switch closes
 any menu (the panel closes when its anchor goes away). The catalog is the model's (seeded by the workspace, replaced by
 what the live session reports, except that a report without models keeps the known ones), else
@@ -3857,7 +3889,7 @@ reading the live row by id, and transcripts are loaded through `Workspace.transc
 
 **At launch.** The delegate starts watching the engines' history folders, asks every engine for its catalog
 (`refreshCatalogs()`, see [Catalog](#catalog)), removes attachment files older than the launch
-(`removeStoredFiles(olderThan:)`, see [Attachment intake](#attachment-intake)) and starts the idle check (see [Idle
+except those of saved drafts (`removeStoredFiles(olderThan:keeping:)`, see [Attachment intake](#attachment-intake)) and starts the idle check (see [Idle
 shutdown](#idle-shutdown)) with a 60 s check and a 1200 s limit, or `ShuttleIdleShutdownSeconds` from user defaults when
 that is above zero.
 

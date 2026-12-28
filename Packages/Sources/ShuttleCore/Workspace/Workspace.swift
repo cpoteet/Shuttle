@@ -184,6 +184,8 @@ public final class Workspace {
         var isBlank: Bool {
             !fromHistory && !wasListed && (controller.model.items.isEmpty || controller.isUnsentCopy)
         }
+        /// Gone once the app quits.
+        var isUnsaved: Bool { !fromHistory && !wasListed && controller.hasNothingSaved }
     }
 
     /// Models app-wide; bundled until a session reports some. Commands here are the bundled ones.
@@ -200,6 +202,7 @@ public final class Workspace {
     public private(set) var driftEntries: [DriftEntry] = []
     private let drift: DriftRecorder?
     @ObservationIgnored public var onNotice: ((SessionNoticeEvent) -> Void)?
+    @ObservationIgnored public var onDeleted: ((SessionRef) -> Void)?
 
     @ObservationIgnored let engines: [EngineID: any AgentEngine]
     @ObservationIgnored let engineOrder: [EngineID]
@@ -724,6 +727,7 @@ public final class Workspace {
         aliases[ref.sessionID] = nil
         activityStore.removeTasks(of: ref.sessionID)
         sideChats[SessionKey(ref)] = nil
+        onDeleted?(ref)
         for key in summaries.keys where key.engine == ref.engine {
             summaries[key]?.removeAll { $0.id == agentID }
         }
@@ -1341,6 +1345,10 @@ public final class Workspace {
 
     /// Holds nothing the agent could have saved.
     func isBlank(_ ref: SessionRef) -> Bool { controllers[SessionKey(ref)]?.isBlank ?? false }
+
+    func unsavedSession(_ sessionID: String) -> SessionRef? {
+        controllers.values.first { $0.ref.sessionID == sessionID && $0.isUnsaved }?.ref
+    }
 
     func isHostedOrListed(_ ref: SessionRef) -> Bool {
         controllers[SessionKey(ref)] != nil || isListed(ref)

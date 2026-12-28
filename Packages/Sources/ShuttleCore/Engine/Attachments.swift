@@ -1,7 +1,7 @@
 import Foundation
 
 public struct Attachment: Sendable, Equatable, Identifiable {
-    public enum Kind: Sendable, Hashable { case image, document, file }
+    public enum Kind: String, Codable, Sendable, Hashable { case image, document, file }
 
     public let id: UUID
     public let kind: Kind
