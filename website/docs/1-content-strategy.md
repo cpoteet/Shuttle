@@ -1,6 +1,6 @@
 # Shuttle website: content strategy
 
-2026-12-25, updated 2026-12-26. Stage 1 of 3 (strategy, wireframe, prototype).
+2026-12-25, updated 2026-12-28. Stage 1 of 3 (strategy, wireframe, prototype).
 
 ## The short version
 
@@ -56,7 +56,19 @@ The strongest rivals are the vendors' own apps, which are free with the plan. Sh
 
 Other headlines considered: "Know which one needs you" (clear, less memorable; used lower down), "One calm window for Claude Code and Codex" (any rival could say it).
 
-**Voice.** The app's own: short, plain, exact, a little dry. It names limits. No "supercharge", no "10x", no exclamation marks.
+**Voice.** Plain and exact, written the way you'd explain Shuttle to a friend who codes. Calm and a little dry, never clipped. It names limits. No "supercharge", no "10x", no exclamation marks.
+
+How that plays out on the page (updated 2026-12-28, after a pass that found the copy too rigid):
+
+- **Write whole sentences.** Give a sentence a subject and a verb: "You only do this once, in a terminal", not "Once, in a terminal." One short line for emphasis is fine; a run of them reads like a spec sheet.
+- **Join ideas that belong together.** Use "and", "so", "because" and the odd parenthesis. Mix short and long sentences instead of stacking claims of the same length.
+- **Use the words people use.** Contractions are welcome ("there's", "you'll"). Say "hover over", not "point at"; "CPU", not "processor"; "lets you know", not "gets hold of you"; "the Homebrew version", not "Homebrew's copy and no other".
+- **Talk to the reader.** "You can answer short commands from the notification" reads better than a bare imperative or a sentence about the feature.
+- **Say each limit once, where it matters,** and phrase it as information ("One caveat: …"), not as a disclaimer repeated in every section.
+- **Keep first person rare.** The site speaks as Shuttle and to "you". Don't write "I" or "we" unless Chris asks for it.
+- **Headings say what changed or what you get,** in plain words: "Codex asks before using an app", not "Apps that Codex wants to use ask first".
+- **Make the changelog match itself.** Keep tenses consistent within an entry ("used to take 15%. Now it takes 0.6%").
+- **Read it aloud.** If a line sounds like a form or a translation, rewrite it. Facts stay exact: soften the wording, never the claim.
 
 ## Which features lead
 

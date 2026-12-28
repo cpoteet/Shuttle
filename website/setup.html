@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Set up Shuttle</title>
-<meta name="description" content="Install Claude Code or Codex, sign in, open Shuttle. Then the keys, updates, and how to remove it.">
+<meta name="description" content="How to install Claude Code or Codex, sign in and open Shuttle, plus keyboard shortcuts, updates and how to remove it.">
 <meta name="color-scheme" content="light dark">
 <meta name="theme-color" media="(prefers-color-scheme: light)" content="#fff5e2">
 <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#212f49">
@@ -39,7 +39,7 @@
         <p>This is a prototype, so nothing was downloaded. On the real page the file arrives while you do step 1.</p>
       </div>
       <div class="tested at-rest">
-        <p>Shuttle runs on a Mac with Apple silicon and macOS 15 or later. It needs Claude Code or Codex.</p>
+        <p>You’ll need a Mac with Apple silicon, macOS 15 or later, and Claude Code or Codex.</p>
         <a class="button" href="#download" data-download><span>Download for Mac</span></a>
       </div>
     </div>
@@ -54,7 +54,7 @@
       <li>
         <h2>Install from Homebrew</h2>
         <div>
-          <p>Shuttle runs Homebrew’s copy and no other. If you installed Claude Code or Codex another way, install it again here. Both copies share your sign-in and your sessions.</p>
+          <p>Shuttle only uses the Homebrew version. If you installed Claude Code or Codex some other way, that’s fine: install it from Homebrew too, and both copies will share your sign-in and sessions.</p>
           <div class="command" data-command="install"><code>brew install --cask claude-code@latest codex</code></div>
           <p>No Homebrew yet? Get it from <a href="https://brew.sh">brew.sh</a> first.</p>
         </div>
@@ -62,13 +62,13 @@
       <li>
         <h2>Sign in</h2>
         <div>
-          <p>Once, in a terminal. Shuttle uses the plan or API key you sign in with.</p>
+          <p>You only need to do this once, in a terminal. Shuttle uses whatever plan or API key you sign in with.</p>
           <div class="command" data-command="login"><code>claude auth login &amp;&amp; codex login</code></div>
         </div>
       </li>
       <li>
         <h2>Open Shuttle</h2>
-        <div><p>Drag it to Applications and open it. Pick a project’s folder, or start without one, and hand it a task. Your earlier sessions there are in the sidebar.</p></div>
+        <div><p>Drag it to Applications and open it. Choose a project folder (or start without one) and give it a task. Sessions you’ve already had in that folder show up in the sidebar.</p></div>
       </li>
     </ol>
   </div>
@@ -84,7 +84,7 @@
       <h2>Good to know</h2>
       <div class="entries">
         <article><h3>Shuttle can’t find Claude Code or Codex</h3><p>It only looks in Homebrew. Install it from there, as in step 1, and your sign-in and sessions come along.</p></article>
-        <article><h3>A session in my terminal isn’t under Working</h3><p>Needs you, Working and Finished cover the sessions you run in Shuttle. Others are in their project’s list, without a status.</p></article>
+        <article><h3>A session in my terminal isn’t under Working</h3><p>Shuttle only tracks status for the sessions it runs. Terminal sessions still show up in their project’s list, just without a status.</p></article>
         <article><h3>What happens when I close the window, or quit?</h3><p>Close the window and the agents keep working. Quit and they stop, but Shuttle asks first if any are busy.</p></article>
         <article><h3>Undo didn’t bring a file back</h3><p>Undo restores what the agent edited, not what its commands changed. In the list of changed files, a terminal icon marks the ones only commands changed.</p></article>
         <article><h3>Where do I add skills and MCP servers?</h3><p>In Claude Code or Codex, as you do now. Shuttle loads the same setup.</p></article>
@@ -100,7 +100,7 @@
     <section id="remove">
       <h2>Remove Shuttle</h2>
       <div>
-        <p>Move the app to the Trash, then delete its own folder. Your sessions stay where Claude Code and Codex keep them, and still open in the terminal.</p>
+        <p>Drag Shuttle to the Trash, then delete its folder below. Your sessions aren’t touched. They stay wherever Claude Code and Codex keep them, and still open in the terminal.</p>
         <p><code>~/Library/Application Support/Shuttle</code></p>
       </div>
     </section>
@@ -110,8 +110,8 @@
 <footer class="foot">
   <div class="wrap">
     <nav aria-label="Footer"><a href="whats-new.html">What’s new</a><a href="setup.html">Setup</a><a href="setup.html#keys">Keyboard shortcuts</a><a href="setup.html#remove">Removing Shuttle</a></nav>
-    <p>Shuttle is independent. It isn’t made by or affiliated with Anthropic or OpenAI. Claude Code is a product of Anthropic, Codex of OpenAI.</p>
-    <p>This site is a prototype. There is no download yet.</p>
+    <p>Shuttle is an independent app, not made by or affiliated with Anthropic or OpenAI. Claude Code is Anthropic’s, and Codex is OpenAI’s.</p>
+    <p>This site is a prototype. There’s no download yet.</p>
   </div>
 </footer>
 

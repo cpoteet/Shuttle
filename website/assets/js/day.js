@@ -163,7 +163,7 @@
     if (!waits.length) return "Drag the shuttle on and see who asks next.";
     if (hasAnswered) return "Answer the next one, or drag on and see how long it waits.";
     if (!waits.at(-1).ask.run) return `${isTouch ? "Tap" : "Click"} the notification to see the change.`;
-    return isTouch ? "Tap Options on the notification, then Allow." : "Point at the notification, then choose Options and Allow.";
+    return isTouch ? "Tap Options on the notification, then Allow." : "Hover over the notification, then choose Options and Allow.";
   };
 
   const count = ["No", "One", "Two", "Three", "Four", "Five"];

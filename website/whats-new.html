@@ -36,7 +36,7 @@
       <h1>What’s new</h1>
       <div class="tested">
         <h2>Tested versions</h2>
-        <p>Shuttle was last tested with <strong>Claude Code 2.1.355</strong> and <strong>Codex 0.179.0</strong>. Newer versions may work, but they haven’t been checked. Settings shows yours, and whether it was tested. <a href="setup.html#update">How to upgrade</a></p>
+        <p>Shuttle was last tested with <strong>Claude Code 2.1.355</strong> and <strong>Codex 0.179.0</strong>. Newer versions may work, but they haven’t been checked yet. Settings shows which version you have and whether it’s been tested. <a href="setup.html#update">How to upgrade</a></p>
       </div>
     </div>
   </div>
@@ -50,35 +50,35 @@
       <section class="date" data-date>
         <h2><time datetime="2026-12-28">December 28</time></h2>
         <div class="entries">
-          <article data-for="both"><h3>Answer from the notification</h3><p>When an agent asks to run a short command, its notification shows the whole command. Point at it, choose Options, then Allow or Deny. Longer commands, edits, plans and questions still open Shuttle.</p></article>
+          <article data-for="both"><h3>Answer from the notification</h3><p>When an agent asks to run a short command, its notification shows the whole command. Hover over it, choose Options, then Allow or Deny. Longer commands, edits, plans and questions still open Shuttle.</p></article>
         </div>
       </section>
       <section class="date" data-date>
         <h2><time datetime="2026-12-26">December 26</time></h2>
         <div class="entries">
-          <article data-for="both"><h3>See what was committed and pushed</h3><p>The line under an agent’s work ends with what it did in git, such as “Committed · Pushed to main”. What a subagent did counts too.</p></article>
+          <article data-for="both"><h3>See what was committed and pushed</h3><p>The line under an agent’s work now ends with what it did in git, like “Committed · Pushed to main”, including anything a subagent did.</p></article>
           <article data-for="claude"><h3>Saved sessions show their permission mode</h3><p>Reopen a session and its mode is there before you send anything. One you left in Plan comes back in Plan.</p><span class="only">Claude Code only</span></article>
           <article data-for="both"><h3>One place for the permission mode</h3><p>It’s under the message box, and no longer in the + menu too. The + menu now takes the arrow keys and Return.</p></article>
-          <article data-for="claude"><h3>Plugin mods stay out</h3><p>Mods are written for Claude Code’s own interface, so Shuttle doesn’t run them. The rest of a plugin works as before: skills, commands, hooks and MCP servers.</p><span class="only">Claude Code only</span></article>
+          <article data-for="claude"><h3>Plugin mods aren’t supported</h3><p>Mods are written for Claude Code’s own interface, so Shuttle doesn’t run them. The rest of a plugin works as before: skills, commands, hooks and MCP servers.</p><span class="only">Claude Code only</span></article>
         </div>
       </section>
       <section class="date" data-date>
         <h2><time datetime="2026-12-25">December 25</time></h2>
         <div class="entries">
           <article data-for="claude"><h3>Sessions that start sessions</h3><p>Claude Code can start a sub-session, message it and hear back when it finishes. Sub-sessions fold under the one that started them, and what they say to each other shows in both sessions.</p><span class="only">Claude Code only</span></article>
-          <article data-for="both"><h3>It opens ready to type</h3><p>Shuttle now starts with a new session in the last folder you used, with the agent you used last.</p></article>
+          <article data-for="both"><h3>Ready to type when it opens</h3><p>Shuttle now starts with a new session in the last folder you used, with the agent you used last.</p></article>
           <article data-for="both"><h3>See at a glance when an agent is working</h3><p>The status line names the current step. It moves while the agent works and goes still when it’s your turn. Cards rise out of the message box, and a message flies up as you send it.</p></article>
           <article data-for="both"><h3>Picking a command never sends it</h3><p>Return or a click fills the message box, so you can read or add to a slash command first. Return again sends it.</p></article>
-          <article data-for="both"><h3>Links say where they go</h3><p>The list of links from a session shows each page’s title and site, not the words an agent happened to link.</p></article>
+          <article data-for="both"><h3>Links show where they go</h3><p>The list of links from a session shows each page’s title and site, instead of whatever words the agent happened to link.</p></article>
         </div>
       </section>
       <section class="date" data-date>
         <h2><time datetime="2026-12-24">December 24</time></h2>
         <div class="entries">
-          <article data-for="both"><h3>The colors of its own icon</h3><p>Cream and gold in light, navy in dark. Each project gets one of the icon’s five colors.</p></article>
-          <article data-for="claude"><h3>Send now</h3><p>A message that waits behind a long command has a button. The command moves to the background and keeps running. Codex usually reads such messages within seconds, so it has no button.</p><span class="only">Claude Code only</span></article>
-          <article data-for="both"><h3>The changed files card lists what commands changed</h3><p>With a terminal icon, because Undo can’t bring those back.</p></article>
-          <article data-for="codex"><h3>See when Codex approves for you</h3><p>When Codex’s Auto-review answers approvals in your place, the mode’s name says so, also under Full access.</p><span class="only">Codex only</span></article>
+          <article data-for="both"><h3>New colors, taken from the icon</h3><p>Cream and gold in light, navy in dark. Each project gets one of the icon’s five colors.</p></article>
+          <article data-for="claude"><h3>Send now</h3><p>If a message is stuck behind a long command, Send now moves the command to the background, where it keeps running. Codex usually picks up messages within seconds, so it doesn’t need the button.</p><span class="only">Claude Code only</span></article>
+          <article data-for="both"><h3>The changed files card lists what commands changed</h3><p>They’re marked with a terminal icon, since Undo can’t bring those back.</p></article>
+          <article data-for="codex"><h3>See when Codex approves for you</h3><p>When Codex’s Auto-review is answering approvals for you, the mode name now says so, including in Full access.</p><span class="only">Codex only</span></article>
           <article data-for="both"><h3>Put your projects in order</h3><p>Drag a project by its name, or use Move Up and Move Down.</p></article>
         </div>
       </section>
@@ -94,9 +94,9 @@
         <h2><time datetime="2026-12-22">December 22</time></h2>
         <div class="entries">
           <article data-for="both"><h3>Side chat</h3><p>Ask about a session without adding to it. Click Side chat, or type /btw.</p></article>
-          <article data-for="both"><h3>Lighter on your Mac</h3><p>While an agent waits on a tool, Shuttle itself took 15% of a core. Now it’s 0.6%. With a heavy project, memory went from 253 MB to 69 MB.</p></article>
+          <article data-for="both"><h3>Lighter on your Mac</h3><p>While an agent waits on a tool, Shuttle used to take 15% of a core. Now it takes 0.6%. On a heavy project, memory dropped from 253 MB to 69 MB.</p></article>
           <article data-for="both"><h3>Sessions without a folder</h3><p>For questions that don’t belong to a project. The agent asks where before it saves anything.</p></article>
-          <article data-for="codex"><h3>Apps that Codex wants to use ask first</h3><p>Each request comes as a card. They used to be refused without a word.</p><span class="only">Codex only</span></article>
+          <article data-for="codex"><h3>Codex asks before using an app</h3><p>Each request now shows up as a card. Before, they were quietly refused.</p><span class="only">Codex only</span></article>
         </div>
       </section>
       <section class="date" data-date>
@@ -108,7 +108,7 @@
       <section class="date" data-date>
         <h2><time datetime="2026-12-20">December 20</time></h2>
         <div class="entries">
-          <article data-for="both"><h3>Codex joins Claude Code</h3><p>The same window, cards and panels, for a second agent.</p></article>
+          <article data-for="both"><h3>Codex joins Claude Code</h3><p>Codex now works alongside Claude Code, with the same window, cards and panels.</p></article>
           <article data-for="both"><h3>The Activity panel</h3><p>Background tasks while they run, and how much of your plan is left.</p></article>
         </div>
       </section>
@@ -125,8 +125,8 @@
 <footer class="foot">
   <div class="wrap">
     <nav aria-label="Footer"><a href="whats-new.html">What’s new</a><a href="setup.html">Setup</a><a href="setup.html#keys">Keyboard shortcuts</a><a href="setup.html#remove">Removing Shuttle</a></nav>
-    <p>Shuttle is independent. It isn’t made by or affiliated with Anthropic or OpenAI. Claude Code is a product of Anthropic, Codex of OpenAI.</p>
-    <p>This site is a prototype. There is no download yet.</p>
+    <p>Shuttle is an independent app, not made by or affiliated with Anthropic or OpenAI. Claude Code is Anthropic’s, and Codex is OpenAI’s.</p>
+    <p>This site is a prototype. There’s no download yet.</p>
   </div>
 </footer>
 

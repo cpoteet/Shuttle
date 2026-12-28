@@ -9,6 +9,7 @@ Shuttle is a native SwiftUI Mac app that wraps the Claude Code and Codex CLIs in
 - Performance is an imperative. Make sure changes do not negatively impact the performance of the app.
 - When you are investigating unrecognized message types from the app, do not just create something to ignore them. I want you to do analysis to see if there's something that the app should handle and then make a decision. Don't default to just hiding or ignoring it.
 - If you need to run anything in my plan to get real data, don't hesitate to do so. I have plenty of usage. I would rather it be tested properly.
+- Website copy follows the voice rules in `website/docs/1-content-strategy.md` ("The message", Voice): whole, natural sentences that speak to the reader, little first person, never clipped or form-like.
 
 ## Commands
 
