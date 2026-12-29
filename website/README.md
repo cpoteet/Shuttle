@@ -14,7 +14,7 @@ Open `index.html` in a browser. There is no build step and nothing to install.
 
 Scripts: `ribbon.js` the opening's threads, `app.js` the working window, `demo.js` its made-up repos, sessions and runs, `symbols.js` its icons (written by `scripts/export-symbols.swift`), `day.js` the afternoon and the Mac beside it, `weigh.js` the comparison with other apps, `core.js` and `site.js` what the pages share.
 
-Fonts: Tilt Warp and Figtree, both under the SIL Open Font License, in `assets/fonts`.
+Fonts: Tilt Warp and Figtree for the page. Inter and IBM Plex Mono stand in for Apple's fonts in the window on computers without them. All four are under the SIL Open Font License, in `assets/fonts`.
 
 ## Icons
 

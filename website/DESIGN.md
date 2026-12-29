@@ -76,17 +76,17 @@ typography:
     fontWeight: 400
     lineHeight: 1.55
   command:
-    fontFamily: "ui-monospace, SF Mono, Menlo, Consolas, monospace"
+    fontFamily: "ui-monospace, SF Mono, Menlo, IBM Plex Mono, Consolas, monospace"
     fontSize: "0.875rem"
     fontWeight: 400
     lineHeight: 1.45
   window:
-    fontFamily: "system-ui, -apple-system, sans-serif"
+    fontFamily: "-apple-system, BlinkMacSystemFont, Inter, system-ui, sans-serif"
     fontSize: "13px"
     fontWeight: 400
     lineHeight: 1.45
   window-thread:
-    fontFamily: "system-ui, -apple-system, sans-serif"
+    fontFamily: "-apple-system, BlinkMacSystemFont, Inter, system-ui, sans-serif"
     fontSize: "15px"
     fontWeight: 400
     lineHeight: 1.5
@@ -245,7 +245,8 @@ These are not in the app's palette.
 
 **Display Font:** Tilt Warp (then ui-rounded, system-ui)
 **Body Font:** Figtree (then system-ui)
-**Command Font:** ui-monospace (then SF Mono, Menlo, Consolas)
+**Command Font:** ui-monospace (then SF Mono, Menlo, IBM Plex Mono, Consolas)
+**Window Font:** the Mac's system font (then Inter)
 
 Tilt Warp is a sign painter's face with corners like cut vinyl. It comes in one weight. Figtree is plain and easy to read. Both files are in `assets/fonts`, so nothing loads from another site. They contain Latin letters only.
 
@@ -262,6 +263,8 @@ Tilt Warp is a sign painter's face with corners like cut vinyl. It comes in one 
 - **Command** (400, 14px, 1.45): commands to copy.
 
 In the window, text uses the Mac's system font at 11.5, 12.5, 13 and 15px. Its headings use the rounded system font in bold: 12px for the sidebar's groups, 13px in panels, 13.5px for folders, 16px on cards, 18px for a panel's name and 34px for the greeting. Browsers without the rounded font show the plain one. This is on purpose: it copies a native app. It does not apply to the page.
+
+A computer without Apple's fonts, such as one with Windows, gets Inter for SF Pro and IBM Plex Mono for SF Mono, since Apple's license doesn't allow serving its own. `size-adjust` in `site.css` brings both to the widths of `docs/images/shuttle.png`. In the window, use `--ui`, `--ui-heading` and `--mono`, never `system-ui` first: on Windows that is always Segoe UI. A Mac never loads the stand-ins.
 
 ### Named Rules
 **The Sign and Page Rule.** Tilt Warp is for headings and short lines. Running text is always Figtree.
