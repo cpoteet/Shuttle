@@ -3,12 +3,13 @@
 
 Usage: python3 -I scripts/whats_new.py number [TAG...]     the next release number, given those already used
        python3 -I scripts/whats_new.py check               the titles that are waiting; exit 1 when the list can't be read
-       python3 -I scripts/whats_new.py move NUMBER         move them to the page as this release
+       python3 -I scripts/whats_new.py move NUMBER         move them to the page as this release, by the day they were committed
 """
 import datetime
 import html
 import os
 import re
+import subprocess
 import sys
 from typing import NamedTuple
 
@@ -17,6 +18,8 @@ ONLY = {"Claude Code only": "claude", "Codex only": "codex"}
 ANNOUNCEMENT = "Announcement"
 TAG = re.compile(r"v?(\d{4})\.(\d{1,2})\.(\d+)")
 DATES = '    <div class="dates">\n'
+DATE = re.compile(r'      <section class="date" data-date>\n        <h2><time datetime="(?P<day>[\d-]+)">.*\n'
+                  r'        <div class="entries">\n(?P<announced>(?:          <article class="announcement".*\n)*)')
 
 
 class Unreadable(Exception):
@@ -73,19 +76,50 @@ def article(entry, number):
             f"<p>{written(entry.text)}</p>{only}</article>\n")
 
 
-def add(page, found, number, today):
+def add(page, found, number):
+    """The entries with their days, each under its day."""
     if page.count(DATES) != 1:
         raise Unreadable("whats-new.html has lost its list of dates")
+    for day in sorted({day for _, day in found}):
+        page = add_day(page, [entry for entry, its_day in found if its_day == day], number, day)
+    return page
+
+
+def add_day(page, found, number, day):
     announcements, news = ("".join(article(entry, number) for entry in found if entry.is_announcement == first)
                            for first in (True, False))
-    same_day = re.compile(re.escape(DATES) + r'      <section class="date" data-date>\n        <h2><time datetime="'
-                          + today.isoformat() + r'">.*\n        <div class="entries">\n(?P<announced>(?:          <article class="announcement".*\n)*)')
-    if match := same_day.search(page):
+    dates = list(DATE.finditer(page))
+    if match := next((date for date in dates if date["day"] == day.isoformat()), None):
         return page[:match.start("announced")] + announcements + match["announced"] + news + page[match.end():]
-    day = f"{today:%B} {today.day}"
-    section = (f'      <section class="date" data-date>\n        <h2><time datetime="{today.isoformat()}">{day}</time></h2>\n'
+    earlier = next((date for date in dates if date["day"] < day.isoformat()), None)
+    if not earlier:
+        raise Unreadable(f"whats-new.html has no day before {day}")
+    section = (f'      <section class="date" data-date>\n        <h2><time datetime="{day.isoformat()}">{day:%B} {day.day}</time></h2>\n'
                f'        <div class="entries">\n{announcements}{news}        </div>\n      </section>\n')
-    return page.replace(DATES, DATES + section)
+    return page[:earlier.start()] + section + page[earlier.start():]
+
+
+def heading_days(blame):
+    """The day each heading in the list was committed, from git's line porcelain."""
+    days, committed, in_list = [], None, False
+    for line in blame.splitlines():
+        if line.startswith("committer-time "):
+            committed = datetime.date.fromtimestamp(int(line.split()[1]))
+        elif line == "\t---":
+            in_list = True
+        elif in_list and re.match(r"\t#+ +", line):
+            days.append(committed)
+    return days
+
+
+def with_days(found, days, today):
+    """An announcement speaks about the release, so it goes under today."""
+    return [(entry, today if entry.is_announcement else day) for entry, day in zip(found, days, strict=True)]
+
+
+def blame():
+    return subprocess.run(["git", "blame", "-M5", "--line-porcelain", "--", "next.md"], cwd=WEBSITE, check=True,
+                          capture_output=True, encoding="utf-8").stdout
 
 
 def read(name):
@@ -109,7 +143,8 @@ def main(arguments):
         case ["move", number]:
             kept, waiting = split(read("next.md"))
             if found := entries(waiting):
-                write("whats-new.html", add(read("whats-new.html"), found, number, today))
+                found = with_days(found, heading_days(blame()), today)
+                write("whats-new.html", add(read("whats-new.html"), found, number))
                 write("next.md", kept)
         case _:
             print(__doc__, file=sys.stderr)

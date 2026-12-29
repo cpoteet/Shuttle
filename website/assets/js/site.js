@@ -90,9 +90,10 @@
   line.className = "have-it";
   const placeLine = () => {
     line.remove();
-    const entries = all(".dates article"), old = entries.find((entry) => !entry.hidden && !isNew(entry));
+    const entries = all(".dates article"), shown = entries.filter((entry) => !entry.hidden);
+    const old = shown[shown.findLastIndex(isNew) + 1];
     if (!old) return;
-    line.textContent = isNew(entries[0]) ? "You already have everything below."
+    line.textContent = entries.some(isNew) ? "You already have everything below."
       : "This update has small fixes only. You already have everything below.";
     const day = old.closest("[data-date]");
     if (old === day.querySelector("article:not([hidden])")) day.before(line); else old.before(line);
