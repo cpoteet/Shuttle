@@ -127,13 +127,13 @@ public struct DetailPanel: View {
         case .task(let task):
             Text(verbatim: TaskTitle.of(task))
                 .font(task.kind == .command ? .system(size: TypeSize.code, weight: .semibold, design: .monospaced)
-                    : .heading(TypeSize.reading))
+                    : .heading(TypeSize.card))
         case .file(let change, _):
             Text(verbatim: URL(fileURLWithPath: change.path).lastPathComponent)
-                .font(.heading(TypeSize.reading))
+                .font(.heading(TypeSize.card))
         case .sideChat:
             Text("Side chat")
-                .font(.heading(TypeSize.reading))
+                .font(.heading(TypeSize.panel))
         case .command(let run):
             Text(verbatim: run.command)
                 .font(.system(size: TypeSize.code, weight: .semibold, design: .monospaced))

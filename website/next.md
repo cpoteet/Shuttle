@@ -19,3 +19,8 @@ Claude Code no longer reads through a week of your conversations each time Shutt
 cost over a second of processor time after every reply.
 
 Claude Code only
+
+## Headings that are easier to find
+
+Folder names, panels, cards and the headings in a reply are now bolder, and most are a little larger. Replies also have
+more space between the lines.

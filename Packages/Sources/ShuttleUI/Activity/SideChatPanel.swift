@@ -32,7 +32,7 @@ public struct SideChatPanel: View {
     private var intro: some View {
         VStack(spacing: 6) {
             Text("Ask about this conversation")
-                .font(.heading(TypeSize.reading))
+                .font(.heading(TypeSize.card))
             Text(verbatim: (note.isEmpty ? "" : note + " ") + "Nothing is added to the main conversation.")
                 .font(.system(size: TypeSize.detail))
                 .foregroundStyle(ActivityPalette.secondary)

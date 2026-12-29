@@ -41,7 +41,7 @@ import Testing
         #expect(found.isEmpty, "\(found)")
     }
 
-    /// Symbols say `.symbol(9)`, and the headings in a reply keep a list of their own in `MarkdownView`.
+    /// Symbols say `.symbol(9)`.
     @Test func sizesComeFromTheScale() throws {
         let found = Self.unexplained(try Self.literals(/[ (](?:size|ofSize): ?([0-9.]+)/), [])
         #expect(found.isEmpty, "\(found)")

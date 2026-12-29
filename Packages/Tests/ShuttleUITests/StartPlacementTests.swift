@@ -13,7 +13,7 @@ import Testing
     /// From the top of the column to the middle of a one-line box: 12 of padding and half of 52.
     private static let boxMiddle: CGFloat = 38
     /// Two lines of greeting and the folder's path.
-    private static let greeting: CGFloat = 96
+    private static let greeting: CGFloat = 106
 
     @Test func theBoxSitsInTheMiddle() {
         let start = Self.placement(980, 728)

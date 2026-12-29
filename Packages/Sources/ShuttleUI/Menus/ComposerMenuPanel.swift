@@ -116,8 +116,8 @@ struct MenuSectionHeader: View {
 
     var body: some View {
         Text(title)
-            .font(.system(size: TypeSize.small, weight: .semibold))
-            .kerning(0.4)
+            .font(.label)
+            .tracking(Font.labelTracking)
             .textCase(.uppercase)
             .foregroundStyle(ShuttleTheme.secondaryText)
             .padding(EdgeInsets(top: top, leading: 10, bottom: 2, trailing: 10))

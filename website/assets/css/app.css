@@ -1,4 +1,4 @@
-/* The window copies the app: colors from ActivityPalette, corners 6/10/14/20/26, sizes 11.5/12.5/13/15. */
+/* The window copies the app: colors from ActivityPalette, corners 6/10/14/20/26, sizes 11.5/12.5/13/15, headings 12/13.5/16/18/34. */
 
 .window {
   --a-window: light-dark(#fffefa, #191f2c);
@@ -21,7 +21,7 @@
   box-shadow: 0 0 0 1px light-dark(rgb(38 35 29 / .16), rgb(255 236 200 / .16)), 0 24px 60px -12px light-dark(rgb(60 40 0 / .34), rgb(0 0 0 / .6)), 0 6px 16px light-dark(rgb(60 40 0 / .1), rgb(0 0 0 / .3));
 }
 .window.no-side { grid-template-columns: 0 minmax(0, 1fr); }
-.window h4, .window h5 { margin: 0; font: 600 13px/1.35 ui-rounded, system-ui, sans-serif; }
+.window h4, .window h5 { margin: 0; font: 700 13px/1.35 ui-rounded, system-ui, sans-serif; }
 .window button { border: 0; background: none; padding: 0; text-align: inherit; cursor: pointer; }
 .window :focus-visible { outline-width: 2px; outline-offset: 1px; }
 .window [hidden] { display: none !important; }
@@ -52,7 +52,7 @@
 .area { padding-bottom: 9px; margin-bottom: 9px; border-bottom: 1px solid var(--a-line); }
 .group + .group { margin-top: 9px; }
 .group-head { display: flex; align-items: center; gap: 8px; padding: 3px 8px; color: var(--a-soft); font-size: 11.5px; }
-.group-head h4 { font-size: 11.5px; margin-right: auto; }
+.group-head h4 { font-size: 12px; margin-right: auto; }
 .window .clear { min-height: 24px; }
 .window .clear:hover { text-decoration: underline; }
 .window .status { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; column-gap: 6px; width: 100%; padding: 4px 8px 5px; border-radius: 10px; line-height: 1.35; }
@@ -65,7 +65,7 @@
 @keyframes lit { 0%, 80% { background: light-dark(#fcefcf, #373326); } 100% { background: transparent; } }
 .finished .lead-icon { color: var(--a-done); }
 .folder { margin-bottom: 7px; }
-.folder-name { display: flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 8px; font: 600 13px/1 ui-rounded, system-ui, sans-serif; }
+.folder-name { display: flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 8px; font: 700 13.5px/1 ui-rounded, system-ui, sans-serif; }
 .window .session { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 6px; width: 100%; min-height: 28px; padding: 0 8px; border-radius: 10px; }
 .session .lead-icon:empty { width: 14px; }
 .session.is-current { background: var(--a-selected); }
@@ -117,7 +117,7 @@
 .window .bubble { justify-self: end; max-width: 80%; padding: 10px 15px; border-radius: 20px; background: var(--a-bubble); font-size: 15px; line-height: 1.42; white-space: pre-wrap; overflow-wrap: anywhere; }
 .window .flies { position: absolute; z-index: 3; max-width: none; pointer-events: none; }
 .queued { justify-self: end; margin-top: -8px; color: var(--a-soft); font-size: 11.5px; }
-.window .reply { font-size: 15px; line-height: 1.5; min-height: 1.5em; text-wrap: pretty; }
+.window .reply { font-size: 15px; line-height: 1.55; min-height: 1.5em; text-wrap: pretty; }
 .word { animation: word .2s ease-out; }
 @keyframes word { from { opacity: 0; } }
 .arrives { animation: arrive var(--move) var(--ease); }
@@ -140,7 +140,7 @@
 .window .reply code, .bubble code { padding: 1px 0; font-size: 13.5px; color: var(--link); }
 
 .files { border: 1px solid var(--a-line); border-radius: 14px; background: var(--a-card); overflow: hidden; }
-.files-head { display: flex; align-items: center; min-height: 38px; padding: 5px 14px; border-bottom: 1px solid var(--a-line); font: 600 13px/1.4 ui-rounded, system-ui, sans-serif; }
+.files-head { display: flex; align-items: center; min-height: 38px; padding: 5px 14px; border-bottom: 1px solid var(--a-line); font: 700 13px/1.4 ui-rounded, system-ui, sans-serif; }
 .window .file { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 34px; padding: 0 14px; font-size: 12.5px; }
 .window .file:hover { background: var(--a-hover); }
 .file-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -156,7 +156,7 @@
 .greeting { display: grid; justify-items: center; gap: 14px; padding-top: 74px; text-align: center; }
 .greeting .stripes { width: 66px; height: 76px; }
 .window .greeting p { margin-top: -6px; color: var(--a-soft); font-size: 13px; }
-.window .greeting h4 { font-size: 28px; line-height: 1.15; text-wrap: balance; }
+.window .greeting h4 { font-size: 34px; line-height: 1.08; letter-spacing: -.018em; text-wrap: balance; }
 
 /* Cards and message box */
 
@@ -169,7 +169,7 @@
 @keyframes rise { from { opacity: 0; transform: translateY(46px) scale(.97); } }
 .card-head { display: flex; align-items: center; gap: 8px; }
 .card-head svg { color: var(--mark); }
-.window .card-head h4 { font-size: 15px; }
+.window .card-head h4 { font-size: 16px; }
 .card > p { margin-top: 3px; color: var(--a-soft); }
 .card pre { margin: 8px; padding: 9px 12px; border-radius: 10px; background: var(--a-code); overflow-x: auto; }
 .window code, .window pre { font: 13px/1.5 var(--mono); }
@@ -227,7 +227,7 @@
 .has-panel .panel { transform: none; visibility: visible; transition: transform var(--move) var(--ease), width var(--move) var(--ease); }
 .has-wide-panel .panel { width: 400px; }
 .panel-head { display: flex; align-items: center; gap: 6px; height: 46px; padding: 0 10px 0 16px; flex: none; }
-.window .panel-head h4 { flex: 1; font-size: 15px; }
+.window .panel-head h4 { flex: 1; font-size: 18px; }
 .panel-body { flex: 1; min-height: 0; overflow-y: auto; padding: 0 16px 18px; }
 .panel section + section { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--a-line); }
 .panel h5 { padding-bottom: 5px; }

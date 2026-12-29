@@ -91,6 +91,7 @@ public struct SessionStart: View {
         VStack(spacing: 8) {
             Text(verbatim: Self.title(place, folder: folder))
                 .font(.heading(TypeSize.greeting))
+                .tracking(-0.6)
                 .lineLimit(2)
                 .truncationMode(.middle)
                 .accessibilityAddTraits(.isHeader)

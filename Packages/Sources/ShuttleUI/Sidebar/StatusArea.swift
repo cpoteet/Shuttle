@@ -69,6 +69,7 @@ private struct StatusHeading: View {
     var body: some View {
         HStack(spacing: 8) {
             Text(title)
+                .font(.heading(TypeSize.group))
                 .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 4)
             if let onClear {

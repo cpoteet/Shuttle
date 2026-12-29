@@ -100,7 +100,7 @@ public struct ActivityPanel: View {
     private var header: some View {
         HStack {
             Text("Activity")
-                .font(.heading(TypeSize.reading))
+                .font(.heading(TypeSize.panel))
             Spacer()
             Button(action: onClose) {
                 Image(systemName: "xmark")
@@ -177,8 +177,8 @@ struct ActivityGroupLabel: View {
 
     var body: some View {
         Text(verbatim: text.uppercased())
-            .font(.system(size: TypeSize.small, weight: .semibold))
-            .tracking(0.44)
+            .font(.label)
+            .tracking(Font.labelTracking)
             .foregroundStyle(ActivityPalette.secondary)
             .padding(.horizontal, 4)
     }

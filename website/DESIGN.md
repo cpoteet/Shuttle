@@ -261,7 +261,7 @@ Tilt Warp is a sign painter's face with corners like cut vinyl. It comes in one 
 - **Small** (400, 15px): requirements, measurements and the footer.
 - **Command** (400, 14px, 1.45): commands to copy.
 
-In the window, text uses the Mac's system font at 11.5, 12.5, 13 and 15px. Its small headings use the rounded system font, and the greeting is 28px. This is on purpose: it copies a native app. It does not apply to the page.
+In the window, text uses the Mac's system font at 11.5, 12.5, 13 and 15px. Its headings use the rounded system font in bold: 12px for the sidebar's groups, 13px in panels, 13.5px for folders, 16px on cards, 18px for a panel's name and 34px for the greeting. Browsers without the rounded font show the plain one. This is on purpose: it copies a native app. It does not apply to the page.
 
 ### Named Rules
 **The Sign and Page Rule.** Tilt Warp is for headings and short lines. Running text is always Figtree.

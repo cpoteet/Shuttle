@@ -143,8 +143,8 @@ struct MarkdownContentView: View {
 
             case .heading(let level, let content):
                 flush()
-                let size: CGFloat = [21, 18, 16, 15, 15, 15][level - 1]
-                groups.append(.attributedText(parseInlineMarkdown(content, size: size, weight: .semibold)))
+                let size = TypeSize.replyHeadings[level - 1]
+                groups.append(.attributedText(parseInlineMarkdown(content, size: size, weight: .bold, design: .rounded)))
 
             case .text(let content):
                 if hasContent { current.append(AttributedString(afterSpacer ? "\n\n" : "\n")) }
@@ -456,7 +456,7 @@ private struct RenderGroupView: View, Equatable {
         switch group {
         case .attributedText(let attrStr):
             InlineMarkdownText(attrStr)
-                .lineSpacing(4)
+                .lineSpacing(TypeSize.readingLineSpacing)
                 .textSelection(.enabled)
                 // Markdown strips trailing newlines, so reserve the ideal height or the last line clips.
                 .fixedSize(horizontal: false, vertical: true)
@@ -468,7 +468,7 @@ private struct RenderGroupView: View, Equatable {
                     .foregroundStyle(ShuttleTheme.secondaryText)
                     .frame(minWidth: 16, alignment: .trailing)
                 InlineMarkdownText(text)
-                    .lineSpacing(4)
+                    .lineSpacing(TypeSize.readingLineSpacing)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -534,7 +534,8 @@ nonisolated enum RenderGroup: Equatable {
 
 // MARK: - Inline Markdown
 
-func parseInlineMarkdown(_ content: String, size: CGFloat = TypeSize.reading, weight: Font.Weight = .regular) -> AttributedString {
+func parseInlineMarkdown(_ content: String, size: CGFloat = TypeSize.reading, weight: Font.Weight = .regular,
+                         design: Font.Design = .default) -> AttributedString {
     let markdown = MarkdownLinks.encodingSpaces(sanitizeMarkdownLinkURLs(content))
     guard var result = try? AttributedString(
         markdown: markdown,
@@ -563,7 +564,7 @@ func parseInlineMarkdown(_ content: String, size: CGFloat = TypeSize.reading, we
     var codeRanges: [Range<AttributedString.Index>] = []
     for run in result.runs {
         guard let intent = run.inlinePresentationIntent else {
-            result[run.range].font = .system(size: size, weight: weight)
+            result[run.range].font = .system(size: size, weight: weight, design: design)
             continue
         }
         if intent.contains(.code) {
@@ -571,11 +572,12 @@ func parseInlineMarkdown(_ content: String, size: CGFloat = TypeSize.reading, we
         } else {
             let isBold = intent.contains(.stronglyEmphasized)
             let isItalic = intent.contains(.emphasized)
+            // SF Rounded has no italic.
             switch (isBold, isItalic) {
             case (true, true):  result[run.range].font = .system(size: size, weight: .bold).italic()
-            case (true, false): result[run.range].font = .system(size: size, weight: .bold)
+            case (true, false): result[run.range].font = .system(size: size, weight: .bold, design: design)
             case (false, true): result[run.range].font = .system(size: size, weight: weight).italic()
-            default:            result[run.range].font = .system(size: size, weight: weight)
+            default:            result[run.range].font = .system(size: size, weight: weight, design: design)
             }
         }
     }
@@ -675,7 +677,7 @@ private struct BlockquoteView: View {
 
     var body: some View {
         InlineMarkdownText(content)
-            .lineSpacing(4)
+            .lineSpacing(TypeSize.readingLineSpacing)
             .fixedSize(horizontal: false, vertical: true)
             .textSelection(.enabled)
             .frame(maxWidth: .infinity, alignment: .leading)

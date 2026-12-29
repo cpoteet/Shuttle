@@ -128,7 +128,7 @@ public struct ApprovalView: View {
 
 enum ApprovalLook {
     static let padding: CGFloat = 16
-    static let titleFont = Font.heading(TypeSize.reading)
+    static let titleFont = Font.heading(TypeSize.card)
     static let bodyFont = Font.system(size: TypeSize.body)
     static let detailFont = Font.system(size: TypeSize.small)
     static let hintFont = Font.system(size: TypeSize.small)

@@ -121,7 +121,7 @@ private struct CodeHeaderButton: View {
                 Image(systemName: symbol)
                 Text(verbatim: title)
             }
-            .font(.caption2)
+            .font(.system(size: TypeSize.small))
             .foregroundStyle(color)
             .contentShape(Rectangle())
         }

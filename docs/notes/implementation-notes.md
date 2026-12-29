@@ -4885,12 +4885,14 @@ Tests set an appearance on the window, and the panels take that.
 ## Corners and type
 
 `Corner` and `TypeSize` (`Theme/Shapes.swift`, `Theme/Type.swift`) hold the only corners and text sizes: 6, 10, 14 and
-20 with 26 for the message box, and 11.5, 12.5, 13 and 15 with 20 for a pane's name in Settings, 28 for
-the greeting and 13 for code. Buttons and chips are capsules. `Font.heading` is SF Rounded and goes on folder names,
-panel headings, card titles, a pane's name and the greeting;
-nothing read at length uses it. `Font.symbol` is for SF Symbols, whose size belongs to the drawing. `ThemeTests` lists
+20 with 26 for the message box, and 11.5, 12.5, 13 and 15 for text, with 13 for code. Headings have sizes of their own:
+12 for the sidebar's groups, 13.5 for folders, 16 on cards, 18 for a panel's name, 20 for a pane's name in Settings and
+34 for the greeting; the small ones inside panels and menus are 13. Buttons and chips are capsules. `Font.heading` is
+bold SF Rounded and goes on all of them and on the headings in a reply; nothing read at length uses it. SF Rounded has
+no italic, so italics in a reply's heading are in the plain system font. In a panel's header a task's or file's own name
+is 16, since it is longer than the panel's. `Font.symbol` is for SF Symbols, whose size belongs to the drawing. `ThemeTests` lists
 any literal radius or size in the views; the few allowed ones are bars and marks up to 8 pt. The headings in a reply
-(21, 18, 16) are a list in `MarkdownView`. The log in a running task's card is 11.5, not 13: that card is narrow.
+(22, 18, 16, then 15) are `TypeSize.replyHeadings`. The log in a running task's card is 11.5, not 13: that card is narrow.
 
 A finished work row is a line of quiet text with a chevron, without a box. While it runs it is a pill (`Corner.card`).
 

@@ -562,7 +562,7 @@ private struct SectionHeader: View {
                 HStack(spacing: SidebarMetrics.iconGap) {
                     ThreadMark(thread: project.thread ?? .navy)
                     Text(verbatim: project.label)
-                        .font(.heading(TypeSize.body))
+                        .font(.heading(TypeSize.folder))
                         .lineLimit(1)
                         .truncationMode(.tail)
                     Image(systemName: "chevron.right")
@@ -622,7 +622,7 @@ private struct RenameSessionSheet: View {
     var body: some View {
         VStack(spacing: 20) {
             Text("Rename Session")
-                .font(.headline)
+                .font(.heading(TypeSize.card))
 
             TextField("Title", text: $title, prompt: Text("Leave empty to use the agent’s title"))
                 .textFieldStyle(.roundedBorder)
