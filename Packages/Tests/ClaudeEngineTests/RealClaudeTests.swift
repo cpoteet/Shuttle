@@ -443,6 +443,48 @@ struct RealClaudeTests {
         }
     }
 
+    /// Through a server of the test's own; the sign-in it leaves with the CLI is removed again.
+    @Test(.timeLimit(.minutes(2)))
+    func aServerCanBeSignedInTo() async throws {
+        let script = URL(fileURLWithPath: Self.wordServer).deletingLastPathComponent()
+            .appendingPathComponent("sign_in_server.py").path
+        let server = try SignInServer(script: script)
+        try await Self.withProject { project in
+            let config = #"{"mcpServers":{"shuttle-sign-in":{"type":"http","url":"\#(server.address)"}}}"#
+            try Data(config.utf8).write(to: project.appendingPathComponent(".mcp.json"))
+            func open() async throws -> ClaudeLiveSession {
+                let session = try await Self.engine.open(SessionRequest(folder: project, toolServers: ToolServerChoices()))
+                return try #require(session as? ClaudeLiveSession)
+            }
+            func state(in session: ClaudeLiveSession, is wanted: ToolServer.State) async -> Bool {
+                for _ in 0..<50 {
+                    if (try? await session.toolServers())??.first(where: { $0.id == "shuttle-sign-in" })?.state == wanted {
+                        return true
+                    }
+                    try? await Task.sleep(for: .milliseconds(100))
+                }
+                return false
+            }
+            let session = try await open(), other = try await open()
+            let needsIt = await state(in: session, is: .needsSignIn), otherNeedsIt = await state(in: other, is: .needsSignIn)
+            var signedIn = false, reached = false
+            if needsIt, otherNeedsIt {
+                signedIn = (try? await session.signIn(to: "shuttle-sign-in", open: SignInServer.approve)) != nil
+                await other.reconnect("shuttle-sign-in")
+                reached = await state(in: other, is: .ready)
+            }
+            _ = try? await session.sendControl(nil) {
+                try ClaudeControl.requestLine(id: $0, request: ["subtype": "mcp_clear_auth", "serverName": "shuttle-sign-in"])
+            }
+            await session.close()
+            await other.close()
+            try #require(needsIt && otherNeedsIt, "a server that wants a sign-in isn't listed so")
+            try #require(signedIn, "the running session didn't get the server")
+            try #require(reached, "another session didn't get the server")
+            print("REAL CLI claude sign-in: done, and two running sessions have the server")
+        }
+    }
+
     @Test(.timeLimit(.minutes(2)))
     func publishingIsOffByDefault() async throws {
         try await Self.withProject { project in

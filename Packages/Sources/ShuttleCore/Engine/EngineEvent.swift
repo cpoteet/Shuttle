@@ -68,6 +68,8 @@ public enum NoticeKind: Sendable, Equatable {
     /// `canAllow`: the user can still allow it, through `LiveSession.respond` with the notice's id.
     case reviewBlocked(canAllow: Bool)
     case toolServer, modelSwitched, warning
+    /// The agent's own names for the servers.
+    case serversNeedSignIn([String])
 }
 
 public struct TurnUsage: Sendable, Equatable {

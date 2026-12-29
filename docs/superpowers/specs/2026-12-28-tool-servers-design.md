@@ -186,9 +186,9 @@ then off again. Claude reused its whole prompt cache. Its resume took up to abou
 - Claude: `mcp_authenticate` answered with `authUrl` and `callbackPort`, and didn't open a browser itself. Shuttle opens
   the address. Codex: `mcpServer/oauth/login` returns `authorizationUrl`, then `mcpServer/oauthLogin/completed` arrives.
 - Only `https` addresses are opened, and never logged.
-- **Not tested yet, so stage 2 starts with a spike:** a completed sign-in with each CLI, whether the running session
-  then has the tools or needs the restart above, cancelling, and a connector, which may have to be signed in on
-  claude.ai.
+- **Tested on 2026-12-28** with both CLIs: the running session has the tools right after a sign-in, so nothing restarts.
+  Only Codex says how a sign-in went. A connector is signed in on claude.ai; that was tried only up to its address, since
+  all of them were connected. Details: `docs/notes/implementation-notes.md`, "Signing in to a tool server".
 
 ## Layers
 

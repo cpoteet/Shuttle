@@ -232,6 +232,9 @@ private struct SessionDetail: View {
                        intake: intake, target: workspace.threadTarget.flatMap { $0.ref == ref ? $0 : nil },
                        onTarget: workspace.wentTo)
                 .runsCommands(commands, showingIn: details, session: draftKey, folder: commandFolder)
+                .signsIn(to: ToolServersSource(workspace: workspace, ref: ref, controller: controller)) {
+                    openMenu = .plus(.toolServers)
+                }
                 .fadesUnderTitle()
                 .overlay {
                     StartSlot(isStart: isStart, isSessionLeaving: isLeaving, place: workspace.folderPlace(of: ref),

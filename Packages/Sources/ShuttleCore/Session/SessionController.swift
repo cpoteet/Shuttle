@@ -62,6 +62,7 @@ public final class SessionController {
     /// Chained deliveries and setting changes, controls and approval replies still waiting for the session.
     private var workInFlight = 0
     private var sideQuestionsInFlight = 0
+    private var signInsInFlight = 0
     /// Chained work that has not started; see docs/notes/implementation-notes.md#controls-before-the-first-message
     private var waitingWork: [WaitingWork] = []
     private var seenApprovalIDs: Set<String> = []
@@ -1270,8 +1271,32 @@ public final class SessionController {
     private var waitsToRestart: Bool { mayHaveProcess && request.toolServers != openedToolServers }
 
     func liveToolServers() async -> [ToolServer]? {
-        guard let liveSession else { return nil }
-        return try? await liveSession.toolServers()
+        guard let liveSession, let servers = try? await liveSession.toolServers() else { return nil }
+        var connected = model.connectedServers
+        for server in servers {
+            if server.state == .ready { connected.insert(server.id) }
+            if server.state == .needsSignIn { connected.remove(server.id) }
+        }
+        if connected != model.connectedServers { model.connectedServers = connected }
+        return servers
+    }
+
+    /// Opens the session first when it has no process: only that knows the servers of its project.
+    func signIn(to server: String, open: @escaping OpenSignInPage) async throws {
+        signInsInFlight += 1
+        defer { signInsInFlight -= 1 }
+        if liveSession == nil { await startOrWaitForOpen() }
+        guard let liveSession else { throw SignInFailed("The session couldn’t be opened.") }
+        try await liveSession.signIn(to: server, open: open)
+        _ = await liveToolServers()
+    }
+
+    /// The user signed in to it somewhere else.
+    func reconnect(_ server: String) async {
+        guard let liveSession else { return }
+        await liveSession.reconnect(server)
+        _ = try? await liveSession.settledState(of: server, within: .seconds(5))
+        _ = await liveToolServers()
     }
 
     /// After a suspend, as it was before: one opened ahead stays nobody's.
@@ -1289,7 +1314,7 @@ public final class SessionController {
 
     /// Open and resumable, and the session has nothing left to answer.
     private var isSettledExceptWaitingWork: Bool {
-        guard case .open = phase, !sessionEnded, !isWorking, sideQuestionsInFlight == 0,
+        guard case .open = phase, !sessionEnded, !isWorking, sideQuestionsInFlight == 0, signInsInFlight == 0,
               unanswered.isSubset(of: waitingMessages.map(\.id)) else { return false }
         return idToResume != nil || !hasDelivered
     }

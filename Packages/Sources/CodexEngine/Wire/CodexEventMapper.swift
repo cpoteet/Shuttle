@@ -301,15 +301,19 @@ struct CodexEventMapper {
     private mutating func serverStatus(_ params: JSONValue) -> [EngineEvent] {
         guard params["status"] == "failed", let name = params["name"]?.stringValue,
               notedServers.insert(name).inserted else { return [] }
-        let text: String
-        if params["failureReason"] == "reauthenticationRequired" {
-            text = "The \(name) tool server needs you to sign in. Run “codex mcp login \(name)” in Terminal."
-        } else {
-            let error = Self.serverError(params, name)
-            let reason = error.map { ": \($0.prefix(300))" } ?? "."
-            text = "The \(name) tool server didn’t start\(reason)"
+        if Self.needsSignIn(params) {
+            return shownInTurn(.notice(id: "server-" + name, kind: .serversNeedSignIn([name]),
+                                       text: "The \(name) MCP server needs you to sign in."))
         }
-        return shownInTurn(.notice(id: "server-" + name, kind: .toolServer, text: text))
+        let reason = Self.serverError(params, name).map { ": \($0.prefix(300))" } ?? "."
+        return shownInTurn(.notice(id: "server-" + name, kind: .toolServer,
+                                   text: "The \(name) tool server didn’t start\(reason)"))
+    }
+
+    /// Codex names the reason only for a sign-in that has expired, not for one that was never made.
+    private static func needsSignIn(_ params: JSONValue) -> Bool {
+        params["failureReason"] == "reauthenticationRequired"
+            || params["error"]?.stringValue?.contains("is not logged in") == true
     }
 
     /// Of this thread's own servers; a subagent's thread starts its own.
@@ -317,7 +321,7 @@ struct CodexEventMapper {
         guard let name = params["name"]?.stringValue else { return }
         serverStates[name] = switch params["status"] {
         case "starting": .connecting
-        case "failed" where params["failureReason"] == "reauthenticationRequired": .needsSignIn
+        case "failed" where Self.needsSignIn(params): .needsSignIn
         case "failed": .failed(Self.serverError(params, name).flatMap(ToolServer.safeLine))
         default: nil
         }

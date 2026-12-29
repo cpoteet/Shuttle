@@ -9,6 +9,9 @@ nonisolated struct ToolServerRow: Identifiable, Equatable {
     let status: String?
     /// A failure's reason.
     let help: String?
+    /// It needs a sign-in, which may be under way or have failed.
+    var needsSignIn = false
+    var signIn: ServerSignIn?
     /// Tells it from another server of the same name.
     var kind: String?
 
@@ -16,6 +19,7 @@ nonisolated struct ToolServerRow: Identifiable, Equatable {
 
     /// For a row with room for a second line.
     var detail: String {
+        if case .failed(let reason?) = signIn { return "Sign-in failed: \(reason)" }
         if let status { return status }
         guard let count = server.toolCount else { return "Not running" }
         let tools = count == 1 ? "1 tool" : "\(ToolServerRows.number(count)) tools"
@@ -33,7 +37,7 @@ nonisolated struct ToolServerRows: Equatable {
 
     /// `live`: what the running process has; nil without one.
     init(list: ToolServerList?, live: [ToolServer]? = nil, choices: ToolServerChoices?, waiting: Waiting? = nil,
-         agentName: String) {
+         signIns: [String: ServerSignIn] = [:], agentName: String) {
         let listed = list?.servers ?? []
         let known = Set(listed.map(\.id))
         let running = Dictionary((live ?? []).map { ($0.id, $0) }) { $1 }
@@ -55,20 +59,33 @@ nonisolated struct ToolServerRows: Equatable {
             case _ where !isOn: nil
             case _ where current == nil && hasSettled: "Unavailable"
             case .connecting: "Connecting…"
-            case .needsSignIn: "Needs sign-in"
+            case .needsSignIn: Self.status(signIns[server.id])
             case .failed: "Didn’t start"
             case .ready: nil
             }
             var help: String?
             if isOn, !waits, case .failed(let reason) = server.state { help = reason }
             if waiting != nil, !waits, status == "Unavailable" { status = nil }
-            return ToolServerRow(server: server, isOn: isOn, status: status, help: help)
+            var row = ToolServerRow(server: server, isOn: isOn, status: status, help: help)
+            if server.state == .needsSignIn, status == Self.status(signIns[server.id]) {
+                row.needsSignIn = true
+                row.signIn = signIns[server.id]
+            }
+            return row
         }.sorted { ($0.server.name.lowercased(), $0.id) < ($1.server.name.lowercased(), $1.id) }
         let names = Dictionary(grouping: rows, by: \.server.name)
         self.rows = rows.map { row in
             var row = row
             if names[row.server.name]?.count != 1 { row.kind = Self.kind(of: row.server) }
             return row
+        }
+    }
+
+    private static func status(_ signIn: ServerSignIn?) -> String {
+        switch signIn {
+        case nil: "Needs sign-in"
+        case .waiting: "Signing in…"
+        case .failed: "Sign-in failed"
         }
     }
 

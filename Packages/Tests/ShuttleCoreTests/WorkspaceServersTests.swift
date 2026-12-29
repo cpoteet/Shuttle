@@ -534,6 +534,107 @@ final class WorkspaceServersTests {
         #expect(WorkspaceStore(storage: storage).load().sessionSettings[ref.sessionID]?.toolServers
             == choices(on: [account]))
     }
+
+    // MARK: - Signing in
+
+    @Test func aSignInGoesThroughTheSessionAndReachesTheOthers() async throws {
+        let workspace = makeWorkspace()
+        let project = workspace.addProject(folder)
+        let first = workspace.newSession(in: project.id, engine: .fake)
+        let controller = try await used(first, in: workspace)
+        let session = try #require(engine.opened.last)
+        let otherController = try await used(workspace.newSession(in: project.id, engine: .fake), in: workspace)
+        let otherSession = try #require(engine.opened.last)
+        #expect(session !== otherSession)
+        var pages: [URL] = []
+        workspace.signIn(to: "own", of: .fake, from: first) { pages.append($0) }
+        await waitUntil { !session.signIns.asked.isEmpty }
+        #expect(pages == [SignInScript.page])
+        #expect(workspace.signIns(of: .fake) == ["own": .waiting])
+        #expect(!controller.canSuspend && otherController.canSuspend)
+        for session in [session, otherSession] { session.setToolServers([own]) }
+        session.signIns.finish(.success(()))
+        await waitUntil { workspace.signIns(of: .fake).isEmpty }
+        #expect(workspace.signIns(of: .fake).isEmpty)
+        #expect(engine.signIns.asked.isEmpty)
+        await waitUntil { otherController.model.connectedServers == ["own"] }
+        #expect(controller.model.connectedServers == ["own"] && otherController.model.connectedServers == ["own"])
+        #expect(otherSession.reconnected == ["own"])
+        workspace.terminateAllNow()
+    }
+
+    @Test func aFailedSignInCanBeTriedAgainAndCancelled() async throws {
+        let workspace = makeWorkspace()
+        workspace.signIn(to: "own", of: .fake, from: nil) { _ in }
+        await waitUntil { !engine.signIns.asked.isEmpty }
+        engine.signIns.finish(.failure(SignInFailed("denied")))
+        await waitUntil { workspace.signIns(of: .fake) == ["own": .failed("denied")] }
+        #expect(workspace.signIns(of: .fake) == ["own": .failed("denied")])
+        workspace.signIn(to: "own", of: .fake, from: nil) { _ in }
+        #expect(workspace.signIns(of: .fake) == ["own": .waiting])
+        await waitUntil { engine.signIns.asked.count == 2 }
+        workspace.cancelSignIn(to: "own", of: .fake)
+        engine.signIns.finish(.failure(CancellationError()))
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(workspace.signIns(of: .fake).isEmpty)
+        workspace.terminateAllNow()
+    }
+
+    @Test func aSuspendedSessionOpensToSignIn() async throws {
+        let workspace = makeWorkspace()
+        let ref = workspace.newSession(in: workspace.addProject(folder).id, engine: .fake)
+        let controller = try await used(ref, in: workspace)
+        #expect(await controller.suspend())
+        #expect(!controller.isStarted)
+        let before = engine.opened.count
+        workspace.signIn(to: "own", of: .fake, from: ref) { _ in }
+        await waitUntil { engine.opened.count > before && engine.opened.last?.signIns.asked == ["own"] }
+        #expect(engine.opened.count == before + 1)
+        #expect(engine.opened.last?.signIns.asked == ["own"])
+        #expect(engine.signIns.asked.isEmpty)
+        workspace.cancelSignIn(to: "own", of: .fake)
+        engine.opened.last?.signIns.finish(.failure(CancellationError()))
+        workspace.terminateAllNow()
+    }
+
+    @Test func aPageThatComesAfterTheCancelStaysClosed() async throws {
+        let workspace = makeWorkspace()
+        engine.signIns.holdPage()
+        var pages: [URL] = []
+        workspace.signIn(to: "own", of: .fake, from: nil) { pages.append($0) }
+        await waitUntil { engine.signIns.isHeld }
+        workspace.cancelSignIn(to: "own", of: .fake)
+        engine.signIns.releasePage()
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(pages.isEmpty)
+        workspace.terminateAllNow()
+    }
+
+    @Test func aNewNoticeTakesTheConnectionBack() async throws {
+        let workspace = makeWorkspace()
+        let ref = workspace.newSession(in: workspace.addProject(folder).id, engine: .fake)
+        let controller = try await used(ref, in: workspace)
+        let session = try #require(engine.opened.last)
+        session.setToolServers([own])
+        _ = await workspace.liveToolServers(of: ref)
+        #expect(controller.model.connectedServers == ["own"])
+        session.emit(.notice(id: "server-own", kind: .serversNeedSignIn(["own"]), text: "own"))
+        await waitUntil { controller.model.connectedServers.isEmpty }
+        #expect(controller.model.connectedServers.isEmpty)
+        workspace.terminateAllNow()
+    }
+
+    @Test func onlyASecurePageIsOpened() async throws {
+        let workspace = makeWorkspace()
+        engine.signIns.use(try #require(URL(string: "http://example.com/authorize")))
+        var pages: [URL] = []
+        workspace.signIn(to: "own", of: .fake, from: nil) { pages.append($0) }
+        await waitUntil { workspace.signIns(of: .fake)["own"] != .waiting }
+        #expect(pages.isEmpty)
+        #expect(workspace.signIns(of: .fake)["own"]
+            == .failed("Its sign-in page isn’t secure, so Shuttle didn’t open it."))
+        workspace.terminateAllNow()
+    }
 }
 
 private final class TestDate: @unchecked Sendable {

@@ -152,6 +152,10 @@ public struct CodexEngine: AgentEngine {
         ToolServerList(servers: try await utility.toolServers(in: folder))
     }
 
+    public func signIn(to server: String, in folder: URL, open: @escaping OpenSignInPage) async throws {
+        try await utility.signIn(to: server, open: open)
+    }
+
     // MARK: - History
 
     // See docs/notes/implementation-notes.md#codex-history

@@ -486,18 +486,18 @@ struct ClaudeEventMapper {
 
     // See docs/notes/implementation-notes.md#tool-server-notices
     private mutating func serverNotices(_ servers: [WireServerState]) -> [EngineEvent] {
-        func names(_ status: String) -> [String] {
-            servers.filter { $0.status == status && notedServers.insert($0.name).inserted }.map {
-                $0.name.hasPrefix("plugin:") ? $0.name.split(separator: ":").last.map(String.init) ?? $0.name : $0.name
-            }
+        func notice(_ status: String, _ text: String, one: String? = nil,
+                    _ kind: ([String]) -> NoticeKind) -> [EngineEvent] {
+            let ids = servers.filter { $0.status == status && notedServers.insert($0.name).inserted }.map(\.name)
+            let list = ids.map {
+                $0.hasPrefix("plugin:") ? $0.split(separator: ":").last.map(String.init) ?? $0 : $0
+            }.joined(separator: ", ")
+            let line = ids.count == 1 ? one?.replacing("%", with: list) : nil
+            return ids.isEmpty ? [] : [.notice(id: "server-" + list, kind: kind(ids), text: line ?? text + list)]
         }
-        func notice(_ names: [String], _ text: String) -> [EngineEvent] {
-            let list = names.joined(separator: ", ")
-            return names.isEmpty ? [] : [.notice(id: "server-" + list, kind: .toolServer, text: text + list)]
-        }
-        return notice(names("failed"), "Tool servers that didn’t start: ")
-            + notice(names("needs-auth"),
-                     "Tool servers that need you to sign in (run “claude” in Terminal, then /mcp): ")
+        return notice("failed", "Tool servers that didn’t start: ") { _ in .toolServer }
+            + notice("needs-auth", "MCP servers that need you to sign in: ",
+                     one: "The % MCP server needs you to sign in.", NoticeKind.serversNeedSignIn)
     }
 
     private static func modelSwitch(_ reason: String, from old: String?, to new: String?) -> String {

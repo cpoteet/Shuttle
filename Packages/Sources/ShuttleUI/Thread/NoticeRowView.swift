@@ -7,7 +7,17 @@ struct NoticeRowView: View {
     /// For a block the user can still allow.
     var onAllow: () -> Void = {}
 
+    @Environment(\.threadServers) private var servers
+
     var body: some View {
+        if case .serversNeedSignIn(let ids) = kind, let servers {
+            ThreadSignIn(ids: ids, thread: servers)
+        } else {
+            notice
+        }
+    }
+
+    private var notice: some View {
         VStack(alignment: .leading, spacing: 8) {
             line
             if kind == .reviewBlocked(canAllow: true) {
@@ -37,7 +47,7 @@ struct NoticeRowView: View {
         case .permissionDenied: "hand.raised"
         case .compacted: "arrow.down.right.and.arrow.up.left"
         case .refused, .reviewBlocked: "hand.raised"
-        case .toolServer: "powerplug"
+        case .toolServer, .serversNeedSignIn: "powerplug"
         case .modelSwitched: "arrow.triangle.swap"
         case .warning: "exclamationmark.triangle"
         }
@@ -46,7 +56,7 @@ struct NoticeRowView: View {
     private var color: Color {
         switch kind {
         case .permissionDenied, .refused, .reviewBlocked, .warning: ShuttleTheme.warning
-        case .interrupted, .compacted, .toolServer, .modelSwitched: ShuttleTheme.secondaryText
+        case .interrupted, .compacted, .toolServer, .serversNeedSignIn, .modelSwitched: ShuttleTheme.secondaryText
         }
     }
 }

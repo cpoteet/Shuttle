@@ -128,6 +128,9 @@ struct WireControlResponse: Decodable {
             || requestID.hasPrefix(ClaudeServers.listRequestIDPrefix) {
             return body.lenient(NarrowServersReply.self, forKey: .response)?.value
         }
+        if requestID.hasPrefix(ClaudeSignIn.requestIDPrefix) {
+            return body.lenient(NarrowSignInReply.self, forKey: .response)?.value
+        }
         if requestID.hasPrefix(ClaudeContext.requestIDPrefix) {
             return body.lenient(NarrowContextReply.self, forKey: .response)?.value
         }
@@ -162,6 +165,21 @@ private struct NarrowInitializeReply: Decodable {
         case models, commands, fast_mode_state, fast_mode_disabled_reason, current_permission_mode, account
     }
     enum AccountKeys: String, CodingKey { case subscriptionType }
+}
+
+/// Without the one-time code of the attempt.
+private struct NarrowSignInReply: Decodable {
+    let value: JSONValue
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        var object: [String: JSONValue] = [:]
+        if let address = container.lenient(String.self, forKey: .authUrl) { object["authUrl"] = .string(address) }
+        if let expected = container.lenient(Bool.self, forKey: .callbackExpected) { object["callbackExpected"] = .bool(expected) }
+        value = .object(object)
+    }
+
+    enum CodingKeys: String, CodingKey { case authUrl, callbackExpected }
 }
 
 /// The `get_usage` keys Shuttle reads: `subscription_type` and the fields of each `rate_limits.limits` entry it maps.

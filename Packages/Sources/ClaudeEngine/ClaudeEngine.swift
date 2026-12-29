@@ -292,6 +292,18 @@ public struct ClaudeEngine: AgentEngine {
         }
     }
 
+    public func signIn(to server: String, in folder: URL, open: @escaping OpenSignInPage) async throws {
+        let session = try await launch(SessionRequest(folder: folder), purpose: .servers)
+        do {
+            _ = try await session.settledServers(within: .seconds(10), connectorsNamedWithin: connectorLimit)
+            try await session.signIn(to: server, open: open)
+            await session.close()
+        } catch {
+            await session.close()
+            throw error
+        }
+    }
+
     public func turnOnAccountServers() async throws { try ClaudeConnectorSetting.remove(from: settingsFile) }
 
     // See docs/notes/implementation-notes.md#starting-from-the-users-settings

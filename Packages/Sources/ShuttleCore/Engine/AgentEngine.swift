@@ -288,6 +288,8 @@ public protocol AgentEngine: Sendable {
     func hasProcess(for sessionID: String) async -> Bool?
     /// Every server a session in `folder` could have, the ones that are off included.
     func toolServers(in folder: URL) async throws -> ToolServerList
+    /// Like `LiveSession.signIn`, without a session.
+    func signIn(to server: String, in folder: URL, open: @escaping OpenSignInPage) async throws
     /// Changes the agent's own settings, so also what other apps that use it get.
     func turnOnAccountServers() async throws
 }
@@ -304,6 +306,9 @@ extension AgentEngine {
     public func companionRecords() async -> CompanionRecords { CompanionRecords() }
     public func hasProcess(for sessionID: String) async -> Bool? { nil }
     public func toolServers(in folder: URL) async throws -> ToolServerList { throw ToolServersUnknown() }
+    public func signIn(to server: String, in folder: URL, open: @escaping OpenSignInPage) async throws {
+        throw SignInFailed(nil)
+    }
     public func turnOnAccountServers() async throws { throw ToolServersUnknown() }
 }
 
@@ -341,6 +346,10 @@ public protocol LiveSession: AnyObject, Sendable {
     func answer(_ requestID: String, with answer: FamilyAnswer) async throws
     /// The servers this process has, as they are now; nil when the engine can't say.
     func toolServers() async throws -> [ToolServer]?
+    /// Returns once the user has signed in and the process has the server's tools; cancelling gives up.
+    func signIn(to server: String, open: @escaping OpenSignInPage) async throws
+    /// The user signed in to it in another process.
+    func reconnect(_ server: String) async
     // See docs/notes/implementation-notes.md#livesession-close-contract
     func close() async
     // See docs/notes/implementation-notes.md#process-group-on-quit
@@ -354,6 +363,18 @@ extension LiveSession {
     }
     public func answer(_ requestID: String, with answer: FamilyAnswer) async throws {}
     public func toolServers() async throws -> [ToolServer]? { nil }
+    public func signIn(to server: String, open: @escaping OpenSignInPage) async throws { throw SignInFailed(nil) }
+    public func reconnect(_ server: String) async {}
+    /// The server's state once it neither connects nor waits for a sign-in, or as it is at `limit`.
+    package func settledState(of server: String, within limit: Duration) async throws -> ToolServer.State? {
+        let deadline = ContinuousClock.now + limit
+        while true {
+            let state = try await toolServers()?.first { $0.id == server }?.state
+            guard state == .connecting || state == .needsSignIn, ContinuousClock.now < deadline else { return state }
+            try await Task.sleep(for: .milliseconds(200))
+        }
+    }
+
     public func askSideQuestion(_ question: String, after earlier: [SideExchange]) async throws -> String {
         throw SideQuestionRefused("This agent can't answer side questions.")
     }

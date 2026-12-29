@@ -12,9 +12,10 @@ import Testing
 
     private static func rows(_ servers: [ToolServer], live: [ToolServer]? = nil,
                              choices: ToolServerChoices? = ToolServerChoices(),
-                             waiting: ToolServerRows.Waiting? = nil) -> ToolServerRows {
+                             waiting: ToolServerRows.Waiting? = nil,
+                             signIns: [String: ServerSignIn] = [:]) -> ToolServerRows {
         ToolServerRows(list: ToolServerList(servers: servers), live: live, choices: choices, waiting: waiting,
-                       agentName: "The Agent")
+                       signIns: signIns, agentName: "The Agent")
     }
 
     private static func statuses(_ rows: ToolServerRows) -> [String?] { rows.rows.map(\.status) }
@@ -53,6 +54,23 @@ import Testing
             }
         }
         #expect(Self.rows([Self.server("a", state: .offInAgent)]).rows.first?.isOn == false)
+    }
+
+    @Test func aSignInIsOfferedAndFollowed() {
+        for (signIn, status, detail) in [(nil, "Needs sign-in", "Needs sign-in"), (.waiting, "Signing in…", "Signing in…"),
+                                         (.failed("denied"), "Sign-in failed", "Sign-in failed: denied"),
+                                         (.failed(nil), "Sign-in failed", "Sign-in failed")]
+            as [(ServerSignIn?, String, String)] {
+            let row = Self.rows([Self.server("a", state: .needsSignIn)], signIns: signIn.map { ["a": $0] } ?? [:]).rows.first
+            #expect(row?.needsSignIn == true)
+            #expect(row?.signIn == signIn)
+            #expect(row?.status == status)
+            #expect(row?.detail == detail)
+        }
+        let connected = Self.rows([Self.server("a", state: .needsSignIn)], live: [Self.server("a")]).rows.first
+        #expect(connected?.needsSignIn == false)
+        let off = Self.rows([Self.server("a", startsOn: false, state: .needsSignIn)]).rows.first
+        #expect(off?.needsSignIn == false)
     }
 
     @Test func theLiveStateWins() {

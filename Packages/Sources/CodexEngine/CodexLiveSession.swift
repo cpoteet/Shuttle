@@ -50,6 +50,7 @@ actor CodexLiveSession: LiveSession {
     // See docs/notes/implementation-notes.md#codex-sessions
     private var stopsInFlight: Set<String> = []
     private var completionsDuringStop: [String: CodexIncoming] = [:]
+    private let signIns = CodexSignIns()
     private var isReadingSkills = false
     private var skillsChangedAgain = false
     private var pump: Task<Void, Never>?
@@ -225,6 +226,23 @@ actor CodexLiveSession: LiveSession {
             return name == CodexServers.apps ? hasApps : config[name] == nil || running[name] != nil
         }
         return CodexServers.list(status: status, config: running, home: Set(running.keys), states: mapper.serverStates)
+    }
+
+    func signIn(to server: String, open: @escaping OpenSignInPage) async throws {
+        try checkIsRunning()
+        if try await toolServers()?.first(where: { $0.id == server })?.state == .ready { return }
+        try await signIns.signIn(to: server, thread: threadID, through: connection, open: open)
+        // Codex reports the sign-in first and connects the server after it.
+        switch try await settledState(of: server, within: .seconds(10)) {
+        case .failed(let reason): throw SignInFailed(reason)
+        case .needsSignIn: throw SignInFailed(nil)
+        default: break
+        }
+    }
+
+    func reconnect(_ server: String) async {
+        guard mapper.serverStates[server] == .needsSignIn else { return }
+        _ = try? await connection.request("config/mcpServer/reload", [:])
     }
 
     // MARK: - Sending
@@ -779,6 +797,7 @@ actor CodexLiveSession: LiveSession {
         hasEnded = true
         held = []
         commandChanges = nil
+        signIns.ended(ObjectIdentifier(connection))
         emit(last)
         continuation.finish()
         releaseTurnEndWaiters()
@@ -807,6 +826,7 @@ actor CodexLiveSession: LiveSession {
             if isMine, method == "thread/settings/updated", noteCustomMode() { emitCatalog() }
             if isMine, method == "turn/completed" { turnCompleted(params["turn"]?["id"]?.stringValue) }
             if method == "skills/changed" { refreshSkills() }
+            if method == "mcpServer/oauthLogin/completed" { signIns.note(params, from: ObjectIdentifier(connection)) }
         case .serverRequest(let id, let method, let params):
             emit(mapper.map(item))
             let key = CodexEventMapper.requestKey(id)

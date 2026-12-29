@@ -108,6 +108,20 @@ public struct ToolServerList: Sendable, Equatable {
     }
 }
 
+/// Shows the user a page to sign in on.
+public typealias OpenSignInPage = @Sendable (URL) async throws -> Void
+
+public struct SignInFailed: LocalizedError, Equatable {
+    public let reason: String?
+
+    public init(_ reason: String?) { self.reason = reason }
+
+    public var errorDescription: String? { reason }
+
+    package static let timedOut = SignInFailed("The browser gave no answer in time.")
+    package static let limit: Duration = .seconds(300)
+}
+
 /// The engine can't list its servers.
 public struct ToolServersUnknown: Error, Equatable {
     public init() {}

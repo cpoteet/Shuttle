@@ -670,6 +670,31 @@ actor ClaudeLiveSession: LiveSession {
         ClaudeToolServers.list(from: try await serverStatus(), instructionTokens: instructionTokens)
     }
 
+    /// The CLI doesn't say how a sign-in went, so its servers are asked for until this one is connected.
+    func signIn(to server: String, open: @escaping OpenSignInPage) async throws {
+        if try await toolServers()?.first(where: { $0.id == server })?.state == .ready { return }
+        let page = ClaudeSignIn.Page(try await sendControl(nil, idPrefix: ClaudeSignIn.requestIDPrefix) {
+            try ClaudeSignIn.requestLine(id: $0, server: server)
+        })
+        if let address = page.address { try await open(address) }
+        let deadline = ContinuousClock.now + (page.address == nil ? .seconds(10) : SignInFailed.limit)
+        while ContinuousClock.now < deadline {
+            try await Task.sleep(for: page.reportsBack ? .seconds(1) : .seconds(3))
+            if !page.reportsBack { await reconnect(server) }
+            let state = try await toolServers()?.first { $0.id == server }?.state
+            if state == .ready { return }
+            if case .failed(let reason) = state { throw SignInFailed(reason) }
+        }
+        throw SignInFailed.timedOut
+    }
+
+    /// Harmless for one that is connected or still needs the sign-in.
+    func reconnect(_ server: String) async {
+        guard let state = try? await toolServers()?.first(where: { $0.id == server })?.state,
+              state == .needsSignIn else { return }
+        _ = try? await sendControl(nil) { try ClaudeSignIn.reconnectLine(id: $0, server: server) }
+    }
+
     /// All servers once none is connecting any more, or as they are at `limit`.
     func settledServers(within limit: Duration, connectorsNamedWithin naming: Duration) async throws -> ToolServerList {
         let settings = try await sendControl(nil, idPrefix: ClaudeSettings.requestIDPrefix) {

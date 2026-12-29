@@ -117,6 +117,8 @@ public final class SessionModel {
     public internal(set) var toolServerChoices: ToolServerChoices?
     /// The running process was opened with other tool servers.
     public internal(set) var waitsToRestart = false
+    /// As last read, by the agent's own names.
+    public internal(set) var connectedServers: Set<String> = []
     public internal(set) var pendingApprovals: [ApprovalRequest] = [] {
         didSet {
             if pendingApprovals.isEmpty {
@@ -515,6 +517,7 @@ public final class SessionModel {
                            text: "\(subject): \(message)"))
 
         case .notice(let id, let kind, let text):
+            if case .serversNeedSignIn(let servers) = kind { connectedServers.subtract(servers) }
             upsert(.notice(id: id, kind: kind, text: text))
 
         case .permissionModeChanged(let mode):

@@ -978,7 +978,12 @@ A server that failed to start, or needs a sign-in, is named once per session (`N
 - **Claude** lists every server's state in each `system/init`. All that are new in one of them share a line, so an
   account with several unconnected connectors gets one. The line gives no reason, because `init` has none.
 - **Codex** sends `mcpServer/startupStatus/updated`, twice for a server that can't start and again for each thread, so
-  the mapper goes by name.
+  the mapper goes by name. It gives a `failureReason` only for a sign-in that has expired. A server nobody has signed in
+  to yet is told from one that is broken by its error text, "is not logged in".
+
+A notice about a sign-in (`NoticeKind.serversNeedSignIn`) carries the agent's own names for the servers and shows as a
+card (`SignInCard`): it asks, waits, says why it failed and says when the server is connected, always at the same height
+so the thread doesn't jump. With several servers it opens the list instead ([Signing in to a tool server](#signing-in-to-a-tool-server)).
 
 Codex starts its servers before the first message. Notices from before a turn wait for the next one, or they would
 stand above the message, and a new session's empty view would be gone.
@@ -1031,6 +1036,8 @@ included. It is asked only when the + menu's submenu or the Settings page shows,
 shows. Decoders keep names, states and counts. An address is reduced to the site its icon comes from, and that and the
 errors, which are cut to one line without addresses, stay in memory.
 
+**A sign-in** is described under [Signing in to a tool server](#signing-in-to-a-tool-server).
+
 **The estimate** is 0.6 tokens for each character of the tools' full names, plus the server's instructions once a
 session has reported them (`mcpInstructions`). Against measured sessions it was off by 0 to 9%. The higher one is kept
 while the number of tools stays the same, since a list read without a message doesn't know the instructions. Codex gets
@@ -1041,13 +1048,40 @@ else tidies the id. An icon (`ToolServerIcon`) is the one the server names, its 
 server's own host, without `api.` and the like. No server has an icon or an address written into Shuttle: one without an
 icon, such as Gmail, gets the placeholder. Only what is part of the agents themselves has a fixed name and site, Artifacts
 and ChatGPT apps. `SiteIcon` asks the site itself, over https, without cookies, 8 s and 1 MB at most, and only when a list
-is shown. `ToolServerIcons`
+or the thread's sign-in card is shown. `ToolServerIcons`
 keeps them as 64-pixel files in `tool-server-icons` for 30 days, named by a hash of the server's id.
 
 **What it costs** (2026-12-28, against commit 003e2de, medians of three runs of `scripts/perf.sh`): idle, streaming into
 a long thread, switching sessions and sending are within the runs' own spread, and so is the peak memory (245 MB against
 247). A new Claude session in this project starts with 40,656 tokens instead of 48,590, since Artifacts is off, is ready
 as fast (1.1 s), and its process takes 214 MB instead of 219.
+
+## Signing in to a tool server
+
+Checked with Claude Code 2.1.358 and Codex 0.180.0 on 2026-12-28, against `scripts/cli/sign_in_server.py`. The agent
+gives an address, Shuttle opens it in the browser, and the agent's own process takes the answer on a local port and keeps
+the sign-in. The running session has the tools right after, so nothing restarts.
+
+- **Claude:** `mcp_authenticate` answers with `authUrl`. Nothing says how it went: a refusal and a closed tab look the
+  same, and only `mcp_status` shows success. So `ClaudeLiveSession.signIn` asks for the servers every second, for 5
+  minutes at most, and Cancel is the user's way out. The reply also holds the attempt's one-time code, which the decoder
+  drops.
+- **A claude.ai connector** has `callbackExpected: false`: its address is on claude.ai, and the CLI hears nothing of the
+  answer. Shuttle then sends `mcp_reconnect` every 3 seconds, which is refused without harm until it is signed in. Only
+  the request was tested, since every connector of the account was already connected.
+- **Codex:** `mcpServer/oauth/login` answers with `authorizationUrl` and a `loginId`, and
+  `mcpServer/oauthLogin/completed` says how it went, also after a refusal or its own time limit (`timeoutSecs`).
+- **Another try** while one waits is fine with both: each has its own address, and either one signs in.
+
+A sign-in belongs to the agent, not to a session, so `Workspace.signIns` goes by agent and server. It runs in the
+session's process, which isn't suspended meanwhile; a session without one is opened first, since only its process knows
+the servers of its project. In Settings there is no session: Claude gets a process of its own that stays open until it is
+over, since that process holds the local port, and Codex uses the utility connection. Afterwards every other open session
+of that agent is told (`LiveSession.reconnect`): `mcp_reconnect`, or `config/mcpServer/reload`. Codex reports the sign-in
+before it connects the server, so its session waits for that. A card says connected only by the session's own reading of
+its servers (`SessionModel.connectedServers`), and a new notice takes that back.
+
+`Workspace.signIn` opens `https` addresses only. No address is logged, stored or shown.
 
 ## Shuttle's tools
 

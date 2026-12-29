@@ -337,6 +337,45 @@ struct RealCodexTests {
         print("REAL CLI codex server list: read, and each server can be turned on and off, one unknown name included")
     }
 
+    /// Through a server and a Codex home of the test's own, so nothing stays in the user's.
+    @Test(.timeLimit(.minutes(2)))
+    func aServerCanBeSignedInTo() async throws {
+        let server = try SignInServer(script: Self.repository.appendingPathComponent("scripts/cli/sign_in_server.py").path)
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("shuttle-sign-in-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let config = "mcp_oauth_credentials_store = \"file\"\n"
+            + ["one", "two"].map { "[mcp_servers.\($0)]\nurl = \"\(server.address)\"\n" }.joined()
+        try Data(config.utf8).write(to: folder.appendingPathComponent("config.toml"))
+        let located = await CLILocator.shared.locate("codex")
+        let executable = try #require(LiveCodex.executable ?? located)
+        let environment = CodexEngine.serverEnvironment(await CLILocator.shared.environment(), codexHome: folder)
+        let engine = CodexEngine(codexHome: folder, transport: { folder in
+            try ProcessTransport(executable: executable, environment: environment, folder: folder)
+        })
+        let session = try #require(try await engine.open(SessionRequest(folder: folder)) as? CodexLiveSession)
+        func state(of name: String, is wanted: ToolServer.State) async -> Bool {
+            for _ in 0..<50 {
+                if (try? await session.toolServers())??.first(where: { $0.id == name })?.state == wanted { return true }
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+            return false
+        }
+        let needsIt = await state(of: "one", is: .needsSignIn)
+        await #expect(throws: SignInFailed.self) { try await session.signIn(to: "one", open: SignInServer.refuse) }
+        try? await session.signIn(to: "one", open: SignInServer.approve)
+        let signedIn = await state(of: "one", is: .ready)
+        try? await engine.signIn(to: "two", in: folder, open: SignInServer.approve)
+        await session.reconnect("two")
+        let reached = await state(of: "two", is: .ready)
+        await session.close()
+        try #require(needsIt, "a server that wants a sign-in isn't listed so")
+        try #require(signedIn, "the running session didn't get the server")
+        try #require(reached, "a sign-in made outside the session didn't reach it")
+        print("REAL CLI codex sign-in: refused, then done, and one made outside the session reaches it")
+    }
+
     /// A tool server of the test's own asks, called directly, and one that can't start.
     @Test(.timeLimit(.minutes(2)))
     func toolServerQuestionsAreAnswered() async throws {

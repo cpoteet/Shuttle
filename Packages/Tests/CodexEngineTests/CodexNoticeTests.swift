@@ -205,12 +205,17 @@ import Testing
             text: "The broken tool server didn’t start: MCP startup failed: No such file or directory (os error 2)")])
     }
 
-    @Test func aServerThatNeedsASignInSaysHow() {
+    /// The second is what Codex 0.180.0 says of a server nobody has signed in to yet.
+    @Test(arguments: [("401", "reauthenticationRequired"),
+                      ("The mail MCP server is not logged in. Run `codex mcp login mail`.", nil)] as [(String, String?)])
+    func aServerThatNeedsASignInOffersIt(error: String, reason: String?) {
         var mapper = Self.openMapper()
-        let params: JSONValue = ["threadId": "t", "name": "mail", "status": "failed", "error": "401",
-                                 "failureReason": "reauthenticationRequired"]
-        #expect(Self.notices(&mapper, "mcpServer/startupStatus/updated", params).map(\.text)
-            == ["The mail tool server needs you to sign in. Run “codex mcp login mail” in Terminal."])
+        let params: JSONValue = ["threadId": "t", "name": "mail", "status": "failed", "error": .string(error),
+                                 "failureReason": reason.map(JSONValue.string) ?? .null]
+        let notices = Self.notices(&mapper, "mcpServer/startupStatus/updated", params)
+        #expect(notices.map(\.text) == ["The mail MCP server needs you to sign in."])
+        #expect(notices.map(\.kind) == [.serversNeedSignIn(["mail"])])
+        #expect(mapper.serverStates["mail"] == .needsSignIn)
         #expect(Self.notices(&mapper, "mcpServer/startupStatus/updated", params).isEmpty)
     }
 

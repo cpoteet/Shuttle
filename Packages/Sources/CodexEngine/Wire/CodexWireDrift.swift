@@ -5,7 +5,8 @@ import ShuttleCore
 enum CodexWireDrift {
     static let handledNotifications: Set<String> = [
         "account/rateLimits/updated", "configWarning", "error", "item/agentMessage/delta",
-        "item/autoApprovalReview/completed", "item/completed", "item/started", "mcpServer/startupStatus/updated",
+        "item/autoApprovalReview/completed", "item/completed", "item/started",
+        "mcpServer/oauthLogin/completed", "mcpServer/startupStatus/updated",
         "model/rerouted", "serverRequest/resolved", "skills/changed", "thread/settings/updated",
         "thread/tokenUsage/updated", "turn/completed", "turn/plan/updated", "turn/started", "warning",
     ]

@@ -11,6 +11,7 @@ public struct AgentToolServers: Identifiable {
     let isKnown: Bool
     let icons: ToolServerIcons
     let set: (ToolServer, Bool) -> Void
+    let signIn: (ToolServer) -> Void
     /// The reason when it didn't work.
     let turnOnAccountServers: () async -> String?
 
@@ -21,11 +22,13 @@ public struct AgentToolServers: Identifiable {
             return AgentToolServers(
                 id: engine.id, name: engine.displayName,
                 rows: ToolServerRows(list: list, choices: workspace.serverDefaults(for: engine.id),
+                                     signIns: workspace.signIns(of: engine.id),
                                      agentName: engine.displayName),
                 accountServersAreOff: list?.accountServersAreOff == true,
                 isUnread: workspace.toolServersAreUnread(of: engine.id, in: nil), isKnown: list != nil,
                 icons: .of(workspace),
                 set: { workspace.setServerDefault($0, on: $1, for: engine.id) },
+                signIn: { workspace.pressSignIn(to: $0.id, of: engine.id, from: nil) },
                 turnOnAccountServers: { await workspace.turnOnAccountServers(of: engine.id) })
         }
     }
@@ -94,7 +97,13 @@ struct ToolServersPane: View {
                     HStack(spacing: 12) {
                         ToolServerIconView(server: row.server, icons: agent.icons, side: 26)
                         SettingsRow(title: row.server.name, detail: row.detail, controlSaysTitle: row.server.canSwitch) {
-                            if row.server.canSwitch { ToolServerSwitch(row: row) { agent.set(row.server, $0) } }
+                            HStack(spacing: 12) {
+                                if row.needsSignIn {
+                                    ServerSignInButton(serverName: row.server.name, state: row.signIn) { agent.signIn(row.server) }
+                                        .buttonStyle(SettingsButtonStyle())
+                                }
+                                if row.server.canSwitch { ToolServerSwitch(row: row) { agent.set(row.server, $0) } }
+                            }
                         }
                     }
                     .help(Text(verbatim: row.help ?? ""))

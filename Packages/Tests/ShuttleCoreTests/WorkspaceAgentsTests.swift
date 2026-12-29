@@ -50,6 +50,11 @@ final class AgentsFakeSession: LiveSession {
     private let servers = Mutex<[ToolServer]?>(nil)
     func setToolServers(_ list: [ToolServer]?) { servers.withLock { $0 = list } }
     func toolServers() async throws -> [ToolServer]? { servers.withLock { $0 } }
+    let signIns = SignInScript()
+    func signIn(to server: String, open: @escaping OpenSignInPage) async throws { try await signIns.run(server, open) }
+    private let reconnects = Mutex<[String]>([])
+    var reconnected: [String] { reconnects.withLock { $0 } }
+    func reconnect(_ server: String) async { reconnects.withLock { $0.append(server) } }
     private let terminated = Mutex(0)
     var terminations: Int { terminated.withLock { $0 } }
     func terminateNow() { terminated.withLock { $0 += 1 } }
@@ -317,6 +322,11 @@ final class AgentsFakeEngine: AgentEngine {
     func failTurningOn(_ fails: Bool) { state.withLock { $0.failsTurningOn = fails } }
 
     func turnOnAccountServers() async throws { if state.withLock({ $0.failsTurningOn }) { throw AgentMissing() } }
+
+    let signIns = SignInScript()
+    func signIn(to server: String, in folder: URL, open: @escaping OpenSignInPage) async throws {
+        try await signIns.run(server, open)
+    }
 
     /// The folder of each `toolServers(in:)` call.
     var serverFolders: [URL] { state.withLock { $0.serverFolders } }

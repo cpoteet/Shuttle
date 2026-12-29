@@ -14,6 +14,7 @@ actor CodexUtility {
     private var lastID = 0
     /// Replaced by a newer CLI while calls still ran on them.
     private var retired: [Int: Current] = [:]
+    private let signIns = CodexSignIns()
     /// By connection.
     private var callsInFlight: [Int: Int] = [:]
     private var idleTimer: Task<Void, Never>?
@@ -78,6 +79,10 @@ actor CodexUtility {
         }
     }
 
+    func signIn(to server: String, open: OpenSignInPage) async throws {
+        try await use { try await signIns.signIn(to: server, thread: nil, through: $0, open: open) }
+    }
+
     // MARK: - The connection
 
     private func use<Value: Sendable>(_ body: @Sendable (CodexConnection) async throws -> Value) async throws -> Value {
@@ -116,7 +121,7 @@ actor CodexUtility {
         callsInFlight[id] = 1
         do {
             let connection = try await opening.value
-            drain(connection.incoming, of: id)
+            drain(connection.incoming, from: ObjectIdentifier(connection), of: id)
             return (id, connection)
         } catch {
             if current?.id == id { current = nil }
@@ -145,10 +150,13 @@ actor CodexUtility {
         if callsInFlight[old.id] == nil { await end(old.id) }
     }
 
-    /// Nothing the server says unasked matters here, but unread it would pile up.
-    private func drain(_ incoming: AsyncStream<CodexIncoming>, of id: Int) {
-        Task { [weak self] in
-            for await _ in incoming {}
+    /// Only how a sign-in went matters here, but the rest would pile up unread.
+    private func drain(_ incoming: AsyncStream<CodexIncoming>, from connection: ObjectIdentifier, of id: Int) {
+        Task { [weak self, signIns] in
+            for await item in incoming {
+                if case .notification("mcpServer/oauthLogin/completed", let params) = item { signIns.note(params, from: connection) }
+            }
+            signIns.ended(connection)
             await self?.end(id)
         }
     }

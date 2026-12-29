@@ -41,6 +41,7 @@ final class ToolServersState {
         return ToolServerRows(list: source.workspace.toolServers(of: source.ref.engine, in: source.folder), live: live,
                               choices: model.toolServerChoices,
                               waiting: model.waitsToRestart ? model.isTurnRunning ? .reply : .work : nil,
+                              signIns: source.workspace.signIns(of: source.ref.engine),
                               agentName: source.controller.agentName)
     }
 
@@ -85,6 +86,7 @@ struct ToolServersList: View {
     private struct Watch: Equatable {
         let choices: ToolServerChoices?
         let waits: Bool
+        let signIns: [String: ServerSignIn]
     }
 
     var body: some View {
@@ -100,7 +102,9 @@ struct ToolServersList: View {
                         header(sections[index].title)
                         ForEach(Array(sections[index].rows.enumerated()), id: \.element.id) { offset, row in
                             ToolServerMenuRow(row: row, icons: icons, isSelected: first + offset == selection,
-                                              onHover: { onHover(first + offset, $0) }) {
+                                              onHover: { onHover(first + offset, $0) }, onSignIn: {
+                                source.workspace.pressSignIn(to: row.id, of: source.ref.engine, from: source.ref)
+                            }) {
                                 state.toggle(row, of: source)
                             }
                             .id(first + offset)
@@ -116,7 +120,8 @@ struct ToolServersList: View {
         }
         .frame(width: Self.width)
         .task(id: Watch(choices: source.controller.model.toolServerChoices,
-                        waits: source.controller.model.waitsToRestart)) { await state.watch(source) }
+                        waits: source.controller.model.waitsToRestart,
+                        signIns: source.workspace.signIns(of: source.ref.engine))) { await state.watch(source) }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("MCP servers")
     }
@@ -161,17 +166,53 @@ private struct ToolServerMenuRow: View {
     let icons: ToolServerIcons
     let isSelected: Bool
     let onHover: (Bool) -> Void
+    let onSignIn: () -> Void
     let action: () -> Void
+    @State private var signInFrame = CGRect.zero
 
+    private nonisolated static let space = "ToolServerMenuRow"
+
+    /// The row is itself a button, so the one inside it lies above.
     var body: some View {
+        toggle
+            .coordinateSpace(.named(Self.space))
+            .overlay(alignment: .topLeading) {
+                if row.needsSignIn {
+                    signIn.offset(x: signInFrame.minX, y: signInFrame.minY).onHover(perform: onHover)
+                }
+            }
+    }
+
+    private var signIn: some View {
+        ServerSignInButton(serverName: row.server.name, state: row.signIn, action: onSignIn)
+            .buttonStyle(SmallPillStyle())
+            .fixedSize()
+    }
+
+    private var help: String {
+        if case .failed(let reason?) = row.signIn { reason } else { row.help ?? "" }
+    }
+
+    private var toggle: some View {
         Button(action: action) {
             HStack(spacing: 10) {
                 ToolServerIconView(server: row.server, icons: icons, side: 18)
-                Text(verbatim: row.server.name)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(verbatim: row.server.name)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    if row.signIn != nil, let status = row.status {
+                        Text(verbatim: status)
+                            .font(.system(size: TypeSize.small))
+                            .foregroundStyle(ActivityPalette.secondary)
+                    }
+                }
                 Spacer(minLength: 4)
-                if let status = row.status ?? row.kind {
+                if row.needsSignIn {
+                    signIn
+                        .hidden()
+                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.space)) } action: { signInFrame = $0 }
+                } else if let status = row.status ?? row.kind {
                     Text(verbatim: status)
                         .font(.system(size: TypeSize.small))
                         .foregroundStyle(ActivityPalette.secondary)
@@ -186,10 +227,23 @@ private struct ToolServerMenuRow: View {
         }
         .buttonStyle(MenuRowStyle(isHighlighted: isSelected))
         .onHover(perform: onHover)
-        .help(Text(verbatim: row.help ?? ""))
+        .help(Text(verbatim: help))
         .accessibilityRepresentation {
             ToolServerSwitch(row: row, set: { _ in action() }).disabled(!row.server.canSwitch)
         }
+    }
+}
+
+private struct SmallPillStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: TypeSize.small))
+            .lineLimit(1)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 2)
+            .background(configuration.isPressed ? ActivityPalette.menuPressed : .clear, in: Capsule())
+            .overlay { Capsule().strokeBorder(ActivityPalette.outline) }
+            .contentShape(Capsule())
     }
 }
 

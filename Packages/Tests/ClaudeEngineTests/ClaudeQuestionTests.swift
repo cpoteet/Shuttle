@@ -188,10 +188,18 @@ import Testing
             + #"{"name":"mail","status":"needs-auth"},{"name":"docs","status":"needs-auth"},{"name":"slow","status":"pending"}"#
         #expect(start(servers) == [
             "Tool servers that didn’t start: mobbin",
-            "Tool servers that need you to sign in (run “claude” in Terminal, then /mcp): mail, docs",
+            "MCP servers that need you to sign in: mail, docs",
         ])
         #expect(start(servers).isEmpty)
         #expect(start(#"{"name":"slow","status":"failed"}"#) == ["Tool servers that didn’t start: slow"])
+    }
+
+    @Test func aSignInLineKnowsTheServersOwnNames() {
+        var mapper = ClaudeEventMapper()
+        let events = Self.map([#"{"type":"system","subtype":"init","session_id":"s","mcp_servers":["#
+            + #"{"name":"plugin:mobbin:mobbin","status":"needs-auth"}]}"#], &mapper)
+        #expect(events.contains(.notice(id: "server-mobbin", kind: .serversNeedSignIn(["plugin:mobbin:mobbin"]),
+                                        text: "The mobbin MCP server needs you to sign in.")))
     }
 
     @Test(arguments: [

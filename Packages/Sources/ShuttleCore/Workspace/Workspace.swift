@@ -228,6 +228,8 @@ public final class Workspace {
     /// Goes up with each change of `serverReadings`, which the interface can't observe itself.
     var serverListVersion = 0
     var unreadServerLists: Set<ToolServerReadings.Place> = []
+    var signIns: [EngineID: [String: ServerSignIn]] = [:]
+    @ObservationIgnored var signInTasks: [ToolServerReadings.Place: Task<Void, Never>] = [:]
     @ObservationIgnored private var defaultsReadings: [EngineID: Task<Void, Never>] = [:]
     @ObservationIgnored var catalogReadings: [EngineID: Task<Void, Never>] = [:]
     @ObservationIgnored var catalogsAskedAt: [EngineID: Date] = [:]

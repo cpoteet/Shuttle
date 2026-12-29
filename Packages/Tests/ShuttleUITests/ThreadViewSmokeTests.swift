@@ -274,7 +274,7 @@ import Testing
     }
 
     @Test func noticesBuildForEveryKind() {
-        for kind in [NoticeKind.interrupted, .permissionDenied, .compacted, .refused, .toolServer, .modelSwitched,
+        for kind in [NoticeKind.interrupted, .permissionDenied, .compacted, .refused, .toolServer, .serversNeedSignIn(["a"]), .modelSwitched,
                      .warning] {
             #expect(Self.render(NoticeRowView(kind: kind, text: "Stopped")).height > 0)
         }

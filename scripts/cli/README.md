@@ -10,6 +10,7 @@ one Shuttle runs.
 | `codex_schema.py` | Lists the methods and item types in the installed Codex schema and what changed since the committed summary | No |
 | `record_claude.py` | Records one situation with Claude | Yes, except `initialize` and `questions` |
 | `record_codex.py` | Records one situation with Codex | Yes, except `initialize` and `questions` |
+| `sign_in_server.py` | A tool server over HTTP that wants a sign-in, which it approves at once; the no-cost tests start it | No |
 | `question_server.py` | A tool server that asks a form, a confirmation and a link; the recorders and the no-cost tests start it | No |
 | `shape_diff.py` | Compares the structure of two recordings, ignoring values | No |
 | `private_check.py` | Refuses a recording that holds something private | No |

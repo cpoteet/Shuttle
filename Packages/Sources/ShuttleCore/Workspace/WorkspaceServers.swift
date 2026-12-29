@@ -11,6 +11,12 @@ struct ToolServerReadings {
     var underWay: [Place: Task<Void, Never>] = [:]
 }
 
+/// A sign-in that hasn't worked yet.
+public enum ServerSignIn: Sendable, Equatable {
+    case waiting
+    case failed(String?)
+}
+
 // See docs/notes/implementation-notes.md#tool-servers
 extension Workspace {
     // MARK: - What new sessions start with
@@ -148,5 +154,80 @@ extension Workspace {
         choices.set(server, on: on)
         controller.setToolServers(choices == .unchosen ? nil : choices)
         await suspendOutdatedSessions()
+    }
+
+    // MARK: - Signing in
+
+    /// By the agent's own name for the server.
+    public func signIns(of engine: EngineID) -> [String: ServerSignIn] { signIns[engine] ?? [:] }
+
+    /// Through the session's process, which then has the tools at once; without a session, from the settings.
+    public func signIn(to server: String, of engine: EngineID, from ref: SessionRef?,
+                       open: @escaping @MainActor @Sendable (URL) -> Void) {
+        guard signIns(of: engine)[server] != .waiting, let agent = engines[engine] else { return }
+        let controller = ref.flatMap(hostedController)
+        let folder = noFolder.folder
+        signIns[engine, default: [:]][server] = .waiting
+        signInTasks[ToolServerReadings.Place(engine: engine, folder: server)] = Task { [weak self] in
+            let openSafely: OpenSignInPage = { page in
+                guard page.scheme?.lowercased() == "https" else {
+                    throw SignInFailed("Its sign-in page isn’t secure, so Shuttle didn’t open it.")
+                }
+                // The agent may answer only after the user gave up.
+                try Task.checkCancellation()
+                await open(page)
+            }
+            var result: ServerSignIn?
+            do {
+                if let controller {
+                    try await controller.signIn(to: server, open: openSafely)
+                } else {
+                    try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                    try await agent.signIn(to: server, in: folder, open: openSafely)
+                }
+            } catch let error as SignInFailed {
+                result = .failed(error.reason.flatMap(ToolServer.safeLine))
+            } catch {
+                result = .failed(ToolServer.safeLine(error.localizedDescription))
+            }
+            if !Task.isCancelled { self?.signInEnded(server, of: engine, result, by: controller) }
+            await self?.suspendOutdatedSessions()
+        }
+    }
+
+    public func cancelSignIn(to server: String, of engine: EngineID) {
+        guard signIns(of: engine)[server] == .waiting else { return }
+        signIns[engine]?[server] = nil
+        signInTasks.removeValue(forKey: ToolServerReadings.Place(engine: engine, folder: server))?.cancel()
+    }
+
+    private func signInEnded(_ server: String, of engine: EngineID, _ result: ServerSignIn?,
+                             by origin: SessionController?) {
+        signInTasks[ToolServerReadings.Place(engine: engine, folder: server)] = nil
+        signIns[engine]?[server] = result
+        guard result == nil else { return }
+        for ref in hostedRefs where ref.engine == engine {
+            guard let controller = hostedController(for: ref), controller !== origin else { continue }
+            Task { await controller.reconnect(server) }
+        }
+        noteReady(server, of: engine)
+        Task {
+            // One under way may have been read before the sign-in.
+            for (place, reading) in serverReadings.underWay where place.engine == engine { await reading.value }
+            noteReady(server, of: engine)
+            await refreshToolServers(of: engine, in: nil)
+        }
+    }
+
+    /// Its tools are only known once the list is read again.
+    private func noteReady(_ server: String, of engine: EngineID) {
+        for folder in (serverReadings.known[engine.rawValue] ?? [:]).keys {
+            guard var reading = serverReadings.known[engine.rawValue]?[folder],
+                  let index = reading.list.servers.firstIndex(where: { $0.id == server }) else { continue }
+            reading.list.servers[index].state = .ready
+            reading.readAt = .distantPast
+            serverReadings.known[engine.rawValue]?[folder] = reading
+        }
+        serverListVersion += 1
     }
 }
