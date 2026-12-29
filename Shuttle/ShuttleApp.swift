@@ -52,8 +52,12 @@ private struct ShuttleCommands: Commands {
     @FocusedValue(\.composerActions) private var composer
     @AppStorage(ThreadDensity.storageKey) private var density = ThreadDensity.defaultValue
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openURL) private var openURL
 
     var body: some Commands {
+        CommandGroup(replacing: .appInfo) {
+            Button("About \(AppIdentity.current.name)") { AboutPanel.show() }
+        }
         CommandGroup(replacing: .newItem) {
             Button("New Session") {
                 if let sidebar {
@@ -82,6 +86,13 @@ private struct ShuttleCommands: Commands {
                     Text(density.title).tag(density)
                 }
             }
+        }
+        CommandGroup(replacing: .help) {
+            Button("\(AppIdentity.current.name) Help") { openURL(ShuttleLinks.help) }
+            Button("Keyboard Shortcuts") { openURL(ShuttleLinks.shortcuts) }
+            Button("What’s New") { openURL(ShuttleLinks.whatsNew) }
+            Divider()
+            Button("Report an Issue…") { openURL(ShuttleLinks.issues) }
         }
     }
 }
