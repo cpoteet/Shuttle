@@ -12,6 +12,7 @@ build gets it on the command line, and any other build says 0.1.0.
 
 `website/next.md` is the list of what people will notice in the next release. An entry goes in with the change it is
 about, one or two sentences, so there is nothing to write on the day of a release. Fixes too small to notice stay out.
+An entry with `Announcement` on a line of its own becomes a gold card at the top of that day.
 
 The release moves the list to `website/whats-new.html` under that day's date. With an empty list the page stays as it
 is, and someone who comes from the notice reads that the update has small fixes only. The release on GitHub always says

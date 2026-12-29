@@ -10,15 +10,24 @@ import html
 import os
 import re
 import sys
+from typing import NamedTuple
 
 WEBSITE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "website")
 ONLY = {"Claude Code only": "claude", "Codex only": "codex"}
+ANNOUNCEMENT = "Announcement"
 TAG = re.compile(r"v?(\d{4})\.(\d{1,2})\.(\d+)")
 DATES = '    <div class="dates">\n'
 
 
 class Unreadable(Exception):
     pass
+
+
+class Entry(NamedTuple):
+    title: str
+    text: str
+    agent: str = "both"
+    is_announcement: bool = False
 
 
 def next_number(tags, today):
@@ -44,10 +53,10 @@ def entries(waiting):
         title, _, body = block.partition("\n")
         lines = [line.strip() for line in body.strip().splitlines()]
         agents = [ONLY[line] for line in lines if line in ONLY]
-        text = " ".join(line for line in lines if line and line not in ONLY)
+        text = " ".join(line for line in lines if line and line not in ONLY and line != ANNOUNCEMENT)
         if not title.strip() or not text:
             raise Unreadable(f"next.md has an entry without a text: {title.strip() or 'no title'}")
-        found.append((title.strip(), text, agents[0] if len(agents) == 1 else "both"))
+        found.append(Entry(title.strip(), text, agents[0] if len(agents) == 1 else "both", ANNOUNCEMENT in lines))
     return found
 
 
@@ -58,23 +67,24 @@ def written(text):
 
 
 def article(entry, number):
-    title, text, agent = entry
-    only = next((f'<span class="only">{name}</span>' for name, value in ONLY.items() if value == agent), "")
-    return (f'          <article data-for="{agent}" data-release="{number}"><h3>{written(title)}</h3>'
-            f"<p>{written(text)}</p>{only}</article>\n")
+    only = next((f'<span class="only">{name}</span>' for name, value in ONLY.items() if value == entry.agent), "")
+    style = 'class="announcement" ' if entry.is_announcement else ""
+    return (f'          <article {style}data-for="{entry.agent}" data-release="{number}"><h3>{written(entry.title)}</h3>'
+            f"<p>{written(entry.text)}</p>{only}</article>\n")
 
 
 def add(page, found, number, today):
     if page.count(DATES) != 1:
         raise Unreadable("whats-new.html has lost its list of dates")
-    articles = "".join(article(entry, number) for entry in found)
+    announcements, news = ("".join(article(entry, number) for entry in found if entry.is_announcement == first)
+                           for first in (True, False))
     same_day = re.compile(re.escape(DATES) + r'      <section class="date" data-date>\n        <h2><time datetime="'
-                          + today.isoformat() + r'">.*\n        <div class="entries">\n')
+                          + today.isoformat() + r'">.*\n        <div class="entries">\n(?P<announced>(?:          <article class="announcement".*\n)*)')
     if match := same_day.search(page):
-        return page[:match.end()] + articles + page[match.end():]
+        return page[:match.start("announced")] + announcements + match["announced"] + news + page[match.end():]
     day = f"{today:%B} {today.day}"
     section = (f'      <section class="date" data-date>\n        <h2><time datetime="{today.isoformat()}">{day}</time></h2>\n'
-               f'        <div class="entries">\n{articles}        </div>\n      </section>\n')
+               f'        <div class="entries">\n{announcements}{news}        </div>\n      </section>\n')
     return page.replace(DATES, DATES + section)
 
 
@@ -94,8 +104,8 @@ def main(arguments):
         case ["number", *tags]:
             print(next_number(tags, today))
         case ["check"]:
-            for title, _, _ in entries(split(read("next.md"))[1]):
-                print(title)
+            for entry in entries(split(read("next.md"))[1]):
+                print(entry.title)
         case ["move", number]:
             kept, waiting = split(read("next.md"))
             if found := entries(waiting):

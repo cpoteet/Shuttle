@@ -22,6 +22,11 @@ article h3 { font-size: 1.3125rem; }
 article p { max-width: 36em; margin-top: 4px; color: var(--soft); }
 .only { display: inline-block; margin-top: 8px; padding: 3px 11px; border-radius: 99px; background: var(--panel); color: var(--text); font-size: .9375rem; font-weight: 600; }
 
+.announcement { position: relative; overflow: hidden; padding: 26px 30px 35px; border-radius: 20px; background: var(--gold-ground); color: light-dark(#26231d, #f4ecdc); }
+.announcement::after { content: ""; position: absolute; inset: auto 0 0; height: 10px; background: var(--stripes); }
+.announcement h3 { font: 400 clamp(1.5rem, 2.1vw, 1.875rem)/1.05 var(--display); color: var(--gold-ink); }
+.announcement p { margin-top: 10px; color: inherit; }
+
 .long-steps { list-style: none; margin: 0; padding: 0 0 clamp(64px, 8vw, 104px); counter-reset: step; }
 .long-steps li, .rest section { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 14px clamp(28px, 6vw, 88px); padding-top: clamp(40px, 5vw, 60px); counter-increment: step; }
 .long-steps h2, .rest h2 { font-size: clamp(1.75rem, 2.7vw, 2.375rem); }

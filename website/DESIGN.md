@@ -231,7 +231,7 @@ The afternoon and thread drawings, and a few CSS rules, also contain hex values 
 These are not in the app's palette.
 - **Cream ground** (`#fff5e2` to `#ffe9c8`, `#212f49` to `#131b2d`): behind the ribbon and at the top of the other pages, blended from top to bottom.
 - **Night field** (`#1b3a57`, `#0f1624`): the afternoon and the footer. Headings on it are `#fff6e6`, text is `#d6dbe0`.
-- **Gold field** (`#f9b233`, `#3b321c`): the setup steps and the keys. Headings on it are `#1b3a57`, `#ffc145`. Text is Ink.
+- **Gold field** (`#f9b233`, `#3b321c`): the setup steps, the keys and announcements. Headings on it are `#1b3a57`, `#ffc145`. Text is Ink.
 - **Command box** (`#fff8ea`, `#1f1a0f` on gold; `#fff8ea`, `#141924` on the other pages).
 
 ### Named Rules
@@ -325,6 +325,9 @@ Round, solid and calm.
 
 ### Film link
 A play sign in a circle, "Watch the film" and its length, beside the main button and quieter than it: no fill, a faint tint on hover. The film opens over the page on a dark ground, with the browser's own controls. Phones get the tall version.
+
+### Announcement
+A gold card on What's new, first in its day, for something bigger than a new feature. The corners are 20px, the heading is small Tilt Warp, and the five stripes close the bottom edge, 2px each. Keep it rare.
 
 ### Choices (one of a few)
 A pill-shaped track with a filled pill that slides to your choice in 0.32s. Each choice is 44px high. The fill is navy, or cream on the night field. The arrow keys work. Use it for two or three short choices.
