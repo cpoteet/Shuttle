@@ -1,6 +1,6 @@
 # Shuttle website: content strategy
 
-2026-12-25, updated 2026-12-28. Stage 1 of 3 (strategy, wireframe, prototype).
+2026-12-25, updated 2026-12-29.
 
 ## The short version
 
@@ -9,7 +9,7 @@
 - **Prove it by letting people use it.** The opening is a working copy of the app, not a screenshot.
 - **One main page, two small ones:** Home, What's new, Setup.
 - **One action:** Download for Mac. On a phone it becomes "Send to my Mac", since nobody can install a Mac app there.
-- **Some things must become true before launch.** They are listed at the end, and the prototype marks them.
+- **Some things must become true before launch.** They are listed at the end.
 
 ## Who comes, and what they ask
 
@@ -83,9 +83,11 @@ Ranked by how much each supports the one message, not by how hard it was to buil
 | 5 | Background tasks and plan usage | What is still running, and how much plan is left | Opening demo |
 | 6 | Mac notifications, answers from them, and the Dock count | You can work on something else, and Shuttle gets hold of you | "Go work on something else" |
 | 7 | Light on the Mac | A sixth to a quarter of the memory of the desktop apps, about a fifth to a quarter less than Terminal, and more processor than Terminal while a reply streams | "Something in between", second on the page |
-| 8 | Side chat, sub-sessions, no-folder sessions | For people who are already interested | "Also in the window" and What's new |
+| 8 | Search through conversations, and Run beside a command | Find what was said, and use what an agent gives you without a trip to the terminal | Opening demo, then the table of both agents |
+| 9 | MCP servers per session | Yours are there, and connectors take no room until you want them. No numbers until they are measured on a released version | "It runs what you already have" |
+| 10 | Fork and edit, side chat, sub-sessions | For people who are already interested | The table of both agents, and What's new |
 
-Left off the home page: slash command tabs, folder order, title generation, drawings, model refresh. They are good, and they belong in What's new.
+Left off the home page: slash command tabs, folder order, title generation, drawings, model refresh, sessions without a folder, themes, unsent messages, worktrees, scheduled tasks and Artifacts. They are good, and they belong in What's new.
 
 ## How the page makes the case
 
@@ -104,7 +106,7 @@ Each part answers the next question a new visitor has.
 - The button is in the opening, in the header once the opening has scrolled away, and in the steps. Same words every time.
 - Requirements sit beside it: Apple silicon, macOS 15 or later, and Claude Code or Codex **from Homebrew**. Shuttle doesn't use a copy installed another way, and that surprises people.
 - No email field, no account, no pop-up.
-- Most drop-off will come *after* the click, when someone has no CLI installed. So the button leads to Setup, which starts the download and says what to do meanwhile.
+- Most drop-off will come *after* the click, when someone has no CLI installed. So the button leads to Setup (`setup.html?download`), which starts the download of the latest release and says what to do meanwhile.
 
 ## One page or several?
 
@@ -134,7 +136,7 @@ The page also says Shuttle is independent of Anthropic and OpenAI, and uses thei
 1. **A release to download**, notarized. macOS rejects today's build as unnotarized.
 2. **A decision on price and source**, so the page can say one or the other.
 3. **An Intel answer.** The current build is Apple silicon only.
-4. **An update path**, a support address and a privacy page.
+4. **A support address.** The update notice and the privacy statement are done.
 5. Worth checking: each vendor's terms and brand rules for an app that drives its CLI with a customer's plan.
 
 ## How we'd know it works

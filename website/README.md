@@ -1,4 +1,4 @@
-# Shuttle website (prototype)
+# Shuttle website
 
 Open `index.html` in a browser. There is no build step and nothing to install.
 
@@ -6,7 +6,7 @@ Open `index.html` in a browser. There is no build step and nothing to install.
 
 | | |
 |---|---|
-| `index.html`, `whats-new.html`, `setup.html` | The prototype |
+| `index.html`, `whats-new.html`, `setup.html` | The site. Download gets `Shuttle.zip` from the latest release on GitHub |
 | `docs/1-content-strategy.md` | What the site says, to whom, and why |
 | `docs/2-design-notes.md` | Why the site is the way it is, and what was tried and dropped |
 | `next.md` | News waiting for the next release. `docs/releasing.md` in the repository says how it gets on the page |

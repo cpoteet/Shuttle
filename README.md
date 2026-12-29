@@ -19,9 +19,12 @@ terminal is light, but it's not much fun to work in all day. Shuttle sits in bet
 - **Use both agents in one window.** The cards, keys and panels work the same for Claude Code and Codex.
 - **Follow the work.** See the files that changed with their diffs, the tasks running in the background, and how much of
   your plan is left.
+- **Find what was said.** Search looks through your conversations, not only their titles, and opens the message.
+- **Pick up anywhere.** Fork a session, edit an earlier message, or run a command straight from a reply.
 - **Ask on the side.** A side chat answers questions about a session without adding to it.
 - **Keep your setup.** Your sign-in, past sessions, skills, plugins, MCP servers, `CLAUDE.md` and `AGENTS.md` all come
-  along, because Shuttle runs the same agents you use in the terminal.
+  along, because Shuttle runs the same agents you use in the terminal. Connectors from your Claude account start
+  switched off, and you can turn them on for a session or for every new one.
 
 ## Get started
 

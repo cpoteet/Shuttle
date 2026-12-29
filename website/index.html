@@ -27,7 +27,7 @@
       <a href="setup.html">Setup</a>
       <a class="github" href="https://github.com/cpoteet/Shuttle" aria-label="Shuttle on GitHub" title="Shuttle on GitHub"><svg viewBox="0 0 16 16" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M8 0c4.42 0 8 3.58 8 8a8.013 8.013 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A7.995 7.995 0 0 1 0 8c0-4.42 3.58-8 8-8Z"/></svg></a>
     </nav>
-    <a class="button small" href="setup.html#download" data-download data-bar-download><span>Download</span></a>
+    <a class="button small" href="setup.html?download#download" data-download data-bar-download><span>Download</span></a>
   </div>
 </header>
 
@@ -39,7 +39,7 @@
         <h1>Don’t lose the&nbsp;thread.</h1>
         <p class="lead">Shuttle is a small, native Mac app for the Claude Code and Codex you already have, without the weight of their desktop apps. When a session needs you, it moves to the top of the list, and you can approve it with a single keypress.</p>
         <div class="act">
-          <a class="button" href="setup.html#download" data-download data-main-download><span>Download for Mac</span></a>
+          <a class="button" href="setup.html?download#download" data-download data-main-download><span>Download for Mac</span></a>
           <a class="film-link" href="assets/film/shuttle-wide.mp4" data-film><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="none" stroke="currentColor" stroke-width="2"/><path d="M9.8 7.7v8.6l6.9-4.3z" fill="currentColor" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg><span>Watch the film <small>47 sec</small></span></a>
           <p class="needs">For Apple silicon and macOS 15 or later. Needs <a href="#start">Claude Code or Codex from Homebrew</a>.</p>
         </div>
@@ -119,7 +119,8 @@
       <h2>It runs what you already&nbsp;have</h2>
       <div class="facts">
         <p><strong>Your plan and your sign-in.</strong> Shuttle runs the <code>claude</code> and <code>codex</code> commands already on your Mac, so there’s no Shuttle account to make.</p>
-        <p><strong>Your settings.</strong> Skills, plugins, MCP servers, <code>CLAUDE.md</code> and <code>AGENTS.md</code> work just like they do in the terminal, because it’s the same agent loading them. The only exception is plugin mods, which are built for Claude Code’s own interface.</p>
+        <p><strong>Your settings.</strong> Skills, plugins, <code>CLAUDE.md</code> and <code>AGENTS.md</code> work just like they do in the terminal, because it’s the same agent loading them. The only exception is plugin mods, which are built for Claude Code’s own interface.</p>
+        <p><strong>Your MCP servers.</strong> The ones you’ve set up are there, and you can sign in to them or switch them on and off for each session. The connectors from your Claude account start switched off, so they don’t take up room in a session until you want them.</p>
         <p><strong>Your sessions.</strong> Your past sessions are already there the first time you open a project, because Shuttle reads the agents’ own history. If you stop using Shuttle, you don’t lose anything.</p>
         <p><strong>No analytics.</strong> There are no analytics in Shuttle. It does check for newer versions of the agents (at Homebrew) and of Shuttle (at GitHub), at most every six hours, and it fetches the icons of your MCP servers. A diagram an agent draws may load an icon font from the web. The agents themselves talk to Anthropic and OpenAI, as they always have. You can read the details in the <a href="https://github.com/cpoteet/Shuttle/blob/main/PRIVACY.md">privacy statement</a>.</p>
       </div>
@@ -139,6 +140,9 @@
           <tr><td class="has"><span>Yes</span></td><td class="has"><span>Yes</span></td><th scope="row">Approvals that show the exact command or diff</th></tr>
           <tr><td class="has"><span>Yes</span></td><td class="has"><span>Yes</span></td><th scope="row">Changed files, with the diff beside the session</th></tr>
           <tr><td class="has"><span>Yes</span></td><td class="has"><span>Yes</span></td><th scope="row">Background tasks and plan limits</th></tr>
+          <tr><td class="has"><span>Yes</span></td><td class="has"><span>Yes</span></td><th scope="row">Search through everything you and your agents said</th></tr>
+          <tr><td class="has"><span>Yes</span></td><td class="has"><span>Yes</span></td><th scope="row">Fork a session, or edit an earlier message</th></tr>
+          <tr><td class="has"><span>Yes</span></td><td class="has"><span>Yes</span></td><th scope="row">Run a command straight from a reply</th></tr>
           <tr><td class="has"><span>Yes</span></td><td class="has"><span>Yes</span></td><th scope="row">Side chat that stays out of the session’s context</th></tr>
           <tr><td class="has"><span>Yes</span></td><td class="has"><span>Yes</span></td><th scope="row">Attach images (Claude Code also takes PDFs and other files)</th></tr>
           <tr><td class="has is-last"><span>Yes</span></td><td class="ends"><span>No</span></td><th scope="row">Sub-sessions that report back</th></tr>
@@ -171,7 +175,7 @@
         <li>
           <h3>Open Shuttle</h3>
           <p>Pick a project and hand it a task.</p>
-          <a class="button" href="setup.html#download" data-download><span>Download for Mac</span></a>
+          <a class="button" href="setup.html?download#download" data-download><span>Download for Mac</span></a>
         </li>
       </ol>
       <div class="not-for">
@@ -195,7 +199,7 @@
   <div class="wrap">
     <nav aria-label="Footer"><a href="whats-new.html">What’s new</a><a href="setup.html">Setup</a><a href="setup.html#keys">Keyboard shortcuts</a><a href="setup.html#remove">Removing Shuttle</a><a href="https://github.com/cpoteet/Shuttle/blob/main/PRIVACY.md">Privacy</a><a href="https://github.com/cpoteet/Shuttle">GitHub</a></nav>
     <p>Shuttle is an independent app, not made by or affiliated with Anthropic or OpenAI. Claude Code is Anthropic’s, and Codex is OpenAI’s.</p>
-    <p>This site is a prototype. The projects and the afternoon in it are made up, and there’s no download yet.</p>
+    <p>The projects and the afternoon on this page are made up.</p>
   </div>
 </footer>
 

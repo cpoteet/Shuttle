@@ -19,7 +19,7 @@
   const smallWeave = () => `<svg class="weave small" viewBox="0 2 14 14" width="14" height="14" aria-hidden="true"><path class="rtl" style="stroke:var(--t1);${inStep(0)}" d="${wavePath(14, 4, 0, 14)}"/><path class="ltr" style="stroke:var(--t3);${inStep(1)}" d="${wavePath(14, 4, 0.5, 14)}"/></svg>`;
   const flat = `<svg class="weave" viewBox="0 0 38 18" width="38" height="18" aria-hidden="true">${[0, 1, 2, 3, 4].map((i) => `<path style="stroke:var(--t${i})" d="M0 ${3 + i * 3}H38"/>`).join("")}</svg>`;
 
-  const { folders, files, sessions, runs, sideAnswers, example } = S.demo;
+  const { folders, files, sessions, runs, sideAnswers, example, lookup } = S.demo;
   const agents = {
     claude: { name: "Claude Code", models: ["Opus 5.6", "Sonnet 5.6", "Haiku 5.5"] },
     codex: { name: "Codex", models: ["GPT-6.3 Astra", "GPT-6.2 Sol", "GPT-6 Luna"] },
@@ -49,7 +49,6 @@
 
   let current = sessions[0];
   let panel = null;
-  let filter = "";
   let made = 0;
   const byId = (id) => sessions.find((session) => session.id === id);
   const folderOf = (session) => folders.find((folder) => folder.id === session.folder);
@@ -61,7 +60,7 @@
     <div class="side">
       <div class="side-top">
         <button class="row" data-do="new">${symbol("plus")}<span>New session</span></button>
-        <label class="search">${symbol("search")}<input type="search" placeholder="Search sessions" aria-label="Search sessions" data-search></label>
+        <button class="row" data-do="search" aria-label="Search" title="Search">${symbol("search")}</button>
       </div>
       <div class="side-list" data-side></div>
     </div>
@@ -88,6 +87,13 @@
     <div class="window-end">
       <button class="chip-button" data-do="chat" aria-label="Side chat" aria-expanded="false">${symbol("chat")}<span>Side chat</span></button>
       <button class="chip-button" data-do="activity" aria-label="Activity" aria-expanded="false">${symbol("activity")}<span>Activity</span><b data-count hidden></b></button>
+    </div>
+    <div class="search" data-search hidden>
+      <div class="search-window" role="dialog" aria-label="Search">
+        <label class="search-field">${symbol("searchField")}<input type="text" placeholder="Search titles and conversations" aria-label="Search titles and conversations" autocomplete="off" spellcheck="false" data-search-input></label>
+        <div class="search-results" data-search-results></div>
+        <p class="search-foot"><span data-search-count aria-live="polite"></span><span aria-hidden="true">↑↓ choose</span><span aria-hidden="true">↩ open</span><span aria-hidden="true">esc close</span></p>
+      </div>
     </div>
     <p class="sr" aria-live="polite" data-live></p>`;
 
@@ -131,21 +137,19 @@
 
   const renderSide = () => {
     const focused = document.activeElement?.dataset?.key;
-    const matches = sessions.filter((session) => session.title.toLowerCase().includes(filter));
     const needs = waiting();
     const working = sessions.filter((s) => s.state === "working").sort((a, b) => a.since - b.since);
     const finished = sessions.filter((s) => s.state === "finished").sort((a, b) => b.since - a.since);
-    const area = filter ? "" : group("Needs you", needs) + group("Working", working)
+    const area = group("Needs you", needs) + group("Working", working)
       + group("Finished", finished, '<button class="clear" data-do="clear" data-key="clear">Clear</button>');
     const list = folders.map((folder) => {
-      const inside = matches.filter((session) => session.folder === folder.id);
-      if (filter && !inside.length) return "";
+      const inside = sessions.filter((session) => session.folder === folder.id);
       return `<div class="folder"><div class="folder-name">${mark(folder.thread)}${folder.name}</div>${inside.map((session) => {
         const look = looks[session.state];
         return `<button class="session ${session === current ? "is-current" : ""} ${session.state}" ${session === current ? 'aria-current="true"' : ""} data-open="${session.id}" data-key="${session.id}"><span class="lead-icon">${look?.icon ?? ""}</span><span class="name">${escape(session.title)}</span><time>${look?.word ?? ago(session.since)}</time></button>`;
       }).join("")}</div>`;
     }).join("");
-    side.innerHTML = (area ? `<div class="area">${area}</div>` : "") + (list || '<p class="none">No matching sessions</p>');
+    side.innerHTML = (area ? `<div class="area">${area}</div>` : "") + list;
     if (focused) side.querySelector(`[data-key="${focused}"]`)?.focus({ preventScroll: true });
 
     const others = needs.filter((session) => session !== current);
@@ -188,6 +192,7 @@
   };
   const rowFor = (item) => {
     const row = document.createElement("div");
+    item.row = row;
     if (item.user) {
       row.className = "bubble";
       row.textContent = item.user;
@@ -203,7 +208,19 @@
       };
     } else if (item.code) {
       row.className = "snippet";
-      row.innerHTML = `<pre><code>${escape(item.code)}</code></pre>`;
+      row.innerHTML = `<div class="snippet-head"><span>${item.language}</span><span class="snippet-run"></span><button data-copy>${symbol("copyCode")}Copy</button></div><pre><code>${escape(item.code)}</code></pre>`;
+      const copy = row.querySelector("[data-copy]");
+      copy.onclick = async () => {
+        copy.innerHTML = (await S.copyText(item.code)) ? `${symbol("codeCopied")}Copied` : `${symbol("close")}Not copied`;
+        setTimeout(() => { copy.innerHTML = `${symbol("copyCode")}Copy`; }, 1600);
+      };
+      row.querySelector(".snippet-run").onclick = (event) => {
+        const button = event.target.closest("button");
+        if (!button) return;
+        returnTo = copy;
+        "run" in button.dataset ? runCommand(item) : openPanel("command", item);
+      };
+      showRun(item);
     } else if (item.reply) {
       row.className = "reply";
       row.innerHTML = rich(item.reply);
@@ -213,6 +230,23 @@
       row.innerHTML = `<div class="files-head"><span>${total.length === 1 ? "1 file changed" : `${total.length} files changed`}</span></div>${item.files.map((key) => `<button class="file" data-file="${key}">${symbol("doc")}<span class="file-name">${escape(files[key].name)}</span><span class="add">+${files[key].add}</span><span class="cut">−${files[key].cut}</span></button>`).join("")}`;
     }
     return row;
+  };
+
+  // MARK: - Run
+  const showRun = (item) => {
+    item.row.querySelector(".snippet-run").innerHTML = item.isRunning ? `<button class="add">${symbol("running")}Running</button>`
+      : `${item.took ? `<button>${symbol("output")}Output</button>` : ""}<button data-run>${symbol("run")}Run</button>`;
+  };
+  const runCommand = async (item) => {
+    item.isRunning = true;
+    showRun(item);
+    openPanel("command", item);
+    await wait(1100);
+    item.isRunning = false;
+    item.took = "1s";
+    showRun(item);
+    if (panel?.key === item) openPanel("command", item);
+    say("The command completed");
   };
 
   const elementOf = (session) => {
@@ -291,7 +325,9 @@
   };
 
   const type = async (session, text) => {
-    const row = add(session, { reply: " " });
+    const item = { reply: " " };
+    const row = add(session, item);
+    item.reply = text;
     row.textContent = "";
     for (const [i, part] of text.split("`").entries()) {
       const home = i % 2 ? row.appendChild(document.createElement("code")) : row;
@@ -461,6 +497,7 @@
       : '<p><strong>Ask about this conversation</strong></p><p class="quiet">Nothing is added to the main conversation.</p>'}</section>
       <form class="side-box${draft.trim() ? " can-send" : ""}" data-side><textarea rows="2" placeholder="Ask a side question" aria-label="Side question">${escape(draft)}</textarea><button class="send" type="submit" aria-label="Ask">${symbol("send")}</button></form>`;
   };
+  const commandPanel = (item) => `<section class="ran"><p class="quiet">${item.isRunning ? "Running" : `Completed · ${item.took}`}</p>${item.isRunning ? "" : `<pre class="output">${escape(item.out)}</pre>`}</section>`;
   const diffPanel = (key) => `<section class="diff"><p class="path">${escape(files[key].name)}</p><pre class="lines">${diffLines(key)}</pre></section>`;
   // Text wraps once; what moves is the finished layout.
   const shiftStage = (change) => {
@@ -471,20 +508,20 @@
     const by = before - middle();
     if (by && !S.still.matches) $(".stage").animate([{ transform: `translateX(${by}px)` }, { transform: "none" }], { duration: 320, easing: EASE });
   };
+  const isDetail = (kind) => kind === "diff" || kind === "command";
   const openPanel = (kind, key) => {
     const isOpen = panel !== null;
-    const from = panel?.kind === "diff" ? panel.from : panel?.kind;
-    panel = { kind, key, from: kind === "diff" ? from : undefined };
-    const titles = { activity: "Activity", chat: "Side chat", diff: "Changes" };
-    panelBox.innerHTML = `<div class="panel-head">${panel.from ? `<button class="chip-button" data-do="back" aria-label="Back">${symbol("back")}</button>` : ""}<h4 aria-level="2">${titles[kind]}</h4><button class="chip-button" data-do="close" aria-label="Close">${symbol("close")}</button></div><div class="panel-body">${kind === "activity" ? activity() : kind === "chat" ? chatPanel() : diffPanel(key)}</div>`;
+    const from = isDetail(panel?.kind) ? panel.from : panel?.kind;
+    panel = { kind, key, from: isDetail(kind) ? from : undefined };
+    const titles = { activity: "Activity", chat: "Side chat", diff: "Changes", command: `<code>${escape(key?.code ?? "")}</code>` };
+    panelBox.innerHTML = `<div class="panel-head">${panel.from ? `<button class="chip-button" data-do="back" aria-label="Back">${symbol("back")}</button>` : ""}<h4 aria-level="2">${titles[kind]}</h4><button class="chip-button" data-do="close" aria-label="Close">${symbol("close")}</button></div><div class="panel-body">${kind === "activity" ? activity() : kind === "chat" ? chatPanel() : kind === "command" ? commandPanel(key) : diffPanel(key)}</div>`;
     panelBox.inert = false;
     shiftStage(() => {
       host.classList.add("has-panel");
-      host.classList.toggle("has-wide-panel", kind === "diff");
+      host.classList.toggle("has-wide-panel", isDetail(kind));
     });
     if (!isOpen) requestAnimationFrame(() => toEnd(current));
     if (kind === "activity" && current.task && !current.task.isDone) finishTry("watch");
-    if (kind === "diff") finishTry("diff");
     renderBar();
   };
   const refreshActivity = () => { if (panel?.kind === "activity") panelBox.querySelector(".panel-body").innerHTML = activity(); };
@@ -562,7 +599,7 @@
     renderBar();
     renderDeck(!isFirst);
     toEnd(session);
-    if (panel) panel.kind === "diff" ? closePanel() : openPanel(panel.kind);
+    if (panel) isDetail(panel.kind) ? closePanel() : openPanel(panel.kind);
   };
   const hasRoom = matchMedia("(min-width: 1080px)");
   const pick = (session) => {
@@ -693,6 +730,80 @@
     send(text);
   });
 
+  // MARK: - Search
+  const searchBox = $("[data-search]");
+  const searchInput = $("[data-search-input]");
+  let found = [];
+  let chosen = 0;
+  const snippet = (text, query) => {
+    const at = text.toLowerCase().indexOf(query);
+    const from = at < 44 ? 0 : text.indexOf(" ", at - 40) + 1;
+    return `${from ? "…" : ""}${escape(text.slice(from, at))}<mark>${escape(text.slice(at, at + query.length))}</mark>${escape(text.slice(at + query.length))}`;
+  };
+  const wordsOf = (item) => (item.user ?? item.reply ?? item.code ?? "").replaceAll("`", "");
+  const lookFor = (query) => sessions.filter((session) => !session.isBlank).map((session) => {
+    const said = query && session.items.find((item) => wordsOf(item).toLowerCase().includes(query));
+    return { session, said, isTitle: session.title.toLowerCase().includes(query) };
+  }).filter(({ said, isTitle }) => said || isTitle).sort((a, b) => b.isTitle - a.isTitle || b.session.since - a.session.since);
+  const showFound = () => {
+    const query = searchInput.value.trim().toLowerCase();
+    found = lookFor(query);
+    chosen = 0;
+    $("[data-search-results]").innerHTML = (query ? "" : '<h5 aria-level="3">Recent</h5>') + (found.map(({ session, said, isTitle }, i) => `<button class="result" data-result="${i}"><span class="name">${query && isTitle ? snippet(session.title, query) : escape(session.title)}</span><time>${ago(session.since)}</time><small>${folderOf(session).name} · ${agents[session.agent].name}</small>${said ? `<span class="said"><span>${said.user ? "You" : agents[session.agent].name}:</span> ${snippet(wordsOf(said), query)}</span>` : ""}</button>`).join("")
+      || `<p class="none">No session mentions “${escape(searchInput.value.trim())}”</p>`);
+    $("[data-search-count]").textContent = !query ? "" : found.length === 1 ? "1 session" : `${found.length} sessions`;
+    showChosen();
+  };
+  const showChosen = () => searchBox.querySelectorAll(".result").forEach((row, i) => {
+    row.classList.toggle("is-chosen", i === chosen);
+    if (i === chosen) row.scrollIntoView({ block: "nearest" });
+  });
+  const openSearch = (text = "") => {
+    closeSide();
+    closeMenu();
+    searchBox.hidden = false;
+    searchInput.value = text;
+    showFound();
+    searchInput.focus({ preventScroll: true });
+  };
+  const closeSearch = () => { searchBox.hidden = true; };
+  const leaveSearch = () => {
+    closeSearch();
+    const button = $('[data-do="search"]');
+    (button.offsetParent && !phone.matches ? button : $(".side-button")).focus({ preventScroll: true });
+  };
+  const openFound = (index) => {
+    const result = found[index];
+    if (!result) return;
+    const { session, said } = result;
+    closeSearch();
+    if (!hasRoom.matches) closePanel();
+    open(session);
+    session.element.focus({ preventScroll: true });
+    if (said?.row) {
+      const box = session.element;
+      box.scrollTop += said.row.getBoundingClientRect().top - box.getBoundingClientRect().top - box.clientHeight / 3;
+      said.row.classList.add("is-found");
+      setTimeout(() => said.row.classList.remove("is-found"), 2000);
+      finishTry("search");
+    }
+  };
+  searchInput.addEventListener("input", showFound);
+  searchBox.addEventListener("mousedown", (event) => { if (event.target !== searchInput) event.preventDefault(); });
+  searchBox.addEventListener("click", (event) => {
+    if (event.target === searchBox) return leaveSearch();
+    const row = event.target.closest("[data-result]");
+    if (row) openFound(Number(row.dataset.result));
+  });
+  searchBox.addEventListener("keydown", (event) => {
+    event.stopPropagation();
+    if (event.key === "Escape") return leaveSearch();
+    const by = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+    if (by && found.length) { event.preventDefault(); searchInput.focus(); chosen = Math.max(0, Math.min(found.length - 1, chosen + by)); showChosen(); }
+    if (event.key === "Enter" && event.target === searchInput) { event.preventDefault(); openFound(chosen); }
+  });
+  searchBox.addEventListener("focusout", (event) => { if (event.relatedTarget && !searchBox.contains(event.relatedTarget)) closeSearch(); });
+
   // MARK: - Clicks and keys
   host.addEventListener("click", (event) => {
     const button = event.target.closest("button, [data-do]");
@@ -702,6 +813,7 @@
     if (button.dataset.file) { returnTo = button; return openPanel("diff", button.dataset.file); }
     const actions = {
       new: newSession,
+      search: () => openSearch(),
       fold: () => {
         let isHidden;
         shiftStage(() => { isHidden = host.classList.toggle("no-side"); });
@@ -721,7 +833,6 @@
     };
     actions[button.dataset.do]?.();
   });
-  $("[data-search]").addEventListener("input", (event) => { filter = event.target.value.trim().toLowerCase(); renderSide(); });
 
   let isOver = false;
   let isSeen = true;
@@ -739,10 +850,10 @@
     const isMeant = isOver || (isNumber && !hasAnswered);
     if (!isInside && !(isFree && isMeant)) return;
     if (event.metaKey || event.ctrlKey || event.altKey || event.repeat) return;
+    if (!searchBox.hidden) { if (event.key === "Escape") leaveSearch(); return; }
     const isNote = Boolean(active.closest?.(".note"));
     if (event.key === "Enter" && isNote && active.tagName === "INPUT") { event.preventDefault(); return sendNote(); }
     if (event.key === "Escape") {
-      if (active.matches?.("[data-search]")) return;
       if (!menu.hidden) { closeMenu(); return $(".model").focus({ preventScroll: true }); }
       if (host.classList.contains("has-side")) return closeSide();
       if (panel) return goBack();
@@ -766,7 +877,7 @@
   const tryList = [
     { id: "answer", text: "Allow the edit", hint: isTouch ? "Read the diff and tap Allow, or deny it with a note" : "Read the diff and press 1, or deny it with a note", go: () => { open(byId("refresh")); current.element.focus({ preventScroll: true }); } },
     { id: "watch", text: "Watch tests run", hint: "Open the e2e session and its Activity panel", go: () => { open(byId("e2e")); openPanel("activity"); } },
-    { id: "diff", text: "Read a change", hint: "Open the invoice fix, then the file it changed", go: () => open(byId("invoice")) },
+    { id: "search", text: "Find what was said", hint: `Search every session for “${lookup}”, then open the message`, go: () => openSearch(lookup) },
     { id: "send", text: "Hand it a task", hint: `A session opens with a task typed in. ${isTouch ? "Tap Send" : "Press Return"}`, go: () => newSession() },
   ];
   const renderTries = () => {

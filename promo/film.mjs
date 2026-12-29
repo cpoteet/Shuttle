@@ -372,14 +372,14 @@ const pane = isWide ? { x: 800, y: 232, w: 1040, h: 769.6 } : { x: 40, y: 394, w
 const keyPlace = isWide ? [300, 800] : [W / 2, 1212];
 const full = [0, 0, 1000];
 const views = {
-  list: [0, 128, 380],
-  both: [0, 130, 672],
+  list: [0, 89, 380],
+  both: [0, 56, 772],
   cards: { storefront: [280, 302, 470], "web-app": [281, 407, 318] },
 };
 const between = (a, b, x) => a.map((value, i) => mix(value, b[i], x));
 
 // Where the row to click stands in the window, in the order the sessions are answered.
-const rows = { storefront: [104, 269], api: [104, 269], "web-app": [104, 184], ingest: [104, 184] };
+const rows = { storefront: [104, 230], api: [104, 230], "web-app": [104, 145], ingest: [104, 145] };
 
 const moves = [
   { at: 29.9, beats: 1.3, view: views.list },

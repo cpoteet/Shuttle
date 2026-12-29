@@ -27,6 +27,7 @@ The metaphor has to do a job. A thread that moves only while an agent works tell
 - **Real coding work.** The first version treated agents like a chatbot: polite prose, work folded into one line, a session about buying a router. Now the sessions are repos with a race condition, a rate limiter, an async port, a slow test suite and a time zone bug.
 - **The first thing waiting is an edit.** You approve it by reading its diff, not a sentence about it.
 - **The work shows.** Files read, searches, edits and commands appear one by one, with what they printed.
+- **What it shows is what the app does.** Search finds words in the example sessions and opens the message. Run is on a command that works anywhere, since that session has no folder.
 - **Nothing the app doesn't have.** Shuttle has no suggested prompts, so the example is typed in the message box, as a user would.
 
 ## Tried and dropped

@@ -161,11 +161,11 @@
       stats: { tokens: "61K", cache: "86%", active: "52s", add: 5, cut: 1 },
     },
     {
-      id: "branches", folder: "none", agent: "claude", title: "Prune merged branches", state: "idle", since: ago(125),
+      id: "port", folder: "none", agent: "claude", title: "What’s using port 3000?", state: "idle", since: ago(125),
       items: [
-        { user: "One line that deletes local branches already merged into main." },
-        { reply: "This skips `main`, the branch you’re on, and any that are open in a worktree:" },
-        { code: "git branch --merged main | grep -vE '^[*+]|^  main$' | xargs -n 1 git branch -d" },
+        { user: "Something is already on port 3000. How do I see what it is?" },
+        { reply: "This names the process, and says how long it’s been running:" },
+        { code: "lsof -ti tcp:3000 -sTCP:LISTEN | xargs ps -o pid,etime,command -p", language: "bash", out: "  PID  ELAPSED COMMAND\n48213 02:14:09 node server.js" },
       ],
       stats: { tokens: "12K", cache: "81%", active: "9s", add: 0, cut: 0 },
     },
@@ -213,8 +213,8 @@
     async: ["Why 20 at a time?", "It’s a guess that keeps you under the source’s limit of 25 connections, which ingest/README.md mentions."],
     e2e: ["Why not eight workers?", "Each one runs its own copy of the server. Four is what fits in the 8 GB your CI machine has."],
     invoice: ["Are old invoices wrong too?", "Only on screen. The stored dates were right, so old invoices show the right day as well now."],
-    branches: ["Will it delete unmerged work?", "No. A small -d refuses to delete a branch that isn’t merged."],
+    port: ["How do I stop it?", "kill, with the number under PID. If it’s your dev server, stopping it in its own terminal is cleaner."],
   };
 
-  window.Shuttle.demo = { folders, files, sessions, runs, sideAnswers, example: "Add a --json flag to the export command" };
+  window.Shuttle.demo = { folders, files, sessions, runs, sideAnswers, example: "Add a --json flag to the export command", lookup: "midnight" };
 })();

@@ -6,7 +6,8 @@ import SwiftUI
 typealias Look = (id: String, name: String, size: CGFloat, weight: Font.Weight, isCutout: Bool)
 let looks: [Look] = [
     ("plus", "plus", 13, .regular, false),
-    ("search", "magnifyingglass", 12, .medium, false),
+    ("search", "magnifyingglass", 13, .medium, false),
+    ("searchField", "magnifyingglass", 15, .medium, false),
     ("sidebar", "sidebar.left", 15, .regular, false),
     ("chat", "bubble.left.and.bubble.right", 13, .regular, false),
     ("activity", "sidebar.right", 13, .regular, false),
@@ -29,6 +30,11 @@ let looks: [Look] = [
     ("close", "xmark", 11, .medium, false),
     ("send", "arrow.up", 13, .semibold, false),
     ("tick", "checkmark", 11, .semibold, false),
+    ("run", "play", 11.5, .regular, false),
+    ("running", "circle.dotted", 11.5, .regular, false),
+    ("output", "text.alignleft", 11.5, .regular, false),
+    ("copyCode", "doc.on.doc", 11.5, .regular, false),
+    ("codeCopied", "checkmark", 11.5, .regular, false),
     // The site's own buttons
     ("copy", "doc.on.doc", 14, .medium, false),
     ("copied", "checkmark", 14, .semibold, false),

@@ -34,20 +34,25 @@ Verified in code, specs or notes:
 - Activity panel: background tasks with elapsed time, output and stop; plan usage limits; per-session tokens, cache hit, active time, lines.
 - Changed files card with diffs. A terminal icon marks files changed by commands. There is no undo.
 - Side chat: ask about a session without adding to it.
+- Search finds sessions by title and by what was said in them, and opens the message (⌘F).
+- Fork a session at any reply, or edit an earlier message. Files are never touched.
+- Run on a one-line command in a reply, with its output in the right panel. The agent doesn't see it, and the command gets no input.
+- MCP servers can be switched per session and signed in to. Claude's connectors and Artifacts start off.
+- Follows a Claude session into a git worktree, but makes and removes none. Keeps a session open for a scheduled task (Claude Code only).
+- Unsent messages survive a quit. Light, dark or like the Mac.
 - Sub-sessions (Claude Code only): start, steer and hear back.
 - Sessions without a folder; Shuttle asks where before anything is saved.
 - Sessions are read from the CLIs' own history, so earlier ones are already there.
 - Shuttle never upgrades a CLI; it says when Homebrew has a newer one.
 - Native SwiftUI, no third-party dependencies, macOS 15 or later. The installed build is Apple silicon only and 17 MB.
-- Measured on an M5 with 16 GB: 0.6% of one core while an agent waits on a tool, 20.2% while one reply streams, 69 MB of memory with a project of 89 long sessions (`docs/notes/performance-2026-12-22.md`).
 - Measured against the Claude app, the Codex app and Terminal with the same task: `docs/notes/performance-2026-12-29.md`.
 - Knows the live state only of sessions it runs. Quitting ends their agents, after asking.
-- No account and no analytics in the code. Asks Homebrew's site for CLI versions at most every 6 hours.
+- No account and no analytics in the code. Asks Homebrew for CLI versions and GitHub for Shuttle's own at most every 6 hours, and fetches the icons of MCP servers.
 - Apache 2.0 license; includes code from Clarc.
 
 Not decided or not true yet:
-- The repository is private, there is no release, and the build is not notarized.
-- Price, domain, support address, Intel build, update mechanism.
+- The repository is private and there is no release yet. `scripts/release.sh` notarizes the build.
+- Price, support address, Intel build.
 
 ## Brand Commitments
 - Name: Shuttle. Icon: five threads (red, orange, gold, teal, navy) forming an S on cream, or on navy in dark.

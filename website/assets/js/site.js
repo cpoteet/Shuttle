@@ -22,6 +22,16 @@
     });
   });
 
+  // MARK: - The download starts on the setup page, once
+  if (location.search === "?download") {
+    history.replaceState(null, "", "setup.html#download");
+    if (!isPhone) {
+      const top = document.querySelector("#download");
+      top.classList.add("is-arriving");
+      location.assign(top.querySelector(".on-arrival a").href);
+    }
+  }
+
   // MARK: - The film, loaded only when asked for
   const filmBox = document.querySelector("[data-film-box]");
   if (filmBox) {
