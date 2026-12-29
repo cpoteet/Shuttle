@@ -64,6 +64,7 @@ struct ClaudeEventMapper {
     private var lastPlace: String?
 
     private var peers: ClaudePeers
+    private var schedule = ClaudeSchedule()
 
     /// `projectDirectory` is the CLI's projects folder for the session's folder; without it no transcript is named.
     init(folder: URL? = nil, projectDirectory: URL? = nil, sessionsRoot: URL? = nil,
@@ -93,7 +94,7 @@ struct ClaudeEventMapper {
 
     /// The `initialize` reply's mode, catalog and fast state (both only when it lists a model), and plan name.
     mutating func initialized(_ payload: JSONValue?) -> [EngineEvent] {
-        var events: [EngineEvent] = []
+        var events = schedule.listed(payload?["work_in_flight"]?["session_cron_list"])
         if let mode = payload?["current_permission_mode"]?.stringValue, !mode.isEmpty {
             events.append(.permissionModeChanged(mode))
         }
@@ -202,6 +203,9 @@ struct ClaudeEventMapper {
             return [.approvalRequested(ApprovalRequest(id: requestID, toolCallID: nil, kind: question.card,
                                                        toolKind: .other, link: question.link, takesNote: false))]
 
+        case let .hookCalled(_, crons):
+            return schedule.listed(crons)
+
         case let .unhandledRequest(_, subtype):
             return [Self.refusal(of: subtype == "can_use_tool" ? "it asked to use a tool in a way Shuttle can’t read."
                 : "it asked for something Shuttle can’t show yet (\(subtype)).")]
@@ -263,11 +267,12 @@ struct ClaudeEventMapper {
         case let .user(line):
             let blocks = savedBlocks(line)
             let lines = sessionLines(line)
-            let move = moved(to: ClaudeTools.destination(of: line, call: line.results.first.flatMap {
-                openCalls[$0.toolUseID]?.name
-            }))
+            let tool = line.results.first.flatMap { openCalls[$0.toolUseID]?.name }
+            let move = moved(to: ClaudeTools.destination(of: line, call: tool))
+            let isPlain = line.results.count == 1 && line.results.first?.isError == false
+            let scheduled = isPlain ? schedule.called(tool, result: line.toolUseResult) : []
             return toolResults(line).map { lines[$0.toolCallID].map(EngineEvent.sessionLine) ?? .toolResult($0) }
-                + blocks + backgroundOutput(line) + move
+                + blocks + backgroundOutput(line) + move + scheduled
 
         case let .peerMessage(message):
             let lines = received(message.origin, text: message.text, id: message.uuid, at: message.timestamp ?? Date())

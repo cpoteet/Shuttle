@@ -70,6 +70,29 @@ struct LiveFamilyTests {
         }
     }
 
+    /// See docs/notes/implementation-notes.md#scheduled-runs
+    @Test(.enabled(if: LiveClaudeTests.enabled), .timeLimit(.minutes(4)))
+    func aScheduledRunOutlivesTheIdleLimit() async throws {
+        try await withWorkspace("scheduled") { workspace, project in
+            let (_, controller) = try await session(in: workspace, project)
+            await controller.setPermissionMode("auto")
+            let due = Calendar.current.dateComponents([.minute, .hour, .day, .month], from: Date() + 90)
+            let cron = "\(due.minute!) \(due.hour!) \(due.day!) \(due.month!) *"
+            await controller.send("Call CronCreate once with cron '\(cron)', recurring false and the prompt "
+                + "'Reply with the word TANGERINE and nothing else.' Then reply with the single word scheduled.")
+            try await value("the first answer") { settled(controller) ? true : nil }
+            workspace.startIdleShutdown(after: .seconds(5), checkEvery: .seconds(2))
+            try await value("the scheduled run", within: .seconds(120)) {
+                controller.model.turns.last?.origin == .agent && settled(controller) ? true : nil
+            }
+            #expect(controller.model.items.contains {
+                if case .assistant(_, let text) = $0 { text.contains("TANGERINE") } else { false }
+            })
+            try await value("the shutdown after it") { controller.isIdle ? true : nil }
+            print("LIVE family: a scheduled run came after the idle limit, and the session closed after it")
+        }
+    }
+
     private struct NotSeen: Error, CustomStringConvertible { let description: String }
 
     // MARK: - Reading
@@ -92,13 +115,14 @@ struct LiveFamilyTests {
     }
 
     @discardableResult
-    private func value<Value>(_ what: String, _ read: () -> Value?) async throws -> Value {
-        let deadline = ContinuousClock.now + .seconds(90)
+    private func value<Value>(_ what: String, within limit: Duration = .seconds(90),
+                              _ read: () -> Value?) async throws -> Value {
+        let deadline = ContinuousClock.now + limit
         while ContinuousClock.now < deadline {
             if let value = read() { return value }
             try await Task.sleep(for: .milliseconds(100))
         }
-        throw NotSeen(description: "\(what) didn't come in 90 s")
+        throw NotSeen(description: "\(what) didn't come in \(limit)")
     }
 
     // MARK: - Setup

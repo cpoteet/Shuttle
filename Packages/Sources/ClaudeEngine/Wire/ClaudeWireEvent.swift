@@ -33,6 +33,8 @@ enum ClaudeWireEvent {
     case elicitation(requestID: String, JSONValue)
     /// JSON-RPC for a tool server that runs in Shuttle.
     case serverMessage(requestID: String, server: String, message: JSONValue)
+    /// A turn ended; `crons` is what the session has scheduled.
+    case hookCalled(requestID: String, crons: JSONValue?)
     /// Any other request, or one that can't be read; the CLI waits for an answer to it too.
     case unhandledRequest(requestID: String, subtype: String)
     case promptWithdrawn(requestID: String)
@@ -122,6 +124,9 @@ enum ClaudeWireEvent {
             if subtype == "mcp_message", let server = head.request["server_name"]?.stringValue,
                let message = head.request["message"] {
                 return .serverMessage(requestID: head.request_id, server: server, message: message)
+            }
+            if subtype == "hook_callback" {
+                return .hookCalled(requestID: head.request_id, crons: head.request["input"]?["session_crons"])
             }
             return .unhandledRequest(requestID: head.request_id, subtype: subtype)
         case "control_cancel_request":

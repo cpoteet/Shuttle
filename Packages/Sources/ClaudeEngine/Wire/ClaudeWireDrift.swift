@@ -12,7 +12,7 @@ enum ClaudeWireDrift {
         "system:peer_message_hold", "system:permission_denied", "system:status", "system:task_notification",
         "system:task_progress", "system:task_started", "system:task_updated",
         "control_request:can_use_tool", "control_request:elicitation",
-        "control_request:mcp_message",
+        "control_request:hook_callback", "control_request:mcp_message",
         "block:text", "block:thinking", "block:tool_result", "block:tool_use",
         "result:image", "result:text",
         "stream:content_block_delta", "stream:content_block_start", "stream:message_start",

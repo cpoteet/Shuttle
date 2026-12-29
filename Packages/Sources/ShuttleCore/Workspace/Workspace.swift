@@ -736,7 +736,7 @@ public final class Workspace {
 
     // See docs/notes/implementation-notes.md#opening-a-session-in-the-companion-app
     public func releaseForCompanion(_ ref: SessionRef) async throws {
-        await suspendSessions { $0.ref.sessionID == ref.sessionID }
+        await suspendSessions(reopening: false) { $0.ref.sessionID == ref.sessionID }
         guard !hasProcess(ref.sessionID) else { throw SessionIsRunning() }
         for (key, hosted) in controllers
         where key.sessionID == ref.sessionID && !hosted.controller.hasUnsentMessages {
@@ -811,6 +811,10 @@ public final class Workspace {
 
     public var runningWorkCount: Int {
         controllers.values.reduce(0) { $0 + $1.controller.model.runningWorkCount }
+    }
+
+    public var scheduledRunCount: Int {
+        controllers.values.reduce(0) { $0 + $1.controller.pendingRuns.count }
     }
 
     /// A closed controller showing the transcript; nil when the engine can't read it.
@@ -977,8 +981,8 @@ public final class Workspace {
         await suspendSessions {
             if self.awaitsReports($0.ref) { return false }
             let allowed = $0.controller.hasUnusedProcess ? min(seconds, Self.unusedProcessLimit) : seconds
-            return Self.canMoveToInstalledCLI($0, at: now)
-                || now.timeIntervalSince($0.controller.lastActivityAt) >= allowed
+            return Self.canMoveToInstalledCLI($0, at: now) || $0.controller.pendingRuns.isEmpty
+                && now.timeIntervalSince($0.controller.lastActivityAt) >= allowed
         }
     }
 
@@ -1003,6 +1007,7 @@ public final class Workspace {
     // See docs/notes/implementation-notes.md#idle-shutdown
     private static func canMoveToInstalledCLI(_ hosted: Hosted, at now: Date) -> Bool {
         guard hosted.isOutdated || hosted.controller.model.waitsToRestart else { return false }
+        guard hosted.controller.pendingRuns.allSatisfy(\.survivesRestart) else { return false }
         let isQuiet = now.timeIntervalSince(hosted.controller.lastActivityAt) >= followUpWait
         return isQuiet || !mayGetFollowUp(hosted.controller.model)
     }
@@ -1014,14 +1019,14 @@ public final class Workspace {
         return model.tasks.contains { $0.isBackground && $0.endedAt.map { $0 >= earliest } ?? false }
     }
 
-    private func suspendSessions(where matches: (Hosted) -> Bool) async {
+    private func suspendSessions(reopening forRuns: Bool = true, where matches: (Hosted) -> Bool) async {
         let idle = controllers.values.filter { $0.controller.canSuspend && matches($0) }
         let suspends = idle.map { hosted in
             saveTasksNow(SessionKey(hosted.ref), dropping: false)
             let restarts = hosted.controller.model.waitsToRestart
             let ahead = hosted.controller.isAhead
             return Task {
-                if await hosted.controller.suspend(), restarts { hosted.controller.openAgain(ahead: ahead) }
+                if await hosted.controller.suspend(reopening: forRuns), restarts { hosted.controller.openAgain(ahead: ahead) }
             }
         }
         for suspend in suspends { _ = await suspend.value }

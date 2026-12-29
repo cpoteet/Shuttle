@@ -151,7 +151,7 @@ private struct NarrowInitializeReply: Decodable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         var object: [String: JSONValue] = [:]
         for key in [CodingKeys.models, .commands, .fast_mode_state, .fast_mode_disabled_reason,
-                    .current_permission_mode] {
+                    .current_permission_mode, .work_in_flight] {
             if let value = container.lenient(JSONValue.self, forKey: key) { object[key.rawValue] = value }
         }
         if let plan = (try? container.nestedContainer(keyedBy: AccountKeys.self, forKey: .account))?
@@ -162,7 +162,8 @@ private struct NarrowInitializeReply: Decodable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case models, commands, fast_mode_state, fast_mode_disabled_reason, current_permission_mode, account
+        case models, commands, fast_mode_state, fast_mode_disabled_reason, current_permission_mode, account,
+             work_in_flight
     }
     enum AccountKeys: String, CodingKey { case subscriptionType }
 }

@@ -53,6 +53,7 @@ final class EventLog: Sendable {
         case let .taskUpdated(id, status, endedAt): "taskUpdated \(id) \(status) endedAt=\(endedAt != nil)"
         case let .taskFinished(id, status, _, summary): "taskFinished \(id) \(status): \(summary ?? "-")"
         case let .runningTasks(tasks): "runningTasks \(tasks.map(\.id))"
+        case let .scheduledRuns(runs): "scheduledRuns \(runs.map(\.id))"
         case let .taskProgress(progress): "taskProgress \(progress.id): \(progress.activity ?? "-")"
         case let .planUsage(usage): "planUsage \(usage.windows.map { "\($0.key)=\($0.fraction)" })"
         case let .contextUsage(usage): "contextUsage \(usage.usedTokens)/\(usage.windowTokens)"

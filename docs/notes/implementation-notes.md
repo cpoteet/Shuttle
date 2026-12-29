@@ -154,7 +154,8 @@ belong to another process.
 running. Quit and stop them?" (one: "1 task still running. Quit and stop it?"), with "Quit" as the default button and
 "Cancel", which returns `.terminateCancel`. The count covers every session the workspace holds, not only the shown
 one, a running turn counts as one task, and so does a [command from a reply](#commands-from-a-reply). With nothing
-running the app quits without asking.
+running or scheduled the app quits without asking. [Scheduled runs](#scheduled-runs) add "1 scheduled task won’t run
+while Shuttle is closed.", or are the question when nothing runs (`QuitQuestion`).
 
 `AppDelegate.applicationWillTerminate` stops the idle check and calls `Workspace.terminateAllNow()`, which calls
 `terminateNow()` on every controller the workspace holds. Closing the window closes no session, and a quit does not wait
@@ -266,6 +267,9 @@ session's task list is written before its suspend (see [Saved task lists](#saved
 controller reads as unused, so the selection moving away drops it, and its rows then come back only from the saved
 file.
 
+**A session with a scheduled run** is never suspended for being idle, since the run only comes while its process lives
+(see [Scheduled runs](#scheduled-runs)).
+
 **A process that got no message** (a new session nobody wrote in, one [opened while the user
 typed](#opening-while-the-user-types)) is suspended after 5 minutes instead of 20: it holds about 100 MB with its MCP
 servers, and starting it again loses nothing.
@@ -285,6 +289,38 @@ itself.
 
 One small window stays: a session still opening on the old CLI when the models are reread reports the old CLI's models
 once it is open, and they replace the new ones until the next report or reading.
+
+## Scheduled runs
+
+An agent can schedule a turn of its own. Claude does with `CronCreate`, `ScheduleWakeup` and `/loop`; the run comes only
+while the session's process runs, and one that was missed is not made up for. Such a session looks idle, so the idle
+check used to close it and the run never came. The engine now reports `.scheduledRuns`, always the whole list, and the
+model keeps it.
+
+- **The idle limit** doesn't apply while `pendingRuns` has any. A run counts until a day after its time: one that
+  should have come but didn't, or whose turn failed so that no newer list followed, can't hold a process for good. A day
+  is long enough for a Mac that slept over the time, since the CLI and the idle check wake together.
+- **A new CLI or other tool servers** need a new process. Claude restores what `CronCreate` made when the session is
+  resumed, also before any message, but forgets a `/loop` wakeup (`survivesRestart` false). So the first kind lets the
+  process go and `finishSuspend` opens the next one at once; the second makes the restart wait. Removing a folder is the
+  user's own act and restarts the process either way, which ends a `/loop` wakeup. A session that moves to the
+  [companion app](#opening-a-session-in-the-companion-app) isn't opened again.
+- **At quit** the question counts them (see [Quitting the app](#quitting-the-app)). After a quit, nothing runs until the
+  session gets its next message or is opened by typing. Repeating tasks then go on; a single one whose time has passed is
+  gone.
+- **History** shows the calls that made them, but loading it leaves the list empty: only a process has any.
+
+**Where Claude says so** (`ClaudeSchedule`). `initialize` registers a `Stop` hook. The CLI calls it at the end of each
+completed turn, and its input has `session_crons`: every task with its next time, those restored by a resume
+included, without those that ran, were deleted or expired. Shuttle answers at once with an empty reply, which changes
+nothing. The `initialize` reply has the same list (`work_in_flight.session_cron_list`), so a resumed session's tasks are
+known before its first turn. `disableAllHooks` in the settings doesn't turn it off. An interrupted or failed turn calls no `Stop` hook, so
+the results of `CronCreate`, `CronDelete` and `ScheduleWakeup` count too, until the next list replaces them. Seen with
+2.1.358; tasks that `/schedule` makes run on Anthropic's servers and don't appear.
+
+**Codex** (0.180.0) has nothing like it. Asked for a turn two minutes after its last, it answered that it can't, and
+nothing came. `clock.sleep` waits inside a turn, which counts as running, and its automations are made through
+the account's ChatGPT apps, not in the session's process. Goals were not tried.
 
 ## Opening while the user types
 

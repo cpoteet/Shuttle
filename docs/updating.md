@@ -103,6 +103,7 @@ feature is tested on sessions recorded from older versions and nothing looks at 
 | Work line: commits, merges and pushes | | `aCommitAndPushAreReported`, a subagent's: `aSubagentsCommitIsReported` |
 | Background tasks: start, finish, stop, quit | | `backgroundTaskEndToEnd`, `stopTaskEndsABackgroundCommand`, `terminateNowStopsClaudeAndItsBackgroundCommand` |
 | Subagents | | `subagentRunsAsATask` |
+| Scheduled tasks keep their session open (the `Stop` hook's `session_crons`, `session_cron_list` in the `initialize` reply) | `aNewSessionTakesEveryControlBeforeAMessage` (that `initialize` with the hook is taken) | `aScheduledRunOutlivesTheIdleLimit` |
 | Checklist | | `checklistAppears` |
 | Compacting | | `compactKeepsTheSessionGoing` |
 | A local command's output (`/context`) | | `localCommandIsOutput` |

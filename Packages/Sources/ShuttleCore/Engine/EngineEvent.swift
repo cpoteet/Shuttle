@@ -49,6 +49,20 @@ public struct TaskProgress: Sendable, Equatable {
     }
 }
 
+/// A turn the agent will start by itself, if its process still runs then.
+public struct ScheduledRun: Sendable, Equatable {
+    public let id: String
+    public let at: Date
+    /// False when the agent forgets it once its process ends.
+    public let survivesRestart: Bool
+
+    public init(id: String, at: Date, survivesRestart: Bool) {
+        self.id = id
+        self.at = at
+        self.survivesRestart = survivesRestart
+    }
+}
+
 public enum TurnOutcome: Sendable, Equatable {
     case completed
     case failed(message: String)
@@ -267,6 +281,8 @@ public enum EngineEvent: Sendable, Equatable {
     case taskProgress(TaskProgress)
     /// Never a partial list. See docs/notes/implementation-notes.md#running-tasks-list-ends-only-listed-rows
     case runningTasks([TaskSnapshot])
+    /// All of them; an empty list says that none is left.
+    case scheduledRuns([ScheduledRun])
     case planUsage(PlanUsage)
     case contextUsage(ContextUsage)
     /// The whole checklist as it stands; an empty one is still a checklist.

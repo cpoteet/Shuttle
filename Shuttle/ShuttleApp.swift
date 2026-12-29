@@ -184,11 +184,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         let running = workspace.runningWorkCount + commands.runningCount
-        guard running > 0 else { return .terminateNow }
+        guard let question = QuitQuestion(running: running, scheduled: workspace.scheduledRunCount) else {
+            return .terminateNow
+        }
         let alert = NSAlert()
-        alert.messageText = running == 1
-            ? "1 task still running. Quit and stop it?"
-            : "\(running) tasks still running. Quit and stop them?"
+        alert.messageText = question.title
+        alert.informativeText = question.detail
         alert.addButton(withTitle: "Quit")
         alert.addButton(withTitle: "Cancel")
         return alert.runModal() == .alertFirstButtonReturn ? .terminateNow : .terminateCancel

@@ -160,7 +160,8 @@ import Testing
 
     @Test func theSessionAsksToBeAsked() throws {
         let request = try Self.object(ClaudeInitialize.requestLine())["request"] as? NSDictionary
-        #expect(request == ["subtype": "initialize", "askWhenAutoModeCannotCheck": true])
+        #expect(request == ["subtype": "initialize", "askWhenAutoModeCannotCheck": true,
+                            "hooks": ["Stop": [["hookCallbackIds": ["shuttle-turn-end"]]]]])
     }
 
     // MARK: - Reports

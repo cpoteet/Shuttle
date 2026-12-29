@@ -519,6 +519,8 @@ actor ClaudeLiveSession: LiveSession {
         switch wire {
         case .serverMessage(let id, let server, let message):
             serverMessageReceived(message, server: server, requestID: id)
+        case .hookCalled(let id, _):
+            if let line = try? ClaudeControl.answerLine(to: id, [:]) { stdin.write(line) { _ in } }
         case .promptWithdrawn(let id):
             emit(familyTools?.withdraw(id) ?? [])
         case .elicitation(let id, _) where !mapper.isPending(id):

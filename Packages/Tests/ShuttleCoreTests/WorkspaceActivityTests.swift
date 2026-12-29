@@ -707,6 +707,95 @@ final class WorkspaceActivityTests {
         workspace.terminateAllNow()
     }
 
+    private func scheduled(_ seconds: TimeInterval, survivesRestart: Bool = true) -> EngineEvent {
+        .scheduledRuns([ScheduledRun(id: "job", at: start.addingTimeInterval(seconds),
+                                     survivesRestart: survivesRestart)])
+    }
+
+    private func checkIdle(at seconds: TimeInterval) async {
+        await waitFor { sleeper.waiting == 1 }
+        clock.set(start.addingTimeInterval(seconds))
+        sleeper.resumeAll()
+        await waitFor { sleeper.waiting == 1 }
+    }
+
+    @Test func aSessionWithAScheduledRunIsNotShutDown() async throws {
+        let workspace = makeWorkspace()
+        let project = workspace.addProject(folder)
+        let (_, waiting, session) = try await liveSession(workspace, in: project)
+        session.emit(scheduled(3600))
+        await waitFor { !waiting.model.scheduledRuns.isEmpty }
+        #expect(workspace.scheduledRunCount == 1)
+        workspace.startIdleShutdown(after: .seconds(1200), checkEvery: .seconds(60))
+
+        await checkIdle(at: 3000)
+        #expect(session.closeCalls == 0)
+
+        session.emit(.scheduledRuns([]))
+        await waitFor { waiting.model.scheduledRuns.isEmpty }
+        #expect(workspace.scheduledRunCount == 0)
+        await checkIdle(at: 6000)
+        #expect(waiting.isIdle && session.closeCalls == 1)
+        workspace.terminateAllNow()
+    }
+
+    @Test func aScheduledRunThatNeverCameHoldsASessionForADay() async throws {
+        let workspace = makeWorkspace()
+        let project = workspace.addProject(folder)
+        let (_, waiting, session) = try await liveSession(workspace, in: project)
+        session.emit(scheduled(3600))
+        await waitFor { !waiting.model.scheduledRuns.isEmpty }
+        workspace.startIdleShutdown(after: .seconds(1200), checkEvery: .seconds(60))
+
+        await checkIdle(at: 3600 + 86_000)
+        #expect(session.closeCalls == 0)
+        await checkIdle(at: 3600 + 86_500)
+        #expect(waiting.isIdle && workspace.scheduledRunCount == 0)
+        workspace.terminateAllNow()
+    }
+
+    @Test func aNewCLIStartsAtOnceForASessionWhoseRunsSurviveIt() async throws {
+        let workspace = makeWorkspace()
+        let project = workspace.addProject(folder)
+        let (_, waiting, session) = try await liveSession(workspace, in: project)
+        session.emit(scheduled(3600))
+        await waitFor { !waiting.model.scheduledRuns.isEmpty }
+        workspace.noteOutdatedSessions(of: .fake)
+        await workspace.suspendOutdatedSessions()
+        #expect(session.closeCalls == 1)
+        await waitFor { engine.sessions.count == 2 }
+        #expect(!waiting.isIdle && workspace.scheduledRunCount == 1)
+        workspace.terminateAllNow()
+    }
+
+    @Test func aNewCLIWaitsForRunsThatWouldBeLost() async throws {
+        let workspace = makeWorkspace()
+        let project = workspace.addProject(folder)
+        let (_, waiting, session) = try await liveSession(workspace, in: project)
+        session.emit(scheduled(3600, survivesRestart: false))
+        await waitFor { !waiting.model.scheduledRuns.isEmpty }
+        workspace.noteOutdatedSessions(of: .fake)
+        await workspace.suspendOutdatedSessions()
+        #expect(session.closeCalls == 0)
+        session.emit(.scheduledRuns([]))
+        await waitFor { waiting.model.scheduledRuns.isEmpty }
+        await workspace.suspendOutdatedSessions()
+        #expect(waiting.isIdle && engine.sessions.count == 1)
+        workspace.terminateAllNow()
+    }
+
+    @Test func aSessionWithAScheduledRunCanMoveToTheOtherApp() async throws {
+        let workspace = makeWorkspace()
+        let project = workspace.addProject(folder)
+        let (ref, waiting, session) = try await liveSession(workspace, in: project)
+        session.emit(scheduled(3600))
+        await waitFor { !waiting.model.scheduledRuns.isEmpty }
+        try await workspace.releaseForCompanion(ref)
+        #expect(session.closeCalls == 1 && engine.sessions.count == 1)
+        #expect(workspace.hostedController(for: ref) == nil)
+        workspace.terminateAllNow()
+    }
+
     @Test func quitStopsTheIdleCheck() async throws {
         let workspace = makeWorkspace()
         let project = workspace.addProject(folder)

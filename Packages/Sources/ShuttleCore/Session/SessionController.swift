@@ -1333,6 +1333,17 @@ public final class SessionController {
     /// See docs/notes/implementation-notes.md#idle-shutdown
     var canSuspend: Bool { workInFlight == 0 && isSettledExceptWaitingWork }
 
+    // See docs/notes/implementation-notes.md#scheduled-runs
+    var pendingRuns: [ScheduledRun] {
+        mayHaveProcess ? model.scheduledRuns.filter(isPending) : []
+    }
+
+    private static let overdueLimit: TimeInterval = 86_400
+
+    private func isPending(_ run: ScheduledRun) -> Bool {
+        now() < run.at.addingTimeInterval(Self.overdueLimit)
+    }
+
     /// The process got no message, so closing it early costs the next one no more than a start.
     var hasUnusedProcess: Bool { deliveriesThisOpen == 0 }
 
@@ -1349,17 +1360,17 @@ public final class SessionController {
         return model.sessionID ?? request.resumeSessionID ?? request.newSessionID
     }
 
-    /// Closes the process and leaves the controller idle with its thread.
+    /// Closes the process and leaves the controller idle with its thread, or `forRuns` opens the next one at once.
     @discardableResult
-    func suspend() async -> Bool {
+    func suspend(reopening forRuns: Bool = true) async -> Bool {
         flushHeldEvents()
-        guard canSuspend, let suspending = beginSuspend() else { return false }
+        guard canSuspend, let suspending = beginSuspend(reopening: forRuns) else { return false }
         return await suspending.value
     }
 
     /// Suspending as soon as this returns; the caller has checked that the session can go.
     @discardableResult
-    private func beginSuspend() -> Task<Bool, Never>? {
+    private func beginSuspend(reopening forRuns: Bool = true) -> Task<Bool, Never>? {
         guard case .open(let live, let eventLoop) = phase else { return nil }
         let resumeID = idToResume
         isAhead = false
@@ -1370,14 +1381,14 @@ public final class SessionController {
         let work = Task {
             await live.close()
             await Self.drain(eventLoop, within: drainTimeout)
-            return self.finishSuspend(resumeID: resumeID)
+            return self.finishSuspend(resumeID: resumeID, reopening: forRuns)
         }
         phase = .suspending(work)
         return work
     }
 
     /// Whether the controller went idle.
-    private func finishSuspend(resumeID: String?) -> Bool {
+    private func finishSuspend(resumeID: String?, reopening forRuns: Bool) -> Bool {
         defer { model.waitsToRestart = waitsToRestart }
         guard isSuspending else {
             model.noteSuspendFinished(reopened: false)
@@ -1400,6 +1411,7 @@ public final class SessionController {
             waitingWork.removeFirst()
             keepInRequest([setting])
         }
+        model.scheduledRuns.removeAll { !$0.survivesRestart }
         // Same main-actor step as the return to idle, so a send made while suspending reopens exactly once.
         let ahead = replacesAhead
         replacesAhead = nil
@@ -1407,6 +1419,8 @@ public final class SessionController {
             beginStart()
         } else if let ahead {
             openAgain(ahead: ahead)
+        } else if forRuns, model.scheduledRuns.contains(where: isPending) {
+            beginStart()
         }
         return true
     }

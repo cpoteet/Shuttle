@@ -96,7 +96,8 @@ import Testing
     @Test func initializeReplyGivesFastModeStateAndMode() throws {
         var mapper = ClaudeEventMapper()
         let events = mapper.initialized(try Self.initializePayload("claude-initialize-before-first-message"))
-        #expect(events.count == 3)
+        #expect(events.count == 4)
+        #expect(events.contains(.scheduledRuns([])))
         #expect(events.contains { if case .catalog = $0 { true } else { false } })
         #expect(events.contains(.fastModeChanged(isOn: false, unavailableReason: nil)))
         #expect(events.contains(.permissionModeChanged("default")))

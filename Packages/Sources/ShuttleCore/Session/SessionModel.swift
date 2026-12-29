@@ -114,6 +114,8 @@ public final class SessionModel {
     public internal(set) var isTurnRunning = false
     public internal(set) var isLive = false
     public internal(set) var tasks: [TaskItem] = []
+    // See docs/notes/implementation-notes.md#scheduled-runs
+    public internal(set) var scheduledRuns: [ScheduledRun] = []
     public internal(set) var stats = SessionStats()
     // See docs/notes/implementation-notes.md#checklist
     public internal(set) var checklist: Checklist?
@@ -262,6 +264,7 @@ public final class SessionModel {
         for index in tasks.indices where tasks[index].status == .running {
             tasks[index].status = .ended
         }
+        scheduledRuns = []
         pendingApprovals = []
         queuedMessageIDs = []
         stoppingTaskIDs = []
@@ -503,6 +506,9 @@ public final class SessionModel {
                 if tasks[index].endedAt == nil { tasks[index].endedAt = now() }
             }
 
+        case .scheduledRuns(let runs):
+            if scheduledRuns != runs { scheduledRuns = runs }
+
         case .planUsage:
             break
 
@@ -636,7 +642,10 @@ public final class SessionModel {
         setCurrentStep(nil)
         openTurnIndex = nil
         isLive = false
-        if !isSuspending { hasEnded = true }
+        if !isSuspending {
+            hasEnded = true
+            scheduledRuns = []
+        }
         pendingApprovals = []
         queuedMessageIDs = []
         stoppingTaskIDs = []
