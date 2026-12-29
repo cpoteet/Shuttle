@@ -268,6 +268,8 @@ public protocol AgentEngine: Sendable {
     func deleteSession(_ sessionID: String, in folder: URL) async throws
     /// Folders whose changes mean the session list of `folder` may change.
     func historyDirectories(for folder: URL) -> [URL]
+    /// Whether a change at `path`, a canonical one below those directories, can change what `sessions(in:)` answers.
+    func canChangeSessions(_ path: String) -> Bool
     /// A task's transcript as thread entries; engines that keep none throw.
     func transcript(_ output: TaskOutput) async throws -> [HistoryEntry]
     /// The engine's models and `folder`'s commands, without a session.
@@ -313,6 +315,7 @@ extension AgentEngine {
     public func defaultsInEffect(model: String?) async -> SessionDefaults? { nil }
     public func cliChanged() async {}
     public func companionRecords() async -> CompanionRecords { CompanionRecords() }
+    public func canChangeSessions(_ path: String) -> Bool { true }
     public func hasProcess(for sessionID: String) async -> Bool? { nil }
     public func toolServers(in folder: URL) async throws -> ToolServerList { throw ToolServersUnknown() }
     public func signIn(to server: String, in folder: URL, open: @escaping OpenSignInPage) async throws {

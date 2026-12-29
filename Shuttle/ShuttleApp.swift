@@ -122,7 +122,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         workspace = Workspace(engines: [PerfEngine()], storage: storage, drift: drift)
         perf = PerfDriver(workspace: workspace, storage: storage)
         #else
-        workspace = Workspace(engines: [ClaudeEngine(drift: drift), CodexEngine(drift: drift)], storage: storage,
+        workspace = Workspace(engines: [ClaudeEngine(cache: storage, drift: drift), CodexEngine(drift: drift)], storage: storage,
                               drift: drift, releases: HomebrewReleases(),
                               shuttleReleases: ShuttleReleases(version: Bundle.main.object(
                                   forInfoDictionaryKey: "CFBundleShortVersionString") as? String))

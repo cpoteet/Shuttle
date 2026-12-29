@@ -766,4 +766,15 @@ import Testing
             #expect(try await engine.sessions(in: Self.fixtureFolder).map(\.id) == [Self.otherID])
         }
     }
+
+    @Test func onlyASessionsOwnFileCanChangeTheList() async throws {
+        try await Self.withRoot { root in
+            let engine = ClaudeEngine(projectsRoot: root, tasksRoot: root.appending(path: "tasks"))
+            let base = HistoryWatcher.canonicalPath(root)
+            #expect(engine.canChangeSessions("\(base)/-tmp-a"))
+            #expect(engine.canChangeSessions("\(base)/-tmp-a/\(Self.sessionID).jsonl"))
+            #expect(!engine.canChangeSessions("\(base)/-tmp-a/\(Self.sessionID)/subagents/agent-1.jsonl"))
+            #expect(engine.canChangeSessions("/somewhere/else/a/b/c"))
+        }
+    }
 }

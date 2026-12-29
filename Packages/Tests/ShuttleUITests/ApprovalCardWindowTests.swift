@@ -266,10 +266,10 @@ struct ApprovalCardWindowTests {
 
     /// An agent that turns an answer down asks again with the same id, while the card may still sink.
     @Test func aRequestThatComesBackTakesAnAnswerAgain() async throws {
-        let (window, requests, router) = await Self.stage(settleTime: .milliseconds(300))
+        let (window, requests, router) = await Self.stage(settleTime: .seconds(1))
         defer { window.close() }
         requests.waiting = [Self.request("same", Self.plan)]
-        try await Task.sleep(for: .milliseconds(500))
+        try await Task.sleep(for: .milliseconds(1_300))
         #expect(router.handle(.digit(1), isRepeat: false))
         #expect(requests.decisions["same"] != nil)
         requests.decisions = [:]
@@ -277,7 +277,7 @@ struct ApprovalCardWindowTests {
         requests.waiting = [Self.request("same", Self.plan)]
         try await Task.sleep(for: .milliseconds(80))
         #expect(!router.handle(.confirm, isRepeat: false), "a late Return isn't for it")
-        try await Task.sleep(for: .milliseconds(600))
+        try await Task.sleep(for: .milliseconds(1_300))
         #expect(Self.cards(in: window) == 1 && router.hasCard)
         #expect(router.handle(.digit(1), isRepeat: false))
         #expect(requests.decisions["same"] != nil)

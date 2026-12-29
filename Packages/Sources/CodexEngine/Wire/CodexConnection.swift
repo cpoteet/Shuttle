@@ -47,7 +47,8 @@ actor CodexConnection {
     func initialize(clientName: String, version: String) async throws -> String? {
         let answer = try await request("initialize", [
             "clientInfo": ["name": .string(clientName), "title": "Shuttle", "version": .string(version)],
-            "capabilities": ["experimentalApi": true],
+            "capabilities": ["experimentalApi": true,
+                             "optOutNotificationMethods": .array(CodexWireDrift.unwanted.map { .string($0) })],
         ])
         try await notify("initialized", .null)
         return answer["userAgent"]?.stringValue.flatMap(CodexWireDrift.version(inUserAgent:))

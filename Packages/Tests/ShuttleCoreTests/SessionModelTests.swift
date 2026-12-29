@@ -1188,4 +1188,20 @@ struct SessionModelTests {
         #expect(model.tasks[2].status == .ended)
         #expect(model.tasks[2].endedAt == end)
     }
+
+    @Test func aTaskThatSaysNothingNewNotifiesNobody() {
+        let model = SessionModel()
+        let snapshot = TaskSnapshot(id: "t", kind: .subagent, description: "Look", toolCallID: nil, startedAt: nil,
+                                    isBackground: true, canStop: true)
+        model.apply(.taskStarted(snapshot))
+        model.apply(.taskProgress(TaskProgress(id: "t", activity: "Read", output: nil)))
+        let changes = Mutex(0)
+        withObservationTracking { _ = model.tasks } onChange: { changes.withLock { $0 += 1 } }
+        model.apply(.taskStarted(snapshot))
+        model.apply(.taskProgress(TaskProgress(id: "t", activity: "Read", output: nil)))
+        #expect(changes.withLock { $0 } == 0)
+        model.apply(.taskProgress(TaskProgress(id: "t", activity: "Edit", output: nil)))
+        #expect(changes.withLock { $0 } == 1)
+        #expect(model.tasks.first?.activity == "Edit")
+    }
 }

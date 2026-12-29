@@ -139,4 +139,53 @@ final class ClaudeDesktopSessionsTests {
         let engine = ClaudeEngine(projectsRoot: root, tasksRoot: root, desktopSessionsRoot: root)
         #expect(await engine.companionRecords().links == ["c": SessionLink(parentID: "p")])
     }
+
+    @Test func theNextLaunchReadsOnlyWhatChanged() throws {
+        for index in 0..<25 { try write("local_\(index)", cli: "\(index)", parent: index == 0 ? nil : "local_0") }
+        let cache = root.appending(path: "cache/desktop-sessions.json")
+        let links = ClaudeDesktopSessions(root: root, cache: cache).records().links
+        #expect(links.count == 24)
+        let mode = try FileManager.default.attributesOfItem(atPath: cache.path)[.posixPermissions] as? Int
+        #expect(mode == 0o600)
+
+        try write("local_3", cli: "3", at: Date(timeIntervalSince1970: 2000))
+        let next = ClaudeDesktopSessions(root: root, cache: cache)
+        #expect(next.records().links == links.filter { $0.key != "3" })
+        #expect(next.filesRead == 1)
+
+        try Data("nonsense".utf8).write(to: cache)
+        let unreadable = ClaudeDesktopSessions(root: root, cache: cache)
+        #expect(unreadable.records().links.count == 23)
+        #expect(unreadable.filesRead == 25)
+    }
+
+    @Test func callersAtOnceReadTheFilesOnce() async throws {
+        for index in 0..<25 { try write("local_\(index)", cli: "\(index)") }
+        let sessions = ClaudeDesktopSessions(root: root)
+        await withTaskGroup(of: Void.self) { group in
+            for _ in 0..<4 { group.addTask { _ = sessions.records() } }
+        }
+        #expect(sessions.filesRead == 25)
+    }
+
+    @Test func aFileThatCouldNotBeReadIsReadAtTheNextLaunch() throws {
+        for index in 0..<25 { try write("local_\(index)", cli: "\(index)", seen: 1000) }
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: file("local_7").path)
+        let cache = root.appending(path: "cache/desktop-sessions.json")
+        #expect(ClaudeDesktopSessions(root: root, cache: cache).records().seenAt.count == 24)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file("local_7").path)
+        let next = ClaudeDesktopSessions(root: root, cache: cache)
+        #expect(next.records().seenAt.count == 25)
+        #expect(next.filesRead == 1)
+    }
+
+    @Test func aDeletedSessionLeavesTheCache() throws {
+        for index in 0..<25 { try write("local_\(index)", cli: "\(index)", title: "Name \(index).") }
+        let cache = root.appending(path: "cache/desktop-sessions.json")
+        _ = ClaudeDesktopSessions(root: root, cache: cache).records()
+        #expect(try String(contentsOf: cache, encoding: .utf8).contains("Name 7."))
+        try FileManager.default.removeItem(at: file("local_7"))
+        _ = ClaudeDesktopSessions(root: root, cache: cache).records()
+        #expect(try !String(contentsOf: cache, encoding: .utf8).contains("Name 7."))
+    }
 }

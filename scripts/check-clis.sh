@@ -217,6 +217,7 @@ REAL CLI codex server list|RealCodexTests/theServersCanBeListedAndSwitched
 REAL CLI codex sign-in|RealCodexTests/aServerCanBeSignedInTo
 REAL CLI codex apps|RealCodexTests/theAppsCanBeSwitchedOff
 REAL CLI codex blocked action|RealCodexTests/theRecordOfABlockIsReadable
+REAL CLI codex left out|RealCodexTests/unwantedNotificationsAreLeftOut
 REAL SCHEMA requests, installed summary|CodexSchemaTests/everyRequestShuttleSendsIsInTheSchema
 REAL SCHEMA messages, installed summary|CodexSchemaTests/everyMessageShuttleHandlesIsInTheSchema
 REAL SCHEMA items, installed summary|CodexSchemaTests/everyItemTypeIsKnown

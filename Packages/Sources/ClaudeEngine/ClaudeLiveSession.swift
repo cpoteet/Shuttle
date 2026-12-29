@@ -67,7 +67,8 @@ actor ClaudeLiveSession: LiveSession {
     /// Off for sessions that skip `initialize`, which also skip `get_usage` and `get_context_usage`.
     private let requestsUsage: Bool
     private var usageRequestsSent = 0
-    private var pendingUsageRequests: Set<String> = []
+    /// By id, in the order they went out.
+    private var pendingUsageRequests: [String: Int] = [:]
     private var contextRequests = ClaudeContextRequests()
     private var instructionTokens: [String: Int] = [:]
     private var contextTimer: Task<Void, Never>?
@@ -781,7 +782,7 @@ actor ClaudeLiveSession: LiveSession {
         usageRequestsSent += 1
         let id = ClaudeUsage.requestIDPrefix + String(usageRequestsSent)
         guard let line = try? ClaudeUsage.requestLine(id: id) else { return }
-        pendingUsageRequests.insert(id)
+        pendingUsageRequests[id] = usageRequestsSent
         stdin.write(line) { _ in }
     }
 
@@ -850,8 +851,12 @@ actor ClaudeLiveSession: LiveSession {
             }
             return
         }
-        if pendingUsageRequests.remove(id) != nil {
-            if case .success(let payload) = reply { emit(mapper.usageReplied(payload)) }
+        if id.hasPrefix(ClaudeUsage.requestIDPrefix) {
+            guard let number = pendingUsageRequests.removeValue(forKey: id), case .success(let payload) = reply else { return }
+            let reading = mapper.usageReplied(payload)
+            // Detached answers can come in any order, and an older one says less.
+            if !reading.isEmpty { pendingUsageRequests = pendingUsageRequests.filter { $0.value > number } }
+            emit(reading)
             return
         }
         if id.hasPrefix(ClaudeServers.requestIDPrefix) {

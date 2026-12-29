@@ -290,6 +290,10 @@ itself.
 One small window stays: a session still opening on the old CLI when the models are reread reports the old CLI's models
 once it is open, and they replace the new ones until the next report or reading.
 
+**The thread goes too.** Each check ends by letting go of threads opened from history that have no process left and aren't
+on screen, as a change of the selection does. They are read again when they are opened; before, they stayed in memory for
+as long as the user stayed in one session.
+
 ## Scheduled runs
 
 An agent can schedule a turn of its own. Claude does with `CronCreate`, `ScheduleWakeup` and `/loop`; the run comes only
@@ -562,7 +566,7 @@ modes it met). Both engines report a session's catalog again whenever its comman
 first message, always with the models the session opened with. `SessionController` therefore drops the models and the
 modes that one open reports a second time unchanged, or each message in an older session would bring old models back.
 
-`CatalogStore` writes `<storage>/catalog.json` (the app's Application Support folder): by engine id, the models and the
+`CatalogStore` writes, on a queue of its own since it can be 900 KB, `<storage>/catalog.json` (the app's Application Support folder): by engine id, the models and the
 commands by folder, each command with its `action`. Every field is read if present, and an action Shuttle doesn't
 know reads as none. A command saved without an action takes the action of the bundled command with the same name, so
 a file written before commands carried actions still routes `/clear`. A file that can't be read or decoded is renamed
@@ -2523,6 +2527,19 @@ that. `ScrollFollow` (a pure type) decides from intent, not from geometry alone:
   or an approval in that third of a second took the reader past the first steps. With Reduce Motion it is there at once. The pill reports this on its own (`onOpenPill`), with its
   place in the thread; closing it is a collapse like any other.
 
+**Following a reply** moves AppKit's clip view (`EndRide.goToEnd`), not the scroll position: that is state, and each change
+built the whole thread again, a quarter of the work while a reply streams into a new thread and 40% with 200 rows. It goes by the distance SwiftUI
+reports, because AppKit gets the new sizes only after that. SwiftUI's own scroll stays for:
+
+- the first one in a thread, which ends SwiftUI's hold on the end (see `defaultScrollAnchor` above);
+- a window area that changes, as under an approval card, where a jump would come before the ride;
+- a lazy thread, whose end only SwiftUI finds;
+- a thread that is still short of its end 50 ms later, as after an animated resize or when another thread took its place
+  (`checkTheEndSoon`).
+
+Holding the end with a bottom anchor for size changes while text streams saves another 10%, but then a taller message box
+leaves the thread short by its growth.
+
 **Row heights.** A thread of up to 400 rows is a plain `VStack`, so every row has its real height from the start. A
 `LazyVStack` guesses the rows it hasn't drawn: in real sessions, with their long replies, the thread grew from 4,000 to
 9,900 pt while the reader scrolled up, the scroller shrank, the text jumped, and drawing the rows held the main thread
@@ -2553,6 +2570,23 @@ before it would pull the reader back (`pageUpWhileAReplyStreamsStaysUp`). The an
 initial offset, top for alignment (a short thread starts at the top) and top for size changes, so content growing below
 never moves a reader who scrolled up. Only the running turn's last item streams (`RunningTurn.streamingItemID`) when it
 is text or thinking; earlier text renders settled.
+
+## Rows out of reach
+
+SwiftUI looks for what is under the pointer by asking every row that is laid out, and it does so for each scroll event and
+after each redraw under a resting pointer. In a thread of 200 rows that was 42% of the work of scrolling. `RowReach` keeps
+rows more than a window's height out of view from being asked (`allowsHitTesting`): scrolling takes 25% less work, with 25
+long frames in 10 s instead of 100, and a reply that streams into such a thread 20% less.
+
+- Rows are in groups of 12, each with a flag of its own that only its rows read. So a scroll touches a few rows now and
+  then, and never `ThreadView`.
+- Only the first row of a group says where it is, in the thread's own space, which a scroll doesn't change. It says so in
+  a background, so a row keeps its identity, and with it whether it is open, when its number changes.
+- What is near is worked out with each scroll and with each new place, since a long row that closes brings others into view
+  without a scroll. A lazy thread keeps every row in reach: it doesn't say where the rows it hasn't laid out are.
+- A group without a place counts as near. `show(rows:)` drops the groups past the last row: a place left over from a longer
+  thread would say that the last rows end above the window, and they couldn't be clicked.
+- 200 rows take about 7 MB more.
 
 ## Jump to latest
 
@@ -2592,7 +2626,8 @@ takes about 10 µs, building the rows under 1 ms, but one redraw of a long threa
 keeps it down, each found with `sample` and checked by counting instructions (CPU time misleads: a lighter load runs at
 a lower clock):
 
-- **Fewer redraws.** The coalescer hands text on every 150 ms, and the thread scrolls in the same pass.
+- **Fewer redraws.** The coalescer hands text on every 150 ms, and the thread scrolls in the same pass, without
+  SwiftUI's scroll position (see [Following the thread](#following-the-thread)).
 - **Only what changed.** `ThreadRowView` and `RenderGroupView` are `Equatable`, so an update builds the row and the
   paragraph that grew. The actions a row gets are left out of the comparison: they are the same for one thread. A view
   that only asks whether there is a message reads `SessionModel.hasItems`, which changes once, not `items`.
@@ -2900,6 +2935,11 @@ file it is asked for.
 
 `DesktopFilesTests` compares the links with a full decoding of this Mac's files. `scripts/check-clis.sh` prints the result
 as a warning, never as a failure.
+
+**Kept between launches.** `desktop-sessions.json` in Shuttle's storage holds the fields read from each file with its date
+and size, so a launch reads only the files that changed: it was all of them, 354 MB. It is written when 20 or more
+were read at once, so a working session doesn't rewrite it, and only its user can read it, since it holds titles. A
+session's file that couldn't be read isn't in it, so the next launch tries again. A cache that can't be read counts as none. `records()` lets one caller read at a time; the others then find everything there.
 
 ## Stats from history
 
@@ -3451,6 +3491,10 @@ changed set starts the new stream before ending the old one. Stream setup and te
 and the stream retains its callback context, so a late callback never touches freed memory; after `stop` callbacks
 are ignored.
 
+**What can't change a list** is left out first (`canChangeSessions(_:)`). For Claude that is anything below a session's
+own folder, where its subagents write, for minutes at a time. What the desktop app keeps is then looked at again only
+with the next change that counts.
+
 **Which projects.** Only the engine whose directory holds a changed path is asked again. Within one engine, the path
 belongs to the projects owning the deepest watched directory that holds it.
 A write in a confirmed directory refreshes only the projects that watch it, more than one when a session moved there; a
@@ -3468,7 +3512,8 @@ which is cancelled when it holds no other; stopping cancels them all.
 generation check (a stale listing cannot bring back a deleted row), the same rebuild (live controllers stay listed,
 overrides stay), and it never touches `selection`. The list is reassigned only when it differs, so the sidebar is not
 invalidated every 2 s while nothing changed. The rename sheet holds its own copy of the row, so a refresh never
-resets it.
+resets it. A project's listing is stored only when it differs too, and `hasSavedHistory` asks the open thread before the
+listing: else every refresh rebuilt the thread on screen, all its rows included.
 
 ## Message ids for split assistant lines
 
@@ -3651,6 +3696,10 @@ a read differs from the last one sent; a missing store sends nothing. Sessions b
   ISO-8601; `severity` `warning` and `critical` as named, anything else normal. Other kinds and limits without a
   percent are skipped, and a reply with no readable limit gives no reading (an empty complete reading would wipe the
   kept windows). These readings are complete.
+  It goes out with `skip_behaviors`, else the CLI reads every transcript of the last seven days for a section Shuttle
+  never shows: 1.5 s of processor time after each reply with 1,100 transcripts, against 0.02 s (2.1.358). With
+  `detached` a message sent right after it doesn't wait for it, and answers can come in any order: one to an earlier
+  request than the last one read is left out.
 - **`rate_limit_event`**, once per process: `unifiedWindows.five_hour` → `session` and `seven_day` → `weekly_all`,
   with the same titles; other windows are skipped. `utilization` is already a fraction, `resetsAt` is in epoch
   seconds, severity comes from the window's `status` (`allowed_warning` warning, `rejected` critical, else normal),
@@ -4452,7 +4501,7 @@ cleared at every launch, so a run touches neither app's data nor the plan and st
 `scripts/perf.sh run <name>…` plays every scene three times with each build, taking turns so that a warm Mac doesn't
 favor one, and prints medians. Judge by `minstr` (million instructions): CPU time depends on the clock. `ws_pct` is
 WindowServer's CPU over the scene, everything else on the screen included, so leave the Mac alone meanwhile, and run
-nothing else. Compare only builds that took turns in one run: the same build once took 60% more to scroll in another. `main_max_ms` is the longest the main run loop worked without waiting, and `main_over16` how often that
+nothing else. Compare only builds that took turns in one run: the same build once took 60% more to scroll in another. `mem_mb` is the app's own memory at the end of the scene. `main_max_ms` is the longest the main run loop worked without waiting, and `main_over16` how often that
 was more than 16.7 ms. Frames of an animation that follow each other without a pause count as one hold, so a long one
 during a move may be slow frames and not a blocked window.
 
@@ -4466,6 +4515,7 @@ during a move may be slow frames and not a blocked window.
 | `send_200` | 5 messages, each with a one-line reply |
 | `switch` | 10 switches between the two threads |
 | `start_send` | new sessions, one message in each |
+| `stream_new` | the first reply of a new session, 6 KB at the pace of a real one, 9 s of it |
 
 The driver reaches the app only through the workspace's selection, the `activityPanelShown` setting, text put in the
 message box, and Return and scroll events sent to the window. The window floats above the others and has to stay in
@@ -4886,6 +4936,11 @@ commands in 20-40 ms (C9); if it is still running after 1 s, SIGTERM goes to the
 Nothing is signalled once the exit has been seen. `lines` finishes at stdout's end, or 2 s after the exit when a
 command the server left running still holds stdout open. The process helpers are private copies of
 `ClaudeLiveSession`'s, so neither engine depends on the other.
+
+`initialize` names the notifications Shuttle never reads (`CodexWireDrift.unwanted`: the ignored and the dropped ones) in
+`optOutNotificationMethods`, so the server doesn't send each piece of a command's output only for it to be thrown away. A
+line is turned into a `JSONValue` through `JSONSerialization` (`init(parsing:)`): decoding tries every type in turn, and
+each array and object throws several errors first.
 
 ## Codex fixture replay
 
@@ -5339,7 +5394,9 @@ CLI has no computer use under `-p` (spike Q7).
 that needs no session through `CodexUtility`, one connection shared by all folders.
 
 - **The utility connection** is started by the first call that needs it (`initialize` only, no thread), in the home
-  folder. Calls that come while it starts wait for the same start. It closes 60 s after the last call ended; a call that
+  folder. Calls that come while it starts wait for the same start. It closes 60 s after the last call ended, but 5 s
+  after a listing or a catalog, which nobody waits for: the server takes 35 to 43 MB, and it ran for a minute beside
+  every session, Claude's included. The later of the two times counts. A call that
   finds it ended starts another. After a CLI update (`cliChanged()`) the next call starts another too, and the old one
   closes once the calls it has are done, those that waited for its start included: a call cut off while a session
   reopens would show an error in its thread. At quit nothing stops it, nor a reading without a session still running

@@ -40,7 +40,7 @@ Verified in code, specs or notes:
 - Shuttle never upgrades a CLI; it says when Homebrew has a newer one.
 - Native SwiftUI, no third-party dependencies, macOS 15 or later. The installed build is Apple silicon only and 17 MB.
 - Measured on an M5 with 16 GB: 0.6% of one core while an agent waits on a tool, 20.2% while one reply streams, 69 MB of memory with a project of 89 long sessions (`docs/notes/performance-2026-12-22.md`).
-- Measured against the Claude app, the Codex app and Terminal with the same task: `docs/notes/performance-comparison-2026-12-26.md`.
+- Measured against the Claude app, the Codex app and Terminal with the same task: `docs/notes/performance-2026-12-29.md`.
 - Knows the live state only of sessions it runs. Quitting ends their agents, after asking.
 - No account and no analytics in the code. Asks Homebrew's site for CLI versions at most every 6 hours.
 - Apache 2.0 license; includes code from Clarc.

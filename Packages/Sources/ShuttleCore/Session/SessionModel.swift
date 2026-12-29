@@ -490,8 +490,10 @@ public final class SessionModel {
 
         case .taskProgress(let progress):
             guard let index = tasks.firstIndex(where: { $0.id == progress.id }) else { break }
-            if let activity = progress.activity { tasks[index].activity = activity }
-            if let output = progress.output { tasks[index].output = output }
+            var task = tasks[index]
+            if let activity = progress.activity { task.activity = activity }
+            if let output = progress.output { task.output = output }
+            if task != tasks[index] { tasks[index] = task }
 
         case .runningTasks(let snapshots):
             let listed = Set(snapshots.map(\.id))
@@ -725,12 +727,14 @@ public final class SessionModel {
     private func merge(_ snapshot: TaskSnapshot) {
         if let index = tasks.firstIndex(where: { $0.id == snapshot.id }) {
             // `.other` can mean "task_type unreadable"; it never downgrades a known kind.
-            if snapshot.kind != .other { tasks[index].kind = snapshot.kind }
-            if !snapshot.description.isEmpty { tasks[index].description = snapshot.description }
-            if let toolCallID = snapshot.toolCallID { tasks[index].toolCallID = toolCallID }
-            if let startedAt = snapshot.startedAt { tasks[index].startedAt = startedAt }
-            tasks[index].isBackground = snapshot.isBackground
-            tasks[index].canStop = snapshot.canStop
+            var task = tasks[index]
+            if snapshot.kind != .other { task.kind = snapshot.kind }
+            if !snapshot.description.isEmpty { task.description = snapshot.description }
+            if let toolCallID = snapshot.toolCallID { task.toolCallID = toolCallID }
+            if let startedAt = snapshot.startedAt { task.startedAt = startedAt }
+            task.isBackground = snapshot.isBackground
+            task.canStop = snapshot.canStop
+            if task != tasks[index] { tasks[index] = task }
         } else {
             taskFirstSeen[snapshot.id] = now()
             tasks.append(TaskItem(id: snapshot.id, kind: snapshot.kind, description: snapshot.description,

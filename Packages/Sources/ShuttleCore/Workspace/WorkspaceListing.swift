@@ -49,7 +49,8 @@ extension Workspace {
         for project in targets where sections.contains(where: { $0.id == project.id }) {
             let key = ListingKey(project: project.id, engine: engine)
             guard refreshGenerations[key] == generations[key] else { continue }
-            summaries[key] = byFolder[FolderPath.key(project.folder)] ?? []
+            let found = byFolder[FolderPath.key(project.folder)] ?? []
+            if summaries[key] != found { summaries[key] = found }
         }
         rebuildSessions()
         selectNotifiedOnceListed()
@@ -89,7 +90,8 @@ extension Workspace {
         guard isWatchingHistory else { return }
         for engine in engineOrder {
             let directories = historyDirectories.filter { $0.key.engine == engine }
-            let affected = Self.projects(affectedBy: paths, directories: directories)
+            let telling = engines[engine].map { agent in paths.filter(agent.canChangeSessions) } ?? []
+            let affected = Self.projects(affectedBy: telling, directories: directories)
             if !affected.isEmpty { scheduleRefresh(of: affected, engine: engine) }
         }
     }

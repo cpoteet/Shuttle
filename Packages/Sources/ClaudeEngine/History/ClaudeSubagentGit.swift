@@ -45,12 +45,13 @@ enum ClaudeSubagentGit {
         var transcript = Transcript()
         guard let data = try? Data(contentsOf: file, options: .mappedIfSafe) else { return transcript }
         var open: [String: WireContentBlock] = [:]
-        for line in data.split(separator: UInt8(ascii: "\n")) {
-            let isCommand = line.range(of: bash) != nil && line.range(of: git) != nil
-            let isAgent = !isCommand && line.range(of: agent) != nil
-            let isResult = !open.isEmpty && line.range(of: result) != nil
-            guard isCommand || isAgent || isResult else { continue }
-            switch ClaudeWireEvent.decode(Data(line)) {
+        guard bash.isIn(data) && git.isIn(data) || agent.isIn(data) else { return transcript }
+        JSONLines.forEachLine(in: data) { line in
+            let isCommand = bash.isIn(line) && git.isIn(line)
+            let isAgent = !isCommand && agent.isIn(line)
+            let isResult = !open.isEmpty && result.isIn(line)
+            guard isCommand || isAgent || isResult else { return }
+            switch ClaudeWireEvent.decode(line) {
             case .assistant(let message, _, _):
                 for block in message.content where block.type == "tool_use" {
                     guard let id = block.id, let name = block.name else { continue }
@@ -70,8 +71,8 @@ enum ClaudeSubagentGit {
         return transcript
     }
 
-    private static let bash = Data(#""name":"Bash""#.utf8)
-    private static let agent = Data(#""name":"Agent""#.utf8)
-    private static let git = Data("git ".utf8)
-    private static let result = Data(#""tool_result""#.utf8)
+    private static let bash = BytePattern(#""name":"Bash""#)
+    private static let agent = BytePattern(#""name":"Agent""#)
+    private static let git = BytePattern("git ")
+    private static let result = BytePattern(#""tool_result""#)
 }

@@ -6,8 +6,9 @@ enum ClaudeUsage {
     /// `get_usage` requests use ids of their own, outside the `shuttle-<n>` counter.
     static let requestIDPrefix = "shuttle-usage-"
 
+    // See docs/notes/implementation-notes.md#plan-usage-from-the-cli
     static func requestLine(id: String) throws -> Data {
-        try ClaudeControl.requestLine(id: id, request: ["subtype": "get_usage"])
+        try ClaudeControl.requestLine(id: id, request: ["subtype": "get_usage", "skip_behaviors": true, "detached": true])
     }
 
     /// Reads only `subscription_type` and `rate_limits.limits`; nil when no limit can be read.

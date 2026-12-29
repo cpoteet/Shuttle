@@ -59,7 +59,7 @@ enum CodexMessage: Equatable {
 
     /// nil for a line that is not a JSON-RPC message object.
     static func decode(_ line: Data) -> CodexMessage? {
-        guard let value = try? JSONDecoder().decode(JSONValue.self, from: line), value.objectValue != nil else {
+        guard let value = try? JSONValue(parsing: line), value.objectValue != nil else {
             return nil
         }
         let params = value["params"] ?? .null

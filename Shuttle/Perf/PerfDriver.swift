@@ -9,7 +9,7 @@ final class PerfDriver {
     nonisolated static let folderName = "Perf"
 
     enum Scene: String {
-        case idle, working, scroll_200, stream_200, panel_200, send_200, `switch`, start_send
+        case idle, working, scroll_200, stream_200, panel_200, send_200, `switch`, start_send, stream_new
     }
 
     private struct Failure: Error {
@@ -134,6 +134,17 @@ final class PerfDriver {
                 try await waitForTurn(running: true)
                 try await waitForTurn(running: false)
                 try await pause(1.5)
+            }
+        case .stream_new:
+            try await show(PerfEngine.short, rows: PerfHistory.shortRows)
+            workspace.selection = workspace.newSession(in: project.id, engine: PerfEngine.id)
+            try await pause(2)
+            try send(PerfMessage.paced)
+            try await waitForTurn(running: true)
+            try await pause(2)
+            return try await measure(scene) {
+                try await pause(9)
+                guard try await isTurnRunning() else { throw Failure("The reply ended before the measurement did.") }
             }
         }
     }
@@ -285,16 +296,17 @@ final class PerfDriver {
         let seconds = (ContinuousClock.now - start) / .seconds(1)
         let serverSeconds = try server.cpuSeconds() - serverBefore
         try checkWindow()
-        return String(format: "scene=%@ minstr=%.0f cpu_pct=%.2f ws_pct=%.1f main_max_ms=%.1f main_over16=%d",
+        return String(format: "scene=%@ minstr=%.0f cpu_pct=%.2f ws_pct=%.1f main_max_ms=%.1f main_over16=%d mem_mb=%.0f",
                       scene.rawValue, Double(after.instructions - before.instructions) / 1_000_000,
                       (after.cpuSeconds - before.cpuSeconds) / seconds * 100, serverSeconds / seconds * 100,
-                      loop.longest * 1000, loop.over16)
+                      loop.longest * 1000, loop.over16, Double(after.footprint) / 1_000_000)
     }
 }
 
 private struct Usage {
     let instructions: UInt64
     let cpuSeconds: Double
+    let footprint: UInt64
 
     static func now() -> Usage {
         var info = rusage_info_v4()
@@ -307,7 +319,8 @@ private struct Usage {
         mach_timebase_info(&timebase)
         let ticks = Double(info.ri_user_time + info.ri_system_time)
         return Usage(instructions: info.ri_instructions,
-                     cpuSeconds: ticks * Double(timebase.numer) / Double(timebase.denom) / 1_000_000_000)
+                     cpuSeconds: ticks * Double(timebase.numer) / Double(timebase.denom) / 1_000_000_000,
+                     footprint: info.ri_phys_footprint)
     }
 }
 

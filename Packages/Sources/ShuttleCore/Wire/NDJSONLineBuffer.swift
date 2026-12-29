@@ -32,7 +32,12 @@ package struct NDJSONLineBuffer {
             }
             lineStart = newline + 1
         }
-        if lineStart > 0 { pending.removeSubrange(pending.startIndex..<(pending.startIndex + lineStart)) }
+        if lineStart == pending.count {
+            // A long line's room would otherwise be kept.
+            pending = Data()
+        } else if lineStart > 0 {
+            pending.removeSubrange(pending.startIndex..<(pending.startIndex + lineStart))
+        }
         scanned = pending.count
         return lines
     }

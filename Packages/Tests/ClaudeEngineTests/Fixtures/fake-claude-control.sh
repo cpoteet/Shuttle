@@ -6,6 +6,7 @@
 #   FAKE_FIXTURE     if set: NDJSON file printed to stdout after the first stdin line that is not initialize
 #   FAKE_STDIN_LOG   if set: file that receives every stdin line
 #   FAKE_USAGE       silent: get_usage is never answered (other controls still follow FAKE_CONTROL)
+#                    backwards: the first waits until the second is answered, with 10 and 20 percent
 #   FAKE_SILENT      if set: a control subtype that is never answered
 #   FAKE_REPLIES     if set: folder with a file per control subtype; the nth such request (in ok mode) is answered
 #                    with the file's nth line as its response, or as above once the file has no line n
@@ -33,6 +34,14 @@ while IFS= read -r line; do
     subtype=$(printf '%s\n' "$line" | sed -n 's/.*"subtype":"\([^"]*\)".*/\1/p')
     mode="$FAKE_CONTROL"
     if [ "$subtype" = get_usage ] && [ "$FAKE_USAGE" = silent ]; then
+        continue
+    fi
+    if [ "$subtype" = get_usage ] && [ "$FAKE_USAGE" = backwards ]; then
+        if [ -z "$held" ]; then held="$id"; continue; fi
+        for answer in "$id:20" "$held:10"; do
+            printf '%s\n' "{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"request_id\":\"${answer%:*}\",\"response\":{\"rate_limits\":{\"limits\":[{\"kind\":\"session\",\"percent\":${answer##*:}}]}}}}"
+        done
+        FAKE_USAGE=silent
         continue
     fi
     if [ -n "$FAKE_SILENT" ] && [ "$subtype" = "$FAKE_SILENT" ]; then

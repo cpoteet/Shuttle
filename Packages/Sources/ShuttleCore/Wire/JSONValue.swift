@@ -41,6 +41,22 @@ package enum JSONValue: Codable, Sendable, Hashable {
         }
     }
 
+    /// The same value as decoding `data`, without the attempts that fail at every array and object.
+    package init(parsing data: Data) throws {
+        self = Self.converted(try JSONSerialization.jsonObject(with: data, options: .fragmentsAllowed))
+    }
+
+    private static func converted(_ value: Any) -> JSONValue {
+        switch value {
+        case let text as String: .string(text)
+        case let number as NSNumber:
+            CFGetTypeID(number) == CFBooleanGetTypeID() ? .bool(number.boolValue) : .number(number.doubleValue)
+        case let list as [Any]: .array(list.map(converted))
+        case let object as [String: Any]: .object(object.mapValues(converted))
+        default: .null
+        }
+    }
+
     // MARK: - Encodable
 
     package func encode(to encoder: Encoder) throws {

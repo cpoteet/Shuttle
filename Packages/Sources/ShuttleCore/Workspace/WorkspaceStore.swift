@@ -145,12 +145,14 @@ struct WorkspaceStore {
         return WorkspaceState()
     }
 
-    func save(_ state: WorkspaceState) {
+    /// Returns whether it was written.
+    @discardableResult
+    func save(_ state: WorkspaceState) -> Bool {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        guard let data = try? encoder.encode(state) else { return }
+        guard let data = try? encoder.encode(state) else { return false }
         let folder = file.deletingLastPathComponent()
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        try? data.write(to: file, options: .atomic)
+        return (try? data.write(to: file, options: .atomic)) != nil
     }
 }

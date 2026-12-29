@@ -8,7 +8,7 @@ final class ClaudeDesktopSessions: Sendable {
     static let defaultRoot = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent("Library/Application Support/Claude/claude-code-sessions", isDirectory: true)
 
-    private struct Record: Sendable {
+    private struct Record: Sendable, Codable {
         var sessionID: String?
         var title: String?
         var seenAt: Date?
@@ -17,10 +17,15 @@ final class ClaudeDesktopSessions: Sendable {
         var isSideChat = false
     }
 
-    private struct File: Sendable {
+    private struct File: Sendable, Codable {
         let stamp: FileStamp
         let record: Record?
+        /// The file couldn't be read, so `record` is what it said before.
+        var isUnread = false
     }
+
+    /// Fewer than this are read again at the next launch, rather than all written again now.
+    private static let readsWorthSaving = 20
 
     private struct State {
         /// By path.
@@ -31,23 +36,49 @@ final class ClaudeDesktopSessions: Sendable {
     }
 
     private let root: String
+    private let cache: URL?
     private let state = Mutex(State())
+    /// Held for a whole reading, so a second caller waits for it instead of reading every file too.
+    private let isCacheLoaded = Mutex(false)
 
-    init(root: URL) {
+    init(root: URL, cache: URL? = nil) {
         self.root = root.path(percentEncoded: false)
+        self.cache = cache
     }
 
     /// For tests.
     var filesRead: Int { state.withLock { $0.filesRead } }
 
     func records() -> CompanionRecords {
+        isCacheLoaded.withLock { isLoaded in
+            if !isLoaded { loadCache() }
+            isLoaded = true
+            return readRecords()
+        }
+    }
+
+    private func loadCache() {
+        guard let cache, let data = try? Data(contentsOf: cache),
+              let files = try? JSONDecoder().decode([String: File].self, from: data) else { return }
+        state.withLock { state in state.files.merge(files) { known, _ in known } }
+    }
+
+    /// Only for this user: it holds the sessions' titles.
+    private func saveCache(_ files: [String: File]) {
+        guard let cache, let data = try? JSONEncoder().encode(files.filter { !$0.value.isUnread }) else { return }
+        try? FileManager.default.createDirectory(at: cache.deletingLastPathComponent(), withIntermediateDirectories: true)
+        guard (try? data.write(to: cache, options: .atomic)) != nil else { return }
+        chmod(cache.path(percentEncoded: false), 0o600)
+    }
+
+    private func readRecords() -> CompanionRecords {
         let listed = Self.folders(in: root).flatMap(Self.sessionFiles)
         let known = state.withLock { $0.files }
         let changed = listed.filter { known[$0.path]?.stamp != $0.stamp }
         let read = changed.map { path, stamp in
-            (path, File(stamp: stamp, record: Self.read(path) ?? known[path]?.record))
+            (path, Self.file(at: path, stamp: stamp, known: known[path]))
         }
-        return state.withLock { state in
+        let (records, files) = state.withLock { state in
             if !read.isEmpty || listed.count != state.files.count {
                 let present = Set(listed.map(\.path))
                 state.files = state.files.filter { present.contains($0.key) }
@@ -59,8 +90,11 @@ final class ClaudeDesktopSessions: Sendable {
                 state.records = Self.records(of: state.files)
                 state.isCurrent = true
             }
-            return state.records
+            return (state.records, state.files)
         }
+        // A deleted session leaves the cache at once.
+        if read.count >= Self.readsWorthSaving || known.keys.contains(where: { files[$0] == nil }) { saveCache(files) }
+        return records
     }
 
     /// The agent's id for a session the desktop app calls `local`.
@@ -85,13 +119,18 @@ final class ClaudeDesktopSessions: Sendable {
     private func record(at path: String, stamp: FileStamp) -> Record? {
         let known = state.withLock { $0.files[path] }
         if let known, known.stamp == stamp { return known.record }
-        let file = File(stamp: stamp, record: Self.read(path) ?? known?.record)
+        let file = Self.file(at: path, stamp: stamp, known: known)
         state.withLock { state in
             state.files[path] = file
             state.filesRead += 1
             state.isCurrent = false
         }
         return file.record
+    }
+
+    private static func file(at path: String, stamp: FileStamp, known: File?) -> File {
+        let record = read(path)
+        return File(stamp: stamp, record: record ?? known?.record, isUnread: record == nil)
     }
 
     private static func records(of files: [String: File]) -> CompanionRecords {

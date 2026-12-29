@@ -32,6 +32,7 @@ public struct ThreadView: View {
     @State private var replyHover = ReplyHover()
     @State private var jump: ThreadJump
     @State private var metrics = LatestMetrics()
+    @State private var reach = RowReach()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// With `isStart`, `SessionStart` lies over the thread and says what went wrong.
@@ -92,8 +93,10 @@ public struct ThreadView: View {
         let pause = rows.openPauseID
         // See docs/notes/implementation-notes.md#opening-at-a-message
         let jumping = jump.goal
+        let isLazy = stackChoice.isLazy(controller, density, rowCount: rows.count)
+        let _ = reach.show(rows: rows.count)
         ScrollView {
-            stack(isLazy: stackChoice.isLazy(controller, density, rowCount: rows.count)) {
+            stack(isLazy: isLazy) {
                 ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
                     let isGoal = jumping != nil && row.id == jumping?.rowID
                     let box = PlainBox {
@@ -107,6 +110,8 @@ public struct ThreadView: View {
                                 canContinue: row.id == pause && otherSessions.isPaused,
                                 flight: row.isMessage(lastSent) ? flight : nil)
                     }
+                    .modifier(Reachable(reach: reach, group: reach.group(ofRow: index),
+                                        startsGroup: index.isMultiple(of: RowReach.groupSize), isLazy: isLazy))
                     if isGoal, let jumping {
                         box.background { FoundRow(isMarked: jumping.isMarked && !row.isBubble, onMove: jump.goalMoved) }
                     } else {
@@ -133,9 +138,13 @@ public struct ThreadView: View {
             ScrollMetrics(contentHeight: geometry.contentSize.height, containerHeight: geometry.containerSize.height,
                           offset: geometry.contentOffset.y + geometry.contentInsets.top,
                           distanceFromBottom: geometry.contentSize.height - geometry.visibleRect.maxY)
-        } action: { _, new in
+        } action: { old, new in
             metrics.latest = new
-            if follow.scrolled(to: new) { scrollToBottomSoon() }
+            if stackChoice.isWhole { reach.moved(to: new) }
+            let isGrown = old.contentHeight != new.contentHeight && old.containerHeight == new.containerHeight
+            if follow.scrolled(to: new) || isGrown && follow.isFollowing && scrollsDirectly {
+                scrollToBottomSoon(directly: isGrown)
+            }
             end.update(isAway: follow.isAway && !ride.isUnderWay)
         }
         .onChange(of: ScrollTrigger(rows: rows, model: model, running: running, lastSentID: lastSent)) { old, new in
@@ -165,6 +174,8 @@ public struct ThreadView: View {
             shownImage = nil
             scrollPosition = ScrollPosition(edge: .bottom)
             follow = ScrollFollow()
+            metrics.wasScrolled = false
+            reach.reset()
             end.update(isAway: false)
         }
         .sheet(item: $shownImage) { shown in
@@ -306,10 +317,37 @@ public struct ThreadView: View {
         ride.start(motion, while: { follow.isFollowing }, onEnd: { _ in scrollToBottomSoon() })
     }
 
-    private func scrollToBottomSoon() {
-        guard !ride.isUnderWay, throttle.request() else { return }
-        if follow.isFollowing { scrollPosition.scrollTo(edge: .bottom) }
+    // See docs/notes/implementation-notes.md#following-the-thread
+    private func scrollToBottomSoon(directly: Bool = true) {
+        guard !ride.isUnderWay else { return }
+        if directly, scrollsDirectly, !throttle.isWaiting, let latest = metrics.latest {
+            guard follow.isFollowing, ride.goToEnd(by: latest) else { return }
+            return checkTheEndSoon()
+        }
+        guard throttle.request() else { return }
+        if follow.isFollowing { scrollToBottom() }
+        if stackChoice.isWhole { checkTheEndSoon() }
         endThrottleSoon()
+    }
+
+    private var scrollsDirectly: Bool { stackChoice.isWhole && metrics.wasScrolled && ride.scrollView != nil }
+
+    private func scrollToBottom() {
+        metrics.wasScrolled = true
+        scrollPosition.scrollTo(edge: .bottom)
+    }
+
+    /// A size that is still being animated, or another thread in its place, can leave it short of its end.
+    private func checkTheEndSoon(tries: Int = 4) {
+        guard tries > 0, !metrics.isCheckDue else { return }
+        metrics.isCheckDue = true
+        Task {
+            try? await Task.sleep(for: .milliseconds(50))
+            metrics.isCheckDue = false
+            guard follow.isFollowing, !ride.isUnderWay, !ride.isAtTheEnd else { return }
+            if !throttle.isWaiting { scrollToBottom() }
+            checkTheEndSoon(tries: tries - 1)
+        }
     }
 
     private func endThrottleSoon() {
@@ -400,6 +438,9 @@ private struct RowPlace: Equatable {
 /// Not state the view reads, so scrolling never rebuilds the thread.
 private final class LatestMetrics {
     var latest: ScrollMetrics?
+    /// Until SwiftUI has scrolled a thread once, it keeps the end in place by itself, also for a reader who left it.
+    var wasScrolled = false
+    var isCheckDue = false
 }
 
 /// Where a session is forked.
@@ -754,6 +795,9 @@ extension EnvironmentValues {
 
     private var settled: (thread: ObjectIdentifier, density: ThreadDensity, isLazy: Bool)?
 
+    /// A lazy thread guesses its height, so only SwiftUI finds its end.
+    var isWhole: Bool { settled?.isLazy == false }
+
     func isLazy(_ controller: SessionController, _ density: ThreadDensity, rowCount: Int) -> Bool {
         let thread = ObjectIdentifier(controller)
         if let settled, settled.thread == thread, settled.density == density { return settled.isLazy }
@@ -776,6 +820,8 @@ struct ScrollThrottle {
         wait()
         return true
     }
+
+    var isWaiting: Bool { waits > 0 }
 
     mutating func wait() { waits += 1 }
 

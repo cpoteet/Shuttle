@@ -48,8 +48,7 @@ struct MainWindow: View {
                 .foregroundStyle(ShuttleTheme.text)
                 .buttonBorderShape(.capsule)
                 .background { ShuttleTheme.window.ignoresSafeArea() }
-                .navigationTitle(title)
-                .navigationSubtitle(projectName)
+                .modifier(SessionTitle(workspace: workspace))
                 .plainToolbar(hasThread: shown != nil && workspace.selection != nil)
                 .toolbar {
                     ActivityToolbarItem(isActivityOn: $activityPanelShown, details: details,
@@ -98,17 +97,6 @@ struct MainWindow: View {
         workspace.engineDescriptors.compactMap { workspace.advisories[$0.id] }
     }
 
-    private var title: String {
-        guard let selection = workspace.selection else { return AppIdentity.current.name }
-        return workspace.sessions[selection.projectID]?.first { $0.ref == selection }?.title
-            ?? AppIdentity.current.name
-    }
-
-    private var projectName: String {
-        guard let selection = workspace.selection, !workspace.needsFolder(selection) else { return "" }
-        return workspace.sections.first { $0.id == selection.projectID }?.label ?? ""
-    }
-
     private func pasteTarget() -> ComposerPasteTarget? {
         guard let shown, shown.ref == workspace.selection, shown.controller.canSend else { return nil }
         let draft = drafts.draft(for: shown.ref.sessionID)
@@ -145,6 +133,26 @@ struct MainWindow: View {
         workspace.threadShown(controller, of: ref)
         isSwitchSlow = false
         shown = ShownSession(ref: ref, controller: controller, fadesIn: fadesIn)
+    }
+}
+
+/// Reads the session list in its own body: it changes every other second while an agent works.
+private struct SessionTitle: ViewModifier {
+    let workspace: Workspace
+
+    func body(content: Content) -> some View {
+        content.navigationTitle(title).navigationSubtitle(projectName)
+    }
+
+    private var title: String {
+        guard let selection = workspace.selection else { return AppIdentity.current.name }
+        return workspace.sessions[selection.projectID]?.first { $0.ref == selection }?.title
+            ?? AppIdentity.current.name
+    }
+
+    private var projectName: String {
+        guard let selection = workspace.selection, !workspace.needsFolder(selection) else { return "" }
+        return workspace.sections.first { $0.id == selection.projectID }?.label ?? ""
     }
 }
 

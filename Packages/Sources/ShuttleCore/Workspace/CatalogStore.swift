@@ -133,13 +133,16 @@ struct StoredCatalog: Codable, Equatable {
 // See docs/notes/implementation-notes.md#catalog
 struct CatalogStore {
     let file: URL
+    private static let queue = DispatchQueue(label: "Shuttle.CatalogStore")
 
     init(storage: URL) {
         file = storage.appending(path: "catalog.json")
     }
 
     /// By engine id.
-    func load() -> [String: StoredCatalog] {
+    func load() -> [String: StoredCatalog] { Self.queue.sync(execute: read) }
+
+    private func read() -> [String: StoredCatalog] {
         guard FileManager.default.fileExists(atPath: file.path(percentEncoded: false)) else { return [:] }
         if let data = try? Data(contentsOf: file),
            let catalogs = try? JSONDecoder().decode([String: StoredCatalog].self, from: data) {
@@ -151,6 +154,13 @@ struct CatalogStore {
     }
 
     func save(_ catalogs: [String: StoredCatalog]) {
+        Self.queue.async { write(catalogs) }
+    }
+
+    /// Blocks until every write queued before the call is on disk.
+    func writtenNow() { Self.queue.sync {} }
+
+    private func write(_ catalogs: [String: StoredCatalog]) {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         guard let data = try? encoder.encode(catalogs) else { return }

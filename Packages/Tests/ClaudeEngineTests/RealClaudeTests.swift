@@ -120,16 +120,24 @@ struct RealClaudeTests {
             let usageID = ClaudeUsage.requestIDPrefix + "1"
             let contextID = ClaudeContext.requestIDPrefix + "1"
             let settingsID = ClaudeSettings.requestIDPrefix + "1"
+            let raw = Mutex<JSONValue?>(nil)
             let replies = try await Self.ask([
                 try ClaudeInitialize.requestLine(), try ClaudeUsage.requestLine(id: usageID),
                 try ClaudeContext.requestLine(id: contextID), try ClaudeSettings.requestLine(id: settingsID),
-            ], awaiting: [ClaudeInitialize.requestID, usageID, contextID, settingsID], in: project)
+            ], awaiting: [ClaudeInitialize.requestID, usageID, contextID, settingsID],
+               of: SessionRequest(folder: project, model: "haiku")) { line in
+                let reply = (try? JSONValue(parsing: line))?["response"]
+                if reply?["request_id"]?.stringValue == usageID { raw.withLock { $0 = reply?["response"] } }
+            }
 
             let start = try Self.payload(replies, ClaudeInitialize.requestID)
             #expect(ClaudeInitialize.planName(from: start) != nil, "the plan's name is not readable")
 
             // Not required: the CLI sometimes answers without its limits; see implementation-notes.md#cli-checks
             let usage = ClaudeUsage.planUsage(fromGetUsage: try Self.payload(replies, usageID), readAt: .now)
+            // The decoder leaves this key out, so it is looked for in the line itself.
+            let reply = try #require(raw.withLock { $0 }, "the usage reply was not seen")
+            try #require(reply["behaviors"]?.isNull == true, "every reading scans a week of transcripts again")
 
             let context = ClaudeContext.usage(from: try Self.payload(replies, contextID))
             #expect((context?.windowTokens ?? 0) > 0, "the context window is not readable")

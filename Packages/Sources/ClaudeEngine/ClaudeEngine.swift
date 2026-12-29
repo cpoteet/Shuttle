@@ -62,6 +62,7 @@ public struct ClaudeEngine: AgentEngine {
     private let extraArguments: [String]
     private let extraEnvironment: [String: String]
     private let projectsRoot: URL
+    private let canonicalProjectsRoot: String
     private let tasksRoot: URL
     let desktopSessions: ClaudeDesktopSessions
     private let trash: @Sendable (URL) throws -> Void
@@ -83,11 +84,11 @@ public struct ClaudeEngine: AgentEngine {
         .appendingPathComponent(".claude/tasks", isDirectory: true)
     public static let defaultDesktopSessionsRoot = ClaudeDesktopSessions.defaultRoot
 
-    /// The overrides are for tests; `extraEnvironment` wins over the spawn environment.
+    /// The overrides are for tests; `cache` is not. `extraEnvironment` wins over the spawn environment.
     public init(locator: CLILocator = .shared, executableOverride: URL? = nil, extraArguments: [String] = [],
                 extraEnvironment: [String: String] = [:], projectsRoot: URL = defaultProjectsRoot,
                 tasksRoot: URL = defaultTasksRoot, desktopSessionsRoot: URL = defaultDesktopSessionsRoot,
-                drift: DriftRecorder? = nil,
+                cache: URL? = nil, drift: DriftRecorder? = nil,
                 trash: @escaping @Sendable (URL) throws -> Void = {
                     try FileManager.default.trashItem(at: $0, resultingItemURL: nil)
                 }, sessionsRoot: URL = defaultSessionsRoot, connectorLimit: Duration = .seconds(3),
@@ -100,8 +101,10 @@ public struct ClaudeEngine: AgentEngine {
         self.extraArguments = extraArguments
         self.extraEnvironment = extraEnvironment
         self.projectsRoot = projectsRoot
+        canonicalProjectsRoot = HistoryWatcher.canonicalPath(projectsRoot)
         self.tasksRoot = tasksRoot
-        desktopSessions = ClaudeDesktopSessions(root: desktopSessionsRoot)
+        desktopSessions = ClaudeDesktopSessions(root: desktopSessionsRoot,
+                                                cache: cache?.appending(path: "desktop-sessions.json"))
         self.drift = drift
         drift?.learn(ClaudeWireDrift.handled.union(ClaudeWireDrift.ignored), of: .claude)
         self.trash = trash
@@ -260,6 +263,12 @@ public struct ClaudeEngine: AgentEngine {
         guard directories.isEmpty else { return directories }
         // See docs/notes/implementation-notes.md#refreshing-the-sidebar
         return [projectsRoot, ClaudeProjectDirectory.projectDirectory(for: folder, root: projectsRoot)]
+    }
+
+    /// Sessions are `<directory>/<id>.jsonl`; subagents write further down.
+    public func canChangeSessions(_ path: String) -> Bool {
+        guard path.hasPrefix(canonicalProjectsRoot + "/") else { return true }
+        return path.dropFirst(canonicalProjectsRoot.count + 1).split(separator: "/").count <= 2
     }
 
     public func companionRecords() async -> CompanionRecords { desktopSessions.records() }

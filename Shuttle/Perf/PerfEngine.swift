@@ -53,6 +53,8 @@ nonisolated enum PerfMessage {
     static let wait = "wait"
     /// One sentence, all at once.
     static let brief = "brief"
+    /// 6 KB in 12 s, the pace of a real reply.
+    static let paced = "paced"
     /// Anything else streams `PerfText.reply`.
     static let stream = "Tell me how the panel works"
 }
@@ -91,18 +93,23 @@ nonisolated final class PerfLiveSession: LiveSession {
         case PerfMessage.brief:
             try? await Task.sleep(until: start + .milliseconds(600))
             continuation.yield(.assistantText(messageID: messageID, text: "Done. The panel opens as you asked."))
+        case PerfMessage.paced:
+            await stream(String(PerfText.reply.prefix(6 * 1024)), as: messageID, from: start, steps: 480, rate: 40)
         default:
-            let reply = PerfText.reply
-            let steps = 300
-            for step in 1...steps {
-                try? await Task.sleep(until: start + .milliseconds(1000 + step * 1000 / 60))
-                let end = reply.index(reply.startIndex, offsetBy: reply.count * step / steps)
-                continuation.yield(.assistantText(messageID: messageID, text: String(reply[..<end])))
-            }
+            await stream(PerfText.reply, as: messageID, from: start, steps: 300, rate: 60)
         }
         continuation.yield(.turnFinished(TurnUsage(inputTokens: 0, outputTokens: 0, cacheCreationTokens: 0,
                                                    cacheReadTokens: 0, durationMs: nil, outcome: .completed,
                                                    tokensKnown: false)))
+    }
+
+    private func stream(_ reply: String, as messageID: String, from start: ContinuousClock.Instant, steps: Int,
+                        rate: Int) async {
+        for step in 1...steps {
+            try? await Task.sleep(until: start + .milliseconds(1000 + step * 1000 / rate))
+            let end = reply.index(reply.startIndex, offsetBy: reply.count * step / steps)
+            continuation.yield(.assistantText(messageID: messageID, text: String(reply[..<end])))
+        }
     }
 
     func perform(_ control: SessionControl) async throws {}

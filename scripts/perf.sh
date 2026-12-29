@@ -7,7 +7,7 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-all_scenes="idle working scroll_200 stream_200 panel_200 send_200 switch start_send"
+all_scenes="idle working scroll_200 stream_200 panel_200 send_200 switch start_send stream_new"
 app="Shuttle Perf.app"
 derived=build/perf/DD
 
@@ -55,13 +55,20 @@ run() {
     python3 - "$results" "$@" <<'PY'
 import statistics, sys
 rows = [dict(field.split("=", 1) for field in line.split()) for line in open(sys.argv[1])]
-keys = ["minstr", "cpu_pct", "ws_pct", "main_max_ms", "main_over16"]
+keys = ["minstr", "cpu_pct", "ws_pct", "main_max_ms", "main_over16", "mem_mb"]
+
+def median(runs, key):
+    # Builds from before December 29, 2026 don't say their memory.
+    if key == "mem_mb" and any(key not in run for run in runs):
+        return "–"
+    return f"{statistics.median(float(run[key]) for run in runs):g}"
+
 print("| Scene | Build | " + " | ".join(keys) + " | minstr spread |")
 print("|---" * (len(keys) + 3) + "|")
 for scene in dict.fromkeys(row["scene"] for row in rows):
     for build in dict.fromkeys(sys.argv[2:]):
         runs = [row for row in rows if row["scene"] == scene and row["build"] == build]
-        medians = [f"{statistics.median(float(run[key]) for run in runs):g}" for key in keys]
+        medians = [median(runs, key) for key in keys]
         work = [float(run["minstr"]) for run in runs]
         spread = (max(work) - min(work)) / statistics.median(work) * 100
         print(f"| {scene} | {build} | " + " | ".join(medians) + f" | {spread:.1f}% |")

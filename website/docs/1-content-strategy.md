@@ -82,7 +82,7 @@ Ranked by how much each supports the one message, not by how hard it was to buil
 | 4 | Changed files and diffs | See what a reply changed | Opening demo |
 | 5 | Background tasks and plan usage | What is still running, and how much plan is left | Opening demo |
 | 6 | Mac notifications, answers from them, and the Dock count | You can work on something else, and Shuttle gets hold of you | "Go work on something else" |
-| 7 | Light on the Mac | A fifth to a quarter of the memory of the desktop apps, about the same as Terminal, and more processor than Terminal while a reply streams | "Something in between", second on the page |
+| 7 | Light on the Mac | A sixth to a quarter of the memory of the desktop apps, about a fifth to a quarter less than Terminal, and more processor than Terminal while a reply streams | "Something in between", second on the page |
 | 8 | Side chat, sub-sessions, no-folder sessions | For people who are already interested | "Also in the window" and What's new |
 
 Left off the home page: slash command tabs, folder order, title generation, drawings, model refresh. They are good, and they belong in What's new.

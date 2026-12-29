@@ -10,6 +10,8 @@ actor CodexUtility {
 
     private let connect: @Sendable () async throws -> CodexConnection
     private let idleLimit: Duration
+    /// After a call nobody waits for; the server takes 35 to 43 MB.
+    private let backgroundIdleLimit: Duration
     private var current: Current?
     private var lastID = 0
     /// Replaced by a newer CLI while calls still ran on them.
@@ -18,9 +20,12 @@ actor CodexUtility {
     /// By connection.
     private var callsInFlight: [Int: Int] = [:]
     private var idleTimer: Task<Void, Never>?
+    private var staysUntil = ContinuousClock.now
 
-    init(idleLimit: Duration, connect: @escaping @Sendable () async throws -> CodexConnection) {
+    init(idleLimit: Duration, backgroundIdleLimit: Duration,
+         connect: @escaping @Sendable () async throws -> CodexConnection) {
         self.idleLimit = idleLimit
+        self.backgroundIdleLimit = min(backgroundIdleLimit, idleLimit)
         self.connect = connect
     }
 
@@ -29,7 +34,7 @@ actor CodexUtility {
     /// Newest first, the threads of every folder in one list.
     func threads(in folders: [URL]) async throws -> [JSONValue] {
         guard !folders.isEmpty else { return [] }
-        return try await use { connection in
+        return try await use(isBackground: true) { connection in
             try await connection.pages("thread/list", [
                 "cwd": .array(folders.map { .string($0.path) }), "sortKey": "updated_at", "limit": 100,
             ])
@@ -63,7 +68,7 @@ actor CodexUtility {
     }
 
     func lists(for folder: URL) async throws -> CodexLists {
-        try await use { await CodexLists.read(for: folder, through: $0) }
+        try await use(isBackground: true) { await CodexLists.read(for: folder, through: $0) }
     }
 
     func toolServers(in folder: URL) async throws -> [ToolServer] {
@@ -85,10 +90,16 @@ actor CodexUtility {
 
     // MARK: - The connection
 
-    private func use<Value: Sendable>(_ body: @Sendable (CodexConnection) async throws -> Value) async throws -> Value {
+    private func use<Value: Sendable>(isBackground: Bool = false,
+                                      _ body: @Sendable (CodexConnection) async throws -> Value) async throws -> Value {
         idleTimer?.cancel()
         let (id, connection) = try await connection()
-        defer { callEnded(on: id) }
+        defer {
+            if current?.id == id {
+                staysUntil = max(staysUntil, .now + (isBackground ? backgroundIdleLimit : idleLimit))
+            }
+            callEnded(on: id)
+        }
         return try await body(connection)
     }
 
@@ -108,6 +119,7 @@ actor CodexUtility {
         }
         lastID += 1
         let id = lastID
+        staysUntil = .now
         let opening = Task { [connect] in
             let connection = try await connect()
             do {
@@ -168,8 +180,8 @@ actor CodexUtility {
     }
 
     private func startIdleTimer(of id: Int) {
-        idleTimer = Task { [weak self, idleLimit] in
-            try? await Task.sleep(for: idleLimit)
+        idleTimer = Task { [weak self, staysUntil] in
+            try? await Task.sleep(until: staysUntil)
             guard !Task.isCancelled else { return }
             await self?.endIfUnused(id)
         }

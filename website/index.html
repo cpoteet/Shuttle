@@ -73,12 +73,12 @@
         <p class="weigh-key"><span class="is-ours"><span class="its"></span>Shuttle</span><span><span class="its"></span>Another app</span><span><span class="agent"></span>The agent and its tools, whichever app runs them</span></p>
         <h4>Running Claude Code</h4>
         <div class="weigh-row" data-memory="1245 1087" data-processor="16.6 15.7"><span class="who">Claude app</span><span class="track"><span class="amount" style="width:64.1%"><span class="its" style="flex-grow:1087"></span><span class="agent" style="flex-grow:158"></span></span><span class="value">1.2 GB</span></span></div>
-        <div class="weigh-row" data-memory="285 166" data-processor="8.5 4.6"><span class="who">Terminal</span><span class="track"><span class="amount" style="width:14.7%"><span class="its" style="flex-grow:166"></span><span class="agent" style="flex-grow:120"></span></span><span class="value">290 MB</span></span></div>
-        <div class="weigh-row is-ours" data-memory="257 114" data-processor="1.4 0.7"><span class="who">Shuttle</span><span class="track"><span class="amount" style="width:13.2%"><span class="its" style="flex-grow:114"></span><span class="agent" style="flex-grow:143"></span></span><span class="value">260 MB</span></span></div>
+        <div class="weigh-row" data-memory="283 163" data-processor="8.7 4.3"><span class="who">Terminal</span><span class="track"><span class="amount" style="width:14.6%"><span class="its" style="flex-grow:163"></span><span class="agent" style="flex-grow:120"></span></span><span class="value">280 MB</span></span></div>
+        <div class="weigh-row is-ours" data-memory="212 115" data-processor="1.6 0.8"><span class="who">Shuttle</span><span class="track"><span class="amount" style="width:10.9%"><span class="its" style="flex-grow:115"></span><span class="agent" style="flex-grow:97"></span></span><span class="value">210 MB</span></span></div>
         <h4>Running Codex</h4>
-        <div class="weigh-row" data-memory="1943 1521" data-processor="30.1 29.3"><span class="who">Codex app</span><span class="track"><span class="amount" style="width:100%"><span class="its" style="flex-grow:1521"></span><span class="agent" style="flex-grow:422"></span></span><span class="value">1.9 GB</span></span></div>
-        <div class="weigh-row" data-memory="637 196" data-processor="13.2 8.9"><span class="who">Terminal</span><span class="track"><span class="amount" style="width:32.8%"><span class="its" style="flex-grow:196"></span><span class="agent" style="flex-grow:441"></span></span><span class="value">640 MB</span></span></div>
-        <div class="weigh-row is-ours" data-memory="511 119" data-processor="1.5 0.7"><span class="who">Shuttle</span><span class="track"><span class="amount" style="width:26.3%"><span class="its" style="flex-grow:119"></span><span class="agent" style="flex-grow:392"></span></span><span class="value">510 MB</span></span></div>
+        <div class="weigh-row" data-memory="1941 1525" data-processor="30.3 29.4"><span class="who">Codex app</span><span class="track"><span class="amount" style="width:100%"><span class="its" style="flex-grow:1525"></span><span class="agent" style="flex-grow:417"></span></span><span class="value">1.9 GB</span></span></div>
+        <div class="weigh-row" data-memory="624 164" data-processor="13.7 8.9"><span class="who">Terminal</span><span class="track"><span class="amount" style="width:32.2%"><span class="its" style="flex-grow:164"></span><span class="agent" style="flex-grow:461"></span></span><span class="value">620 MB</span></span></div>
+        <div class="weigh-row is-ours" data-memory="499 133" data-processor="1.5 0.7"><span class="who">Shuttle</span><span class="track"><span class="amount" style="width:25.7%"><span class="its" style="flex-grow:133"></span><span class="agent" style="flex-grow:366"></span></span><span class="value">500 MB</span></span></div>
         <p class="weigh-note">Medians of three runs on an M5 Mac with 16 GB. Each setup did the same task in the same folder, and the numbers count every process it started, including some MCP servers. One caveat: while a reply is streaming in, Shuttle uses more CPU than Terminal.</p>
         <details>
           <summary>All the numbers</summary>
@@ -86,11 +86,11 @@
             <thead><tr><th scope="col">Setup</th><th scope="col">Memory, everything</th><th scope="col">Memory, the app alone</th><th scope="col">CPU, waiting</th><th scope="col">CPU, reply streaming</th><th scope="col">CPU, idle</th></tr></thead>
             <tbody>
             <tr><th scope="row">Claude app, Claude Code</th><td>1.2 GB</td><td>1.1 GB</td><td>17%</td><td>43%</td><td>2.7%</td></tr>
-            <tr><th scope="row">Terminal, Claude Code</th><td>290 MB</td><td>170 MB</td><td>8.5%</td><td>8.2%</td><td>1.4%</td></tr>
-            <tr><th scope="row">Shuttle, Claude Code</th><td>260 MB</td><td>110 MB</td><td>1.4%</td><td>19%</td><td>1.1%</td></tr>
-            <tr><th scope="row">Codex app, Codex</th><td>1.9 GB</td><td>1.5 GB</td><td>30%</td><td>42%</td><td>5.5%</td></tr>
-            <tr><th scope="row">Terminal, Codex</th><td>640 MB</td><td>200 MB</td><td>13%</td><td>8.7%</td><td>0.1%</td></tr>
-            <tr><th scope="row">Shuttle, Codex</th><td>510 MB</td><td>120 MB</td><td>1.5%</td><td>12%</td><td>0.1%</td></tr>
+            <tr><th scope="row">Terminal, Claude Code</th><td>280 MB</td><td>160 MB</td><td>8.7%</td><td>8.0%</td><td>1.3%</td></tr>
+            <tr><th scope="row">Shuttle, Claude Code</th><td>210 MB</td><td>120 MB</td><td>1.6%</td><td>13%</td><td>0.7%</td></tr>
+            <tr><th scope="row">Codex app, Codex</th><td>1.9 GB</td><td>1.5 GB</td><td>30%</td><td>43%</td><td>2.7%</td></tr>
+            <tr><th scope="row">Terminal, Codex</th><td>620 MB</td><td>160 MB</td><td>14%</td><td>8.8%</td><td>0.2%</td></tr>
+            <tr><th scope="row">Shuttle, Codex</th><td>500 MB</td><td>130 MB</td><td>1.5%</td><td>9.5%</td><td>0.1%</td></tr>
             </tbody>
           </table></div>
         </details>

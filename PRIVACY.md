@@ -1,6 +1,6 @@
 # Privacy
 
-Last updated: December 28, 2026
+Last updated: December 29, 2026
 
 Shuttle has no account, no analytics and no server of its own. Nothing you type or open in it is sent to its developer.
 
@@ -41,7 +41,7 @@ drawings an agent made. A drawing can load an icon font from `cdn.jsdelivr.net`,
 
 Shuttle keeps its own files in `~/Library/Application Support/Shuttle`:
 
-- your list of projects, and the names and settings of your sessions
+- your list of projects, and the names and settings of your sessions, including the names of sessions in the Claude app
 - a search index with the text of your conversations
 - messages you haven't sent yet
 - copies of pictures you paste or attach, which are removed the next time Shuttle opens unless an unsent message uses them

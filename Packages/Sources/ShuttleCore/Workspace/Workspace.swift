@@ -222,6 +222,7 @@ public final class Workspace {
     @ObservationIgnored private var shuttleIDs: [String: String]
     @ObservationIgnored private let store: WorkspaceStore
     @ObservationIgnored private let catalogStore: CatalogStore
+    @ObservationIgnored private var savedState: WorkspaceState?
     /// By engine, then folder key.
     private var folderCommands: [EngineID: [String: [SlashCommand]]] = [:]
     @ObservationIgnored private var sessionSettings: [String: SessionSettings]
@@ -713,7 +714,7 @@ public final class Workspace {
 
     /// False for a session the engine does not list and whose controller holds no message yet.
     public func hasSavedHistory(_ ref: SessionRef) -> Bool {
-        isListed(ref) || controllers[SessionKey(ref)]?.controller.model.hasItems == true
+        controllers[SessionKey(ref)]?.controller.model.hasItems == true || isListed(ref)
     }
 
     public func isDeleting(_ ref: SessionRef) -> Bool {
@@ -807,6 +808,7 @@ public final class Workspace {
         for hosted in controllers.values { hosted.controller.terminateNow() }
         for controller in closing.values { controller.terminateNow() }
         activityStore.writtenNow()
+        catalogStore.writtenNow()
     }
 
     public var runningWorkCount: Int {
@@ -984,6 +986,7 @@ public final class Workspace {
             return Self.canMoveToInstalledCLI($0, at: now) || $0.controller.pendingRuns.isEmpty
                 && now.timeIntervalSince($0.controller.lastActivityAt) >= allowed
         }
+        dropUnstartedControllers()
     }
 
     /// Its process was opened for another role; the next one gets the right one.
@@ -1502,7 +1505,8 @@ public final class Workspace {
         state.latestRelease = latestRelease
         state.releaseCheckedAt = releaseCheckedAt
         state.releaseHiddenUntil = releaseHiddenUntil
-        store.save(state)
+        guard state != savedState, store.save(state) else { return }
+        savedState = state
     }
 
     private static let recentFolderLimit = 8

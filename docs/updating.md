@@ -87,7 +87,7 @@ feature is tested on sessions recorded from older versions and nothing looks at 
 | A skill runs from its command | | `aProjectSkillRunsFromItsCommand` |
 | Several skills in one message | | `twoSkillsInOneMessage` |
 | Model, effort, permission mode, fast mode, extra folders, interrupt | `aNewSessionTakesEveryControlBeforeAMessage` | `modeModelAndEffortChangeInPlace`, `extraFolderInPlace`, `liveRemoveFolder`, `controlsBeforeStart` |
-| Plan usage | `usageContextAndSettingsAreReadable` (reported, not required) | `aProjectSkillRunsFromItsCommand` |
+| Plan usage | `usageContextAndSettingsAreReadable` (reported, not required; that a reading skips the scan of transcripts is) | `aProjectSkillRunsFromItsCommand` |
 | Context meter and its breakdown | `usageContextAndSettingsAreReadable` | `liveContextUsage` |
 | Starting from your own settings | `usageContextAndSettingsAreReadable` | |
 | Settings: the value in effect | `defaultsInEffectAreReadable` | |
@@ -157,6 +157,7 @@ notice for servers that failed or need a sign-in, and a switch to another model 
 | Feature | No cost | Live |
 |---|---|---|
 | Every method Shuttle sends or handles exists | Codex schema | |
+| Notifications Shuttle never reads aren't sent (`optOutNotificationMethods`) | `unwantedNotificationsAreLeftOut` | |
 | Models, permission modes, commands, skills, plugins listed | `catalogListsModelsModesAndCommands` | `liveListAndArchive` |
 | A thread opens in the chosen mode; plan usage; mode, effort and model changes | `aNewThreadReportsUsageAndTakesSettings` | `liveOpenIsNoLooserThanShown`, `liveResumeKeepsTheStricterMode`, `livePlanOpensRestricted` |
 | Settings: the value in effect | `defaultsInEffectAreReadable` | |

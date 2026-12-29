@@ -43,15 +43,33 @@ public struct CLIVersion: Sendable, Hashable, Comparable, CustomStringConvertibl
     }
 
     private static let knownOutputs = Mutex<[FileIdentity: String]>([:])
+    private struct Reading: Hashable {
+        let file: FileIdentity
+        let limit: Duration
+    }
+
+    private static let readings = Mutex<[Reading: Task<String?, Never>]>([:])
 
     /// What `--version` prints; nil when it can't run or takes longer than `limit`. Runs once per file.
     public static func output(of executable: URL, environment: [String: String],
                               limit: Duration = .seconds(5)) async -> String? {
         let file = FileIdentity(executable)
         if let file, let known = knownOutputs.withLock({ $0[file] }) { return known }
-        let output = await freshOutput(of: executable, environment: environment, limit: limit)
-        if let file, let output, CLIVersion.isReadable(output) { knownOutputs.withLock { $0[file] = output } }
-        return output
+        guard let file else { return await freshOutput(of: executable, environment: environment, limit: limit) }
+        // Its own task, so a caller that is cancelled doesn't end the reading for the others.
+        let key = Reading(file: file, limit: limit)
+        let reading = readings.withLock { readings in
+            if let running = readings[key] { return running }
+            let reading = Task.detached { () -> String? in
+                let output = await freshOutput(of: executable, environment: environment, limit: limit)
+                if let output, CLIVersion.isReadable(output) { knownOutputs.withLock { $0[file] = output } }
+                _ = Self.readings.withLock { $0.removeValue(forKey: key) }
+                return output
+            }
+            readings[key] = reading
+            return reading
+        }
+        return await reading.value
     }
 
     /// The version comes first, after the product's name at most: a warning that names one isn't kept.

@@ -414,6 +414,8 @@ final class AgentsFakeEngine: AgentEngine {
         }
     }
 
+    func canChangeSessions(_ path: String) -> Bool { !path.hasSuffix(".ignored") }
+
     func historyDirectories(for folder: URL) -> [URL] { state.withLock { $0.directories } }
 
     func resumeSettings(of sessionID: String, in folder: URL) async -> ResumeSettings? {

@@ -11,7 +11,7 @@ session needs you, it moves to the top of the list, and you can approve it with 
 
 The Claude Code and Codex desktop apps are a pleasure to use, but they're big and they do far more than coding. The
 terminal is light, but it's not much fun to work in all day. Shuttle sits in between. Doing the same task, it used
-[about a fifth to a quarter of the memory of the desktop apps](docs/notes/performance-comparison-2026-12-26.md).
+[about a sixth to a quarter of the memory of the desktop apps](docs/notes/performance-2026-12-29.md).
 
 - **See what needs you.** The sidebar sorts the sessions you run in Shuttle into Needs you, Working and Finished.
 - **Answer quickly.** Approval cards show the exact command or diff, and you can answer with a key or deny with a note.

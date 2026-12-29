@@ -514,4 +514,24 @@ import Testing
         #expect(CodexEngine.serverEnvironment(host, codexHome: Self.home)
             == ["PATH": "/bin", "LANG": "en", "CODEX_HOME": Self.home.path])
     }
+
+    /// The server isn't kept for a listing nobody waits for.
+    @Test func aListingLeavesTheServerForAMomentOnly() async throws {
+        let servers = Servers()
+        let engine = CodexEngine(codexHome: Self.home, idleLimit: .seconds(30), backgroundIdleLimit: .milliseconds(20),
+                                 transport: { _ in servers.next() })
+        _ = try await engine.sessions(in: Self.folder)
+        #expect(await Self.closes(servers.all[0]))
+    }
+
+    @Test func aListingDoesNotCutShortWhatAnotherCallKeeps() async throws {
+        let servers = Servers()
+        let engine = CodexEngine(codexHome: Self.home, idleLimit: .seconds(30), backgroundIdleLimit: .milliseconds(20),
+                                 transport: { _ in servers.next() })
+        _ = try await engine.history(of: "a", in: Self.folder)
+        _ = try await engine.sessions(in: Self.folder)
+        try await Task.sleep(for: .milliseconds(200))
+        _ = try await engine.history(of: "a", in: Self.folder)
+        #expect(servers.all.count == 1)
+    }
 }

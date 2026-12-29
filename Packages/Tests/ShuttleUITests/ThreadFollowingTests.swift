@@ -1142,4 +1142,44 @@ extension NSScrollView {
         #expect(nested.outer.documentView!.frame.height - nested.outer.contentView.bounds.maxY > 100)
         #expect(!nested.follow.isFollowing)
     }
+
+    /// Each movement is too small to stop following by itself.
+    @Test func slowFingersLeaveTheEndOfAFinishedReply() async {
+        let thread = Thread(turns: 12)
+        defer { thread.close() }
+        thread.startStreaming()
+        await thread.stream(5)
+        thread.controller.model.apply(.turnFinished(Thread.usage))
+        #expect(await thread.reachesTheEnd(), "\(thread.distanceFromBottom) pt away")
+        for step in 0..<9 {
+            WheelEvents.send(points: 1, phase: step == 0 ? .began : .changed, to: thread.window)
+            await Self.settle(0.07)
+        }
+        WheelEvents.send(points: 0, phase: .ended, to: thread.window)
+        await Self.settle()
+        #expect(thread.distanceFromBottom > 4, "\(thread.distanceFromBottom) pt away")
+    }
+
+    /// Rows far out of view don't take part in hit testing; see docs/notes/implementation-notes.md#rows-out-of-reach
+    @Test func aRowThatWasFarAwayCanBeClicked() async throws {
+        let thread = Thread(turns: 16, withWork: true)
+        defer { thread.close() }
+        await Self.settle()
+        thread.wheel(lines: 1)
+        await Self.settle()
+        for _ in 0..<20 where thread.offset > 0 {
+            thread.wheel(lines: 200)
+            await Self.settle(0.05)
+        }
+        await Self.settle()
+        #expect(thread.offset <= 0)
+        let height = thread.scrollView.documentView!.frame.height
+        // The first turn's work line, below its message.
+        for y in stride(from: thread.window.frame.height - 100, to: thread.window.frame.height - 220, by: -14)
+        where thread.scrollView.documentView!.frame.height < height + 10 {
+            thread.click(at: NSPoint(x: 90, y: y))
+            await Self.settle(0.35)
+        }
+        #expect(thread.scrollView.documentView!.frame.height > height + 10)
+    }
 }

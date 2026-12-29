@@ -41,12 +41,13 @@ public struct CodexEngine: AgentEngine {
     public init(locator: CLILocator = .shared, executableOverride: URL? = nil, codexHome: URL = defaultCodexHome,
                 drift: DriftRecorder? = nil) {
         self.init(locator: locator, executableOverride: executableOverride, codexHome: codexHome,
-                  idleLimit: .seconds(60), drift: drift, transport: nil)
+                  drift: drift, transport: nil)
     }
 
     /// `transport` makes the server for a working folder in place of the real `codex`.
     init(locator: CLILocator = .shared, executableOverride: URL? = nil, codexHome: URL = defaultCodexHome,
-         idleLimit: Duration = .seconds(60), resumeLimit: Duration = .seconds(3), drift: DriftRecorder? = nil,
+         idleLimit: Duration = .seconds(60), backgroundIdleLimit: Duration = .seconds(5),
+         resumeLimit: Duration = .seconds(3), drift: DriftRecorder? = nil,
          transport: (@Sendable (URL) throws -> any CodexTransport)?) {
         self.locator = locator
         self.drift = drift
@@ -64,7 +65,7 @@ public struct CodexEngine: AgentEngine {
                                                                    folder: folder))
         }
         self.connect = connect
-        utility = CodexUtility(idleLimit: idleLimit) {
+        utility = CodexUtility(idleLimit: idleLimit, backgroundIdleLimit: backgroundIdleLimit) {
             try await connect(FileManager.default.homeDirectoryForCurrentUser)
         }
     }

@@ -19,6 +19,9 @@ import Testing
         #expect(first["method"] == "initialize")
         #expect(first["id"] == 1)
         #expect(first["params"]?["capabilities"]?["experimentalApi"] == true)
+        let left = first["params"]?["capabilities"]?["optOutNotificationMethods"]?.arrayValue?.compactMap(\.stringValue)
+        #expect(left?.contains("item/commandExecution/outputDelta") == true)
+        #expect(Set(left ?? []).isDisjoint(with: CodexWireDrift.handledNotifications))
         #expect(first["params"]?["clientInfo"] == ["name": "shuttle", "title": "Shuttle", "version": "1.2"])
         #expect(written.last == ["method": "initialized"])
         await connection.close()
@@ -290,5 +293,11 @@ import Testing
             usleep(10_000)
         }
         return false
+    }
+
+    @Test func aLineParsesToWhatItDecodesTo() throws {
+        let text = #"{"a":[1,2.5,-3e2,true,false,null,"é\n\u00e9",{}],"b":{"0":0,"1":1},"big":9007199254740993,"s":"1"}"#
+        #expect(try JSONValue(parsing: Data(text.utf8)) == JSONDecoder().decode(JSONValue.self, from: Data(text.utf8)))
+        for wrong in ["", "{", "nonsense"] { #expect(CodexMessage.decode(Data(wrong.utf8)) == nil) }
     }
 }

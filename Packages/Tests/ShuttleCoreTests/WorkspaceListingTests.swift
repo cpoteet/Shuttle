@@ -1,4 +1,6 @@
 import Foundation
+import Observation
+import Synchronization
 import Testing
 @testable import ShuttleCore
 
@@ -329,5 +331,29 @@ final class WorkspaceListingTests {
         #expect(second.listingCalls == [[workspace.noFolder.folder, a.folder, b.folder]])
         #expect(first.listingCalls.isEmpty)
         #expect(ids(workspace, b) == ["b1"])
+    }
+
+    @Test func aChangeThatCannotTouchTheListAsksNothing() async {
+        let shared = root.appending(path: "history", directoryHint: .isDirectory)
+        second.setHistoryDirectories([shared])
+        let workspace = makeWorkspace()
+        _ = workspace.addProject(folderB)
+        workspace.startWatchingHistory(streamingEvents: false)
+        await workspace.historyDirectoriesResolved()
+        await workspace.historyChanged(paths: [HistoryWatcher.canonicalPath(shared.appending(path: "x.ignored"))])
+        #expect(workspace.pendingHistoryRefreshes.isEmpty)
+    }
+
+    @Test func theSameListAgainNotifiesNobody() async {
+        first.list("a1", in: folderA)
+        let workspace = makeWorkspace()
+        let project = workspace.addProject(folderA)
+        await workspace.refresh()
+        let changed = Mutex(false)
+        withObservationTracking { _ = workspace.hasSavedHistory(ref("a1", first, project)) } onChange: {
+            changed.withLock { $0 = true }
+        }
+        await workspace.refresh()
+        #expect(!changed.withLock { $0 })
     }
 }

@@ -19,6 +19,9 @@ enum CodexWireDrift {
         "turn/diff/updated",
     ]
 
+    /// Left out by the server, so a chatty command isn't sent only to be dropped.
+    static let unwanted = ignoredNotifications.union(CodexMessage.droppedNotifications).sorted()
+
     static let handledRequests: Set<String> = [
         "item/commandExecution/requestApproval", "item/fileChange/requestApproval",
         "item/permissions/requestApproval", "item/tool/requestUserInput", "mcpServer/elicitation/request",

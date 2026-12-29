@@ -52,7 +52,7 @@ public final class HistoryWatcher: @unchecked Sendable {
     }
 
     /// Real path, resolving links through the deepest folder that exists; FSEvents reports paths this way.
-    static func canonicalPath(_ url: URL) -> String {
+    package static func canonicalPath(_ url: URL) -> String {
         var existing = url.standardizedFileURL
         var missing: [String] = []
         while true {

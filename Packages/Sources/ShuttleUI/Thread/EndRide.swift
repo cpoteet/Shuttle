@@ -8,6 +8,7 @@ final class EndRide: NSObject {
         didSet { if scrollView == nil { stop() } }
     }
     private(set) var isUnderWay = false
+    private static let pixel: CGFloat = 0.5
 
     private var link: CADisplayLink?
     private var startedAt: CFTimeInterval = 0
@@ -53,6 +54,22 @@ final class EndRide: NSObject {
         let onEnd = onEnd
         stop()
         onEnd(bottom <= end)
+    }
+
+    /// By `metrics`, since AppKit gets new sizes only after SwiftUI has reported them. False when it was there.
+    func goToEnd(by metrics: ScrollMetrics) -> Bool {
+        guard let scrollView, metrics.distanceFromBottom >= Self.pixel else { return false }
+        let clip = scrollView.contentView
+        let y = metrics.offset - scrollView.contentInsets.top + metrics.distanceFromBottom
+        clip.scroll(to: NSPoint(x: clip.bounds.minX, y: y))
+        scrollView.reflectScrolledClipView(clip)
+        return true
+    }
+
+    var isAtTheEnd: Bool {
+        guard let scrollView, let document = scrollView.documentView else { return true }
+        return document.frame.height + scrollView.contentInsets.bottom - scrollView.contentView.bounds.maxY
+            < Self.pixel
     }
 
     func stop() {

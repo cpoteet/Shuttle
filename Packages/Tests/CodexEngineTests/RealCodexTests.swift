@@ -495,4 +495,35 @@ struct RealCodexTests {
 
     private static let repository = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+
+    /// A connection that asks for everything is told of a started thread; Shuttle's own isn't.
+    @Test(.timeLimit(.minutes(1)))
+    func unwantedNotificationsAreLeftOut() async throws {
+        func methods(_ connection: CodexConnection) async throws -> Set<String> {
+            let arrived = Task {
+                var methods: Set<String> = []
+                for await case .notification(let method, _) in connection.incoming { methods.insert(method) }
+                return methods
+            }
+            _ = try await connection.request("thread/start", ["cwd": .string(Self.home.path), "ephemeral": true])
+            try await Task.sleep(for: .seconds(1))
+            await connection.close()
+            return await arrived.value
+        }
+        let environment = CodexEngine.serverEnvironment(await CLILocator.shared.environment(),
+                                                        codexHome: CodexEngine.defaultCodexHome)
+        var executable = LiveCodex.executable
+        if executable == nil { executable = await CLILocator.shared.locate("codex") }
+        let all = CodexConnection(transport: try ProcessTransport(executable: #require(executable),
+                                                                  environment: environment, folder: Self.home))
+        _ = try await all.request("initialize", [
+            "clientInfo": ["name": "shuttle", "title": "Shuttle", "version": .string(CodexLiveSession.clientVersion)],
+            "capabilities": ["experimentalApi": true],
+        ])
+        try await all.notify("initialized", .null)
+        try #require(try await methods(all).contains("thread/started"), "the check has nothing to go by")
+        let left = try await Self.withConnection(methods)
+        try #require(left.isDisjoint(with: CodexWireDrift.unwanted), "\(left.sorted())")
+        print("REAL CLI codex left out: \(CodexWireDrift.unwanted.count) kinds of notifications Shuttle never reads")
+    }
 }

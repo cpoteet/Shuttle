@@ -143,7 +143,7 @@ enum ClaudeProjectDirectory {
     }
 }
 
-struct FileStamp: Equatable, Sendable {
+struct FileStamp: Equatable, Sendable, Codable {
     let modified: Date
     let size: Int
 }

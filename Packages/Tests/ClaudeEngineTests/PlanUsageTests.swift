@@ -265,6 +265,19 @@ import Testing
     }
 
     @Test(.timeLimit(.minutes(1)))
+    func anOlderReadingThatComesLateIsLeftOut() async throws {
+        let fixture = try #require(Bundle.module.url(forResource: "claude-p5-get-usage", withExtension: "ndjson",
+                                                     subdirectory: "Fixtures"))
+        try await Self.open(["FAKE_CONTROL": "ok", "FAKE_USAGE": "backwards", "FAKE_FIXTURE": fixture.path]) {
+            session, log, folder in
+            #expect(await log.wait { Self.usages($0).contains { $0.isComplete } })
+            // Answered after both readings.
+            try await session.perform(.setEffort("low"))
+            #expect(Self.usages(log.events).filter(\.isComplete).flatMap(\.windows).map(\.fraction) == [0.2])
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
     func getUsageReplyBecomesPlanUsage() async throws {
         try await Self.open(["FAKE_CONTROL": "ok"]) { _, log, _ in
             #expect(await log.wait { Self.usages($0).contains { $0.isComplete } },
@@ -286,5 +299,10 @@ import Testing
             try await Task.sleep(for: .milliseconds(200))
             #expect(Self.stdinObjects(folder).compactMap(Self.subtype) == ["initialize"])
         }
+    }
+
+    @Test func theRequestLeavesOutTheScanOfTranscripts() throws {
+        let line = try JSONDecoder().decode(JSONValue.self, from: ClaudeUsage.requestLine(id: "u"))
+        #expect(line["request"] == ["subtype": "get_usage", "skip_behaviors": true, "detached": true])
     }
 }

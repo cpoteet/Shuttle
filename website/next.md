@@ -7,3 +7,15 @@ One heading and one or two sentences each, the most important first. Say what ch
 the voice of `docs/1-content-strategy.md`. Put `Claude Code only` or `Codex only` on a line of its own where it applies.
 
 ---
+
+## Shuttle is lighter while your agents work
+
+A reply that streams in takes noticeably less of your Mac's processor than before, and long conversations scroll more
+smoothly. Opening Shuttle takes about half as much work, and it needs less memory while it waits on an agent.
+
+## Less work after every reply
+
+Claude Code no longer reads through a week of your conversations each time Shuttle checks your plan's limits, which could
+cost over a second of processor time after every reply.
+
+Claude Code only
