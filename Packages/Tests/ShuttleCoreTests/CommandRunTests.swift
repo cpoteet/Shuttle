@@ -97,8 +97,8 @@ import Testing
     @Test func aRunningCommandIsNotStartedTwice() async {
         let first = run("sleep 30")
         #expect(run("sleep 30") === first)
-        #expect(runs.latest("sleep 30", session: "s") === first)
-        #expect(runs.latest("sleep 30", session: "other") == nil)
+        #expect(runs.latest("sleep 30", in: folder, session: "s") === first)
+        #expect(runs.latest("sleep 30", in: folder, session: "other") == nil)
         #expect(runs.runningCount == 1)
         first.stop()
         await end(of: first)
@@ -108,7 +108,20 @@ import Testing
         #expect(!FileManager.default.fileExists(atPath: first.log.path))
         runs.discard(session: "s")
         await end(of: second)
-        #expect(runs.latest("sleep 30", session: "s") == nil)
+        #expect(runs.latest("sleep 30", in: folder, session: "s") == nil)
+    }
+
+    @Test func theSameCommandInAnotherFolderIsAnotherRun() async {
+        let first = run("sleep 30")
+        let other = folder.deletingLastPathComponent()
+        #expect(runs.latest("sleep 30", in: other, session: "s") == nil)
+        let second = runs.run("sleep 30", in: other, session: "s")
+        #expect(second !== first)
+        #expect(runs.running(session: "s").count == 2)
+        runs.discard(session: "s")
+        await end(of: first)
+        await end(of: second)
+        #expect(runs.runningCount == 0)
     }
 
     @Test func quittingStopsEveryCommandAndLeavesNoOutput() async {

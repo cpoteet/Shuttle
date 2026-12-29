@@ -188,7 +188,7 @@ public final class SessionSearch {
     private func listed() -> [(key: SearchKey, session: SidebarSession, folder: String)] {
         var seen: Set<SearchKey> = []
         return workspace.sections.flatMap { section in
-            (workspace.sessions[section.id] ?? []).map { (workspace.searchKey(of: $0.ref), $0, section.name) }
+            (workspace.sessions[section.id] ?? []).map { (workspace.searchKey(of: $0.ref), $0, section.label) }
         }
         .filter { seen.insert($0.0).inserted }
         .sorted { $0.1.updatedAt > $1.1.updatedAt }

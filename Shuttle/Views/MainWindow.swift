@@ -106,7 +106,7 @@ struct MainWindow: View {
 
     private var projectName: String {
         guard let selection = workspace.selection, !workspace.needsFolder(selection) else { return "" }
-        return workspace.sections.first { $0.id == selection.projectID }?.name ?? ""
+        return workspace.sections.first { $0.id == selection.projectID }?.label ?? ""
     }
 
     private func pasteTarget() -> ComposerPasteTarget? {
@@ -212,7 +212,7 @@ private struct SessionDetail: View {
     private var hasNoFolder: Bool { workspace.isNoFolder(ref) }
 
     private var commandFolder: URL {
-        hasNoFolder ? FileManager.default.homeDirectoryForCurrentUser : controller.request.folder
+        hasNoFolder ? FileManager.default.homeDirectoryForCurrentUser : controller.workFolder
     }
 
     private var isStart: Bool { !workspace.hasSavedHistory(ref) }
@@ -226,7 +226,7 @@ private struct SessionDetail: View {
         SessionLayout(content: panelContent, moves: !isLeaving, isStart: isStart, flight: flight) {
             ThreadView(controller: controller, density: density, skillNames: catalog.mentionableNames,
                        flight: flight, onShowTask: showTask,
-                       onOpenFile: { details.show(.file($0, folder: controller.request.folder)) },
+                       onOpenFile: { details.show(.file($0, folder: controller.workFolder)) },
                        folderThread: workspace.sections.first { $0.id == ref.projectID }?.thread ?? .navy,
                        otherSessions: otherSessions, isStart: isStart, forks: forks, edit: drafts.edit(for: draftKey),
                        intake: intake, target: workspace.threadTarget.flatMap { $0.ref == ref ? $0 : nil },
@@ -262,7 +262,7 @@ private struct SessionDetail: View {
         }
         .onChange(of: isLeaving) { flight.end() }
         .panelBack(in: details)
-        .opensLocalFiles(in: controller.request.folder)
+        .opensLocalFiles(in: controller.model.folders)
         .allowsHitTesting(!isLeaving)
         .focusedSceneValue(\.composerActions,
                            controller.canSend && !isLeaving ? ComposerActions(addFiles: addFiles) : nil)
@@ -475,7 +475,7 @@ private struct ApprovalSlot: View {
     var body: some View {
         ApprovalStage(request: controller.model.pendingApprovals.first) { request in
             ApprovalView(request: request, agentName: controller.agentName, call: toolCall(for: request),
-                         folder: controller.request.hasNoFolder ? nil : controller.request.folder,
+                         folder: controller.request.hasNoFolder ? nil : controller.workFolder,
                          keys: keys, chooseFolder: chooseFolder) { decision in
                 Task { await controller.respond(to: request.id, with: decision) }
             }
@@ -554,9 +554,10 @@ private struct FolderChip: View {
     }
 
     private var items: FolderMenuItems {
-        FolderMenuItems(folder: controller.request.folder, place: workspace.folderPlace(of: ref),
-                        extraFolders: controller.model.extraFolders, recentFolders: workspace.recentFolders,
-                        isUnsent: !workspace.hasSavedHistory(ref), thread: workspace.thread(of:))
+        FolderMenuItems(folder: controller.workFolder, label: workspace.folderLabel(of: ref),
+                        place: workspace.folderPlace(of: ref), extraFolders: controller.model.extraFolders,
+                        recentFolders: workspace.recentFolders, isUnsent: !workspace.hasSavedHistory(ref),
+                        thread: { workspace.thread(of: $0 == controller.workFolder ? controller.request.folder : $0) })
     }
 }
 

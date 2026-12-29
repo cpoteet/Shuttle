@@ -411,7 +411,7 @@ import Testing
                                           .merging(environment) { $1 },
                                       projectsRoot: root.appendingPathComponent("projects", isDirectory: true),
                                       tasksRoot: root.appendingPathComponent("tasks", isDirectory: true))
-            #expect(await engine.modeInEffect(of: "s", in: root) == mode)
+            #expect(await engine.modeInEffect(of: "s", in: root, runFolder: root) == mode)
             let written = try String(contentsOf: log, encoding: .utf8).split(separator: "\n").map { Data($0.utf8) }
             #expect(Self.jsonObjects(written).map { Self.subtype($0) } == ["initialize"])
         }
@@ -442,7 +442,7 @@ import Testing
             for (last, shown) in [("acceptEdits", "default"), ("bypassPermissions", "default"), ("plan", "plan"),
                                   ("acceptEdits", "default")] {
                 let id = try #require(ids[last])
-                #expect(await engine.modeInEffect(of: id, in: folder) == shown, "last used in \(last)")
+                #expect(await engine.modeInEffect(of: id, in: folder, runFolder: folder) == shown, "last used in \(last)")
             }
         }
     }

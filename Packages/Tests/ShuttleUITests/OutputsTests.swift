@@ -14,7 +14,7 @@ import Testing
         for name in files { try Data("x".utf8).write(to: folder.appending(path: name)) }
         let start = Date(timeIntervalSinceNow: later ? 60 : -60)
         let sent = first ?? ThreadItem.user(UserMessage(id: UUID(), text: "Go", sentAt: start))
-        let outputs = OutputsCollector().collect([sent] + items(folder), folder: folder)
+        let outputs = OutputsCollector().collect([sent] + items(folder), folders: [folder])
         return (outputs.files.map(\.title), outputs.links.map { "\($0.title)\($0.detail ?? "") \($0.url.absoluteString)" })
     }
 
@@ -101,7 +101,7 @@ import Testing
         let outputs = OutputsCollector().collect([Self.tool("1", .sentFiles, ToolResult(
             toolCallID: "1", isError: false,
             outputs: [.file(path: "/gone/sheet.png", copy: SavedCopy(picture: copy, isEarlier: false)),
-                      .file(path: "/gone/notes.pdf")]))], folder: nil)
+                      .file(path: "/gone/notes.pdf")]))], folders: [])
         #expect(outputs.files == [
             OutputItem(url: URL(fileURLWithPath: "/copies/1.png"), title: "sheet.png",
                        original: URL(fileURLWithPath: "/gone/sheet.png")),
@@ -117,13 +117,13 @@ import Testing
         }
         let files = OutputsCollector().collect([
             sent("1", "/gone/a.png", copy: "/copies/1.png"), sent("2", "/gone/a.png", copy: "/copies/2.png", isEarlier: true),
-            sent("3", "/gone/b.png", copy: "/copies/2.png")], folder: nil).files
+            sent("3", "/gone/b.png", copy: "/copies/2.png")], folders: []).files
         #expect(files.map(\.title) == ["b.png", "a.png"])
         #expect(files.map(\.isEarlier) == [false, true])
     }
 
     private static func links(_ items: ThreadItem...) -> [OutputItem] {
-        OutputsCollector().collect(items, folder: nil).links
+        OutputsCollector().collect(items, folders: []).links
     }
 
     /// Agents often link a few words in the middle of a sentence, which say nothing on their own.
@@ -174,7 +174,7 @@ import Testing
     @Test func aSearchAloneListsNothing() throws {
         let found = try #require(URL(string: "https://example.com/plans"))
         let search = Self.tool("s", .fetch, ToolResult(toolCallID: "s", isError: false, pageTitles: [found: "Plans"]))
-        #expect(OutputsCollector().collect([search], folder: nil) == Outputs())
+        #expect(OutputsCollector().collect([search], folders: []) == Outputs())
     }
 
     @Test func aSearchAfterTheReplyWasReadStillNamesIt() throws {
@@ -182,8 +182,8 @@ import Testing
         let found = try #require(URL(string: "https://example.com/plans"))
         let reply = Self.reply("1", "https://example.com/plans")
         let search = Self.tool("s", .fetch, ToolResult(toolCallID: "s", isError: false, pageTitles: [found: "Our plans"]))
-        #expect(collector.collect([reply], folder: nil).links.map(\.title) == ["example.com"])
-        #expect(collector.collect([reply, search], folder: nil).links.map(\.title) == ["Our plans"])
+        #expect(collector.collect([reply], folders: []).links.map(\.title) == ["example.com"])
+        #expect(collector.collect([reply, search], folders: []).links.map(\.title) == ["Our plans"])
     }
 
     @Test func anAddressGivenTwiceIsListedOnceWithItsWords() {
@@ -229,25 +229,25 @@ import Testing
         let collector = OutputsCollector()
         var items: [ThreadItem] = [.user(UserMessage(id: UUID(), text: "Go", sentAt: start)),
                                    Self.reply("1", "[r](report.md)")]
-        #expect(collector.collect(items, folder: folder).files == [])
+        #expect(collector.collect(items, folders: [folder]).files == [])
         items += [.user(UserMessage(id: UUID(), text: "Fix it", sentAt: start)),
                   Self.tool("2", .edit, ToolResult(toolCallID: "2", isError: false, fileChange: FileChange(
                       path: folder.path + "/report.md", isNewFile: false, hunks: [])))]
-        #expect(collector.collect(items, folder: folder).files.map(\.title) == ["report.md"])
+        #expect(collector.collect(items, folders: [folder]).files.map(\.title) == ["report.md"])
     }
 
     @Test func aReplyStillBeingWrittenWaits() {
         let collector = OutputsCollector()
         let reply = [Self.reply("1", "https://a.example")]
-        #expect(collector.collect(reply, folder: nil, isRunning: true) == Outputs())
-        #expect(collector.collect(reply + [Self.reply("2", "https://b.exa")], folder: nil, isRunning: true).links.count == 1)
-        #expect(collector.collect(reply, folder: nil, isRunning: false).links.count == 1)
+        #expect(collector.collect(reply, folders: [], isRunning: true) == Outputs())
+        #expect(collector.collect(reply + [Self.reply("2", "https://b.exa")], folders: [], isRunning: true).links.count == 1)
+        #expect(collector.collect(reply, folders: [], isRunning: false).links.count == 1)
     }
 
     @Test func aReplyThatGrowsIsReadAgain() {
         let collector = OutputsCollector()
-        #expect(collector.collect([Self.reply("1", "[a](https://a.exa")], folder: nil).links.count <= 1)
-        #expect(collector.collect([Self.reply("1", "[a](https://a.example) [b](https://b.example)")], folder: nil)
+        #expect(collector.collect([Self.reply("1", "[a](https://a.exa")], folders: []).links.count <= 1)
+        #expect(collector.collect([Self.reply("1", "[a](https://a.example) [b](https://b.example)")], folders: [])
             .links.map(\.title) == ["a.example", "b.example"])
     }
 }

@@ -100,7 +100,7 @@ public enum ThreadRows {
             if let toolCallID = task.toolCallID { chipsByToolCall[toolCallID, default: []].append(TaskChip(task)) }
         }
         let plans = model.turns.indices.map { index in
-            TurnPlan(turn: model.turns[index], items: itemsByTurn[index], folder: model.folder, density: density,
+            TurnPlan(turn: model.turns[index], items: itemsByTurn[index], folders: model.folders, density: density,
                      isRunning: index == model.turns.count - 1 && model.isTurnRunning
                          && model.turns[index].outcome == nil,
                      chipsByToolCall: chipsByToolCall)
@@ -207,16 +207,16 @@ private struct TurnPlan {
     let turn: TurnRecord
     let changedFiles: [FileChange]
     let chips: [TaskChip]
-    private let folder: URL?
+    private let folders: [URL]
     private let isRunning: Bool
     private let dispositions: [String: Disposition]
 
-    init(turn: TurnRecord, items: [ThreadItem], folder: URL?, density: ThreadDensity, isRunning: Bool,
+    init(turn: TurnRecord, items: [ThreadItem], folders: [URL], density: ThreadDensity, isRunning: Bool,
          chipsByToolCall: [String: [TaskChip]]) {
         self.turn = turn
-        self.folder = folder
+        self.folders = folders
         self.isRunning = isRunning
-        changedFiles = ChangedFiles.shown(items, in: folder)
+        changedFiles = ChangedFiles.shown(items, in: folders)
         chips = chipsByToolCall.isEmpty ? [] : items.flatMap { item -> [TaskChip] in
             if case .tool(let call, _) = item { chipsByToolCall[call.id] ?? [] } else { [] }
         }
@@ -230,7 +230,7 @@ private struct TurnPlan {
     /// The turn's time is all it knows, so only a row that holds all its work names it.
     func workRow(of items: [ThreadItem], isActive: Bool, isOnly: Bool) -> ThreadRow {
         .work(turnID: turn.id,
-              summary: WorkSummary(items: items, durationMs: isOnly ? turn.durationMs : nil, folder: folder),
+              summary: WorkSummary(items: items, durationMs: isOnly ? turn.durationMs : nil, folders: folders),
               items: items, isRunning: isRunning && isActive, startedAt: turn.startedAt)
     }
 

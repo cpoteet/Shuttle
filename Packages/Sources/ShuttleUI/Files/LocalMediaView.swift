@@ -7,10 +7,10 @@ import SwiftUI
 struct LocalMediaView: View {
     let title: String
     let destination: String
-    @Environment(\.sessionFolder) private var folder
+    @Environment(\.sessionFolders) private var folders
 
     var body: some View {
-        let file = LocalFile.resolve(destination, in: folder)
+        let file = LocalFile.resolve(destination, in: folders)
         switch (file.flatMap(LocalFile.medium), file) {
         case (.image, let file?):
             if let image = ResultImage.onDisk(file.path(percentEncoded: false), name: name(of: file)) {

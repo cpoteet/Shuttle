@@ -128,7 +128,7 @@ extension Workspace {
         case .working: model?.workingSince
         case .failed, .finished, .idle: marks[ref.sessionID]?.since
         }
-        return StatusRow(session: session, folderName: section.name, status: status,
+        return StatusRow(session: session, folderName: section.label, status: status,
                          since: since ?? session.updatedAt)
     }
 }

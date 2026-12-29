@@ -1552,6 +1552,39 @@ session without the folder (see [Controls before the first message](#controls-be
 launched with and sent live counts as launched. Paths are compared with symlinks resolved, and the session's own folder
 never counts, because the list never names it. `--add-dir` stays at launch because only it loads a folder's own skills.
 
+## Worktrees
+
+Shuttle follows git worktrees and never makes, merges or removes one: the agent or the user does. A session's
+`request.folder` stays its project's folder, which its history is filed by. Where the agent works is
+`SessionController.workFolder`: the folder chip and its menu, Run, links to files, the paths in the thread and the
+approval cards use it.
+
+**A Claude session that moves.** Claude has tools for it (`EnterWorktree`, `ExitWorktree`), and their results name the
+new folder (`worktreePath`, `restoredCwd`), so Shuttle follows in mid-turn. Every turn's `init` line also has the `cwd`,
+which covers a resume, a worktree entered with `git worktree add` and `cd`, and a worktree that is gone. A `cd` into a
+subfolder changes the `cwd` too, so a place counts only when `GitCheckout` finds it in another worktree of the project's
+own repository. It looks for `.git` going up from there: a folder in the main checkout, a file with `gitdir:` in a
+worktree (and in a submodule, which is passed over). No git process runs, and the disk is read only when the CLI names
+another place than last time. A saved session is where the last line with a `cwd` says, subagents' lines left out. A
+fork starts in the project's folder, as the CLI does (tried with 2.1.358).
+
+`SessionModel.folders` keeps where the agent works now, then where it worked before. A link without a full path opens the
+first of them that has the file, so an older reply's link still works after a move; when several have it, the current one
+wins. Edits in any of them count, also when a worktree is among temporary files. `CommandRuns` tells runs apart by
+folder, so the same command in a worktree is a run of its own.
+
+**A worktree as a project.** This is the way for Codex, which has no tool to move a thread. `Project.mainFolder` is the
+repository's main folder, set only when the project is the worktree itself: a folder inside one can be missing just
+because another branch is checked out. It is found when the project is added and once per launch, off the main actor, and saved, since
+it can't be found any more when the worktree is gone. The sidebar, search and the chip show "Shuttle · fix-login".
+
+**A worktree that is gone.** Claude goes on in the project's folder by itself when a session it had moved is resumed. A
+session whose project is the deleted worktree is opened in `mainFolder` (`SessionRequest.standInFolder`): Claude's process
+starts there, and Codex gets it as `cwd` in `thread/resume`, without which the thread would come back in the missing
+folder. The permission mode shown before it opens is read there too, since each folder can have settings of its own. Both keep the session filed under the old folder, so it stays in its place in the sidebar. A new session or a
+copy gets no stand-in and says that the folder can't be found: it would be filed under the main folder and disappear
+from the project it was started in.
+
 ## No folder
 
 `SessionRequest.hasNoFolder` opens a session that belongs to no project; `folder` is then only where the process runs.
@@ -4443,7 +4476,7 @@ Design: `docs/superpowers/specs/2026-12-28-run-commands-design.md`.
   `TaskOutputPanel` and thinking take it away again. It is a class that the modifier makes once: a new value would
   redraw every code block. Only `CommandButtons` reads the runs, so a run that starts or ends lays out no text.
 - **`CommandRuns`** belongs to the app, since a session's view goes when another is selected. It keeps the last run of
-  each command by session, in memory. The runs are not in the session's model: they aren't the agent's work, so they
+  each command by session and folder, in memory. The runs are not in the session's model: they aren't the agent's work, so they
   count for no idle time or status.
 - **The shell** is `/bin/zsh -il`, so PATH, aliases and functions are the user's. The command is an argument of a fixed
   script that sends its own output to the log and then calls `eval`: nothing is quoted into the script, what the init

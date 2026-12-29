@@ -208,7 +208,7 @@ public struct ClaudeEngine: AgentEngine {
         let arguments = ClaudeArguments.build(request, purpose: purpose, newSessionID: newSessionID,
                                               copyEndsAt: cut, servers: servers, extra: extraArguments)
         return try ClaudeLiveSession(executable: executable, arguments: arguments, environment: environment,
-                                     folder: request.folder, initializes: true, fastMode: request.fastMode,
+                                     folder: request.runFolder, initializes: true, fastMode: request.fastMode,
                                      purpose: purpose,
                                      projectDirectory: ClaudeProjectDirectory.projectDirectory(for: request.folder,
                                                                                                root: projectsRoot),
@@ -233,7 +233,7 @@ public struct ClaudeEngine: AgentEngine {
 
     public func history(of sessionID: String, in folder: URL) async throws -> [HistoryEntry] {
         let newest = try newestFile(of: sessionID, in: folder)
-        return ClaudeHistoryReader.entries(from: try Data(contentsOf: newest, options: .mappedIfSafe),
+        return ClaudeHistoryReader.entries(from: try Data(contentsOf: newest, options: .mappedIfSafe), folder: folder,
                                            storedChecklist: ClaudeChecklistStore.read(sessionID: sessionID,
                                                                                       root: tasksRoot),
                                            startedBy: desktopSessions.parent(ofSession: sessionID),
@@ -326,11 +326,13 @@ public struct ClaudeEngine: AgentEngine {
     }
 
     // See docs/notes/implementation-notes.md#the-mode-of-a-saved-claude-session
-    public func modeInEffect(of sessionID: String, in folder: URL) async -> String? {
+    public func modeInEffect(of sessionID: String, in folder: URL, runFolder: URL) async -> String? {
         guard lastMode(of: sessionID, in: folder) != ClaudeArguments.plan else {
-            return await startingMode(of: SessionRequest(folder: folder, resumeSessionID: sessionID))
+            var request = SessionRequest(folder: folder, resumeSessionID: sessionID)
+            if runFolder != folder { request.standInFolder = runFolder }
+            return await startingMode(of: request)
         }
-        return await folderModes.mode(in: folder) { await startingMode(of: SessionRequest(folder: folder)) }
+        return await folderModes.mode(in: runFolder) { await startingMode(of: SessionRequest(folder: runFolder)) }
     }
 
     private func startingMode(of request: SessionRequest) async -> String? {

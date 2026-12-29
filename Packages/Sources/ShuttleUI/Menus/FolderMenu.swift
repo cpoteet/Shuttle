@@ -36,6 +36,8 @@ public nonisolated struct FolderMenuItems: Sendable, Equatable {
     public static let recentLimit = 5
 
     public let folder: URL
+    /// Where it isn't the folder's own: a worktree's says whose it is.
+    private let label: String?
     public let place: Place
     /// With the home folder as `~`.
     public let path: String
@@ -46,10 +48,11 @@ public nonisolated struct FolderMenuItems: Sendable, Equatable {
     public let recentThreads: [URL: FolderThread]
     private let isUnsent: Bool
 
-    public init(folder: URL, place: Place, extraFolders: [URL], recentFolders: [URL], isUnsent: Bool,
-                home: URL = FileManager.default.homeDirectoryForCurrentUser,
+    public init(folder: URL, label: String? = nil, place: Place, extraFolders: [URL], recentFolders: [URL],
+                isUnsent: Bool, home: URL = FileManager.default.homeDirectoryForCurrentUser,
                 thread: (URL) -> FolderThread? = { _ in nil }) {
         self.folder = folder
+        self.label = label
         self.place = place
         self.isUnsent = isUnsent
         path = Self.displayPath(folder, home: home)
@@ -63,7 +66,7 @@ public nonisolated struct FolderMenuItems: Sendable, Equatable {
 
     public var name: String {
         switch place {
-        case .folder: folder.lastPathComponent
+        case .folder: label ?? folder.lastPathComponent
         case .noFolder: "No folder"
         case .unchosen: "Choose folder"
         }

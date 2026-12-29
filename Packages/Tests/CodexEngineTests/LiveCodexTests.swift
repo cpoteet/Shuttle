@@ -86,6 +86,28 @@ import UniformTypeIdentifiers
         }
     }
 
+    @Test(.enabled(if: LiveCodex.enabled), .timeLimit(.minutes(3)))
+    func liveAThreadGoesOnInTheMainFolderOnceItsWorktreeIsGone() async throws {
+        try await LiveCodex.withSession("stand-in", mode: CodexModes.readOnly) { live in
+            _ = try await LiveCodex.runTurn(live, UserInput(text: "Reply with the single word ready."))
+            await live.session.close()
+            try FileManager.default.removeItem(at: live.folder)
+            let main = try LiveCodex.freshFolder("stand-in-main")
+            var request = SessionRequest(folder: live.folder, resumeSessionID: live.threadID, model: LiveCodex.model,
+                                         effort: "low", permissionMode: CodexModes.readOnly)
+            request.standInFolder = main
+            let resumed = try #require(try await live.engine.open(request) as? CodexLiveSession)
+            let log = EventLog(resumed)
+            try await resumed.send(UserInput(text: "Run pwd in the shell, then reply done."))
+            let end = try await LiveCodex.first(log, within: .seconds(90), "turnFinished") { $0.turnFinished }
+            let printed = await log.events.compactMap(\.toolResult).compactMap(\.text)
+            await resumed.close()
+            #expect(end.outcome == .completed)
+            #expect(printed.contains { $0.contains("p6-t7-stand-in-main") }, "printed: \(printed)")
+            #expect(try await live.engine.sessions(in: live.folder).contains { $0.id == live.threadID })
+        }
+    }
+
     /// Codex gives no reason for this one, so the card's own has to be there.
     @Test(.enabled(if: LiveCodex.enabled), .timeLimit(.minutes(3)))
     func liveForcedDeleteSaysWhyItAsks() async throws {

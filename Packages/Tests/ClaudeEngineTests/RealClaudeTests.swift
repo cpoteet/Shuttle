@@ -161,7 +161,7 @@ struct RealClaudeTests {
             for mode in ["plan", "acceptEdits"] {
                 try Data(#"{"permissions":{"defaultMode":"\#(mode)"}}"#.utf8)
                     .write(to: project.appendingPathComponent(".claude/settings.json"))
-                #expect(await Self.engine.modeInEffect(of: UUID().uuidString, in: project) == mode)
+                #expect(await Self.engine.modeInEffect(of: UUID().uuidString, in: project, runFolder: project) == mode)
             }
             let session = try await Self.engine.open(SessionRequest(folder: project))
             let log = EventLog(session.events)

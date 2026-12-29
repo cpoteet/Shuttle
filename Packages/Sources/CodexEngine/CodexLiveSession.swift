@@ -64,7 +64,7 @@ actor CodexLiveSession: LiveSession {
                      connection: CodexConnection, scratch: CodexScratchThread? = nil, drift: DriftRecorder? = nil) async throws -> CodexLiveSession {
         do {
             let cliVersion = try await connection.initialize(clientName: "shuttle", version: clientVersion)
-            let lists = await CodexLists.read(for: request.folder, through: connection)
+            let lists = await CodexLists.read(for: request.runFolder, through: connection)
             let method = request.resumeSessionID != nil ? "thread/resume"
                 : request.copiedSessionID != nil ? "thread/fork" : "thread/start"
             let mode = try CodexOpeningMode(request, resume, lists)
@@ -97,7 +97,7 @@ actor CodexLiveSession: LiveSession {
         self.drift = drift
         self.cliVersion = cliVersion
         self.threadID = threadID
-        self.folder = request.folder
+        self.folder = request.runFolder
         self.hasNoFolder = request.hasNoFolder
         instructions = Self.instructions(request, lists)
         self.lists = lists
@@ -128,7 +128,9 @@ actor CodexLiveSession: LiveSession {
         -> JSONValue {
         var params: [String: JSONValue] = request.resumeSessionID.map {
             ["threadId": .string($0), "excludeTurns": true]
-        } ?? ["cwd": .string(request.folder.path)]
+        } ?? ["cwd": .string(request.runFolder.path)]
+        // Else the thread comes back in the folder that is gone.
+        if let standIn = request.standInFolder { params["cwd"] = .string(standIn.path) }
         if request.resumeSessionID == nil, let copied = request.copiedSessionID {
             params["threadId"] = .string(copied)
             params["lastTurnId"] = lastTurn.map(JSONValue.string)
@@ -140,7 +142,7 @@ actor CodexLiveSession: LiveSession {
         // See docs/notes/implementation-notes.md#codex-sessions
         let isCopy = request.resumeSessionID == nil && request.copiedSessionID != nil
         if !isCopy, !request.extraFolders.isEmpty || !request.droppedFolders.isEmpty {
-            params["runtimeWorkspaceRoots"] = .array(([request.folder] + request.extraFolders).map { .string($0.path) })
+            params["runtimeWorkspaceRoots"] = .array(([request.runFolder] + request.extraFolders).map { .string($0.path) })
         }
         params["developerInstructions"] = .string(instructions)
         return .object(params.merging(mode.fields) { $1 })

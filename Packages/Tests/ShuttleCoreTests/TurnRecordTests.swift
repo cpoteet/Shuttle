@@ -28,7 +28,7 @@ struct TurnRecordTests {
                                  input: nil), result: nil),
             editItem("e4", FileChange(path: "/p/a.swift", isNewFile: true, hunks: [a2])),
         ]
-        let files = ChangedFiles.collect(items, in: nil)
+        let files = ChangedFiles.collect(items, in: [])
         #expect(files == [
             FileChange(path: "/p/a.swift", isNewFile: false, hunks: [a1, a2]),
             FileChange(path: "/p/b.swift", isNewFile: true, hunks: [b]),
@@ -38,7 +38,7 @@ struct TurnRecordTests {
     }
 
     @Test func noChangesCollectNothing() {
-        #expect(ChangedFiles.collect([.assistant(id: "m#0", text: "hi"), editItem("e1", nil)], in: nil).isEmpty)
+        #expect(ChangedFiles.collect([.assistant(id: "m#0", text: "hi"), editItem("e1", nil)], in: []).isEmpty)
     }
 
     private func command(_ id: String, _ changes: [FileChange]) -> ThreadItem {
@@ -60,12 +60,12 @@ struct TurnRecordTests {
             command("c2", [change("/p/b", .totals(added: 3, removed: 4)), change("/p/c", .unknown),
                            change("/p/scratch", isDeleted: true, .totals(added: 0, removed: 9))]),
         ]
-        let shown = ChangedFiles.shown(items, in: nil)
+        let shown = ChangedFiles.shown(items, in: [])
         #expect(shown.map(\.path) == ["/p/a", "/p/b", "/p/c"])
         #expect(shown.map(\.isFromCommand) == [false, true, true])
         #expect(shown.map(\.added) == [2, 4, 0] && shown.map(\.removed) == [1, 4, 0])
         #expect(shown[2].lineCount == .unknown)
-        #expect(ChangedFiles.collect(items, in: nil) == [edit])
+        #expect(ChangedFiles.collect(items, in: []) == [edit])
     }
 
     @Test(arguments: [
@@ -81,7 +81,7 @@ struct TurnRecordTests {
         ("/tmp/rig2/x.sh", "/tmp/rig", true),
     ])
     func scratchIsATemporaryFolderOutsideTheSessions(_ path: String, _ folder: String, _ isScratch: Bool) {
-        #expect(ChangedFiles.isScratch(path, outside: URL(fileURLWithPath: folder)) == isScratch)
+        #expect(ChangedFiles.isScratch(path, outside: [URL(fileURLWithPath: folder)]) == isScratch)
     }
 
     @Test func scratchFilesAreNotShown() {
@@ -89,8 +89,8 @@ struct TurnRecordTests {
         let scratch = FileChange(path: "/private/tmp/s/spike.swift", isNewFile: true, hunks: [])
         let items = [editItem("e", edit), editItem("s", scratch),
                      command("c", [change("/tmp/out.txt", .totals(added: 2, removed: 0))])]
-        #expect(ChangedFiles.shown(items, in: URL(fileURLWithPath: "/p")) == [edit])
-        #expect(ChangedFiles.shown(Array(items.dropFirst()), in: URL(fileURLWithPath: "/p")).isEmpty)
-        #expect(ChangedFiles.collect(items, in: URL(fileURLWithPath: "/p")) == [edit])
+        #expect(ChangedFiles.shown(items, in: [URL(fileURLWithPath: "/p")]) == [edit])
+        #expect(ChangedFiles.shown(Array(items.dropFirst()), in: [URL(fileURLWithPath: "/p")]).isEmpty)
+        #expect(ChangedFiles.collect(items, in: [URL(fileURLWithPath: "/p")]) == [edit])
     }
 }

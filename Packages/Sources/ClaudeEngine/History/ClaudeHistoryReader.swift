@@ -41,14 +41,19 @@ struct ClaudeHistoryReader {
     private var localOutputs = 0
     /// The model of the last assistant line, which the session ran when it was left.
     private var lastModel: String?
+    private var lastPlace: String?
+    private let folder: URL?
+    private var worktrees: [String: URL?] = [:]
+    private var moves: [URL?] = [nil]
     /// The entry of a user message that is still its turn's last row, which an `attachment` line adds to.
     private var chipTarget: Int?
     private var rewound: Set<String> = []
     private let decoder = JSONDecoder()
 
-    private init(mode: Mode, replaysChecklist: Bool, startedBy: (id: String, title: String)? = nil,
+    private init(mode: Mode, folder: URL? = nil, replaysChecklist: Bool, startedBy: (id: String, title: String)? = nil,
                  localSession: @escaping ClaudePeers.LocalLookup = { _ in nil }) {
         self.mode = mode
+        self.folder = folder
         self.startedBy = startedBy
         mapper = ClaudeEventMapper(localSession: localSession)
         checklist = replaysChecklist ? ClaudeChecklistReplay() : nil
@@ -56,17 +61,18 @@ struct ClaudeHistoryReader {
 
     /// `storedChecklist`, the CLI's own copy, wins over the list the history's checklist calls rebuild.
     /// `localSession` finds a session the desktop app names by its own id.
-    static func entries(from data: Data, storedChecklist: Checklist? = nil,
+    static func entries(from data: Data, folder: URL? = nil, storedChecklist: Checklist? = nil,
                         startedBy: (id: String, title: String)? = nil,
                         localSession: @escaping ClaudePeers.LocalLookup = { _ in nil }) -> [HistoryEntry] {
-        var reader = ClaudeHistoryReader(mode: .session, replaysChecklist: storedChecklist == nil,
+        var reader = ClaudeHistoryReader(mode: .session, folder: folder, replaysChecklist: storedChecklist == nil,
                                          startedBy: startedBy, localSession: localSession)
         reader.readAll(data)
         if let model = reader.lastModel { reader.entries.append(.event(.modelChanged(model))) }
         if let checklist = storedChecklist ?? reader.checklist?.checklist {
             reader.entries.append(.event(.checklist(checklist)))
         }
-        return reader.entries
+        // First, so that the changes made there count.
+        return reader.moves.dropFirst().map { .event(.worktreeChanged($0)) } + reader.entries
     }
 
     /// A subagent's transcript as a thread; its first user line is the subagent's prompt.
@@ -193,6 +199,7 @@ struct ClaudeHistoryReader {
         guard !head.isMeta || head.isPeerMessage, mode == .transcript || !head.isSidechain else { return }
         if let id = head.uuid, rewound.contains(id) { return }
         guard mode == .session || head.type == "user" || head.type == "assistant" else { return }
+        if let place = head.place, place != lastPlace { note(place) }
         switch head.type {
         case "user":
             let line = Self.classify(head, acceptsSidechain: mode == .transcript)
@@ -283,6 +290,14 @@ struct ClaudeHistoryReader {
         default:
             break
         }
+    }
+
+    private mutating func note(_ place: String) {
+        lastPlace = place
+        guard let folder else { return }
+        let worktree = worktrees[place] ?? GitCheckout.worktree(at: URL(fileURLWithPath: place), for: folder)
+        worktrees[place] = .some(worktree)
+        if worktree != moves.last { moves.append(worktree) }
     }
 
     /// Only thread rows are kept: turns are the reader's, since history has no `result` lines.
@@ -566,6 +581,8 @@ private struct HistoryLine: Decodable {
     let subtype: String?
     let uuid: String?
     let timestamp: Date?
+    /// The folder the agent was in.
+    let place: String?
     let isSidechain: Bool
     let isMeta: Bool
     let isCompactSummary: Bool
@@ -595,6 +612,7 @@ private struct HistoryLine: Decodable {
         subtype = container.lenient(String.self, forKey: .subtype)
         uuid = container.lenient(String.self, forKey: .uuid)
         timestamp = container.lenient(String.self, forKey: .timestamp).flatMap(WireTimestamp.parse)
+        place = container.lenient(String.self, forKey: .cwd)
         isSidechain = container.lenient(Bool.self, forKey: .isSidechain) ?? false
         isMeta = container.lenient(Bool.self, forKey: .isMeta) ?? false
         isCompactSummary = container.lenient(Bool.self, forKey: .isCompactSummary) ?? false
@@ -618,7 +636,7 @@ private struct HistoryLine: Decodable {
     }
     enum CodingKeys: String, CodingKey {
         case type, subtype, uuid, timestamp, isSidechain, isMeta, isCompactSummary, turnOrigin, origin, content, message
-        case attachment
+        case attachment, cwd
     }
 
     /// An image or document block; its data is decoded only when the reader builds the attachment.

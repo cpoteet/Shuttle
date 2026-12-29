@@ -91,6 +91,12 @@ public struct TaskItem: Sendable, Equatable, Identifiable, Codable {
 @MainActor @Observable
 public final class SessionModel {
     public let folder: URL?
+    /// The worktree the agent moved into.
+    public internal(set) var worktree: URL? { didSet { noteFolder() } }
+    /// The repository's main folder, while the session's own, a worktree, is gone.
+    public internal(set) var standInFolder: URL? { didSet { noteFolder() } }
+    /// Where the agent works now, then where it worked before.
+    public private(set) var folders: [URL]
     public internal(set) var sessionID: String?
     public internal(set) var model: String?
     public internal(set) var permissionMode: String?
@@ -175,7 +181,13 @@ public final class SessionModel {
     /// `now` dates a task's end when the engine did not report one; tests pass a fixed clock.
     public init(folder: URL? = nil, now: @escaping @Sendable () -> Date = Date.init) {
         self.folder = folder
+        folders = [folder].compactMap(\.self)
         self.now = now
+    }
+
+    private func noteFolder() {
+        guard let current = worktree ?? standInFolder ?? folder, current != folders.first else { return }
+        folders = [current] + folders.filter { $0 != current }
     }
 
     /// `clearsError: false` keeps an error that explains why the session ended.
@@ -347,7 +359,7 @@ public final class SessionModel {
     }
 
     func changedFiles(of turn: TurnRecord) -> [FileChange] {
-        ChangedFiles.shown(items(of: turn), in: folder)
+        ChangedFiles.shown(items(of: turn), in: folders)
     }
 
     func seed(_ request: SessionRequest) {
@@ -555,6 +567,9 @@ public final class SessionModel {
         case .extraFoldersChanged(let folders):
             extraFolders = folders
 
+        case .worktreeChanged(let folder):
+            if worktree != folder { worktree = folder }
+
         case .commandOutput(let id, let text):
             upsert(.commandOutput(id: id, text: text))
 
@@ -691,7 +706,7 @@ public final class SessionModel {
 
     private func countLines(of changes: [FileChange], replacing earlier: [FileChange] = []) {
         for (files, sign) in [(changes, 1), (earlier, -1)] {
-            for file in files where !ChangedFiles.isScratch(file.path, outside: folder) {
+            for file in files where !ChangedFiles.isScratch(file.path, outside: folders) {
                 stats.linesAdded += sign * file.added
                 stats.linesRemoved += sign * file.removed
             }

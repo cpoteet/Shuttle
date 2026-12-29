@@ -170,6 +170,8 @@ public struct SessionRequest: Sendable, Equatable {
     public var droppedFolders: [URL]
     /// `folder` is then only where the process runs.
     public var hasNoFolder: Bool
+    /// Where the agent runs while `folder`, a worktree, is gone. Set only while opening.
+    public var standInFolder: URL?
     /// nil gives the session nothing to do with others. Set only while opening.
     public var familyRole: FamilyRole?
     /// What other sessions call it; nil leaves that to the agent. Set only while opening.
@@ -204,6 +206,8 @@ public struct SessionRequest: Sendable, Equatable {
         self.toolServers = toolServers
         self.offToolServers = offToolServers
     }
+
+    public var runFolder: URL { standInFolder ?? folder }
 }
 
 /// A nil field is one the engine can't say.
@@ -273,9 +277,11 @@ public protocol AgentEngine: Sendable {
     /// The CLI in use and its version; nil when it isn't installed.
     func installation() async -> EngineInstallation?
     /// What a session with saved history opens with where the request names nothing; nil when the engine can't say.
+    /// `folder` is where the session would open.
     func resumeSettings(of sessionID: String, in folder: URL) async -> ResumeSettings?
     /// Like the mode in `resumeSettings`, for an engine that must ask its agent first; shown, and never copied.
-    func modeInEffect(of sessionID: String, in folder: URL) async -> String?
+    /// `runFolder` is where the session would open, which isn't `folder` when that is gone.
+    func modeInEffect(of sessionID: String, in folder: URL, runFolder: URL) async -> String?
     /// How to show a mode id the catalog may not list; nil for an id the engine doesn't know.
     func modeOption(for id: String) -> PermissionModeOption?
     /// What a new session in the home folder would use, with `model` when given; nil when the agent can't be asked.
@@ -302,7 +308,7 @@ extension AgentEngine {
     public func advisory() async -> String? { nil }
     public func installation() async -> EngineInstallation? { nil }
     public func resumeSettings(of sessionID: String, in folder: URL) async -> ResumeSettings? { nil }
-    public func modeInEffect(of sessionID: String, in folder: URL) async -> String? { nil }
+    public func modeInEffect(of sessionID: String, in folder: URL, runFolder: URL) async -> String? { nil }
     public func modeOption(for id: String) -> PermissionModeOption? { nil }
     public func defaultsInEffect(model: String?) async -> SessionDefaults? { nil }
     public func cliChanged() async {}

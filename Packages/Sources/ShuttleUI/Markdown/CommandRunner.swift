@@ -20,7 +20,7 @@ final class CommandRunner {
     }
 
     func latest(_ command: String) -> CommandRun? {
-        place.flatMap { runs.latest(command, session: $0.session) }
+        place.flatMap { runs.latest(command, in: $0.folder, session: $0.session) }
     }
 
     func run(_ command: String) {

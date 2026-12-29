@@ -59,11 +59,16 @@ struct ClaudeEventMapper {
     // See docs/notes/implementation-notes.md#plan-usage-from-the-cli
     private var planName: String?
 
+    // See docs/notes/implementation-notes.md#worktrees
+    private let folder: URL?
+    private var lastPlace: String?
+
     private var peers: ClaudePeers
 
     /// `projectDirectory` is the CLI's projects folder for the session's folder; without it no transcript is named.
-    init(projectDirectory: URL? = nil, sessionsRoot: URL? = nil,
+    init(folder: URL? = nil, projectDirectory: URL? = nil, sessionsRoot: URL? = nil,
          localSession: @escaping ClaudePeers.LocalLookup = { _ in nil }) {
+        self.folder = folder
         self.projectDirectory = projectDirectory
         peers = ClaudePeers(sessionsRoot: sessionsRoot, localSession: localSession)
     }
@@ -168,7 +173,7 @@ struct ClaudeEventMapper {
                 events.append(.sessionStarted(id: sessionID, model: line.model))
                 if let mode = line.permissionMode { events.append(.permissionModeChanged(mode)) }
             }
-            return events + sessionState(line)
+            return events + sessionState(line) + moved(to: line.cwd)
 
         case let .commandsChanged(entries):
             syncedNames = ClaudeInitialize.syncedNames(from: entries)
@@ -258,8 +263,11 @@ struct ClaudeEventMapper {
         case let .user(line):
             let blocks = savedBlocks(line)
             let lines = sessionLines(line)
+            let move = moved(to: ClaudeTools.destination(of: line, call: line.results.first.flatMap {
+                openCalls[$0.toolUseID]?.name
+            }))
             return toolResults(line).map { lines[$0.toolCallID].map(EngineEvent.sessionLine) ?? .toolResult($0) }
-                + blocks + backgroundOutput(line)
+                + blocks + backgroundOutput(line) + move
 
         case let .peerMessage(message):
             let lines = received(message.origin, text: message.text, id: message.uuid, at: message.timestamp ?? Date())
@@ -614,6 +622,13 @@ struct ClaudeEventMapper {
         case .real(let id): "\(id)#\(block)"
         case .anonymous(let line): "\(block)#anon-\(line)"
         }
+    }
+
+    /// Looks at the disk only when the CLI names another place than last time.
+    private mutating func moved(to place: String?) -> [EngineEvent] {
+        guard let folder, let place, !place.isEmpty, place != lastPlace else { return [] }
+        lastPlace = place
+        return [.worktreeChanged(GitCheckout.worktree(at: URL(fileURLWithPath: place), for: folder))]
     }
 
     /// Live, a line of its own says this; a saved session keeps only the decision, on the result.

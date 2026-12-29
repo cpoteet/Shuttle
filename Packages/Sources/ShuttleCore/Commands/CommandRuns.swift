@@ -2,11 +2,12 @@ import Foundation
 import Observation
 
 // See docs/notes/implementation-notes.md#commands-from-a-reply
-/// The last run of each command, by session.
+/// The last run of each command, by session and folder.
 @MainActor @Observable
 public final class CommandRuns {
     private struct Key: Hashable {
         let session: String
+        let folder: URL
         let command: String
     }
 
@@ -23,8 +24,8 @@ public final class CommandRuns {
 
     public var runningCount: Int { runs.values.count(where: \.isRunning) }
 
-    public func latest(_ command: String, session: String) -> CommandRun? {
-        runs[Key(session: session, command: command)]
+    public func latest(_ command: String, in folder: URL, session: String) -> CommandRun? {
+        runs[Key(session: session, folder: folder, command: command)]
     }
 
     /// The newest first.
@@ -35,7 +36,7 @@ public final class CommandRuns {
     /// The run already under way when there is one.
     @discardableResult
     public func run(_ command: String, in folder: URL, session: String) -> CommandRun {
-        let key = Key(session: session, command: command)
+        let key = Key(session: session, folder: folder, command: command)
         if let earlier = runs[key] {
             if earlier.isRunning { return earlier }
             try? FileManager.default.removeItem(at: earlier.log)

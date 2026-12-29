@@ -43,7 +43,7 @@ import Testing
                                  isEarlier: true)
             let result = ToolResult(toolCallID: "1", isError: false, outputs: [
                 .file(path: file.path, copy: copy), .file(path: "/gone/b.png", copy: copy), .file(path: "/gone/c.pdf")])
-            #expect(SentFilesView.parts(of: result, in: nil)
+            #expect(SentFilesView.parts(of: result, in: [])
                 == [.present(file), .copy(copy, name: "b.png"), .gone(name: "c.pdf")])
             let call = ToolCall(id: "1", name: "SendUserFile", kind: .sentFiles, summary: "Six directions")
             #expect(Self.height(SentFilesView(call: call, result: result)) > 120)

@@ -121,6 +121,8 @@ public final class SessionController {
     var family: (() -> (role: FamilyRole?, name: String?))?
     /// Asked at every open.
     var offToolServers: ((SessionRequest) -> Set<String>)?
+    /// The main folder of the repository `request.folder` is a worktree of.
+    var mainFolder: (() -> URL?)?
     /// A process has opened, and no message waits for it.
     var onOpened: (() -> Void)?
     /// The process went by itself or was closed, but not to come back with the next message.
@@ -165,6 +167,9 @@ public final class SessionController {
     public var isStarted: Bool { mayHaveProcess }
 
     public var bundledCatalog: EngineCatalog { engine.descriptor.bundledCatalog }
+
+    /// Where the agent works now: `request.folder`, unless it moved or that folder is gone.
+    public var workFolder: URL { model.folders.first ?? request.folder }
 
     public var permissionMode: String? { model.permissionMode ?? request.permissionMode }
 
@@ -251,6 +256,8 @@ public final class SessionController {
             opened.previousPermissionMode = modeBeneath(shownMode)
         }
         opened.offToolServers = offToolServers?(opened) ?? []
+        dropMissingFolders()
+        opened.standInFolder = model.standInFolder
         openedToolServers = opened.toolServers
         model.waitsToRestart = false
         openCount += 1
@@ -374,10 +381,13 @@ public final class SessionController {
     public func loadHistory() async {
         guard let sessionID = shownSessionID, isIdle, model.items.isEmpty else { return }
         model.sessionID = request.resumeSessionID
+        dropMissingFolders()
         do {
             let entries = try await engine.history(of: sessionID, in: request.folder)
             guard isIdle, model.items.isEmpty else { return }
             model.loadHistory(entries)
+            // A copy starts in the session's folder.
+            if request.resumeSessionID == nil { model.worktree = nil }
             if request.copyEndsBefore == nil, let copyEnd {
                 request.copyEndsBefore = try Self.message(after: copyEnd, in: entries)
             }
@@ -396,7 +406,8 @@ public final class SessionController {
 
     private func askResumeSettings(of sessionID: String) async {
         guard request.permissionMode == nil || model.model == nil || model.effort == nil,
-              let answer = await engine.resumeSettings(of: sessionID, in: request.folder) else { return }
+              let answer = await engine.resumeSettings(of: sessionID, in: model.standInFolder ?? request.folder)
+        else { return }
         resumeAnswer = answer
         guard isIdle else { return }
         if model.model == nil { resumeSettings.model = answer.model }
@@ -407,7 +418,9 @@ public final class SessionController {
 
     /// Apart from `loadHistory`, which the thread waits for. Not a `resumeAnswer`, whose mode a copy would keep.
     private func askModeInEffect(of sessionID: String) async {
-        guard wantsModeInEffect, let mode = await engine.modeInEffect(of: sessionID, in: request.folder),
+        guard wantsModeInEffect,
+              let mode = await engine.modeInEffect(of: sessionID, in: request.folder,
+                                                   runFolder: model.standInFolder ?? request.folder),
               wantsModeInEffect else { return }
         resumeSettings.permissionMode = mode
         showResumeSettings()
@@ -897,6 +910,17 @@ public final class SessionController {
     private nonisolated static func isFolder(_ url: URL) -> Bool {
         var isDirectory: ObjCBool = false
         return FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) && isDirectory.boolValue
+    }
+
+    // See docs/notes/implementation-notes.md#worktrees
+    private func dropMissingFolders() {
+        if let worktree = model.worktree, !Self.isFolder(worktree) { model.worktree = nil }
+        var standIn: URL?
+        if request.resumeSessionID != nil, let main = mainFolder?(), !Self.isFolder(request.folder),
+           Self.isFolder(main) {
+            standIn = main
+        }
+        if model.standInFolder != standIn { model.standInFolder = standIn }
     }
 
     private struct FolderInUse: LocalizedError {

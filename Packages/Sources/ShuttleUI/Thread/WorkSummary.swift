@@ -31,7 +31,7 @@ public nonisolated struct WorkSummary: Equatable, Sendable {
     }
 
     /// Edit, question and plan calls add no count of their own; edits count through their `FileChange`.
-    public init(items: [ThreadItem], durationMs: Int?, folder: URL? = nil) {
+    public init(items: [ThreadItem], durationMs: Int?, folders: [URL] = []) {
         var readPaths: Set<String> = []
         var unnamedReads = 0
         var counts: [ToolKind: Int] = [:]
@@ -45,7 +45,7 @@ public nonisolated struct WorkSummary: Equatable, Sendable {
             if let result, result.isError || result.refusedBy != nil { failures += 1 }
             gitActions += (result?.gitActions ?? []) + call.subagentGitActions
         }
-        self.init(durationMs: durationMs, edited: ChangedFiles.collect(items, in: folder),
+        self.init(durationMs: durationMs, edited: ChangedFiles.collect(items, in: folders),
                   reads: readPaths.count + unnamedReads,
                   commands: counts[.command] ?? 0, searches: counts[.search] ?? 0, fetches: counts[.fetch] ?? 0,
                   subagents: counts[.subagent] ?? 0, other: counts[.other] ?? 0, failures: failures,

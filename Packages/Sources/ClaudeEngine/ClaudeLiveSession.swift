@@ -170,8 +170,8 @@ actor ClaudeLiveSession: LiveSession {
         self.hasNoFolder = hasNoFolder
         self.contextTimeout = contextTimeout
         self.contextClock = contextClock
-        self.mapper = ClaudeEventMapper(projectDirectory: projectDirectory, sessionsRoot: sessionsRoot,
-                                        localSession: localSession)
+        self.mapper = ClaudeEventMapper(folder: hasNoFolder ? nil : folder, projectDirectory: projectDirectory,
+                                        sessionsRoot: sessionsRoot, localSession: localSession)
         self.familyTools = familyRole.map(ClaudeFamilyTools.init)
         let fastModeLine = initializes && purpose == .session && fastMode == true
             ? try? ClaudeControl.requestLine(id: "shuttle-1", .setFastMode(true)) : nil

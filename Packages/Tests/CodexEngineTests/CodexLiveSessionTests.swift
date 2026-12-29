@@ -796,6 +796,14 @@ import Testing
         }
     }
 
+    /// Without the `cwd` the thread comes back in the folder that is gone.
+    @Test func aThreadWhoseWorktreeIsGoneResumesInTheMainFolder() async throws {
+        let harness = try await Harness.open(Self.request(resume: Harness.threadID) {
+            $0.standInFolder = URL(fileURLWithPath: "/tmp/main")
+        }, thread: [:])
+        #expect(await harness.requests("thread/resume").map { $0["cwd"] } == ["/tmp/main"])
+    }
+
     /// For what the resume leaves behind.
     @Test func aDroppedFolderTheAnswerStillHasIsTakenOut() async throws {
         let harness = try await Self.reopen(dropped: ["/tmp/b/"], thread: Self.workspaceThread(

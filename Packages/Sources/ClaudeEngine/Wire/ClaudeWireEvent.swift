@@ -207,6 +207,7 @@ struct WireServerState: Decodable {
 /// Each field is nil when missing or unreadable.
 struct WireInit: Decodable {
     var session_id: String?
+    var cwd: String?
     var model: String?
     var permissionMode: String?
     var fast_mode_state: String?
@@ -219,6 +220,7 @@ struct WireInit: Decodable {
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         session_id = container.lenient(String.self, forKey: .session_id)
+        cwd = container.lenient(String.self, forKey: .cwd)
         model = container.lenient(String.self, forKey: .model)
         permissionMode = container.lenient(String.self, forKey: .permissionMode)
         fast_mode_state = container.lenient(String.self, forKey: .fast_mode_state)
@@ -229,7 +231,7 @@ struct WireInit: Decodable {
         mcp_servers = container.lossyArray(of: WireServerState.self, forKey: .mcp_servers)?.elements
     }
     enum CodingKeys: String, CodingKey {
-        case session_id, model, permissionMode, fast_mode_state, fast_mode_disabled_reason, additional_directories,
+        case session_id, cwd, model, permissionMode, fast_mode_state, fast_mode_disabled_reason, additional_directories,
              slash_commands, claude_code_version, mcp_servers
     }
 }

@@ -35,7 +35,7 @@ final class OutputsCollector {
 
     /// What a reply hands over can change with the files and edits around it, so it is read again after each turn.
     private struct Moment: Equatable {
-        let folder: URL?
+        let folders: [URL]
         let sentCount: Int
         let isRunning: Bool
     }
@@ -47,9 +47,9 @@ final class OutputsCollector {
     private var foundTitles: [String: String] = [:]
     private var readSearches: Set<String> = []
 
-    func collect(_ items: [ThreadItem], folder: URL?, isRunning: Bool = false) -> Outputs {
+    func collect(_ items: [ThreadItem], folders: [URL], isRunning: Bool = false) -> Outputs {
         let sentCount = items.count { if case .user = $0 { true } else { false } }
-        let moment = Moment(folder: folder, sentCount: sentCount, isRunning: isRunning)
+        let moment = Moment(folders: folders, sentCount: sentCount, isRunning: isRunning)
         if moment != self.moment {
             self.moment = moment
             readReplies = [:]
@@ -65,11 +65,11 @@ final class OutputsCollector {
             switch item {
             case .assistant(let id, let text):
                 guard item.id != unfinishedID else { continue }
-                let found = outputs(ofReply: id, text, folder: folder, work: work, before: nextSent)
+                let found = outputs(ofReply: id, text, folders: folders, work: work, before: nextSent)
                 all.files += found.files
                 all.links += found.links
             case .tool(let call, let result?) where !result.isError:
-                all.files += files(of: call, result, folder: folder)
+                all.files += files(of: call, result, folders: folders)
                 readTitles(of: call, result)
             case .user(let message):
                 nextSent = message.sentAt ?? nextSent
@@ -135,14 +135,14 @@ final class OutputsCollector {
 
     // MARK: - Tools
 
-    private func files(of call: ToolCall, _ result: ToolResult, folder: URL?) -> [OutputItem] {
+    private func files(of call: ToolCall, _ result: ToolResult, folders: [URL]) -> [OutputItem] {
         guard call.kind == .image || result.fileChange?.isNewFile == true || !result.outputs.isEmpty else { return [] }
         if let read = readResults[call.id] { return read }
         var found: [OutputItem] = []
         if call.kind == .image {
             found += result.images.compactMap { image in image.fileURL.map { OutputItem(url: $0, title: image.name) } }
         }
-        if let change = result.fileChange, change.isNewFile, let file = LocalFile.resolve(change.path, in: folder),
+        if let change = result.fileChange, change.isNewFile, let file = LocalFile.resolve(change.path, in: folders),
            LocalFile.isDocument(file) {
             found.append(Self.item(file))
         }
@@ -150,7 +150,7 @@ final class OutputsCollector {
             switch output {
             case .file(let path, let copy):
                 let name = (path as NSString).lastPathComponent
-                if let file = LocalFile.resolve(path, in: folder) {
+                if let file = LocalFile.resolve(path, in: folders) {
                     found.append(Self.item(file))
                 } else if let picture = copy?.picture.fileURL {
                     found.append(OutputItem(url: picture, title: name, isEarlier: copy?.isEarlier == true,
@@ -170,16 +170,16 @@ final class OutputsCollector {
 
     // MARK: - Replies
 
-    private func outputs(ofReply id: String, _ text: String, folder: URL?, work: Work,
+    private func outputs(ofReply id: String, _ text: String, folders: [URL], work: Work,
                          before end: Date?) -> Outputs {
         let length = text.utf8.count
         if let read = readReplies[id], read.length == length { return read.outputs }
-        let outputs = Self.read(text, folder: folder) { !LocalFile.isText($0) || work.made($0, before: end) }
+        let outputs = Self.read(text, folders: folders) { !LocalFile.isText($0) || work.made($0, before: end) }
         readReplies[id] = Read(length: length, outputs: outputs)
         return outputs
     }
 
-    private static func read(_ text: String, folder: URL?, isMade: (URL) -> Bool) -> Outputs {
+    private static func read(_ text: String, folders: [URL], isMade: (URL) -> Bool) -> Outputs {
         var outputs = Outputs()
         guard text.contains("](") || text.contains("://") else { return outputs }
         let prose = blanking(codeBlock, in: text)
@@ -189,7 +189,7 @@ final class OutputsCollector {
             let place = NSRange(range, in: prose)
             bare.replaceCharacters(in: place, with: String(repeating: " ", count: place.length))
             if LocalFile.isReference(link.destination) {
-                if !LocalFile.namesALine(link.destination), let file = LocalFile.resolve(link.destination, in: folder),
+                if !LocalFile.namesALine(link.destination), let file = LocalFile.resolve(link.destination, in: folders),
                    LocalFile.isHandedOver(file), isMade(file) { outputs.files.append(item(file)) }
             } else if let url = webURL(link.destination) {
                 let words = link.title.replacing(/[*`]/, with: "").trimmingCharacters(in: .whitespaces)

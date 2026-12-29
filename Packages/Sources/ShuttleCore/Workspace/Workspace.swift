@@ -7,13 +7,19 @@ public struct Project: Identifiable, Codable, Equatable, Sendable {
     public var name: String
     // See docs/notes/implementation-notes.md#folder-threads
     public var thread: FolderThread?
+    /// The repository's main folder, when `folder` is a worktree of it. Kept once the worktree is gone.
+    public var mainFolder: URL?
 
-    public init(id: UUID = UUID(), folder: URL, name: String, thread: FolderThread? = nil) {
+    public init(id: UUID = UUID(), folder: URL, name: String, thread: FolderThread? = nil, mainFolder: URL? = nil) {
         self.id = id
         self.folder = folder
         self.name = name
         self.thread = thread
+        self.mainFolder = mainFolder
     }
+
+    /// What the sidebar calls it; a worktree says whose it is.
+    public var label: String { mainFolder.map { "\($0.lastPathComponent) · \(name)" } ?? name }
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -21,6 +27,7 @@ public struct Project: Identifiable, Codable, Equatable, Sendable {
         folder = try container.decode(URL.self, forKey: .folder)
         name = try container.decode(String.self, forKey: .name)
         thread = try? container.decodeIfPresent(FolderThread.self, forKey: .thread)
+        mainFolder = try? container.decodeIfPresent(URL.self, forKey: .mainFolder)
     }
 }
 
@@ -392,12 +399,38 @@ public final class Workspace {
         if Self.sameText(real, noFolder.folder) { return noFolder }
         if let existing = projects.first(where: { Self.samePath($0.folder, folder) }) { return existing }
         let project = Project(folder: folder, name: folder.lastPathComponent,
-                              thread: .leastUsed(in: projects.compactMap(\.thread)))
+                              thread: .leastUsed(in: projects.compactMap(\.thread)),
+                              mainFolder: Self.mainFolder(of: folder))
         projects.append(project)
         save()
         rebuildSessions()
         resolveHistoryDirectories(of: [project.id], engines: engineOrder)
         return project
+    }
+
+    private nonisolated static func mainFolder(of folder: URL) -> URL? {
+        GitCheckout(containing: folder).flatMap { $0.isWorktree && $0.isAt(folder) ? $0.main : nil }
+    }
+
+    // See docs/notes/implementation-notes.md#worktrees
+    func noteWorktrees() async {
+        let found = await Self.mainFolders(of: projects.map(\.folder))
+        var changed = projects
+        for index in changed.indices {
+            if let main = found[changed[index].folder] { changed[index].mainFolder = main }
+        }
+        guard changed != projects else { return }
+        projects = changed
+        save()
+    }
+
+    /// No entry for a folder that is gone.
+    @concurrent
+    private nonisolated static func mainFolders(of folders: [URL]) async -> [URL: URL?] {
+        folders.reduce(into: [:]) { found, folder in
+            guard FileManager.default.fileExists(atPath: folder.path(percentEncoded: false)) else { return }
+            found[folder] = .some(mainFolder(of: folder))
+        }
     }
 
     public func canRemoveProject(_ id: UUID) -> Bool {
@@ -579,6 +612,16 @@ public final class Workspace {
     }
 
     /// The color of the project at `folder`; nil when there is none.
+    /// What to call the folder the session works in, where that isn't the folder's own name.
+    public func folderLabel(of ref: SessionRef) -> String? {
+        guard let project = projects.first(where: { $0.id == ref.projectID }) else { return nil }
+        let model = controllers[SessionKey(ref)]?.controller.model
+        if let worktree = model?.worktree {
+            return "\((project.mainFolder ?? project.folder).lastPathComponent) · \(worktree.lastPathComponent)"
+        }
+        return model?.standInFolder == nil && project.mainFolder != nil ? project.label : nil
+    }
+
     public func thread(of folder: URL) -> FolderThread? {
         projects.first { Self.samePath($0.folder, folder) }?.thread
     }
@@ -1096,6 +1139,7 @@ public final class Workspace {
         controller.model.catalog = catalog(for: ref.engine, folder: controller.request.folder)
         observeFamily(controller, ref: ref)
         controller.offToolServers = { [weak self] in self?.offToolServers(for: ref.engine, $0) ?? [] }
+        controller.mainFolder = { [weak self] in self?.projects.first { $0.id == ref.projectID }?.mainFolder }
         controller.onOpened = { [weak self, weak controller] in
             if controller?.model.waitsToRestart == true { Task { await self?.suspendOutdatedSessions() } }
         }

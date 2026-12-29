@@ -86,6 +86,15 @@ struct FolderActionsTests {
         #expect(items.recent.map(\.lastPathComponent) == ["p1", "p2", "p3", "p4", "p5"])
     }
 
+    @Test func aWorktreeIsNamedWithItsProject() {
+        let items = FolderMenuItems(folder: Self.folder, label: "Shuttle · fix-login", place: .folder, extraFolders: [],
+                                    recentFolders: [], isUnsent: false, home: Self.home)
+        #expect(items.name == "Shuttle · fix-login")
+        #expect(items.path == "~/Documents/Claude/Clarc")
+        #expect(FolderMenuItems(folder: Self.folder, label: "Shuttle · fix-login", place: .noFolder, extraFolders: [],
+                                recentFolders: [], isUnsent: false).name == "No folder")
+    }
+
     @Test func onlyFoldersInTheSidebarHaveAColor() {
         let own = URL(fileURLWithPath: "/work/own", isDirectory: true)
         let items = FolderMenuItems(folder: Self.folder, place: .folder, extraFolders: [],

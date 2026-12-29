@@ -494,7 +494,7 @@ private final class HistoryEngine: AgentEngine {
     }
     var isAskedForResumeMode: Bool { resumeModeCalls.withLock { $0 > 0 } }
     var modeInEffectReadings: Int { modeInEffectCalls.withLock { $0 } }
-    func modeInEffect(of sessionID: String, in folder: URL) async -> String? {
+    func modeInEffect(of sessionID: String, in folder: URL, runFolder: URL) async -> String? {
         modeInEffectCalls.withLock { $0 += 1 }
         if let modeInEffectGate { for await _ in modeInEffectGate {} }
         return modeInEffect

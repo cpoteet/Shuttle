@@ -24,13 +24,13 @@ public struct TurnRecord: Sendable, Equatable, Identifiable {
 
 public enum ChangedFiles {
     // See docs/notes/implementation-notes.md#changes-made-by-commands
-    public static func shown(_ items: [ThreadItem], in folder: URL?) -> [FileChange] {
+    public static func shown(_ items: [ThreadItem], in folders: [URL]) -> [FileChange] {
         var order: [String] = []
         var merged: [String: FileChange] = [:]
         for item in items {
             guard case .tool(_, let result?) = item else { continue }
             for change in (result.fileChange.map { [$0] } ?? []) + result.commandChanges
-            where !isScratch(change.path, outside: folder) {
+            where !isScratch(change.path, outside: folders) {
                 guard let earlier = merged[change.path] else {
                     order.append(change.path)
                     merged[change.path] = change
@@ -48,12 +48,13 @@ public enum ChangedFiles {
     }
 
     // See docs/notes/implementation-notes.md#scratch-files
-    public static func isScratch(_ path: String, outside folder: URL?) -> Bool {
+    public static func isScratch(_ path: String, outside folders: [URL]) -> Bool {
         let path = withoutPrivate(path)
         guard ["/tmp/", "/var/tmp/", "/var/folders/"].contains(where: path.hasPrefix) else { return false }
-        guard let folder else { return true }
-        let root = withoutPrivate(folder.path)
-        return !path.hasPrefix(root.hasSuffix("/") ? root : root + "/")
+        return !folders.contains { folder in
+            let root = withoutPrivate(folder.path)
+            return path.hasPrefix(root.hasSuffix("/") ? root : root + "/")
+        }
     }
 
     private static func withoutPrivate(_ path: String) -> Substring {
@@ -61,12 +62,12 @@ public enum ChangedFiles {
     }
 
     /// Only what the agent's own edits changed.
-    public static func collect(_ items: [ThreadItem], in folder: URL?) -> [FileChange] {
+    public static func collect(_ items: [ThreadItem], in folders: [URL]) -> [FileChange] {
         var order: [String] = []
         var merged: [String: FileChange] = [:]
         for item in items {
             guard case .tool(_, let result) = item, let change = result?.fileChange,
-                  !isScratch(change.path, outside: folder) else { continue }
+                  !isScratch(change.path, outside: folders) else { continue }
             if let earlier = merged[change.path] {
                 merged[change.path] = FileChange(path: change.path, isNewFile: earlier.isNewFile,
                                                  hunks: earlier.hunks + change.hunks)

@@ -540,7 +540,7 @@ private struct SectionHeader: View {
         if project.id == Project.noFolderID {
             header(newSession: "New session without a folder")
         } else {
-            header(newSession: "New session in \(project.name)")
+            header(newSession: "New session in \(project.label)")
                 .help(project.folder.path(percentEncoded: false))
         }
     }
@@ -560,7 +560,7 @@ private struct SectionHeader: View {
             Button(action: onToggle) {
                 HStack(spacing: SidebarMetrics.iconGap) {
                     ThreadMark(thread: project.thread ?? .navy)
-                    Text(verbatim: project.name)
+                    Text(verbatim: project.label)
                         .font(.heading(TypeSize.body))
                         .lineLimit(1)
                         .truncationMode(.tail)

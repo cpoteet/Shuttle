@@ -17,10 +17,22 @@ import Testing
         try body(folder)
     }
 
+    @Test func aFileIsFoundInTheFirstFolderThatHasIt() throws {
+        try Self.withFiles(["now/both.md", "before/both.md", "before/old.md"]) { folder in
+            let folders = ["now", "before"].map { folder.appending(path: $0, directoryHint: .isDirectory) }
+            func found(_ name: String) -> String? {
+                LocalFile.resolve(name, in: folders)?.deletingLastPathComponent().lastPathComponent
+            }
+            #expect(found("both.md") == "now")
+            #expect(found("old.md") == "before")
+            #expect(found("none.md") == nil)
+        }
+    }
+
     @Test func aPathIsFoundAsAgentsWriteIt() throws {
         try Self.withFiles(["a.mp4", "My Film (1).mp4", "src/foo.swift", "100%.txt"]) { folder in
             func found(_ destination: String) -> String? {
-                LocalFile.resolve(destination, in: folder)
+                LocalFile.resolve(destination, in: [folder])
                     .map { String($0.path.dropFirst(folder.path.count + 1)) }
             }
             #expect(found(folder.path + "/a.mp4") == "a.mp4")
@@ -86,7 +98,7 @@ import Testing
         try Self.withFiles(["a.mp4", "run.sh"]) { folder in
             var done: [String] = []
             let opener = LocalFileOpener { done.append(($1 ? "open " : "show ") + $0.lastPathComponent) }
-            opener.folder = folder
+            opener.folders = [folder]
             #expect(opener.handle(URL(string: "a.mp4")!))
             #expect(opener.handle(folder.appending(path: "run.sh")))
             #expect(done == ["open a.mp4", "show run.sh"])

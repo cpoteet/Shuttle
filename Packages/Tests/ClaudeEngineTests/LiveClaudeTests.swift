@@ -769,14 +769,19 @@ import UniformTypeIdentifiers
         let folder = try Self.freshScratchFolder(run: "p3-live", "worktree")
         try Self.makeRepository(in: folder)
         var sessionID: String?
+        var worktree: URL?
         try await withLiveSession("worktree", SessionRequest(folder: folder, model: "haiku", permissionMode: "auto"),
                                   extraArguments: ["--allowedTools", "EnterWorktree"]) { session, log in
             let turn = try await Self.runTurn(session, log, "Use the EnterWorktree tool with the name probe. "
                 + "Then reply with exactly: entered", decide: Self.unexpected)
             #expect(turn.outcome == .completed)
             sessionID = log.events.lazy.compactMap { if case .sessionStarted(let id, _) = $0 { id } else { nil } }.first
+            worktree = log.events.compactMap { if case .worktreeChanged(let to) = $0 { to } else { nil } }.last
         }
+        #expect(worktree?.lastPathComponent == "probe")
         let id = try #require(sessionID)
+        #expect(try await ClaudeEngine(executableOverride: Self.executable).history(of: id, in: folder)
+            .contains(.event(.worktreeChanged(worktree))))
         let file = try #require(ClaudeProjectDirectory.sessionFiles(for: folder, root: ClaudeEngine.defaultProjectsRoot)
             .first { $0.id == id })
         let directory = file.url.deletingLastPathComponent().lastPathComponent
@@ -916,7 +921,7 @@ import UniformTypeIdentifiers
                 }.first
             }
             let id = try #require(sessionID)
-            let shown = try #require(await engine.modeInEffect(of: id, in: folder))
+            let shown = try #require(await engine.modeInEffect(of: id, in: folder, runFolder: folder))
             #expect((shown == "plan") == (mode == "plan"), "last used in \(mode), shown \(shown)")
             let resumed = try await engine.open(SessionRequest(folder: folder, resumeSessionID: id))
             let log = EventLog(resumed.events)

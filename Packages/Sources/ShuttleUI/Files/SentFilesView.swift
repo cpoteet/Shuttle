@@ -12,12 +12,12 @@ struct SentFilesView: View {
 
     let call: ToolCall
     let result: ToolResult
-    @Environment(\.sessionFolder) private var folder
+    @Environment(\.sessionFolders) private var folders
 
-    static func parts(of result: ToolResult, in folder: URL?) -> [Part] {
+    static func parts(of result: ToolResult, in folders: [URL]) -> [Part] {
         result.outputs.compactMap { output in
             guard case .file(let path, let copy) = output else { return nil }
-            if let file = LocalFile.resolve(path, in: folder) { return .present(file) }
+            if let file = LocalFile.resolve(path, in: folders) { return .present(file) }
             let name = (path as NSString).lastPathComponent
             return copy.map { .copy($0, name: name) } ?? .gone(name: name)
         }
@@ -25,7 +25,7 @@ struct SentFilesView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            ForEach(Array(Self.parts(of: result, in: folder).enumerated()), id: \.offset) { _, part in
+            ForEach(Array(Self.parts(of: result, in: folders).enumerated()), id: \.offset) { _, part in
                 view(of: part)
             }
             if call.summary != call.name {

@@ -185,7 +185,7 @@ public struct ThreadView: View {
 
     private func rowView(_ row: ThreadRow, place: RowPlace, running: RunningTurn, isWaiting: Bool, canContinue: Bool,
                          flight: SendFlight?) -> some View {
-        ThreadRowView(row: row, thread: ObjectIdentifier(controller), folder: controller.request.folder,
+        ThreadRowView(row: row, thread: ObjectIdentifier(controller), folder: controller.workFolder,
                       skillNames: skillNames,
                       isRunning: row.itemID.map(running.itemIDs.contains) ?? false, isWaiting: isWaiting,
                       streamingItemID: row.isRunningNow(running) ? running.streamingItemID : nil,

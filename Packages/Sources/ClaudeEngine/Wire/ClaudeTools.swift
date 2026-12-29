@@ -8,6 +8,16 @@ struct PictureLook {
 }
 
 enum ClaudeTools {
+    /// Where a call that moves the agent took it.
+    static func destination(of line: WireToolResults, call: String?) -> String? {
+        guard line.results.count == 1, line.results.first?.isError == false else { return nil }
+        return switch call {
+        case "EnterWorktree": line.toolUseResult?["worktreePath"]?.stringValue
+        case "ExitWorktree": line.toolUseResult?["restoredCwd"]?.stringValue
+        default: nil
+        }
+    }
+
     static let resultTextLimit = 100_000
     static let checklistTools: Set<String> = ["TaskCreate", "TaskUpdate", "TaskGet", "TaskList"]
     /// The checklist tools that can change the list.

@@ -85,7 +85,7 @@ import Testing
         #expect(!replies.contains { $0.hasPrefix("I need to make a preamble") })
 
         let turn = try #require(model.turns.first)
-        let shown = ChangedFiles.shown(model.items(of: turn), in: nil)
+        let shown = ChangedFiles.shown(model.items(of: turn), in: [])
         #expect(shown.map(\.path) == ["/work/a.txt"])
         #expect(shown.first?.isFromCommand == true && shown.first?.added == 1 && shown.first?.removed == 1)
         #expect(turn.outcome == .completed)

@@ -125,7 +125,7 @@ feature is tested on sessions recorded from older versions and nothing looks at 
 | Sent files in Outputs and drawings: tested on the shapes of saved Claude app sessions, since `-p` offers no such tool | | |
 | Saved history: list, read, resume, the time a message was sent | Recent history | `historyMatchesTheLiveThread`, `resumeContinuesHistory` |
 | Searching conversations: reads saved history as above, and nothing else from the CLI | Recent history | |
-| A session that entered a worktree stays with its project (the CLI moves its file; the first `cwd` stays) | | `aSessionInAWorktreeStaysListed` |
+| A session that entered a worktree stays with its project (the CLI moves its file; the first `cwd` stays), and Shuttle follows it there (`worktreePath`, `cwd`) | | `aSessionInAWorktreeStaysListed` |
 | Messages removed by a rewind stay out of saved history (`parentUuid`) | | `messagesRemovedByARewindStayAway` (through `--resume-session-at`; `/rewind` itself is recorded only) |
 | Sub-sessions the desktop app started, folded under their parent (its own files, not the CLI's) | Recent history (`DesktopFilesTests`, a warning only) | |
 | A refused call still marked after reopening (`permissionDecision` on the saved line): not checked, free or live | | |
@@ -189,6 +189,7 @@ notice for servers that failed or need a sign-in, and a switch to another model 
 | Checklist | | `liveChecklistAppears` |
 | A title for the session, from a throwaway thread | Codex schema (`thread/name/set`), `theTitleThreadIsIsolated` | `liveASessionGetsATitle`, `noFolderSessionGetsATitle` |
 | Side chat, and continuing it as its own session | Codex schema (`thread/fork`) | `liveASideQuestionLeavesTheThreadAlone` |
+| A thread whose worktree is gone goes on in the main folder (`cwd` in `thread/resume`) | | `liveAThreadGoesOnInTheMainFolderOnceItsWorktreeIsGone` |
 | Forking from a message or a reply (`lastTurnId`), and editing an earlier message (`thread/revert`) | Codex schema (`forksAndRevertsCanEndAtATurn`) | `liveAThreadIsForkedAndAnEarlierMessageEdited` |
 | No folder: read-only and asking first, also under Plan | `aNoFolderThreadOpensReadOnly` | |
 | No folder: research without cards | | `noFolderResearchNeverAsks` |

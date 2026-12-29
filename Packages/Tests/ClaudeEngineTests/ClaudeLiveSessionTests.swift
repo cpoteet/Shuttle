@@ -68,6 +68,7 @@ final class EventLog: Sendable {
         case let .catalog(catalog): "catalog models=\(catalog.current.count)+\(catalog.more.count) commands=\(catalog.commands.count)"
         case let .fastModeChanged(isOn, reason): "fastModeChanged \(isOn) \(reason ?? "-")"
         case let .extraFoldersChanged(folders): "extraFoldersChanged \(folders.map(\.path))"
+        case let .worktreeChanged(folder): "worktreeChanged \(folder?.path ?? "-")"
         case let .commandOutput(id, text): "commandOutput \(id): \(text.prefix(80))"
         case .compacted: "compacted"
         case let .sessionLine(line): "sessionLine \(line.kind) \(line.name): \(line.text.prefix(80))"
@@ -113,7 +114,7 @@ func withTempFolder<T>(_ body: (URL) async throws -> T) async throws -> T {
 
     /// The events the mapper makes from the stdin-open fixture after one send.
     private static func fixtureEvents() throws -> [EngineEvent] {
-        var mapper = ClaudeEventMapper()
+        var mapper = ClaudeEventMapper(folder: URL(fileURLWithPath: "/tmp"))
         var events = mapper.userMessageSent(id: UUID().uuidString.lowercased())
         for line in try FixtureLine.lines() { events += mapper.map(line: line) }
         return events
@@ -350,7 +351,7 @@ func withTempFolder<T>(_ body: (URL) async throws -> T) async throws -> T {
     @Test(.timeLimit(.minutes(1)))
     func closeIsIdempotentAndEndsOnce() async throws {
         // Closing stdin before any send: the script sees EOF, prints the fixture and exits 0.
-        var mapper = ClaudeEventMapper()
+        var mapper = ClaudeEventMapper(folder: URL(fileURLWithPath: "/tmp"))
         let printedAfterClose = try FixtureLine.lines().flatMap { mapper.map(line: $0) }
         try await withFakeSession(["FAKE_FIXTURE": try Self.fixtureURL().path]) { session, log, _ in
             async let first: Void = session.close()

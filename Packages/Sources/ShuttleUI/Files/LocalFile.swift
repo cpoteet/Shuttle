@@ -14,8 +14,13 @@ nonisolated enum LocalFile {
         return match.1.lowercased() == "file" || match.1.contains(".") && match.2.first?.isNumber == true
     }
 
-    /// The file or folder a link names, when it exists.
-    static func resolve(_ destination: String, in folder: URL?) -> URL? {
+    /// The file or folder a link names, in the first of `folders` that has it.
+    static func resolve(_ destination: String, in folders: [URL]) -> URL? {
+        if folders.isEmpty { return resolve(destination, in: nil) }
+        return folders.lazy.compactMap { resolve(destination, in: $0) }.first
+    }
+
+    private static func resolve(_ destination: String, in folder: URL?) -> URL? {
         guard isReference(destination) else { return nil }
         let written = destination.hasPrefix("file:") ? URL(string: destination)?.path(percentEncoded: true) ?? "" : destination
         for path in [written, withoutLine(written)] {
@@ -105,7 +110,7 @@ nonisolated enum LocalFile {
 final class LocalFileOpener {
     /// The name of a file a click didn't find.
     var missing: String?
-    @ObservationIgnored var folder: URL?
+    @ObservationIgnored var folders: [URL] = []
     @ObservationIgnored private let perform: (URL, _ opens: Bool) -> Void
     /// Made once: a new one would redraw every text that has links.
     @ObservationIgnored private(set) lazy var action = OpenURLAction { [weak self] url in
@@ -120,7 +125,7 @@ final class LocalFileOpener {
     func handle(_ url: URL) -> Bool {
         let destination = url.absoluteString
         guard LocalFile.isReference(destination) else { return false }
-        if let file = LocalFile.resolve(destination, in: folder) {
+        if let file = LocalFile.resolve(destination, in: folders) {
             perform(file, LocalFile.canOpen(file))
         } else {
             missing = url.lastPathComponent.isEmpty ? destination : url.lastPathComponent
@@ -130,14 +135,14 @@ final class LocalFileOpener {
 }
 
 private struct OpensLocalFiles: ViewModifier {
-    let folder: URL
+    let folders: [URL]
     @State private var opener = LocalFileOpener()
 
     func body(content: Content) -> some View {
         content
             .environment(\.openURL, opener.action)
-            .environment(\.sessionFolder, folder)
-            .onChange(of: folder, initial: true) { opener.folder = folder }
+            .environment(\.sessionFolders, folders)
+            .onChange(of: folders, initial: true) { opener.folders = folders }
             .alert("File not found", isPresented: Binding(get: { opener.missing != nil },
                                                           set: { if !$0 { opener.missing = nil } })) {
                 Button("OK") {}
@@ -148,12 +153,12 @@ private struct OpensLocalFiles: ViewModifier {
 }
 
 extension View {
-    /// Links to files on this Mac work in `self`; those without a full path are in `folder`.
-    public func opensLocalFiles(in folder: URL) -> some View {
-        modifier(OpensLocalFiles(folder: folder))
+    /// Links to files on this Mac work in `self`; those without a full path are in the first of `folders` that has them.
+    public func opensLocalFiles(in folders: [URL]) -> some View {
+        modifier(OpensLocalFiles(folders: folders))
     }
 }
 
 extension EnvironmentValues {
-    @Entry var sessionFolder: URL?
+    @Entry var sessionFolders: [URL] = []
 }

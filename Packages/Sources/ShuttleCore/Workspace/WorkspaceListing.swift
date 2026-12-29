@@ -64,6 +64,7 @@ extension Workspace {
     func startWatchingHistory(streamingEvents: Bool) {
         guard !isWatchingHistory else { return }
         isWatchingHistory = true
+        Task { await noteWorktrees() }
         if streamingEvents {
             historyWatcher = HistoryWatcher(latency: Self.historyEventLatency) { [weak self] paths in
                 Task { @MainActor in await self?.historyChanged(paths: paths) }

@@ -284,6 +284,8 @@ public enum EngineEvent: Sendable, Equatable {
     case catalog(EngineCatalog)
     case fastModeChanged(isOn: Bool, unavailableReason: String?)
     case extraFoldersChanged([URL])
+    /// The agent moved into this worktree of the session's repository; nil when it is back in the session's folder.
+    case worktreeChanged(URL?)
     /// What a local command printed, as its own row.
     case commandOutput(id: String, text: String)
     /// The agent summarized earlier messages to free context.

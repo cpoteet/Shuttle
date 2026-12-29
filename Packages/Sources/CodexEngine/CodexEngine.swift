@@ -108,7 +108,7 @@ public struct CodexEngine: AgentEngine {
         var resume: CodexResume?
         if let id = request.resumeSessionID ?? request.copiedSessionID, CodexModes.needsLastSettings(request) {
             do {
-                resume = try await utility.resume(of: id, in: request.folder)
+                resume = try await utility.resume(of: id, in: request.runFolder)
                 resume?.shownSandbox = request.shownPermissionMode.flatMap {
                     CodexModes.sandboxType(ofMode: $0, beneath: request.previousPermissionMode)
                 }
@@ -118,7 +118,7 @@ public struct CodexEngine: AgentEngine {
             }
         }
         return try await CodexLiveSession.open(request, resume: resume, copyEndsWith: lastTurn,
-                                               connection: try await connect(request.folder),
+                                               connection: try await connect(request.runFolder),
                                                scratch: scratch, drift: drift)
     }
 
