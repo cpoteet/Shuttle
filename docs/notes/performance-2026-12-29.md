@@ -62,7 +62,7 @@ The same task and method as on December 26 (`performance-comparison-2026-12-26.m
 
 | Setup | Memory, everything, waiting on a tool | Memory, the app alone | CPU, waiting on a tool | CPU, reply streaming | CPU, idle after the reply |
 |---|---|---|---|---|---|
-| Claude app, Claude Code (December 26) | 1,245 MB | 1,087 MB | 16.6% | 43.3% | 2.7% |
+| Claude app, Claude Code | 1,269 MB | 1,111 MB | 18.0% | 47.0% | 3.1% |
 | Terminal, Claude Code | 284 MB | 163 MB | 8.7% | 8.0% | 1.3% |
 | Shuttle, Claude Code | 212 MB | 115 MB | 1.6% | 12.8% | 0.7% |
 | Codex app, Codex | 1,941 MB | 1,525 MB | 30.3% | 42.6% | 2.7% |
@@ -76,8 +76,8 @@ The same task and method as on December 26 (`performance-comparison-2026-12-26.m
 
 What to know before quoting it, besides what the December 26 note says:
 
-- **The Claude app was not measured again.** It has to be closed for that, and this ran inside it. Its row is from December 26,
-  on the same version, 20.3155.1.
+- **The Claude app was measured last**, later the same day and on version 20.3155.2. It has to be closed for that, and the other
+  runs were started inside it.
 - **Versions:** Codex app 26.1218.102019, Terminal 2.15, Shuttle Dev 0.1.0, Claude Code 2.1.358, Codex 0.180.0.
 - Claude ran Opus 5.6 at high effort in Terminal and at medium in Shuttle, as before. Codex ran GPT-6.3 Astra at medium in
   both.
