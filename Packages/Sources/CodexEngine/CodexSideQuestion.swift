@@ -6,6 +6,7 @@ struct CodexSideQuestion {
     let threadID: String
     let folder: URL
     let instructions: String
+    let config: JSONValue
     let model: String?
     let effort: String?
     let serviceTier: JSONValue?
@@ -14,7 +15,7 @@ struct CodexSideQuestion {
     var forkParams: JSONValue {
         var params: [String: JSONValue] = [
             "threadId": .string(threadID), "ephemeral": true, "excludeTurns": true, "cwd": .string(folder.path),
-            "sandbox": "read-only", "approvalPolicy": "never", "config": CodexLiveSession.threadConfig,
+            "sandbox": "read-only", "approvalPolicy": "never", "config": config,
             "developerInstructions": .string(instructions),
         ]
         params["model"] = model.map(JSONValue.string)

@@ -363,8 +363,8 @@ struct MenuKeysTests {
     // MARK: - The menus' rows
 
     @Test func thePlusMenuListsItsRows() {
-        #expect(PlusMenuItem.rows.map(\.row) == [.addFiles, .addFolder, .slashCommands])
-        #expect(PlusMenuItem.rows.map(\.side) == [nil, nil, .slashCommands])
+        #expect(PlusMenuItem.rows.map(\.row) == [.addFiles, .addFolder, .toolServers, .slashCommands])
+        #expect(PlusMenuItem.rows.map(\.side) == [nil, nil, .toolServers, .slashCommands])
     }
 
     private static func picker(more: Bool, levels: [String], fast: Bool) -> ModelMenuItems {

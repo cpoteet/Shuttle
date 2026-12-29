@@ -32,7 +32,8 @@ The name is **Shuttle**: the part of a loom that carries thread back and forth. 
 - Theme choice, font size, interface size, panel layout setting.
 - Turning slash commands on or off. Every command the CLI offers is always available.
 - Shortcuts (saved prompt buttons) and their manager.
-- A plugins screen. Plugins are managed with `claude plugin enable/disable`; a new session picks up the change.
+- A plugins screen. Plugins are managed with `claude plugin enable/disable`; a new session picks up the change. MCP
+  servers can be turned on and off since December 2026: `2026-12-28-tool-servers-design.md`.
 - GitHub sign-in, SSH key management, repo cloning, the GitHub button.
 - A built-in terminal, file tree, file preview, notes panel, user guide, auto-updater (Sparkle), onboarding flow.
 - Per-project windows or project tabs.

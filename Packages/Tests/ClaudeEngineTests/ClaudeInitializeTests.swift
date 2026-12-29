@@ -38,6 +38,9 @@ import Testing
         #expect(catalog.commands.filter(\.isAvailable).count == 55)
         #expect(catalog.commands.filter { !$0.isAvailable }.map(\.name)
             == ["help", "status", "permissions", "memory", "add-dir"])
+        #expect(catalog.commands.filter { $0.name == "mcp" } == [SlashCommand(
+            name: "mcp", summary: "See the tool servers and turn them on or off", argumentHint: nil, aliases: [],
+            isAvailable: true, action: .openToolServers, group: .command)], "Claude Code lists its own, with arguments")
         let compact = try #require(catalog.commands.first { $0.name == "compact" })
         #expect(compact == SlashCommand(name: "compact", summary: "Free up context by summarizing the conversation so far",
                                         argumentHint: "<optional custom summarization instructions>", aliases: [],
@@ -70,7 +73,7 @@ import Testing
         })
         #expect(actions == ["model": .chooseModel, "fast": .toggleFast, "clear": .newSession,
                             "help": .openCommandList, "permissions": .openPermissionModes, "add-dir": .addFolder,
-                            "btw": .openSideChat])
+                            "mcp": .openToolServers, "btw": .openSideChat])
         #expect(catalog.commands.first { $0.name == "clear" }?.aliases == ["reset", "new"])
 
         let bundled = ClaudeBundledCatalog.catalog.commands
@@ -127,9 +130,9 @@ import Testing
         let catalog = try #require(ClaudeInitialize.catalog(from: reported))
         #expect(catalog.commands.map(\.name)
             == ["compact", "frontend-design:frontend-design", "impeccable", "odd", "help", "status", "permissions",
-                "memory", "add-dir", "btw"])
+                "memory", "mcp", "add-dir", "btw"])
         #expect(catalog.commands.map(\.group)
-            == [.command, .plugin, .skill, .skill, .command, .command, .command, .command, .command, .command])
+            == [.command, .plugin, .skill, .skill] + Array(repeating: .command, count: 7))
 
         let merged = ClaudeInitialize.commands(named: ["compact", "plugin:impeccable", "fresh", "other:thing"],
                                                over: Array(catalog.commands.prefix(3)))
@@ -184,7 +187,7 @@ import Testing
         #expect(catalog.more.count == 8)
         #expect(catalog.commands.map(\.name)
             == ["compact", "clear", "model", "impeccable", "frontend-design:frontend-design", "p6t3-probe", "help",
-                "status", "permissions", "memory", "add-dir", "btw"])
+                "status", "permissions", "memory", "mcp", "add-dir", "btw"])
         #expect(catalog.commands.prefix(6).map(\.group) == [.command, .command, .command, .skill, .plugin, .skill])
         #expect(catalog.commands.first { $0.name == "clear" }?.action == .newSession)
         #expect(catalog.commands.first { $0.name == "frontend-design:frontend-design" }?.aliases == ["frontend-design"])
@@ -212,12 +215,13 @@ import Testing
         #expect(catalog.more.isEmpty)
         #expect(catalog.commands.filter { !$0.isAvailable }.map(\.name)
             == ["help", "status", "permissions", "memory", "add-dir"])
-        #expect(catalog.commands.filter(\.isAvailable).map(\.name) == ["model", "fast", "clear", "btw"])
+        #expect(catalog.commands.filter(\.isAvailable).map(\.name) == ["mcp", "model", "fast", "clear", "btw"])
         #expect(catalog.commands.filter(\.isAvailable).allSatisfy { $0.action != nil })
         #expect(catalog.commands.first { $0.name == "clear" }?.aliases == ["reset", "new"])
         #expect(catalog.commands.allSatisfy { $0.group == .command })
         #expect(catalog.commands.compactMap(\.action)
-            == [.openCommandList, .openPermissionModes, .addFolder, .chooseModel, .toggleFast, .newSession, .openSideChat])
+            == [.openCommandList, .openPermissionModes, .openToolServers, .addFolder, .chooseModel, .toggleFast, .newSession,
+                .openSideChat])
         #expect(ClaudeEngine().descriptor.bundledCatalog == catalog)
     }
 

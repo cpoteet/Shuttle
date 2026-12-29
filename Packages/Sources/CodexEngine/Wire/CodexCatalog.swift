@@ -16,6 +16,7 @@ enum CodexCatalog {
         command("model", "Choose the model for this session", hint: "[model]", action: .chooseModel),
         command("fast", "Turn fast mode on or off", action: .toggleFast),
         command("permissions", "Choose the permission mode", action: .openPermissionModes),
+        command("mcp", "See the tool servers and turn them on or off", action: .openToolServers),
         command("compact", "Summarize the conversation to free context"),
         command("new", "Start a new session", aliases: ["clear"], action: .newSession),
         command("add-dir", "Add a folder to work in", hint: "<path>", action: .addFolder),

@@ -5,7 +5,8 @@ import ShuttleCore
 enum ClaudeArguments {
     /// `newSessionID` is ignored when `request` resumes a session; `extra` goes last (tests and spikes).
     static func build(_ request: SessionRequest, purpose: ClaudeLiveSession.Purpose = .session, newSessionID: String?,
-                      copyEndsAt cut: String? = nil, extra: [String]) -> [String] {
+                      copyEndsAt cut: String? = nil, servers: ClaudeServerChoices? = nil,
+                      extra: [String]) -> [String] {
         var arguments = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
                          "--include-partial-messages", "--thinking-display", "summarized"]
         // See docs/notes/implementation-notes.md#shuttles-tools
@@ -27,7 +28,10 @@ enum ClaudeArguments {
         arguments += ["--append-system-prompt", AgentInstructions.joined(
             [request.hasNoFolder ? ClaudeNoFolder.instruction : nil, AgentInstructions.replies])]
         arguments += noMods
-        guard !request.hasNoFolder else { return arguments + ClaudeNoFolder.launchArguments + extra }
+        let denials = purpose == .session ? (servers ?? ClaudeServerChoices(request)).settings : [:]
+        guard !request.hasNoFolder else {
+            return arguments + settings(ClaudeNoFolder.settings.merging(denials) { $1 }) + extra
+        }
         arguments += ["--allow-dangerously-skip-permissions"]
         // See docs/notes/implementation-notes.md#extra-folders
         for folder in request.extraFolders { arguments += ["--add-dir", folder.standardizedFileURL.path] }
@@ -35,6 +39,8 @@ enum ClaudeArguments {
             arguments += ["--allowedTools", ClaudeFamilyTools.allowRule]
         }
         if purpose == .mode { arguments += modeOnly }
+        if purpose == .servers { arguments += listOnly }
+        arguments += settings(denials)
         if purpose == .session, let name = nonEmpty(request.name) { arguments += ["--name", name] }
         return arguments + extra
     }
@@ -44,8 +50,19 @@ enum ClaudeArguments {
         + #"{"options":{"allowManagedModsOnly":true}}}}"#]
 
     /// No hook runs, no server starts and nothing is saved just to read a mode.
-    private static let modeOnly = ["--strict-mcp-config", "--settings", #"{"disableAllHooks":true}"#,
-                                   "--no-session-persistence"]
+    private static let modeOnly = ["--strict-mcp-config"] + settings(["disableAllHooks": true])
+        + ["--no-session-persistence"]
+
+    private static let listOnly = settings(["disableAllHooks": true]) + ["--no-session-persistence"]
+
+    /// The CLI takes one `--settings`, so a launch passes all of its settings together.
+    private static func settings(_ values: [String: JSONValue]) -> [String] {
+        guard !values.isEmpty else { return [] }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        guard let data = try? encoder.encode(JSONValue.object(values)) else { return [] }
+        return ["--settings", String(decoding: data, as: UTF8.self)]
+    }
 
     /// nil when the session gets none of Shuttle's tools.
     static func familyRole(of request: SessionRequest, purpose: ClaudeLiveSession.Purpose) -> FamilyRole? {

@@ -207,7 +207,7 @@ import Testing
         let catalog = events.compactMap { if case let .catalog(c) = $0 { c } else { nil } }.first
         let bundled = ClaudeBundledCatalog.catalog
         #expect(catalog?.current == bundled.current)
-        #expect(catalog?.commands.map(\.name) == ["help", "status", "permissions", "memory", "add-dir", "btw", "compact",
+        #expect(catalog?.commands.map(\.name) == ["help", "status", "permissions", "memory", "mcp", "add-dir", "btw", "compact",
                                                   "context", "plug:skill", "brand-new"])
         #expect(catalog?.commands.first == bundled.commands.first)
         #expect(catalog?.commands.last == SlashCommand(name: "brand-new", summary: "", argumentHint: nil, aliases: [],
@@ -231,9 +231,9 @@ import Testing
         #expect(catalog?.commands.first == SlashCommand(name: "plug:skill", summary: "Does the skill",
                                                         argumentHint: "[x]", aliases: [], isAvailable: true,
                                                         group: .plugin))
-        #expect(catalog?.commands.map(\.name) == ["plug:skill", "help", "status", "permissions", "memory", "add-dir",
+        #expect(catalog?.commands.map(\.name) == ["plug:skill", "help", "status", "permissions", "memory", "mcp", "add-dir",
                                                   "btw"])
-        #expect(catalog?.commands.dropFirst().dropLast().allSatisfy { !$0.isAvailable } == true)
+        #expect(catalog?.commands.dropFirst().dropLast().filter(\.isAvailable).map(\.name) == ["mcp"])
         #expect(catalog?.current.map(\.id) == ["opus"])
     }
 

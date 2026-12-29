@@ -385,7 +385,9 @@ struct RealClaudeTests {
     @Test(.timeLimit(.minutes(2)))
     func artifactsCanBePublished() async throws {
         try await Self.withProject { project in
-            let request = SessionRequest(folder: project, model: "haiku")
+            var choices = ToolServerChoices()
+            choices.set(ClaudeToolServers.publishing, on: true)
+            let request = SessionRequest(folder: project, model: "haiku", toolServers: choices)
             let session = try #require(try await Self.engine.open(request) as? ClaudeLiveSession)
             let result: Result<[String]?, any Error>
             do {
@@ -398,6 +400,85 @@ struct RealClaudeTests {
             let missing = Set(["create_from_type", "edit_version", "publish_files", "publish_version"]).subtracting(tools)
             try #require(missing.isEmpty, "renamed or gone: \(missing.sorted())")
             print("REAL CLI claude artifacts: the server is connected with \(tools.count) tools")
+        }
+    }
+
+    // MARK: - Tool servers
+
+    static let wordServer = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("scripts/cli/word_server.py").path
+
+    static func addWordServer(to project: URL) throws {
+        let config = #"{"mcpServers":{"word":{"type":"stdio","command":"/usr/bin/python3","args":["-I","\#(wordServer)"]}}}"#
+        try Data(config.utf8).write(to: project.appendingPathComponent(".mcp.json"))
+    }
+
+    /// The servers of a session opened with `request`, once none is connecting.
+    private static func servers(of request: SessionRequest, on engine: ClaudeEngine) async throws -> [ToolServer] {
+        let session = try #require(try await engine.open(request) as? ClaudeLiveSession)
+        var servers: [ToolServer] = []
+        for attempt in 0..<50 {
+            servers = (try? await session.toolServers()) ?? []
+            if attempt > 9, !servers.contains(where: { $0.state == .connecting }) { break }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        await session.close()
+        return servers
+    }
+
+    @Test(.timeLimit(.minutes(2)))
+    func theServersCanBeListedAndKeptOut() async throws {
+        try await Self.withProject { project in
+            try Self.addWordServer(to: project)
+            let list = try await Self.engine.toolServers(in: project)
+            let word = try #require(list.servers.first { $0.id == "word" }, "a project's server isn't listed")
+            try #require(word.source == .project && word.startsOn && word.toolCount == 1 && word.state == .ready, "\(word)")
+            try #require(list.servers.contains { $0.id == ClaudeServerChoices.publishing && $0.toolCount != nil })
+            var off = ToolServerChoices()
+            let with = try await Self.servers(of: SessionRequest(folder: project, toolServers: off), on: Self.engine)
+            off.set(word, on: false)
+            let without = try await Self.servers(of: SessionRequest(folder: project, toolServers: off), on: Self.engine)
+            try #require(with.contains { $0.id == "word" } && !without.contains { $0.id == "word" })
+            print("REAL CLI claude server list: \(list.servers.count) servers, and one that is turned off stays out")
+        }
+    }
+
+    @Test(.timeLimit(.minutes(2)))
+    func publishingIsOffByDefault() async throws {
+        try await Self.withProject { project in
+            let servers = try await Self.servers(of: SessionRequest(folder: project, toolServers: ToolServerChoices()),
+                                                 on: Self.engine)
+            try #require(!servers.contains { $0.id == ClaudeServerChoices.publishing })
+            print("REAL CLI claude publishing off: no such server without the choice")
+        }
+    }
+
+    /// Without the user's settings, which may turn every connector off.
+    @Test(.timeLimit(.minutes(3)))
+    func connectorsCanBeChosen() async throws {
+        try await Self.withProject { project in
+            func engine() -> ClaudeEngine {
+                ClaudeEngine(executableOverride: LiveClaudeTests.executable,
+                             extraArguments: ["--setting-sources", "project,local"])
+            }
+            let connectors = try await engine().toolServers(in: project).servers.filter { $0.source == .account }
+            guard connectors.count > 1, let one = connectors.min(by: { $0.id < $1.id }) else {
+                print("REAL CLI claude connectors: nothing to check, the account has \(connectors.count)")
+                return
+            }
+            #expect(connectors.allSatisfy { !$0.startsOn })
+            var choices = ToolServerChoices()
+            let none = try await Self.servers(of: SessionRequest(folder: project, toolServers: choices), on: engine())
+            choices.set(one, on: true)
+            let others = Set(connectors.map(\.id)).subtracting([one.id])
+            let known = try await Self.servers(of: SessionRequest(folder: project, toolServers: choices,
+                                                                  offToolServers: others), on: engine())
+            let unseen = try await Self.servers(of: SessionRequest(folder: project, toolServers: choices), on: engine())
+            func names(_ servers: [ToolServer]) -> [String] { servers.filter { $0.source == .account }.map(\.id) }
+            try #require(names(none).isEmpty, "connectors that nobody turned on: \(names(none).count)")
+            try #require(names(known) == [one.id], "\(names(known).count) instead of one")
+            try #require(names(unseen) == [one.id], "\(names(unseen).count) instead of one, none denied ahead")
+            print("REAL CLI claude connectors: one of \(connectors.count) can be on alone")
         }
     }
 

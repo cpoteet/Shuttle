@@ -197,6 +197,9 @@ REAL CLI claude no folder|RealClaudeTests/aNoFolderSessionAsksAndAllowsTheWeb
 REAL CLI claude tool questions|RealClaudeTests/toolServerQuestionsAreAnswered
 REAL CLI claude family tools|RealClaudeTests/shuttlesToolsAreConnected
 REAL CLI claude artifacts|RealClaudeTests/artifactsCanBePublished
+REAL CLI claude publishing off|RealClaudeTests/publishingIsOffByDefault
+REAL CLI claude server list|RealClaudeTests/theServersCanBeListedAndKeptOut
+REAL CLI claude connectors|RealClaudeTests/connectorsCanBeChosen
 REAL CLI claude mods|RealClaudeTests/modsAreBlockedAndTheRestOfTheirPluginIsNot
 REAL CLI codex catalog|RealCodexTests/catalogListsModelsModesAndCommands
 REAL CLI codex thread|RealCodexTests/aNewThreadReportsUsageAndTakesSettings
@@ -209,6 +212,8 @@ REAL CLI codex reviewer|RealCodexTests/aProfileSaysWhoReviews
 REAL CLI codex instructions|RealCodexTests/theUsersInstructionsAreReadable
 REAL CLI codex tool questions|RealCodexTests/toolServerQuestionsAreAnswered
 REAL CLI codex failed server|RealCodexTests/aServerThatCannotStartIsReported
+REAL CLI codex server list|RealCodexTests/theServersCanBeListedAndSwitched
+REAL CLI codex apps|RealCodexTests/theAppsCanBeSwitchedOff
 REAL CLI codex blocked action|RealCodexTests/theRecordOfABlockIsReadable
 REAL SCHEMA requests, installed summary|CodexSchemaTests/everyRequestShuttleSendsIsInTheSchema
 REAL SCHEMA messages, installed summary|CodexSchemaTests/everyMessageShuttleHandlesIsInTheSchema

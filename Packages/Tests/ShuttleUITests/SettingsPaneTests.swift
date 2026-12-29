@@ -23,21 +23,21 @@ import Testing
 
     @Test func rowsInOrder() {
         let rows = SettingsPaneRow.all(agents: [Self.agent("one"), Self.agent("two")], notificationsBlocked: false)
-        #expect(rows.map(\.pane) == [.appearance, .notifications, Self.one("one"), Self.one("two")])
-        #expect(rows.map(\.title) == ["Appearance", "Notifications", "Agent one", "Agent two"])
+        #expect(rows.map(\.pane) == [.appearance, .notifications, .toolServers, Self.one("one"), Self.one("two")])
+        #expect(rows.map(\.title) == ["Appearance", "Notifications", "MCP servers", "Agent one", "Agent two"])
         #expect(rows.allSatisfy { $0.sign == nil })
     }
 
     @Test func anAdvisoryComesBeforeAnUpdate() {
         let agents = [Self.agent("one", advisory: "Old", update: true), Self.agent("two", update: true)]
         let rows = SettingsPaneRow.all(agents: agents, notificationsBlocked: false)
-        #expect(rows.map(\.sign) == [nil, nil, .warning, .update])
+        #expect(rows.map(\.sign) == [nil, nil, nil, .warning, .update])
         #expect(SettingsSign.warning.label == "Warning" && SettingsSign.update.label == "Update available")
     }
 
     @Test func driftHasNoSign() {
         let rows = SettingsPaneRow.all(agents: [Self.agent("one", drift: "2 unrecognized")], notificationsBlocked: false)
-        #expect(rows.map(\.sign) == [nil, nil, nil])
+        #expect(rows.map(\.sign) == [nil, nil, nil, nil])
     }
 
     @Test func blockedNotificationsWarn() {
@@ -54,7 +54,7 @@ import Testing
     @Test func movingStopsAtTheEnds() {
         let rows = SettingsPaneRow.all(agents: [Self.agent("one")], notificationsBlocked: false)
         #expect(SettingsPane.appearance.moved(by: 1, in: rows) == .notifications)
-        #expect(SettingsPane.notifications.moved(by: 1, in: rows) == Self.one("one"))
+        #expect(SettingsPane.notifications.moved(by: 1, in: rows) == .toolServers)
         #expect(Self.one("one").moved(by: 1, in: rows) == Self.one("one"))
         #expect(SettingsPane.appearance.moved(by: -1, in: rows) == .appearance)
         #expect(Self.one("gone").moved(by: 1, in: rows) == .notifications)
@@ -167,8 +167,9 @@ import Testing
         defer { shown.close() }
         _ = try await shown.texts { $0.contains("Agents") }
         for (code, character, pane) in [(UInt16(125), NSDownArrowFunctionKey, SettingsPane.notifications),
+                                        (125, NSDownArrowFunctionKey, .toolServers),
                                         (125, NSDownArrowFunctionKey, Self.one("one")),
-                                        (126, NSUpArrowFunctionKey, .notifications)] {
+                                        (126, NSUpArrowFunctionKey, .toolServers)] {
             shown.press(code, character)
             for _ in 0..<100 where shown.model.pane != pane { try await Task.sleep(for: .milliseconds(10)) }
             #expect(shown.model.pane == pane)

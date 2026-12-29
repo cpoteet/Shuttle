@@ -11,6 +11,7 @@ public nonisolated enum CommandRoute: Equatable, Sendable {
     case openCommandList
     case addFolder
     case newSession
+    case openToolServers
     /// Empty just opens it.
     case openSideChat(question: String)
 }
@@ -31,6 +32,7 @@ nonisolated enum CommandRouting {
         case .openCommandList: return .openCommandList
         case .addFolder: return .addFolder
         case .newSession: return .newSession
+        case .openToolServers: return .openToolServers
         case .openSideChat: return .openSideChat(question: argument)
         }
     }

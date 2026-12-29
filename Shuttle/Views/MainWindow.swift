@@ -350,7 +350,9 @@ private struct SessionDetail: View {
             MessageBox(controller: controller, catalog: catalog, intake: intake, drafts: drafts, draftKey: draftKey,
                        approvalKeys: approvalKeys, flight: flight,
                        onNeedsFolder: workspace.needsFolder(ref) ? { openMenu = .folder } : nil, onRoute: route, onExtraFolder: folders.take) {
-                PlusMenu(menu: $openMenu, commands: catalog.commands, onAddFiles: addFiles,
+                PlusMenu(menu: $openMenu, commands: catalog.commands,
+                         toolServers: ToolServersSource(workspace: workspace, ref: ref, controller: controller),
+                         onAddFiles: addFiles,
                          onAddFolder: chooseExtraFolder,
                          onPickCommand: { drafts.draft(for: draftKey).insert($0) })
             } bar: {
@@ -401,6 +403,8 @@ private struct SessionDetail: View {
             folders.command(choose: chooseExtraFolder)
         case .newSession:
             workspace.selection = workspace.newSession(like: ref)
+        case .openToolServers:
+            openMenu = .plus(.toolServers)
         case .openSideChat(let question):
             openSideChat(asking: question)
         }

@@ -10,10 +10,12 @@ struct SessionSettings: Codable, Equatable {
     var extraFolders: [URL] = []
     /// See docs/notes/implementation-notes.md#controls-before-the-first-message
     var droppedFolders: [URL] = []
+    /// nil when nothing was ever chosen, which is not the same as an empty value.
+    var toolServers: ToolServerChoices?
 
     init(model: String? = nil, effort: String? = nil, permissionMode: String? = nil,
          previousPermissionMode: String? = nil, fastMode: Bool? = nil, extraFolders: [URL] = [],
-         droppedFolders: [URL] = []) {
+         droppedFolders: [URL] = [], toolServers: ToolServerChoices? = nil) {
         self.model = model
         self.effort = effort
         self.permissionMode = permissionMode
@@ -21,12 +23,14 @@ struct SessionSettings: Codable, Equatable {
         self.fastMode = fastMode
         self.extraFolders = extraFolders
         self.droppedFolders = droppedFolders
+        self.toolServers = toolServers
     }
 
     init(_ request: SessionRequest) {
         self.init(model: request.model, effort: request.effort, permissionMode: request.permissionMode,
                   previousPermissionMode: request.previousPermissionMode, fastMode: request.fastMode,
-                  extraFolders: request.extraFolders, droppedFolders: request.droppedFolders)
+                  extraFolders: request.extraFolders, droppedFolders: request.droppedFolders,
+                  toolServers: request.toolServers)
     }
 
     init(from decoder: any Decoder) throws {
@@ -38,13 +42,14 @@ struct SessionSettings: Codable, Equatable {
         fastMode = try container.decodeIfPresent(Bool.self, forKey: .fastMode)
         extraFolders = try container.decodeIfPresent([URL].self, forKey: .extraFolders) ?? []
         droppedFolders = (try? container.decodeIfPresent([URL].self, forKey: .droppedFolders)) ?? []
+        toolServers = try? container.decodeIfPresent(ToolServerChoices.self, forKey: .toolServers)
     }
 
     func request(folder: URL, resumeSessionID: String? = nil, newSessionID: String? = nil) -> SessionRequest {
         SessionRequest(folder: folder, resumeSessionID: resumeSessionID, newSessionID: newSessionID, model: model,
                        effort: effort, permissionMode: permissionMode,
                        previousPermissionMode: previousPermissionMode, fastMode: fastMode, extraFolders: extraFolders,
-                       droppedFolders: droppedFolders)
+                       droppedFolders: droppedFolders, toolServers: toolServers)
     }
 }
 
@@ -64,6 +69,8 @@ struct WorkspaceState: Codable, Equatable {
     var lastUsedProject: UUID?
     /// By raw engine id.
     var defaults: [String: SessionDefaults] = [:]
+    /// By raw engine id.
+    var serverDefaults: [String: ToolServerChoices] = [:]
     /// By Homebrew package name.
     var latestVersions: [String: String] = [:]
     var updatesCheckedAt: Date?
@@ -97,6 +104,8 @@ struct WorkspaceState: Codable, Equatable {
         lastUsedEngine = try? container.decodeIfPresent(EngineID.self, forKey: .lastUsedEngine)
         lastUsedProject = try? container.decodeIfPresent(UUID.self, forKey: .lastUsedProject)
         defaults = (try? container.decodeIfPresent([String: SessionDefaults].self, forKey: .defaults)) ?? [:]
+        serverDefaults = (try? container.decodeIfPresent([String: ToolServerChoices].self,
+                                                         forKey: .serverDefaults)) ?? [:]
         latestVersions = (try? container.decodeIfPresent([String: String].self, forKey: .latestVersions)) ?? [:]
         updatesCheckedAt = try? container.decodeIfPresent(Date.self, forKey: .updatesCheckedAt)
         generatedTitles = (try? container.decodeIfPresent([String: String].self, forKey: .generatedTitles)) ?? [:]

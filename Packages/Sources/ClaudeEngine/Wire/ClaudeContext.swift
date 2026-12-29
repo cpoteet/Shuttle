@@ -21,6 +21,13 @@ enum ClaudeContext {
                             breakdown: breakdown(from: payload))
     }
 
+    /// What each server's instructions take, by its name.
+    static func instructionTokens(from payload: JSONValue) -> [String: Int] {
+        (payload["mcpInstructions"]?.arrayValue ?? []).reduce(into: [:]) { all, entry in
+            if let name = entry["serverName"]?.stringValue { all[name] = tokens(entry["tokens"]) }
+        }
+    }
+
     // MARK: - Helpers
 
     private static func breakdown(from payload: JSONValue) -> ContextBreakdown? {
@@ -120,6 +127,7 @@ struct NarrowContextReply: Decodable {
         }
         object["categories"] = Self.entries(of: CategoryKeys.self, in: container, forKey: .categories)
         object["mcpTools"] = Self.entries(of: ToolKeys.self, in: container, forKey: .mcpTools)
+        object["mcpInstructions"] = Self.entries(of: InstructionKeys.self, in: container, forKey: .mcpInstructions)
         object["memoryFiles"] = Self.entries(of: MemoryFileKeys.self, in: container, forKey: .memoryFiles)
         object["agents"] = Self.entries(of: AgentKeys.self, in: container, forKey: .agents)
         if let skills = try? container.nestedContainer(keyedBy: SkillsKeys.self, forKey: .skills),
@@ -148,11 +156,12 @@ struct NarrowContextReply: Decodable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case totalTokens, maxTokens, autoCompactThreshold, isAutoCompactEnabled, categories, mcpTools, memoryFiles,
-             agents, skills
+        case totalTokens, maxTokens, autoCompactThreshold, isAutoCompactEnabled, categories, mcpTools,
+             mcpInstructions, memoryFiles, agents, skills
     }
     private enum CategoryKeys: String, CodingKey, CaseIterable { case id, name, tokens, kind }
     private enum ToolKeys: String, CodingKey, CaseIterable { case name, serverName, tokens, isLoaded }
+    private enum InstructionKeys: String, CodingKey, CaseIterable { case serverName, tokens }
     private enum MemoryFileKeys: String, CodingKey, CaseIterable { case path, type, tokens }
     private enum AgentKeys: String, CodingKey, CaseIterable { case agentType, source, tokens }
     private enum SkillsKeys: String, CodingKey { case skillFrontmatter }

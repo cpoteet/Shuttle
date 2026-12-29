@@ -698,6 +698,72 @@ import UniformTypeIdentifiers
     }
 
     @Test(.enabled(if: enabled), .timeLimit(.minutes(3)))
+    func aServerTurnedOnAfterAResumeWorks() async throws {
+        try Self.requireCleanEnvironment()
+        let engine = ClaudeEngine(executableOverride: Self.executable, extraArguments: ["--allowedTools", "mcp__word"])
+        try await withTempFolder { folder in
+            try RealClaudeTests.addWordServer(to: folder)
+            let word = try #require(try await engine.toolServers(in: folder).servers.first { $0.id == "word" })
+            var choices = ToolServerChoices()
+            choices.set(word, on: false)
+            func ask(_ text: String, _ request: SessionRequest) async throws -> LiveTurn {
+                let session = try #require(try await engine.open(request) as? ClaudeLiveSession)
+                let log = EventLog(session.events)
+                let turn: Result<LiveTurn, any Error>
+                do {
+                    turn = .success(try await Self.runTurn(session, log, text))
+                } catch {
+                    turn = .failure(error)
+                }
+                await session.close()
+                return try turn.get()
+            }
+            let id = UUID().uuidString.lowercased()
+            let first = try await ask("Remember the word heron. Reply with exactly: ok",
+                                      SessionRequest(folder: folder, newSessionID: id, model: "haiku", toolServers: choices))
+            #expect(first.outcome == .completed)
+            choices.set(word, on: true)
+            let second = try await ask("Call the secret_word tool once. Then reply with the word it returned and the word I "
+                + "asked you to remember.", SessionRequest(folder: folder, resumeSessionID: id, model: "haiku",
+                                                          toolServers: choices))
+            print("LIVE| after the resume: \(second.reply)")
+            #expect(second.reply.localizedCaseInsensitiveContains("kingfisher"))
+            #expect(second.reply.localizedCaseInsensitiveContains("heron"))
+        }
+    }
+
+    /// The CLI says what Artifacts adds only once a session has it, so its estimate is a number in Shuttle.
+    @Test(.enabled(if: enabled), .timeLimit(.minutes(3)))
+    func theEstimateForArtifactsStillHolds() async throws {
+        try Self.requireCleanEnvironment()
+        let engine = ClaudeEngine(executableOverride: Self.executable)
+        try await withTempFolder { folder in
+            var tokens: [Int] = []
+            for isOn in [false, true] {
+                var choices = ToolServerChoices()
+                choices.set(ClaudeToolServers.publishing, on: isOn)
+                let session = try #require(try await engine.open(
+                    SessionRequest(folder: folder, model: "opus", toolServers: choices)) as? ClaudeLiveSession)
+                let turn: Result<LiveTurn, any Error>
+                do {
+                    turn = .success(try await Self.runTurn(session, EventLog(session.events), "Reply with exactly: ok"))
+                } catch {
+                    turn = .failure(error)
+                }
+                await session.close()
+                let usage = try #require(try turn.get().events.lazy.compactMap {
+                    if case .turnFinished(let usage) = $0 { usage } else { nil }
+                }.first)
+                tokens.append(usage.inputTokens + usage.cacheCreationTokens + usage.cacheReadTokens)
+            }
+            let estimate = try #require(ClaudeToolServers.publishing.estimatedTokens)
+            let added = tokens[1] - tokens[0]
+            print("LIVE| Artifacts adds \(added) tokens, Shuttle says \(estimate)")
+            #expect(abs(added - estimate) < estimate / 4, "update publishingTokens: Artifacts adds \(added)")
+        }
+    }
+
+    @Test(.enabled(if: enabled), .timeLimit(.minutes(3)))
     func aSessionInAWorktreeStaysListed() async throws {
         try Self.requireCleanEnvironment()
         let folder = try Self.freshScratchFolder(run: "p3-live", "worktree")
@@ -1858,7 +1924,8 @@ import UniformTypeIdentifiers
         // The folder's name is the same in every run, and Claude keeps a memory per folder.
         let environment = ["CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1"]
         try await withLiveSession(name, request, extraEnvironment: environment) { session, log in
-            let expected = ClaudeNoFolder.launchArguments + (id.map { ["--resume", $0] } ?? [])
+            let expected = ["--settings", #"{"permissions":{"allow":["WebSearch","WebFetch"]}}"#]
+                + (id.map { ["--resume", $0] } ?? [])
             #expect(Set(session.launchArguments).isSuperset(of: expected))
             try await body(session, log)
             started = log.events.lazy.compactMap { if case .sessionStarted(let id, _) = $0 { id } else { nil } }.first

@@ -71,11 +71,17 @@ struct CommandRoutingTests {
         #expect(Self.route("") == .send)
     }
 
+    @Test func aReportedMCPCommandOpensTheListToo() {
+        let reported = ClaudeInitialize.commands(named: ["mcp"], over: [], synced: [])
+        #expect(CommandRouting.route("/mcp", in: reported) == .openToolServers)
+    }
+
     @Test func theEngineCatalogsRouteItsOwnCommands() {
         let expected: [String: CommandRoute] = [
             "/model": .openModelPicker, "/model sonnet": .setModel("sonnet"), "/fast": .toggleFast,
             "/fast on": .send, "/permissions": .openPermissionModes, "/help": .openCommandList,
             "/add-dir": .addFolder, "/clear": .newSession, "/context": .send,
+            "/mcp": .openToolServers, "/mcp list": .openToolServers,
         ]
         for (text, route) in expected {
             #expect(CommandRouting.route(text, in: ClaudeBundledCatalog.catalog.commands) == route, "\(text)")

@@ -39,6 +39,8 @@ enum ClaudeInitialize {
     static func commands(from entries: JSONValue?) -> [SlashCommand] {
         let commands = (entries?.arrayValue ?? []).compactMap { entry -> SlashCommand? in
             guard let name = entry["name"]?.stringValue, !name.isEmpty else { return nil }
+            // Claude Code describes what the command does in Terminal.
+            if let own = ClaudeBundledCatalog.inPlaceOfReported(name) { return own }
             let hint = entry["argumentHint"]?.stringValue
             return SlashCommand(name: name, summary: entry["description"]?.stringValue ?? "",
                                 argumentHint: hint?.isEmpty == false ? hint : nil,

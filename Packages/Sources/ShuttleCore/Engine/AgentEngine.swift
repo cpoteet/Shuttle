@@ -174,13 +174,17 @@ public struct SessionRequest: Sendable, Equatable {
     public var familyRole: FamilyRole?
     /// What other sessions call it; nil leaves that to the agent. Set only while opening.
     public var name: String?
+    /// nil when nothing was ever chosen for the session.
+    public var toolServers: ToolServerChoices?
+    /// The servers known to be off. Set only while opening.
+    public var offToolServers: Set<String>
 
     public init(folder: URL, resumeSessionID: String? = nil, newSessionID: String? = nil, model: String? = nil,
                 effort: String? = nil, permissionMode: String? = nil, previousPermissionMode: String? = nil,
                 fastMode: Bool? = nil, extraFolders: [URL] = [], droppedFolders: [URL] = [],
                 shownPermissionMode: String? = nil, hasNoFolder: Bool = false,
                 copiedSessionID: String? = nil, copyEndsBefore: UUID? = nil, familyRole: FamilyRole? = nil,
-                name: String? = nil) {
+                name: String? = nil, toolServers: ToolServerChoices? = nil, offToolServers: Set<String> = []) {
         self.folder = folder
         self.resumeSessionID = resumeSessionID
         self.newSessionID = newSessionID
@@ -197,6 +201,8 @@ public struct SessionRequest: Sendable, Equatable {
         self.hasNoFolder = hasNoFolder
         self.familyRole = familyRole
         self.name = name
+        self.toolServers = toolServers
+        self.offToolServers = offToolServers
     }
 }
 
@@ -280,6 +286,10 @@ public protocol AgentEngine: Sendable {
     func companionRecords() async -> CompanionRecords
     /// Whether a process has the session open, Shuttle's own or another app's; nil when the engine can't tell.
     func hasProcess(for sessionID: String) async -> Bool?
+    /// Every server a session in `folder` could have, the ones that are off included.
+    func toolServers(in folder: URL) async throws -> ToolServerList
+    /// Changes the agent's own settings, so also what other apps that use it get.
+    func turnOnAccountServers() async throws
 }
 
 extension AgentEngine {
@@ -293,6 +303,8 @@ extension AgentEngine {
     public func cliChanged() async {}
     public func companionRecords() async -> CompanionRecords { CompanionRecords() }
     public func hasProcess(for sessionID: String) async -> Bool? { nil }
+    public func toolServers(in folder: URL) async throws -> ToolServerList { throw ToolServersUnknown() }
+    public func turnOnAccountServers() async throws { throw ToolServersUnknown() }
 }
 
 /// Thrown by `LiveSession.perform`: the engine can apply this only in a new process.
@@ -327,6 +339,8 @@ public protocol LiveSession: AnyObject, Sendable {
     func askSideQuestion(_ question: String, after earlier: [SideExchange]) async throws -> String
     /// Answers a `FamilyRequest`; one that was withdrawn is ignored.
     func answer(_ requestID: String, with answer: FamilyAnswer) async throws
+    /// The servers this process has, as they are now; nil when the engine can't say.
+    func toolServers() async throws -> [ToolServer]?
     // See docs/notes/implementation-notes.md#livesession-close-contract
     func close() async
     // See docs/notes/implementation-notes.md#process-group-on-quit
@@ -339,6 +353,7 @@ extension LiveSession {
         WentBack(reached: nil, problem: "This agent can't go back to an earlier message.")
     }
     public func answer(_ requestID: String, with answer: FamilyAnswer) async throws {}
+    public func toolServers() async throws -> [ToolServer]? { nil }
     public func askSideQuestion(_ question: String, after earlier: [SideExchange]) async throws -> String {
         throw SideQuestionRefused("This agent can't answer side questions.")
     }

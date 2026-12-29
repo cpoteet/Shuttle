@@ -11,6 +11,7 @@ enum ClaudeBundledCatalog {
             command("status", "Show the session's status", available: false),
             command("permissions", "Manage permission rules", available: false),
             command("memory", "Edit memory files", available: false),
+            toolServers,
             command("add-dir", "Add a folder to work in", hint: "<path>", available: false),
             command("model", "Choose the model for this session", hint: "[model]"),
             command("fast", "Turn fast mode on or off", hint: "[on|off]"),
@@ -19,10 +20,13 @@ enum ClaudeBundledCatalog {
         ])
 
     private static let sideChat = "btw"
+    private static let toolServers = command("mcp", "See the tool servers and turn them on or off")
+
+    static func inPlaceOfReported(_ name: String) -> SlashCommand? { name == toolServers.name ? toolServers : nil }
 
     /// The CLI lists neither what it can't do here nor what Shuttle does in its place.
     static func staysUnreported(_ command: SlashCommand) -> Bool {
-        !command.isAvailable || command.action == .openSideChat
+        !command.isAvailable || command.action == .openSideChat || command.action == .openToolServers
     }
 
     // See docs/notes/implementation-notes.md#catalog-from-initialize
@@ -34,6 +38,7 @@ enum ClaudeBundledCatalog {
         case "help": .openCommandList
         case "add-dir": .addFolder
         case "clear": .newSession
+        case "mcp": .openToolServers
         case sideChat: .openSideChat
         default: nil
         }

@@ -113,6 +113,10 @@ public final class SessionModel {
     public internal(set) var checklist: Checklist?
     public internal(set) var contextUsage: ContextUsage?
     public internal(set) var lastError: String?
+    /// What the session's next process gets; nil when nothing was ever chosen.
+    public internal(set) var toolServerChoices: ToolServerChoices?
+    /// The running process was opened with other tool servers.
+    public internal(set) var waitsToRestart = false
     public internal(set) var pendingApprovals: [ApprovalRequest] = [] {
         didSet {
             if pendingApprovals.isEmpty {

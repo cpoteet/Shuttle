@@ -4,6 +4,10 @@ import Testing
 @testable import CodexEngine
 
 @Suite struct CodexCatalogTests {
+    @Test func theToolServersHaveACommand() {
+        #expect(CodexCatalog.commandTable.first { $0.name == "mcp" }?.action == .openToolServers)
+    }
+
     @Test func currentIsNewestPerFamily() throws {
         let page = try MapperHarness.result("codex-model-list", line: 5)
         let catalog = CodexCatalog.catalog(models: page, skills: nil)

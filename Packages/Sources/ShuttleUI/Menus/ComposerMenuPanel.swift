@@ -20,6 +20,7 @@ public nonisolated enum ComposerMenu: Hashable, Sendable {
 }
 
 public nonisolated enum PlusMenuSide: Hashable, Sendable {
+    case toolServers
     case slashCommands
 }
 

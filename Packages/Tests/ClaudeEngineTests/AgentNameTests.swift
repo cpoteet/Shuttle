@@ -9,7 +9,9 @@ import Testing
         var count = 0
         for case let file as URL in files where file.pathExtension == "swift" {
             count += 1
-            for line in try String(contentsOf: file, encoding: .utf8).split(separator: "\n") where !line.contains("//") {
+            for line in try String(contentsOf: file, encoding: .utf8).split(separator: "\n")
+                // The company writes itself so in a server's name.
+                where !line.contains("//") && !line.contains(#""openai": "OpenAI""#) {
                 for literal in line.matches(of: /"[^"]*"/).map(\.output) {
                     // Another app's name is its own, also as its folder.
                     let isWrong = literal.contains(/\bOpenAI\b/) || literal

@@ -90,13 +90,16 @@ enum LiveCodex {
     static let executable = ProcessInfo.processInfo.environment["SHUTTLE_CODEX_EXECUTABLE"]
         .map { URL(fileURLWithPath: $0) }
 
-    static let runs: URL = {
+    static let wordServer = root.appendingPathComponent("scripts/cli/word_server.py").path
+    static let runs = root.appendingPathComponent(".superpowers/spikes/runs", isDirectory: true)
+
+    private static let root: URL = {
         var folder = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
         while folder.path != "/",
               !FileManager.default.fileExists(atPath: folder.appendingPathComponent(".git").path) {
             folder.deleteLastPathComponent()
         }
-        return folder.appendingPathComponent(".superpowers/spikes/runs", isDirectory: true)
+        return folder
     }()
 
     struct Live {
@@ -125,6 +128,7 @@ enum LiveCodex {
 
     /// The session is closed and its thread archived in every path; nothing it started may outlive it.
     static func withSession(_ name: String, mode: String, files: [String: String] = [:], noFolderIn own: URL? = nil,
+                            toolServers: ToolServerChoices? = nil,
                             _ body: (Live) async throws -> Void) async throws {
         try requireCleanEnvironment()
         try #require([CodexModes.readOnly, CodexModes.workspace].contains(mode))
@@ -145,7 +149,8 @@ enum LiveCodex {
             RecordingTransport(try ProcessTransport(executable: executable, environment: environment, folder: folder), wire)
         })
         let opened = try await engine.open(SessionRequest(folder: folder, model: model, effort: "low",
-                                                          permissionMode: mode, hasNoFolder: own != nil))
+                                                          permissionMode: mode, hasNoFolder: own != nil,
+                                                          toolServers: toolServers))
         let session = try #require(opened as? CodexLiveSession)
         let servers = descendants(of: getpid()).filter { $0.command.contains("codex app-server") }
         let log = EventLog(session)

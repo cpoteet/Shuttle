@@ -116,7 +116,7 @@ import Testing
         let payload = try Self.payload("claude-p7-context-usage", "ctx-before-message")
         #expect(payload.objectValue.map { Set($0.keys) }
             == ["totalTokens", "maxTokens", "autoCompactThreshold", "isAutoCompactEnabled", "categories", "mcpTools",
-                "memoryFiles", "agents", "skills"])
+                "mcpInstructions", "memoryFiles", "agents", "skills"])
         let described = String(describing: payload)
         for absent in ["gridRows", "messageBreakdown", "pluginId", "pluginName", "color", "claude-haiku", "SKILL.md",
                        "scratch-reviewer.md", "slashCommands", "apiUsage"] {

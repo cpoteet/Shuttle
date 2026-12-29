@@ -47,6 +47,9 @@ final class AgentsFakeSession: LiveSession {
         continuation.yield(.ended(exitCode: 0))
         continuation.finish()
     }
+    private let servers = Mutex<[ToolServer]?>(nil)
+    func setToolServers(_ list: [ToolServer]?) { servers.withLock { $0 = list } }
+    func toolServers() async throws -> [ToolServer]? { servers.withLock { $0 } }
     private let terminated = Mutex(0)
     var terminations: Int { terminated.withLock { $0 } }
     func terminateNow() { terminated.withLock { $0 += 1 } }
@@ -153,6 +156,9 @@ final class AgentsFakeEngine: AgentEngine {
         var failsOpens = false
         var holdsSends = false
         var elsewhere: Set<String>?
+        var serverList: Result<ToolServerList, CatalogRefused> = .success(ToolServerList(servers: []))
+        var serverFolders: [URL] = []
+        var failsTurningOn = false
     }
 
     let descriptor: EngineDescriptor
@@ -163,11 +169,12 @@ final class AgentsFakeEngine: AgentEngine {
     let cliChangeGate = Gate()
     let openGate = Gate()
     let recordsGate = Gate()
+    let serversGate = Gate()
     let titles = FakeTitles()
 
     init(id: EngineID, displayName: String = "Fake", assignsSessionIDs: Bool = true, assignedIDs: [String] = [],
          bundledCatalog: EngineCatalog = .empty, noFolderModes: [String] = [], hasSubSessions: Bool = false,
-         modesWithoutAsking: Set<String> = []) {
+         modesWithoutAsking: Set<String> = [], savesCopiesAtOpen: Bool = false) {
         descriptor = EngineDescriptor(
             id: id, displayName: displayName, cliName: id.rawValue,
             capabilities: EngineCapabilities(acceptsInputMidTurn: false, canInterrupt: false, canStopTasks: false,
@@ -176,6 +183,7 @@ final class AgentsFakeEngine: AgentEngine {
                                              modesWithoutAsking: modesWithoutAsking, supportsFastMode: true,
                                              attachmentKinds: [], addsFoldersInPlace: false,
                                              assignsSessionIDs: assignsSessionIDs, noFolderModes: noFolderModes,
+                                             savesCopiesAtOpen: savesCopiesAtOpen,
                                              hasSubSessions: hasSubSessions),
             bundledCatalog: bundledCatalog)
         state.withLock { $0.assignedIDs = assignedIDs }
@@ -302,6 +310,25 @@ final class AgentsFakeEngine: AgentEngine {
         }
         await recordsGate.pass()
         return records
+    }
+
+    func setToolServers(_ result: Result<ToolServerList, CatalogRefused>) { state.withLock { $0.serverList = result } }
+
+    func failTurningOn(_ fails: Bool) { state.withLock { $0.failsTurningOn = fails } }
+
+    func turnOnAccountServers() async throws { if state.withLock({ $0.failsTurningOn }) { throw AgentMissing() } }
+
+    /// The folder of each `toolServers(in:)` call.
+    var serverFolders: [URL] { state.withLock { $0.serverFolders } }
+
+    func toolServers(in folder: URL) async throws -> ToolServerList {
+        noteStart(in: folder)
+        let result = state.withLock { state in
+            state.serverFolders.append(folder)
+            return state.serverList
+        }
+        await serversGate.pass()
+        return try result.get()
     }
 
     func setAdvisory(_ advisory: String?) { state.withLock { $0.advisory = advisory } }

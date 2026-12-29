@@ -983,6 +983,72 @@ A server that failed to start, or needs a sign-in, is named once per session (`N
 Codex starts its servers before the first message. Notices from before a turn wait for the next one, or they would
 stand above the message, and a new session's empty view would be gone.
 
+## Tool servers
+
+The user knows them as MCP servers, and the interface calls them so. The design is
+`docs/superpowers/specs/2026-12-28-tool-servers-design.md`; everything below was checked with Claude Code 2.1.358 and
+Codex 0.180.0.
+
+**Rules and choices.** An engine says for each server whether a new session has it (`ToolServer.startsOn`): connectors
+and Artifacts don't, everything else does, and Codex's config decides for its own. Only the user's departures from that
+are stored (`ToolServerChoices`), by the agent's own name for the server: per agent for new sessions
+(`WorkspaceState.serverDefaults`) and per session (`SessionSettings.toolServers`). So a new server of the user's just
+works and a new connector stays off. **nil is not an empty value:** a session from before this, or started in Terminal,
+has nil, follows the rules alone and keeps Artifacts (`staysOnUnchosen`), so it doesn't change. Its first choice keeps
+that (`startedUnchosen`), whether a list was read by then or not. A fork or sub-session copies its original's; `/clear`
+and Change folder start from the defaults, unless the session never had a message.
+
+**Claude.** `ClaudeServerChoices` turns the choices into launch settings, which are saved nowhere, so Terminal isn't
+affected:
+
+- A server that is off is in `deniedMcpServers`. The CLI takes one `--settings`, so all of a launch's settings go in it.
+- Without a connector on, `ENABLE_CLAUDEAI_MCP_SERVERS=false` keeps the CLI from fetching any.
+- With one on, the others must be denied by name, and one the user has just added is in no list yet. So
+  `ClaudeEngine.open` waits until the CLI names its connectors, 3 s at most, and when one is there that nobody turned
+  on, it closes the process and starts another with it denied, and waits for that one's names too. That happens before
+  `open` returns: nothing was sent to the first process. The names come all at once, but not at a fixed time (0.2 s once, later than 0.6 s another time).
+- `disableClaudeAiConnectors` in Claude Code's settings wins over all of it. Turn On in Settings takes the key out of
+  `~/.claude/settings.json` and changes no other character (`ClaudeConnectorSetting`), after asking, since it also
+  changes Terminal and other apps.
+
+**Codex.** `CodexServers.config` adds `mcp_servers.<name>.enabled` and `features.apps` to the thread's config. Codex
+refuses to open a thread that names a server its config doesn't have, or a plugin's, so only names in `config/read` are
+sent, at each open. If the config can't be read, the thread opens without the choices. A side question gets the thread's
+own config, since its prompt cache depends on it, without a server that has left the user's config since. A subagent's
+thread starts servers of its own, so their states don't count for the session's.
+
+**A change in an open session** needs a new process with both agents. `model.waitsToRestart` says that the running one
+was opened with other choices than the session has now, and such a session goes the way of an outdated one ([Idle
+shutdown](#idle-shutdown)): suspended as soon as nothing runs in it, also right after an open or when a task ends, and
+then opened again at once. The wait for a follow-up turn applies too. A process that finishes opening after its choices
+changed is replaced before the messages that wait for it go out (`SessionController.replace`), so "new session, switch,
+send" reaches the right one. Settings made after such a message still go out after it. Copies are left out of that: closing one early could leave a second copy behind.
+
+**The list.** `Workspace.refreshToolServers` asks the engine for every server a folder could have, the ones that are off
+included. It is asked only when the + menu's submenu or the Settings page shows, at most every 10 minutes, and kept in
+`tool-servers.json`, which the next run shows at once and reads again, since it has no states and no icons. Claude needs a process of its own for that (`Purpose.servers`: no hooks, no message, nothing saved;
+2 to 5 s). An open session answers for the servers it has, again every 500 ms only while one is connecting and the menu
+shows. Decoders keep names, states and counts. An address is reduced to the site its icon comes from, and that and the
+errors, which are cut to one line without addresses, stay in memory.
+
+**The estimate** is 0.6 tokens for each character of the tools' full names, plus the server's instructions once a
+session has reported them (`mcpInstructions`). Against measured sessions it was off by 0 to 9%. The higher one is kept
+while the number of tools stays the same, since a list read without a message doesn't know the instructions. Codex gets
+none: all its servers together add about 1,300 tokens.
+
+**Names and icons.** `ToolServer.shownName` takes the name of the app or the server when it is the id written properly,
+else tidies the id. An icon (`ToolServerIcon`) is the one the server names, its Mac app's, or that of the site at the
+server's own host, without `api.` and the like. No server has an icon or an address written into Shuttle: one without an
+icon, such as Gmail, gets the placeholder. Only what is part of the agents themselves has a fixed name and site, Artifacts
+and ChatGPT apps. `SiteIcon` asks the site itself, over https, without cookies, 8 s and 1 MB at most, and only when a list
+is shown. `ToolServerIcons`
+keeps them as 64-pixel files in `tool-server-icons` for 30 days, named by a hash of the server's id.
+
+**What it costs** (2026-12-28, against commit 003e2de, medians of three runs of `scripts/perf.sh`): idle, streaming into
+a long thread, switching sessions and sending are within the runs' own spread, and so is the peak memory (245 MB against
+247). A new Claude session in this project starts with 40,656 tokens instead of 48,590, since Artifacts is off, is ready
+as fast (1.1 s), and its process takes 214 MB instead of 219.
+
 ## Shuttle's tools
 
 `ClaudeFamilyTools` is a tool server that runs in Shuttle. `initialize` names it in `sdkMcpServers`, and the CLI then
@@ -1816,7 +1882,8 @@ is forgotten when the popover closes.
 
 ## Settings
 
-A sidebar of 208 pt and one open pane: Appearance, Notifications, then one per agent. The spec is
+A sidebar of 208 pt and one open pane: Appearance, Notifications, [MCP servers](#tool-servers), then one per agent. The
+spec is
 `docs/superpowers/specs/2026-12-27-settings-redesign-design.md`. `SettingsView` takes one `AgentSettings` per agent
 (choices, logo, advisory, [update](#update-notice), the line about its CLI, a closure that stores a change) and names no
 agent, model or mode itself. `SettingsPaneRow.all` makes the sidebar's rows and their signs from the same values, so a
@@ -1911,11 +1978,14 @@ Both agents can put a page on the web from Shuttle. Both start it private, and i
 **Claude: artifacts.** Off by default under `-p`, whatever the plan or the settings say, until `CLAUDE_CODE_ARTIFACT=1`
 is set. Claude's documentation doesn't list the variable; the CLI's own text names it (2.1.358).
 
-- It brings the `Artifact` tool and a tool server, `claude-artifacts`, which publishes: Claude is told to use the server.
-  Publishing asks first in the modes that ask, and the card names the file and says that it uploads to claude.ai.
-- It also adds commands (`/design`, `/slides`, `/whiteboard`), so the launch that reads the command list sets it too.
-  The one that reads a saved session's mode doesn't: the server would start there despite `--strict-mcp-config`.
-- A new session starts with about 8,400 more tokens in its context. The servers take as long to connect as without it.
+- It brings the `Artifact` tool and a tool server, `claude-artifacts`, which publishes: Claude is told to use the
+  server. Publishing asks first in the modes that ask, and the card names the file and says that it uploads to
+  claude.ai.
+- It also adds commands (`/design`, `/slides`, `/whiteboard`), which only a session that has it lists. The launches that
+  read the command list, the defaults or a mode never set it.
+- A session has them only while Artifacts is on in its [MCP servers](#tool-servers), which it isn't at first: they add
+  about 7,900 tokens to the start of a session. Leaving the server out by name costs more still, since Claude then gets
+  a longer tool in its place, so off means the variable isn't set.
 - No tool can make a page public. The user does that with Share on the page.
 - A user who doesn't want it sets `"enableArtifact": false` in Claude's settings.
 - `CLAUDE_CODE_ENTRYPOINT=claude-desktop` hides the server: the desktop app brings one of its own. A Shuttle opened from
@@ -4286,6 +4356,8 @@ What Shuttle takes for granted about the two CLIs, where it lives, and what noti
 | Claude expands a path that starts with "~/" to the home folder, and the request already names it in full | `ClaudeApprovals.request` | Nothing; probed on 2.1.355 |
 | `CLAUDE_CODE_ENABLE_TODO_TOOLS=1` turns on the checklist tools | `ClaudeEngine.launchEnvironment` | Live `checklistAppears` |
 | `CLAUDE_CODE_ARTIFACT=1` turns on artifacts, and the server that publishes them is `claude-artifacts` | `ClaudeEngine.launchEnvironment`, `ClaudeTools.outputs` | Free `artifactsCanBePublished` |
+| `ENABLE_CLAUDEAI_MCP_SERVERS=false` keeps connectors from being fetched, and `deniedMcpServers` in `--settings` keeps out a server by the name `mcp_status` gives | `ClaudeServerChoices`, `ClaudeEngine.launchEnvironment` | `theServersCanBeListedAndKeptOut`, `connectorsCanBeChosen`, live `aServerTurnedOnAfterAResumeWorks` |
+| `mcp_servers.<name>.enabled` and `features.apps` in a thread's config turn Codex's servers on and off, and an unknown name is refused | `CodexServers` | `theServersCanBeListedAndSwitched`, live `liveAServerTurnedOnAfterAResumeWorks` |
 | Codex's Sites tools are on the `codex_apps` server, and a deployment answers with `status`, `title` and `url` | `CodexItems.publishedSite` | Free `sitesCanBePublished` |
 | The project's `CLAUDE.md` reaches the model | the CLI | Live `projectInstructionsAreLoaded` |
 | Versions before 2.1.345 lose auto mode on February 16, 2027 | `ClaudeVersion.oldestSupported` | `ClaudeVersionTests`; `autoModeDateStillAhead` fails from February 1, 2027 |

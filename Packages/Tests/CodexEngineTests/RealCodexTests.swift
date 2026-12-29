@@ -185,6 +185,28 @@ struct RealCodexTests {
         print("REAL CLI codex sites: \(tools.keys.count { $0.hasPrefix("sites.") }) tools, each deployment gives its address")
     }
 
+    /// The one server that has a switch of its own in the config.
+    @Test(.timeLimit(.minutes(2)))
+    func theAppsCanBeSwitchedOff() async throws {
+        let apps = ToolServer(id: CodexServers.apps, name: "", source: .account, startsOn: true)
+        var counts: [Int] = []
+        for isOn in [true, false] {
+            var choices = ToolServerChoices()
+            choices.set(apps, on: isOn)
+            let config = CodexServers.config(for: choices, config: [:])
+            counts.append(try await Self.withConnection { connection in
+                let thread = try await connection.request("thread/start", [
+                    "cwd": .string(Self.home.path), "ephemeral": true, "config": config,
+                ])
+                let id = try #require(thread["thread"]?["id"]?.stringValue)
+                let status = try await CodexServers.status(of: id, through: connection)
+                return status.first { $0["name"]?.stringValue == CodexServers.apps }?["tools"]?.objectValue?.count ?? 0
+            })
+        }
+        try #require(counts[0] > 0 && counts[1] == 0, "tools with the apps on and off: \(counts)")
+        print("REAL CLI codex apps: \(counts[0]) tools, none once they are off")
+    }
+
     /// Refused or read back as another mode, Full access would be unusable or shown as a custom one.
     @Test(.timeLimit(.minutes(2)))
     func fullAccessLetsAppRequestsThrough() async throws {
@@ -269,6 +291,50 @@ struct RealCodexTests {
         await connection.close()
         try #require(try result.get().developerInstructions == "Shuttle check.")
         print("REAL CLI codex instructions: the user's own are read")
+    }
+
+    /// In a Codex home of its own, so the config holds one server and nothing of the user's.
+    @Test(.timeLimit(.minutes(2)))
+    func theServersCanBeListedAndSwitched() async throws {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("shuttle-servers-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let config = "[mcp_servers.word]\ncommand = \"/usr/bin/python3\"\nargs = [\"-I\", \"\(LiveCodex.wordServer)\"]\n"
+            + "[mcp_servers.paused]\ncommand = \"/usr/bin/python3\"\nargs = [\"-I\", \"\(LiveCodex.wordServer)\"]\nenabled = false\n"
+        try Data(config.utf8).write(to: folder.appendingPathComponent("config.toml"))
+        let located = await CLILocator.shared.locate("codex")
+        let executable = try #require(LiveCodex.executable ?? located)
+        let environment = CodexEngine.serverEnvironment(await CLILocator.shared.environment(), codexHome: folder)
+        let engine = CodexEngine(codexHome: folder, transport: { folder in
+            try ProcessTransport(executable: executable, environment: environment, folder: folder)
+        })
+        let list = try await engine.toolServers(in: folder).servers
+        let word = try #require(list.first { $0.id == "word" }, "the config's server isn't listed")
+        let paused = try #require(list.first { $0.id == "paused" }, "a server the config has off isn't listed")
+        try #require(word.startsOn && word.toolCount == 1 && word.source == .user, "\(word)")
+        try #require(!paused.startsOn && paused.canSwitch, "\(paused)")
+
+        func servers(_ choices: ToolServerChoices) async throws -> [String: Int] {
+            let session = try #require(try await engine.open(SessionRequest(folder: folder, toolServers: choices))
+                as? CodexLiveSession)
+            var servers: [ToolServer] = []
+            for _ in 0..<50 {
+                servers = (try? await session.toolServers()) ?? []
+                if !servers.contains(where: { $0.state == .connecting }) { break }
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+            await session.close()
+            return Dictionary(uniqueKeysWithValues: servers.map { ($0.id, $0.toolCount ?? 0) })
+        }
+        var choices = ToolServerChoices()
+        try #require(try await servers(choices)["word"] == 1)
+        choices.set(word, on: false)
+        choices.set(paused, on: true)
+        choices.set(ToolServer(id: "gone", name: "gone", source: .user, startsOn: true), on: false)
+        let switched = try await servers(choices)
+        try #require(switched["word"] == nil && switched["paused"] == 1, "\(switched)")
+        print("REAL CLI codex server list: read, and each server can be turned on and off, one unknown name included")
     }
 
     /// A tool server of the test's own asks, called directly, and one that can't start.

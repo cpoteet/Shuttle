@@ -93,6 +93,8 @@ public nonisolated struct MenuKeyPress: Sendable, Equatable {
         return value
     }
 
+    var isSpace: Bool { !isRepeat && characters == " " && modifiers.isDisjoint(with: [.command, .option, .control]) }
+
     /// The arrow or Return pressed with no Command, Option or Control held; a held Return counts once.
     var menuKey: MenuKey? {
         guard modifiers.isDisjoint(with: [.command, .option, .control]), characters.unicodeScalars.count == 1,

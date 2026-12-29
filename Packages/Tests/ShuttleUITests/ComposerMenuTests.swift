@@ -95,7 +95,7 @@ struct ComposerMenuTests {
         }
         let plain = Self.size(content(nil))
         #expect(plain.width == 252)
-        #expect((95...110).contains(plain.height))
+        #expect((124...142).contains(plain.height))
         let withCommands = Self.size(content(.slashCommands))
         #expect(withCommands.width == 578)
         #expect(withCommands.height > plain.height)

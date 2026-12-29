@@ -31,6 +31,8 @@ struct CodexEventMapper {
     /// Threads nobody announced, such as a subagent's own subagent, with the file changes they started.
     private var strangers: [String: [String: JSONValue]] = [:]
     private var notedServers: Set<String> = []
+    /// By name, those that aren't simply running.
+    private(set) var serverStates: [String: ToolServer.State] = [:]
     private var notedWarnings: Set<String> = []
     /// Notices from before a turn, which would stand above the message they are about.
     private var heldNotices: [EngineEvent] = []
@@ -242,6 +244,7 @@ struct CodexEventMapper {
             return reviewed(params, requester: nil)
 
         case "mcpServer/startupStatus/updated":
+            noteServerState(params)
             return serverStatus(params)
 
         case "model/rerouted":
@@ -302,12 +305,27 @@ struct CodexEventMapper {
         if params["failureReason"] == "reauthenticationRequired" {
             text = "The \(name) tool server needs you to sign in. Run “codex mcp login \(name)” in Terminal."
         } else {
-            let error = params["error"]?.stringValue.flatMap(CodexItems.firstLine)?
-                .replacing("MCP client for `\(name)` failed to start: ", with: "")
+            let error = Self.serverError(params, name)
             let reason = error.map { ": \($0.prefix(300))" } ?? "."
             text = "The \(name) tool server didn’t start\(reason)"
         }
         return shownInTurn(.notice(id: "server-" + name, kind: .toolServer, text: text))
+    }
+
+    /// Of this thread's own servers; a subagent's thread starts its own.
+    private mutating func noteServerState(_ params: JSONValue) {
+        guard let name = params["name"]?.stringValue else { return }
+        serverStates[name] = switch params["status"] {
+        case "starting": .connecting
+        case "failed" where params["failureReason"] == "reauthenticationRequired": .needsSignIn
+        case "failed": .failed(Self.serverError(params, name).flatMap(ToolServer.safeLine))
+        default: nil
+        }
+    }
+
+    private static func serverError(_ params: JSONValue, _ name: String) -> String? {
+        params["error"]?.stringValue.flatMap(CodexItems.firstLine)?
+            .replacing("MCP client for `\(name)` failed to start: ", with: "")
     }
 
     private mutating func warning(_ message: String?) -> [EngineEvent] {

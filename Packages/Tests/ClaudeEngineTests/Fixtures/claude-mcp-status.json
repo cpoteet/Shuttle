@@ -1,0 +1,11 @@
+{"mcpServers": [
+  {"name": "scratch", "status": "connected", "transport": "stdio", "scope": "project", "source": "project", "config": {"type": "stdio", "command": "/private/tool", "args": ["--key", "secret-argument"]}, "tools": [{"name": "ping", "annotations": {}}]},
+  {"name": "broken", "status": "failed", "error": "Connection closed", "transport": "stdio", "scope": "project", "source": "project", "config": {"type": "stdio", "command": "/private/tool", "args": []}},
+  {"name": "context7", "status": "failed", "error": "TypeError dialing https://127.0.0.1:9[redacted]?token=REDACTED (ECONNREFUSED)", "error_code": "NETWORK_UNREACHABLE", "transport": "http", "urlHost": "127.0.0.1:9", "scope": "user", "source": "user", "config": {"type": "http", "url": "https://127.0.0.1:9/mcp", "headers": {"Authorization": "secret-header"}}},
+  {"name": "paused", "status": "disabled", "scope": "user", "source": "user", "config": {"type": "stdio", "command": "/private/tool"}},
+  {"name": "plugin:mobbin:mobbin", "status": "needs-auth", "transport": "http", "urlHost": "api.mobbin.com", "scope": "dynamic", "source": "plugin", "config": {"type": "http", "url": "https://api.mobbin.com/mcp"}},
+  {"name": "claude-artifacts", "status": "connected", "transport": "http", "scope": "dynamic", "source": "dynamic", "config": {"type": "http", "url": "https://x.test", "headers": {"Authorization": "secret-header"}}, "tools": [{"name": "publish_files", "annotations": {"openWorld": true}}, {"name": "publish_version", "annotations": {}}]},
+  {"name": "shuttle", "status": "connected", "scope": "dynamic", "source": "dynamic", "config": {"type": "sdk", "name": "shuttle"}, "tools": [{"name": "family", "annotations": {}}]},
+  {"name": "claude.ai Gmail", "status": "connected", "transport": "claudeai-proxy", "sessionProxied": true, "scope": "claudeai", "source": "claudeai", "config": {"type": "claudeai-proxy", "url": "https://x.test", "id": "secret-id"}, "tools": [{"name": "a", "annotations": {}}, {"name": "bb", "annotations": {}}]},
+  {"name": "claude.ai Siolon", "status": "pending", "transport": "claudeai-proxy", "scope": "claudeai", "source": "claudeai", "config": {"type": "claudeai-proxy", "url": "https://x.test", "id": "secret-id"}}
+]}

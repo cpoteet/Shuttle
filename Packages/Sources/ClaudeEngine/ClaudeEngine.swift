@@ -68,9 +68,14 @@ public struct ClaudeEngine: AgentEngine {
     private let drift: DriftRecorder?
     private let runningSessions: ClaudeRunningSessions
     private let folderModes = ClaudeFolderModes()
+    private let unwanted = ClaudeUnwantedConnectors()
+    private let connectorLimit: Duration
+    private let settingsFile: URL
 
     public static let defaultSessionsRoot = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent(".claude/sessions", isDirectory: true)
+    public static let defaultSettingsFile = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent(".claude/settings.json")
     public static let defaultProjectsRoot = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent(".claude/projects", isDirectory: true)
     public static let defaultTasksRoot = FileManager.default.homeDirectoryForCurrentUser
@@ -84,7 +89,10 @@ public struct ClaudeEngine: AgentEngine {
                 drift: DriftRecorder? = nil,
                 trash: @escaping @Sendable (URL) throws -> Void = {
                     try FileManager.default.trashItem(at: $0, resultingItemURL: nil)
-                }, sessionsRoot: URL = defaultSessionsRoot) {
+                }, sessionsRoot: URL = defaultSessionsRoot, connectorLimit: Duration = .seconds(3),
+                settingsFile: URL = defaultSettingsFile) {
+        self.settingsFile = settingsFile
+        self.connectorLimit = connectorLimit
         self.locator = locator
         self.executableOverride = executableOverride
         self.extraArguments = extraArguments
@@ -113,7 +121,24 @@ public struct ClaudeEngine: AgentEngine {
             cut = try cutPoint(before: message, in: copied, folder: request.folder)
             if cut == nil { request.copiedSessionID = nil }
         }
-        return try await launch(request, purpose: .session, copyEndsAt: cut)
+        return try await launchWithoutUnwanted(request, copyEndsAt: cut)
+    }
+
+    // See docs/notes/implementation-notes.md#tool-servers
+    /// A connector nobody has seen can't be denied ahead, so one that turns up unasked costs a second launch.
+    private func launchWithoutUnwanted(_ request: SessionRequest, copyEndsAt cut: String?) async throws
+        -> ClaudeLiveSession {
+        let session = try await launch(request, purpose: .session, copyEndsAt: cut)
+        let servers = ClaudeServerChoices(request)
+        guard servers.wantsConnectors else { return session }
+        let extra = await session.connectorNames(within: connectorLimit).filter(servers.isUnwanted)
+        guard !extra.isEmpty else { return session }
+        unwanted.note(extra)
+        await session.close()
+        let second = try await launch(request, purpose: .session, copyEndsAt: cut)
+        // Until they are named, the first message would go out as if there were none.
+        _ = await second.connectorNames(within: connectorLimit)
+        return second
     }
 
     /// The last line a copy keeps; nil when nothing was said before the message.
@@ -150,14 +175,17 @@ public struct ClaudeEngine: AgentEngine {
     }
 
     // See docs/notes/implementation-notes.md#cli-feature-variables
-    static func launchEnvironment(_ inherited: [String: String],
-                                  purpose: ClaudeLiveSession.Purpose) -> [String: String] {
+    static func launchEnvironment(_ inherited: [String: String], purpose: ClaudeLiveSession.Purpose,
+                                  servers: ClaudeServerChoices) -> [String: String] {
         var environment = inherited
         environment["CLAUDE_CODE_ENABLE_TODO_TOOLS"] = "1"
         environment["CLAUDE_CODE_BASH_EDIT_DIFF"] = "1"
         // See docs/notes/implementation-notes.md#publishing-pages
         environment["CLAUDE_CODE_ENTRYPOINT"] = nil
-        environment["CLAUDE_CODE_ARTIFACT"] = purpose == .mode ? nil : "1"
+        environment["CLAUDE_CODE_ARTIFACT"] = purpose == .servers || purpose == .session && servers.publishes ? "1" : nil
+        // See docs/notes/implementation-notes.md#tool-servers
+        let fetchesConnectors = purpose == .servers || purpose == .session && servers.wantsConnectors
+        environment["ENABLE_CLAUDEAI_MCP_SERVERS"] = fetchesConnectors ? nil : "false"
         return environment
     }
 
@@ -165,7 +193,8 @@ public struct ClaudeEngine: AgentEngine {
                         copyEndsAt cut: String? = nil) async throws
         -> ClaudeLiveSession {
         guard case .installed(let executable) = await availability() else { throw ClaudeEngineError.cliMissing }
-        var environment = Self.launchEnvironment(await locator.environment(), purpose: purpose)
+        let servers = ClaudeServerChoices(request, alsoDenied: unwanted.names)
+        var environment = Self.launchEnvironment(await locator.environment(), purpose: purpose, servers: servers)
         let familyRole = ClaudeArguments.familyRole(of: request, purpose: purpose)
         // See docs/notes/implementation-notes.md#shuttles-tools
         if familyRole != nil { environment["CLAUDE_CODE_SDK_MCP_TOOL_IDLE_TIMEOUT"] = "0" }
@@ -175,7 +204,7 @@ public struct ClaudeEngine: AgentEngine {
         let requested = (request.newSessionID ?? "").isEmpty ? nil : request.newSessionID
         let newSessionID = resuming ? nil : requested ?? UUID().uuidString.lowercased()
         let arguments = ClaudeArguments.build(request, purpose: purpose, newSessionID: newSessionID,
-                                              copyEndsAt: cut, extra: extraArguments)
+                                              copyEndsAt: cut, servers: servers, extra: extraArguments)
         return try ClaudeLiveSession(executable: executable, arguments: arguments, environment: environment,
                                      folder: request.folder, initializes: true, fastMode: request.fastMode,
                                      purpose: purpose,
@@ -249,6 +278,21 @@ public struct ClaudeEngine: AgentEngine {
         guard let catalog else { throw ClaudeEngineError.catalogUnavailable }
         return catalog
     }
+
+    // See docs/notes/implementation-notes.md#tool-servers
+    public func toolServers(in folder: URL) async throws -> ToolServerList {
+        let session = try await launch(SessionRequest(folder: folder), purpose: .servers)
+        do {
+            let list = try await session.settledServers(within: .seconds(10), connectorsNamedWithin: connectorLimit)
+            await session.close()
+            return list
+        } catch {
+            await session.close()
+            throw error
+        }
+    }
+
+    public func turnOnAccountServers() async throws { try ClaudeConnectorSetting.remove(from: settingsFile) }
 
     // See docs/notes/implementation-notes.md#starting-from-the-users-settings
     public func defaultsInEffect(model: String?) async -> SessionDefaults? {

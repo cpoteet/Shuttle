@@ -3,6 +3,7 @@ import ShuttleCore
 public nonisolated enum SettingsPane: Hashable, Sendable {
     case appearance
     case notifications
+    case toolServers
     case agent(EngineID)
 
     /// Itself, or Appearance when its agent is gone.
@@ -47,6 +48,7 @@ nonisolated struct SettingsPaneRow: Identifiable, Equatable {
     @MainActor static func all(agents: [AgentSettings], notificationsBlocked: Bool) -> [SettingsPaneRow] {
         [SettingsPaneRow(pane: .appearance, title: "Appearance"),
          SettingsPaneRow(pane: .notifications, title: "Notifications", sign: notificationsBlocked ? .warning : nil)]
+            + (agents.isEmpty ? [] : [SettingsPaneRow(pane: .toolServers, title: "MCP servers")])
             + agents.map { agent in
                 SettingsPaneRow(pane: .agent(agent.id), title: agent.items.name, logo: agent.logo,
                                 sign: agent.advisory != nil ? .warning : agent.update != nil ? .update : nil)

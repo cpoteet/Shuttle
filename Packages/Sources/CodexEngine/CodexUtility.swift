@@ -65,6 +65,19 @@ actor CodexUtility {
         try await use { await CodexLists.read(for: folder, through: $0) }
     }
 
+    func toolServers(in folder: URL) async throws -> [ToolServer] {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        return try await use { connection in
+            func servers(in folder: URL) async throws -> [String: CodexServers.Configured] {
+                CodexServers.configured(in: try await connection.request("config/read", ["cwd": .string(folder.path)])) ?? [:]
+            }
+            async let status = CodexServers.status(of: nil, through: connection)
+            async let own = servers(in: home)
+            return try await CodexServers.list(status: status, config: servers(in: folder), home: Set(own.keys),
+                                               states: [:])
+        }
+    }
+
     // MARK: - The connection
 
     private func use<Value: Sendable>(_ body: @Sendable (CodexConnection) async throws -> Value) async throws -> Value {

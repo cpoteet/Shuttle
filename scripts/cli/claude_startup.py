@@ -143,6 +143,7 @@ def main():
     options = parser.parse_args()
 
     environment = {key: value for key, value in os.environ.items() if not key.startswith(FOREIGN)}
+    environment["ENABLE_CLAUDEAI_MCP_SERVERS"] = "false"
     project = make_project()
     try:
         try:

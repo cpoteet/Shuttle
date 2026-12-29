@@ -10,7 +10,7 @@ private let ignoreSIGPIPE: Void = {
 // See docs/notes/implementation-notes.md#one-process-per-session
 actor ClaudeLiveSession: LiveSession {
     /// What the process is started for; only `session` takes messages.
-    enum Purpose { case session, catalog, defaults, mode }
+    enum Purpose { case session, catalog, defaults, mode, servers }
 
     nonisolated let events: AsyncStream<EngineEvent>
     /// For tests.
@@ -69,6 +69,7 @@ actor ClaudeLiveSession: LiveSession {
     private var usageRequestsSent = 0
     private var pendingUsageRequests: Set<String> = []
     private var contextRequests = ClaudeContextRequests()
+    private var instructionTokens: [String: Int] = [:]
     private var contextTimer: Task<Void, Never>?
     private let contextTimeout: Duration
     private let contextClock: @Sendable () -> ContinuousClock.Instant
@@ -314,14 +315,14 @@ actor ClaudeLiveSession: LiveSession {
     }
 
     /// The reply's `response`. See docs/notes/implementation-notes.md#control-requests
-    func sendControl(_ control: SessionControl?, line makeLine: (String) throws -> Data) async throws
-        -> JSONValue? {
+    func sendControl(_ control: SessionControl?, idPrefix: String = "shuttle-", timeout: Duration? = nil,
+                     line makeLine: (String) throws -> Data) async throws -> JSONValue? {
         guard closing == nil, !hasEnded, exitCode == nil else { throw ClaudeEngineError.sessionNotRunning }
         controlsSent += 1
-        let id = "shuttle-\(controlsSent)"
+        let id = idPrefix + String(controlsSent)
         let line = try makeLine(id)
         let result: Result<JSONValue?, ClaudeEngineError> = await withCheckedContinuation { continuation in
-            queueControl(control, id: id, line: line) { continuation.resume(returning: $0) }
+            queueControl(control, id: id, line: line, timeout: timeout) { continuation.resume(returning: $0) }
         }
         return try result.get()
     }
@@ -645,6 +646,48 @@ actor ClaudeLiveSession: LiveSession {
         askForServers()
     }
 
+    // MARK: - The servers, asked for
+
+    private func serverStatus(within timeout: Duration? = nil) async throws -> JSONValue? {
+        try await sendControl(nil, idPrefix: ClaudeServers.listRequestIDPrefix, timeout: timeout) {
+            try ClaudeServers.requestLine(id: $0)
+        }
+    }
+
+    /// The CLI names all of the account's connectors at once, some time after it started; none by the limit is no answer.
+    func connectorNames(within limit: Duration) async -> [String] {
+        let deadline = ContinuousClock.now + limit
+        while ContinuousClock.now < deadline,
+              let payload = try? await serverStatus(within: deadline - ContinuousClock.now) {
+            let names = ClaudeServers.connectorNames(payload)
+            if !names.isEmpty { return names }
+            try? await Task.sleep(for: Self.serverPollInterval)
+        }
+        return []
+    }
+
+    func toolServers() async throws -> [ToolServer]? {
+        ClaudeToolServers.list(from: try await serverStatus(), instructionTokens: instructionTokens)
+    }
+
+    /// All servers once none is connecting any more, or as they are at `limit`.
+    func settledServers(within limit: Duration, connectorsNamedWithin naming: Duration) async throws -> ToolServerList {
+        let settings = try await sendControl(nil, idPrefix: ClaudeSettings.requestIDPrefix) {
+            try ClaudeSettings.requestLine(id: $0)
+        }
+        let connectorsAreOff = ClaudeSettings.turnsConnectorsOff(settings)
+        let start = ContinuousClock.now
+        while true {
+            let payload = try await serverStatus()
+            let waited = ContinuousClock.now - start
+            let areNamed = connectorsAreOff || waited >= naming || !ClaudeServers.connectorNames(payload).isEmpty
+            if waited >= limit || areNamed && !ClaudeServers.areConnecting(payload) {
+                return .claude(from: payload, connectorsAreOff: connectorsAreOff)
+            }
+            try await Task.sleep(for: Self.serverPollInterval)
+        }
+    }
+
     // MARK: - Reading without a session
 
     /// The `initialize` reply's catalog; nil when it lists no model or none came before the end, `timeout` or a cancel.
@@ -737,6 +780,7 @@ actor ClaudeLiveSession: LiveSession {
         let (isShown, next) = contextRequests.finish(id, at: contextClock())
         if isShown || next != nil { contextTimer?.cancel() }
         if isShown { emit(mapper.contextReplied(payload)) }
+        if isShown, let payload { instructionTokens = ClaudeContext.instructionTokens(from: payload) }
         if let next, closing == nil, !hasEnded, exitCode == nil { askForContext(next) }
     }
 

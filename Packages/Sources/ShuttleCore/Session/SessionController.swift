@@ -84,6 +84,10 @@ public final class SessionController {
     private var gaveUpAhead = false
     /// Opens begun, so a caller can tell one process from the next.
     private(set) var openCount = 0
+    /// What the latest process was opened with.
+    private var openedToolServers: ToolServerChoices?
+    /// Set while a process nobody used is put away for one with the right tool servers; true for one opened ahead.
+    private var replacesAhead: Bool?
     // See docs/notes/implementation-notes.md#send-order
     private var openFailure: String?
     private var closeFinished = false
@@ -114,6 +118,10 @@ public final class SessionController {
     var onFamilyRequestWithdrawn: ((String) -> Void)?
     /// Asked at every open.
     var family: (() -> (role: FamilyRole?, name: String?))?
+    /// Asked at every open.
+    var offToolServers: ((SessionRequest) -> Set<String>)?
+    /// A process has opened, and no message waits for it.
+    var onOpened: (() -> Void)?
     /// The process went by itself or was closed, but not to come back with the next message.
     var onSessionEnded: (() -> Void)?
     /// What goes along with the user's next message, and what the agent then has, that way or by `deliver(_:)`.
@@ -145,6 +153,7 @@ public final class SessionController {
         lastActivityAt = now()
         self.model = SessionModel(folder: request.folder, now: now)
         model.canSend = true
+        model.toolServerChoices = request.toolServers
         showRequestedSettings()
     }
 
@@ -240,6 +249,9 @@ public final class SessionController {
             opened.shownPermissionMode = shownMode
             opened.previousPermissionMode = modeBeneath(shownMode)
         }
+        opened.offToolServers = offToolServers?(opened) ?? []
+        openedToolServers = opened.toolServers
+        model.waitsToRestart = false
         openCount += 1
         deliveriesThisOpen = 0
         let copyEnd = openCount > 1 && isUnsentCopy && request.copyEndsBefore == nil ? copyEnd : nil
@@ -297,6 +309,11 @@ public final class SessionController {
         if case .suspending(let suspending) = phase { _ = await suspending.value }
         beginStart()
         await openCompletion?.value
+        // Its tool servers changed meanwhile, so another process takes its place.
+        while replacesAhead != nil, case .suspending(let suspending) = phase {
+            _ = await suspending.value
+            await openCompletion?.value
+        }
     }
 
     private func finishOpening(_ opening: Task<any LiveSession, any Error>) async {
@@ -318,6 +335,8 @@ public final class SessionController {
             settingsWhileOpening = []
             settingsBeforeMessages = 0
             if hasUnsentMessages { onNotice?(.replyFinished(failed: true, followsTask: false)) }
+        case .success(let live) where waitsToRestart && waitingWork.isEmpty && request.copiedSessionID == nil:
+            replace(live)
         case .success(let live):
             let queued = queuedWhileOpening
             let settings = settingsWhileOpening
@@ -334,7 +353,20 @@ public final class SessionController {
             let last = settings.dropFirst(settingsBeforeMessages).map(Work.setting)
             settingsBeforeMessages = 0
             for work in first + queued.map(Work.message) + last { chain(work) }
+            if queued.isEmpty { onOpened?() }
         }
+    }
+
+    /// The tool servers changed while it opened, so what waits goes to the next process instead.
+    private func replace(_ live: any LiveSession) {
+        adopt(live)
+        phase = .open(live, eventLoop: runEventLoop(live))
+        // The rest came after a message, which must not run under them.
+        keepInRequest(Array(settingsWhileOpening.prefix(settingsBeforeMessages)))
+        settingsWhileOpening.removeFirst(settingsBeforeMessages)
+        settingsBeforeMessages = 0
+        replacesAhead = isAhead
+        beginSuspend()
     }
 
     // See docs/notes/implementation-notes.md#session-controller-lifecycle
@@ -807,6 +839,8 @@ public final class SessionController {
              .opening where !waitingWork.isEmpty,
              .suspending where !waitingWork.isEmpty:
             await chain(.setting(setting)).value
+        case .suspending where replacesAhead != nil && !queuedWhileOpening.isEmpty:
+            settingsWhileOpening.append(setting)
         case .idle, .suspending:
             keepInRequest([setting])
         case .opening:
@@ -1204,6 +1238,7 @@ public final class SessionController {
 
     private func markSessionEnded() {
         sessionEnded = true
+        model.waitsToRestart = false
         ownCards = [:]
         dropTitleRequest()
         // A send while suspending waits for the next open.
@@ -1219,6 +1254,29 @@ public final class SessionController {
 
     private var isSuspending: Bool {
         if case .suspending = phase { true } else { false }
+    }
+
+    /// For the next process: a running one keeps the servers it has.
+    func setToolServers(_ choices: ToolServerChoices?) {
+        guard !isClosed, request.toolServers != choices else { return }
+        lastActivityAt = now()
+        var changed = request
+        changed.toolServers = choices
+        changeRequest(to: changed)
+        model.toolServerChoices = choices
+        model.waitsToRestart = waitsToRestart
+    }
+
+    private var waitsToRestart: Bool { mayHaveProcess && request.toolServers != openedToolServers }
+
+    func liveToolServers() async -> [ToolServer]? {
+        guard let liveSession else { return nil }
+        return try? await liveSession.toolServers()
+    }
+
+    /// After a suspend, as it was before: one opened ahead stays nobody's.
+    func openAgain(ahead: Bool) {
+        if ahead { openAhead() } else { beginStart() }
     }
 
     // MARK: - Idle shutdown
@@ -1271,6 +1329,7 @@ public final class SessionController {
 
     /// Whether the controller went idle.
     private func finishSuspend(resumeID: String?) -> Bool {
+        defer { model.waitsToRestart = waitsToRestart }
         guard isSuspending else {
             model.noteSuspendFinished(reopened: false)
             return false
@@ -1293,7 +1352,13 @@ public final class SessionController {
             keepInRequest([setting])
         }
         // Same main-actor step as the return to idle, so a send made while suspending reopens exactly once.
-        if !queuedWhileOpening.isEmpty || !waitingWork.isEmpty { beginStart() }
+        let ahead = replacesAhead
+        replacesAhead = nil
+        if !queuedWhileOpening.isEmpty || !waitingWork.isEmpty {
+            beginStart()
+        } else if let ahead {
+            openAgain(ahead: ahead)
+        }
         return true
     }
 

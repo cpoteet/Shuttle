@@ -510,7 +510,7 @@ func withTempFolder<T>(_ body: (URL) async throws -> T) async throws -> T {
                                           extraFolders: [Self.folderA], hasNoFolder: true)
             let opened = try await engine.open(noFolder)
             let asking = try #require(opened as? ClaudeLiveSession)
-            #expect(asking.launchArguments.contains(ClaudeNoFolder.settings))
+            #expect(asking.launchArguments.contains(#"{"permissions":{"allow":["WebSearch","WebFetch"]}}"#))
             await #expect(throws: ClaudeNoFolder.takesNoFolders) {
                 try await asking.perform(.setExtraFolders([Self.folderA]))
             }

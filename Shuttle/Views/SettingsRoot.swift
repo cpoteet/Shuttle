@@ -18,7 +18,8 @@ struct SettingsRoot: View {
     private static let titleHeight = NSWindow.frameRect(forContentRect: .zero, styleMask: .titled).height
 
     var body: some View {
-        SettingsView(agents: AgentSettings.all(in: workspace), notificationsBlocked: notificationsBlocked,
+        SettingsView(agents: AgentSettings.all(in: workspace), toolServers: AgentToolServers.all(in: workspace),
+                     notificationsBlocked: notificationsBlocked,
                      onOpenSystemSettings: notifications.openSystemSettings, pane: $pane)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .ignoresSafeArea(.container, edges: .top)
@@ -35,6 +36,14 @@ struct SettingsRoot: View {
                 async let installations: Void = workspace.refreshInstallations()
                 if appearsActive { await workspace.refreshDefaultsInEffect() }
                 await installations
+            }
+            .task(id: pane) {
+                guard pane == .toolServers else { return }
+                await withTaskGroup { group in
+                    for engine in workspace.engineDescriptors {
+                        group.addTask { await workspace.refreshToolServers(of: engine.id, in: nil) }
+                    }
+                }
             }
             .onReceive(NotificationCenter.default.publisher(for: NSWindow.didChangeScreenNotification)) { note in
                 if let window = host.window, note.object as? NSWindow === window {

@@ -83,6 +83,7 @@ struct SettingsSidebar: View {
         switch row.pane {
         case .appearance: Image(systemName: "circle.lefthalf.filled").frame(width: 16)
         case .notifications: Image(systemName: "bell").frame(width: 16)
+        case .toolServers: Image(systemName: "powerplug").frame(width: 16)
         case .agent: AgentLogo(row.logo, size: AgentLogo.inRow)
         }
     }

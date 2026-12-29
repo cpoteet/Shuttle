@@ -39,6 +39,9 @@ actor CodexLiveSession: LiveSession {
     private var noteForNextTurn: String?
     /// Messages waiting for a turn to end, in order.
     private var held: [UserInput] = []
+    /// What the thread was opened with.
+    private let threadConfig: JSONValue
+    private let toolServerChoices: ToolServerChoices?
     private var isSendingHeld = false
     /// From sending `/compact` or `/review` until its turn ends.
     private var isCommandRunning = false
@@ -64,8 +67,9 @@ actor CodexLiveSession: LiveSession {
             let method = request.resumeSessionID != nil ? "thread/resume"
                 : request.copiedSessionID != nil ? "thread/fork" : "thread/start"
             let mode = try CodexOpeningMode(request, resume, lists)
+            let config = CodexServers.config(for: request.toolServers, config: lists.servers)
             var answer = try await connection.request(method, openParams(request, mode, instructions(request, lists),
-                                                                             copyEndsWith: lastTurn))
+                                                                         config: config, copyEndsWith: lastTurn))
             guard let threadID = answer["thread"]?["id"]?.stringValue else {
                 throw CodexError.rejected(code: 0, message: "the answer names no thread")
             }
@@ -96,6 +100,8 @@ actor CodexLiveSession: LiveSession {
         self.hasNoFolder = request.hasNoFolder
         instructions = Self.instructions(request, lists)
         self.lists = lists
+        threadConfig = CodexServers.config(for: request.toolServers, config: lists.servers)
+        toolServerChoices = request.toolServers
         mapper = CodexEventMapper(threadID: threadID, hasNoFolder: request.hasNoFolder)
     }
 
@@ -117,7 +123,8 @@ actor CodexLiveSession: LiveSession {
     }
 
     private static func openParams(_ request: SessionRequest, _ mode: CodexOpeningMode,
-                                   _ instructions: String, copyEndsWith lastTurn: String?) -> JSONValue {
+                                   _ instructions: String, config: JSONValue, copyEndsWith lastTurn: String?)
+        -> JSONValue {
         var params: [String: JSONValue] = request.resumeSessionID.map {
             ["threadId": .string($0), "excludeTurns": true]
         } ?? ["cwd": .string(request.folder.path)]
@@ -127,7 +134,7 @@ actor CodexLiveSession: LiveSession {
             params["excludeTurns"] = true
         }
         params["model"] = request.model.map(JSONValue.string)
-        params["config"] = threadConfig
+        params["config"] = config
         if request.fastMode == true { params["serviceTier"] = "priority" }
         // See docs/notes/implementation-notes.md#codex-sessions
         let isCopy = request.resumeSessionID == nil && request.copiedSessionID != nil
@@ -205,6 +212,19 @@ actor CodexLiveSession: LiveSession {
         guard let named = isPlan ? request.previousPermissionMode : mode, named != reported,
               CodexModes.isInForce(named, reported: reported) else { return [] }
         return (isPlan ? [mode, reported, mode] : [mode]).map(EngineEvent.permissionModeChanged)
+    }
+
+    // MARK: - Tool servers
+
+    func toolServers() async throws -> [ToolServer]? {
+        let config = lists.servers ?? [:]
+        let running = config.filter { toolServerChoices?[$0.key] ?? $0.value.isOn }
+        let hasApps = toolServerChoices?[CodexServers.apps] ?? true
+        let status = try await CodexServers.status(of: threadID, through: connection).filter { entry in
+            guard let name = entry["name"]?.stringValue else { return false }
+            return name == CodexServers.apps ? hasApps : config[name] == nil || running[name] != nil
+        }
+        return CodexServers.list(status: status, config: running, home: Set(running.keys), states: mapper.serverStates)
     }
 
     // MARK: - Sending
@@ -718,10 +738,19 @@ actor CodexLiveSession: LiveSession {
         let settings = mapper.settings.map { CodexSettings($0) }
         let picks = unreported.merged(with: pending)
         let tier = picks.isFast.map { JSONValue.string($0 ? "priority" : "default") } ?? settings?.serviceTier
-        let side = CodexSideQuestion(threadID: threadID, folder: folder, instructions: instructions,
-                                     model: picks.model ?? settings?.model, effort: picks.effort ?? settings?.effort,
-                                     serviceTier: tier)
+        let side = await CodexSideQuestion(threadID: threadID, folder: folder, instructions: instructions,
+                                     config: configNow(), model: picks.model ?? settings?.model,
+                                     effort: picks.effort ?? settings?.effort, serviceTier: tier)
         return try await scratch.answer(question, after: earlier, about: side)
+    }
+
+    /// The thread's own, which its prompt cache depends on, but for a server that has left the user's config since.
+    private func configNow() async -> JSONValue {
+        guard threadConfig != Self.threadConfig,
+              let config = try? await connection.request("config/read", ["cwd": .string(folder.path)]) else {
+            return threadConfig
+        }
+        return CodexServers.config(for: toolServerChoices, config: CodexServers.configured(in: config))
     }
 
     // MARK: - The end
@@ -956,6 +985,8 @@ struct CodexLists: Sendable {
     var config: CodexSettings?
     /// The config's `developer_instructions`.
     var developerInstructions: String?
+    /// The config's tool servers and whether it has them on.
+    var servers: [String: CodexServers.Configured]?
 
     static func read(for folder: URL, through connection: CodexConnection) async -> CodexLists {
         async let models = try? connection.pages("model/list", [:])
@@ -966,7 +997,8 @@ struct CodexLists: Sendable {
         return await CodexLists(models: models, skills: skills, profiles: profiles, collaborationModes: modes,
                                 workspaceDefaults: workspaceDefaults(in: config),
                                 config: config?["config"].map(CodexSettings.init(config:)),
-                                developerInstructions: config?["config"]?["developer_instructions"]?.stringValue)
+                                developerInstructions: config?["config"]?["developer_instructions"]?.stringValue,
+                                servers: CodexServers.configured(in: config))
     }
 
     static func skills(for folder: URL, through connection: CodexConnection) async -> JSONValue? {

@@ -48,13 +48,15 @@ public struct SettingsView: View {
     public static let size = CGSize(width: 800, height: 628)
 
     private let agents: [AgentSettings]
+    private let toolServers: [AgentToolServers]
     private let notificationsBlocked: Bool
     private let onOpenSystemSettings: () -> Void
     @Binding private var pane: SettingsPane
 
-    public init(agents: [AgentSettings], notificationsBlocked: Bool, onOpenSystemSettings: @escaping () -> Void,
+    public init(agents: [AgentSettings], toolServers: [AgentToolServers] = [], notificationsBlocked: Bool, onOpenSystemSettings: @escaping () -> Void,
                 pane: Binding<SettingsPane>) {
         self.agents = agents
+        self.toolServers = toolServers
         self.notificationsBlocked = notificationsBlocked
         self.onOpenSystemSettings = onOpenSystemSettings
         _pane = pane
@@ -83,6 +85,7 @@ public struct SettingsView: View {
         case .appearance: AppearancePane()
         case .notifications:
             NotificationsPane(isBlocked: notificationsBlocked, onOpenSystemSettings: onOpenSystemSettings)
+        case .toolServers: ToolServersPane(agents: toolServers)
         case let .agent(id):
             if let agent = agents.first(where: { $0.id == id }) { AgentPane(agent: agent) }
         }

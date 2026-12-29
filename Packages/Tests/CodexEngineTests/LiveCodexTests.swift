@@ -263,6 +263,63 @@ import UniformTypeIdentifiers
         }
     }
 
+    /// The server is in the project's own config, which Codex reads only in a folder it trusts.
+    @Test(.enabled(if: LiveCodex.enabled), .timeLimit(.minutes(4)))
+    func liveAServerTurnedOnAfterAResumeWorks() async throws {
+        try LiveCodex.requireCleanEnvironment()
+        let located = await CLILocator.shared.locate("codex")
+        let executable = try #require(LiveCodex.executable ?? located)
+        let folder = try LiveCodex.freshFolder("servers")
+        let wrapper = folder.appendingPathComponent("codex-with-word-server")
+        let config = folder.appendingPathComponent(".codex/config.toml")
+        try FileManager.default.createDirectory(at: config.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("[mcp_servers.word]\ncommand = \"/usr/bin/python3\"\nargs = [\"-I\", \"\(LiveCodex.wordServer)\"]\n".utf8)
+            .write(to: config)
+        let script = "#!/bin/sh\nexec '\(executable.path)' -c 'projects={\"\(folder.path)\"={trust_level=\"trusted\"}}' \"$@\"\n"
+        try Data(script.utf8).write(to: wrapper)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: wrapper.path)
+        let engine = CodexEngine(executableOverride: wrapper)
+        let listed = try await engine.toolServers(in: folder).servers
+        let word = try #require(listed.first { $0.id == "word" })
+        #expect(word.source == .project && word.startsOn)
+        var choices = ToolServerChoices()
+        choices.set(word, on: false)
+        func ask(_ text: String, resuming id: String?) async throws -> (id: String, reply: String) {
+            let request = SessionRequest(folder: folder, resumeSessionID: id, model: LiveCodex.model, effort: "low",
+                                         permissionMode: CodexModes.readOnly, toolServers: choices)
+            let session = try #require(try await engine.open(request) as? CodexLiveSession)
+            let log = EventLog(session)
+            try await session.send(UserInput(text: text))
+            let answering = Task {
+                var answered: Set<String> = []
+                while !Task.isCancelled {
+                    for card in await log.events.compactMap(\.approval) where answered.insert(card.id).inserted {
+                        let isExpected = String(describing: card).contains("secret_word")
+                        try? await session.respond(to: card.id, with: isExpected ? .allow
+                            : .deny(message: "Not expected.", interrupt: true))
+                    }
+                    try? await Task.sleep(for: .milliseconds(100))
+                }
+            }
+            defer { answering.cancel() }
+            let finished = await log.wait(timeout: .seconds(60)) { $0.contains { $0.turnFinished != nil } }
+            await session.close()
+            #expect(finished)
+            let events = await log.events
+            let started = events.compactMap { if case .sessionStarted(let id, _) = $0 { id } else { nil } }.first
+            let texts = events.compactMap { if case .assistantText(_, let text) = $0 { text } else { nil } }
+            return (try #require(started), texts.joined(separator: "\n"))
+        }
+        let first = try await ask("Remember the word heron. Reply with exactly: ok", resuming: nil)
+        choices.set(word, on: true)
+        let second = try await ask("Call the secret_word tool once. Then reply with the word it returned and the word I "
+            + "asked you to remember.", resuming: first.id)
+        try? await engine.deleteSession(first.id, in: folder)
+        print("LIVE[servers]| after the resume: \(second.reply)")
+        #expect(second.reply.localizedCaseInsensitiveContains("kingfisher"))
+        #expect(second.reply.localizedCaseInsensitiveContains("heron"))
+    }
+
     @Test(.enabled(if: LiveCodex.enabled), .timeLimit(.minutes(4)))
     func liveCompactAndReviewWaitForTheRunningTurn() async throws {
         try await LiveCodex.withSession("commands", mode: CodexModes.readOnly) { live in

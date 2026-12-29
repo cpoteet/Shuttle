@@ -148,6 +148,10 @@ public struct CodexEngine: AgentEngine {
 
     public func cliChanged() async { await utility.cliChanged() }
 
+    public func toolServers(in folder: URL) async throws -> ToolServerList {
+        ToolServerList(servers: try await utility.toolServers(in: folder))
+    }
+
     // MARK: - History
 
     // See docs/notes/implementation-notes.md#codex-history

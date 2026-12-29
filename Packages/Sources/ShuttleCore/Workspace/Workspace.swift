@@ -220,6 +220,14 @@ public final class Workspace {
     @ObservationIgnored private var sessionSettings: [String: SessionSettings]
     /// By raw engine id, those of engines this build does not have included.
     private var sessionDefaults: [String: SessionDefaults]
+    /// By raw engine id.
+    var newSessionServers: [String: ToolServerChoices]
+    @ObservationIgnored let toolServerStore: ToolServerStore
+    /// Read from its file when first asked for, never at launch.
+    @ObservationIgnored lazy var serverReadings = ToolServerReadings(known: toolServerStore.load())
+    /// Goes up with each change of `serverReadings`, which the interface can't observe itself.
+    var serverListVersion = 0
+    var unreadServerLists: Set<ToolServerReadings.Place> = []
     @ObservationIgnored private var defaultsReadings: [EngineID: Task<Void, Never>] = [:]
     @ObservationIgnored var catalogReadings: [EngineID: Task<Void, Never>] = [:]
     @ObservationIgnored var catalogsAskedAt: [EngineID: Date] = [:]
@@ -311,6 +319,7 @@ public final class Workspace {
         self.store = WorkspaceStore(storage: storage)
         self.catalogStore = CatalogStore(storage: storage)
         self.activityStore = ActivityStore(storage: storage)
+        toolServerStore = ToolServerStore(storage: storage)
         self.now = now
         self.sleep = sleep
         let state = store.load()
@@ -327,6 +336,7 @@ public final class Workspace {
         links = state.links
         sessionSettings = state.sessionSettings
         sessionDefaults = state.defaults
+        newSessionServers = state.serverDefaults
         recentFolders = state.recentFolders.filter { folder in !own.contains { Self.sameText($0, folder) } }
         aliases = state.aliases
         shuttleIDs = Self.reversed(state.aliases)
@@ -430,7 +440,7 @@ public final class Workspace {
     /// Same folder and settings, for a fresh conversation.
     public func newSession(like ref: SessionRef) -> SessionRef {
         let new = startSession(in: ref.projectID, engine: ref.engine,
-                               settings: settingsToCopy(of: ref, to: ref.projectID))
+                               settings: settingsForFreshStart(from: ref, in: ref.projectID))
         if needsFolder(ref) { folderless.insert(new.sessionID) }
         return new
     }
@@ -524,7 +534,7 @@ public final class Workspace {
             return .refused(isNoFolder(ref) ? "This session already has no folder."
                 : "This session is already in \(project.folder.lastPathComponent).")
         }
-        var settings = settingsToCopy(of: ref, to: project.id)
+        var settings = settingsForFreshStart(from: ref, in: project.id)
         settings.extraFolders.removeAll { FolderPath.key($0) == FolderPath.key(project.folder) }
         let new = startSession(in: project.id, engine: ref.engine, settings: settings)
         if isUnusedStart(ref) { starts.insert(new.sessionID) }
@@ -845,7 +855,8 @@ public final class Workspace {
         let lacksFast = catalog.model(matching: model)?.supportsFast == false
         return SessionSettings(model: model, effort: effort,
                                permissionMode: startingMode(for: engine, in: projectID),
-                               fastMode: defaults.fastMode == true && lacksFast ? nil : defaults.fastMode)
+                               fastMode: defaults.fastMode == true && lacksFast ? nil : defaults.fastMode,
+                               toolServers: serverDefaults(for: engine))
     }
 
     private func startingMode(for engine: EngineID, in projectID: UUID) -> String? {
@@ -935,7 +946,7 @@ public final class Workspace {
 
     // See docs/notes/implementation-notes.md#idle-shutdown
     private static func canMoveToInstalledCLI(_ hosted: Hosted, at now: Date) -> Bool {
-        guard hosted.isOutdated else { return false }
+        guard hosted.isOutdated || hosted.controller.model.waitsToRestart else { return false }
         let isQuiet = now.timeIntervalSince(hosted.controller.lastActivityAt) >= followUpWait
         return isQuiet || !mayGetFollowUp(hosted.controller.model)
     }
@@ -951,7 +962,11 @@ public final class Workspace {
         let idle = controllers.values.filter { $0.controller.canSuspend && matches($0) }
         let suspends = idle.map { hosted in
             saveTasksNow(SessionKey(hosted.ref), dropping: false)
-            return Task { await hosted.controller.suspend() }
+            let restarts = hosted.controller.model.waitsToRestart
+            let ahead = hosted.controller.isAhead
+            return Task {
+                if await hosted.controller.suspend(), restarts { hosted.controller.openAgain(ahead: ahead) }
+            }
         }
         for suspend in suspends { _ = await suspend.value }
     }
@@ -1038,6 +1053,13 @@ public final class Workspace {
         return settings
     }
 
+    /// A conversation that starts over takes the servers new sessions start with, unless `ref` never had a message.
+    private func settingsForFreshStart(from ref: SessionRef, in projectID: UUID) -> SessionSettings {
+        var settings = settingsToCopy(of: ref, to: projectID)
+        if controllers[SessionKey(ref)]?.isUnsaved != true { settings.toolServers = serverDefaults(for: ref.engine) }
+        return settings
+    }
+
     /// A session that never saved a message leaves the sidebar with its metadata; its process is closed.
     func forgetUnsaved(_ ref: SessionRef) {
         forgetFamilyWork(of: ref)
@@ -1071,6 +1093,10 @@ public final class Workspace {
         }
         controller.model.catalog = catalog(for: ref.engine, folder: controller.request.folder)
         observeFamily(controller, ref: ref)
+        controller.offToolServers = { [weak self] in self?.offToolServers(for: ref.engine, $0) ?? [] }
+        controller.onOpened = { [weak self, weak controller] in
+            if controller?.model.waitsToRestart == true { Task { await self?.suspendOutdatedSessions() } }
+        }
         controller.onWentBack = { [weak self, weak controller] in
             if let controller { self?.noteForkEnd(of: ref, in: controller) }
         }
@@ -1104,6 +1130,10 @@ public final class Workspace {
         controller.onSessionStarted = { [weak self, weak controller] agentID in
             guard let self, let controller, hosts(controller, as: ref) else { return }
             noteSessionStarted(agentID, of: ref)
+            if controller.request.copiedSessionID != nil,
+               engines[ref.engine]?.descriptor.capabilities.savesCopiesAtOpen == true {
+                storeSettings(of: sessionID, from: controller.request)
+            }
             passNamesOn()
         }
         controller.onCatalog = { [weak self, weak controller] catalog in
@@ -1116,6 +1146,7 @@ public final class Workspace {
         controller.onTasksChanged = { [weak self, weak controller] in
             guard let self, let controller, hosts(controller, as: ref) else { return }
             tasksChanged(SessionKey(ref))
+            if controller.model.waitsToRestart { Task { await self.suspendOutdatedSessions() } }
         }
         controller.onTurnStarted = { [weak self, weak controller] in
             guard let self, let controller, hosts(controller, as: ref) else { return }
@@ -1399,6 +1430,7 @@ public final class Workspace {
         state.owedReports = owedReports
         state.sessionSettings = sessionSettings
         state.defaults = sessionDefaults
+        state.serverDefaults = newSessionServers
         state.recentFolders = recentFolders
         state.aliases = aliases.filter { !starts.contains($0.key) }
         state.lastUsedEngine = lastUsedEngine

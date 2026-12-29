@@ -130,6 +130,11 @@ feature is tested on sessions recorded from older versions and nothing looks at 
 | Sub-sessions the desktop app started, folded under their parent (its own files, not the CLI's) | Recent history (`DesktopFilesTests`, a warning only) | |
 | A refused call still marked after reopening (`permissionDecision` on the saved line): not checked, free or live | | |
 | Tool server questions: form, yes or no, link, and a no | `toolServerQuestionsAreAnswered` | |
+| MCP servers: listed with their tools, kept out by name (`deniedMcpServers`), and Artifacts off unless chosen | `theServersCanBeListedAndKeptOut`, `publishingIsOffByDefault` | |
+| MCP servers: one connector on and the others not, also one nobody has seen (`ENABLE_CLAUDEAI_MCP_SERVERS`). Needs an account with two; without the user's settings, which may turn them off | `connectorsCanBeChosen` | |
+| MCP servers: one turned on in a conversation that goes on | | `aServerTurnedOnAfterAResumeWorks` |
+| What Artifacts adds to a conversation (`publishingTokens`, a number in Shuttle): within a quarter of the real one | | `theEstimateForArtifactsStillHolds` |
+| Turning connectors on in Claude Code's settings (`disableClaudeAiConnectors`): tested on made-up files only, since it would change the user's own | | |
 | Shuttle's own tools (`sdkMcpServers`, `mcp_message`): connected, called without a permission card, and a call that waits for the user (`CLAUDE_CODE_SDK_MCP_TOOL_IDLE_TIMEOUT`) | Claude startup, `shuttlesToolsAreConnected` | `aSessionStartsASubSessionThroughTheTool` |
 | A session's name for others (`--name`, `rename_session`) | `shuttlesToolsAreConnected` (that both are taken) | `aMessageBetweenSessionsReadsTheSameFromHistory` |
 | Messages between sessions (`SendMessage`, `--replay-user-messages`), live and saved | | `aMessageBetweenSessionsReadsTheSameFromHistory` |
@@ -169,6 +174,9 @@ notice for servers that failed or need a sign-in, and a switch to another model 
 | A permission profile shows when Auto-review answers its approvals | `aProfileSaysWhoReviews` | |
 | Tool server questions: form, yes or no, link, and a no | `toolServerQuestionsAreAnswered` | |
 | A tool server that can't start is reported | `aServerThatCannotStartIsReported` | |
+| MCP servers: listed (`mcpServerStatus/list`), turned on and off in a thread's config, an unknown name left out | `theServersCanBeListedAndSwitched`, Codex schema | |
+| MCP servers: one turned on in a conversation that goes on | | `liveAServerTurnedOnAfterAResumeWorks` |
+| ChatGPT apps: there by their name (`codex_apps`), and gone once turned off (`features.apps`). Needs an account with apps | `theAppsCanBeSwitchedOff` | |
 | Auto-review: a block is shown, and "Allow anyway" | `theRecordOfABlockIsReadable` (the record's fields) | `liveBlockedActionCanBeAllowed` |
 | Extra folders | | `liveRemoveFolder`, `liveRemovedFolderStaysAway` |
 | Image attachment | | `liveImageIsSeen` |

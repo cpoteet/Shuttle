@@ -20,9 +20,13 @@ enum ClaudeSettings {
                 effort: payload?["applied"]?["effort"]?.stringValue,
                 fastMode: payload?["effective"]?["fastMode"]?.boolValue)
     }
+
+    static func turnsConnectorsOff(_ payload: JSONValue?) -> Bool {
+        payload?["effective"]?[ClaudeConnectorSetting.key]?.boolValue == true
+    }
 }
 
-/// The `get_settings` keys Shuttle reads: `applied.model`, `applied.effort` and `effective.fastMode`.
+/// The `get_settings` keys Shuttle reads: `applied.model`, `applied.effort`, and of `effective` two switches.
 struct NarrowSettingsReply: Decodable {
     let value: JSONValue
 
@@ -36,14 +40,16 @@ struct NarrowSettingsReply: Decodable {
             }
             object["applied"] = .object(kept)
         }
-        if let fastMode = (try? container.nestedContainer(keyedBy: EffectiveKeys.self, forKey: .effective))?
-            .lenient(Bool.self, forKey: .fastMode) {
-            object["effective"] = ["fastMode": .bool(fastMode)]
+        if let effective = try? container.nestedContainer(keyedBy: EffectiveKeys.self, forKey: .effective) {
+            let kept = EffectiveKeys.allCases.reduce(into: [String: JSONValue]()) { kept, key in
+                kept[key.rawValue] = effective.lenient(Bool.self, forKey: key).map(JSONValue.bool)
+            }
+            if !kept.isEmpty { object["effective"] = .object(kept) }
         }
         value = .object(object)
     }
 
     enum CodingKeys: String, CodingKey { case applied, effective }
     enum AppliedKeys: String, CodingKey { case model, effort }
-    enum EffectiveKeys: String, CodingKey { case fastMode }
+    enum EffectiveKeys: String, CodingKey, CaseIterable { case fastMode, disableClaudeAiConnectors }
 }

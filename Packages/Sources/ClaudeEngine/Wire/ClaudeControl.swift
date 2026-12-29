@@ -124,7 +124,8 @@ struct WireControlResponse: Decodable {
         if requestID.hasPrefix(ClaudeSettings.requestIDPrefix) {
             return body.lenient(NarrowSettingsReply.self, forKey: .response)?.value
         }
-        if requestID.hasPrefix(ClaudeServers.requestIDPrefix) {
+        if requestID.hasPrefix(ClaudeServers.requestIDPrefix)
+            || requestID.hasPrefix(ClaudeServers.listRequestIDPrefix) {
             return body.lenient(NarrowServersReply.self, forKey: .response)?.value
         }
         if requestID.hasPrefix(ClaudeContext.requestIDPrefix) {
