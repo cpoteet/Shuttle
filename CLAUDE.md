@@ -9,6 +9,7 @@ Shuttle is a native SwiftUI Mac app that wraps the Claude Code and Codex CLIs in
 - Performance is an imperative. Make sure changes do not negatively impact the performance of the app.
 - When you are investigating unrecognized message types from the app, do not just create something to ignore them. I want you to do analysis to see if there's something that the app should handle and then make a decision. Don't default to just hiding or ignoring it.
 - If you need to run anything in my plan to get real data, don't hesitate to do so. I have plenty of usage. I would rather it be tested properly.
+- When a change is something people using Shuttle would notice, add it to `website/next.md` in the same change. Leave small fixes out.
 - Website copy follows the voice rules in `website/docs/1-content-strategy.md` ("The message", Voice): whole, natural sentences that speak to the reader, little first person, never clipped or form-like.
 
 ## Commands
@@ -17,6 +18,7 @@ Shuttle is a native SwiftUI Mac app that wraps the Claude Code and Codex CLIs in
 - Build the test app (optimized, signed): `scripts/build.sh` -> `build/Shuttle Dev.app`; `--debug` builds it unoptimized
 - Update Chris's own copy, only when he asks: `scripts/install.sh` -> `/Applications/Shuttle.app` (see "Two apps")
 - Test in a VM instead, when Chris wants his screen free: `scripts/vm-test.sh` (see "Testing in a VM")
+- Release: `scripts/release.sh`, only when Chris asks; `--try` builds without sending anything (`docs/releasing.md`)
 - Check the installed CLIs: `scripts/check-clis.sh` (free); add `--live` for the tests that use the plan
 
 ## Two apps

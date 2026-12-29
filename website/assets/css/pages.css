@@ -15,6 +15,9 @@ main > .wrap > .segmented { margin-top: clamp(34px, 4vw, 54px); }
 .date[hidden], article[hidden] { display: none; }
 .date h2 { font-size: clamp(1.75rem, 2.7vw, 2.375rem); position: sticky; top: 92px; align-self: start; }
 .entries { display: grid; gap: 28px; }
+.have-it { display: flex; align-items: center; gap: 18px; color: var(--soft); font-weight: 600; }
+.have-it::after { content: ""; flex: 1; height: 5px; background: var(--stripes); }
+.dates > .have-it { margin-top: clamp(44px, 5vw, 68px); }
 article h3 { font-size: 1.3125rem; }
 article p { max-width: 36em; margin-top: 4px; color: var(--soft); }
 .only { display: inline-block; margin-top: 8px; padding: 3px 11px; border-radius: 99px; background: var(--panel); color: var(--text); font-size: .9375rem; font-weight: 600; }

@@ -39,7 +39,8 @@ A recorder approves only what its scenario expects (Claude's write of `note.txt`
 Codex thread archived, even when the scenario fails partway.
 
 A recording is scrubbed (`scrub.py`) and then checked; if the check finds anything, nothing is written. The scrubber
-replaces the home folder, the user name, email addresses, tokens and the scratch folder's path in all text. Blocks
+replaces the home folder, the user name, email addresses, tokens and the scratch folder's path in all text, and the
+Mac's name and installation id where Codex reports them. Blocks
 about the account or your own setup (Claude's `initialize` answer, `system/init`, hook lines, Codex's account
 notifications) keep an approved list of fields and lose everything else, so a field a CLI adds to one of those
 blocks stays out until someone approves it in `scrub.py`. A block the scrubber doesn't know gets only the text

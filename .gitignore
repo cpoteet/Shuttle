@@ -6,3 +6,6 @@ xcuserdata/
 .DS_Store
 .swiftpm/
 __pycache__/
+docs/superpowers/
+docs/spikes/
+.impeccable/

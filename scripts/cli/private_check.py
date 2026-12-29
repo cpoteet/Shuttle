@@ -3,7 +3,8 @@
 
 Usage: python3 -I scripts/cli/private_check.py FILE...
 Exit 1 and one line per finding (file, line number and what kind, never the text itself) when a file holds the
-home folder, this Mac's temporary folder, the user name, an email address or a token-shaped string. See scripts/cli/README.md
+home folder, this Mac's temporary folder, the user name, the computer's name or installation id, an email address or
+a token-shaped string. See scripts/cli/README.md
 """
 import os
 import re
@@ -17,6 +18,7 @@ CHECKS = [
     ("home folder", re.compile(re.escape(HOME) + r"\b|-Users-" + re.escape(USER) + "-")),
     ("temporary folder", re.compile(r"-var-folders-|/var/folders/\w\w/\w{20,}")),
     ("user name", re.compile(rf"(?<![A-Za-z0-9]){re.escape(USER)}(?![A-Za-z0-9])", re.IGNORECASE)),
+    ("computer", re.compile(r'"serverName":\s*"(?!host\.local")[^"]*\.local"|"installationId":\s*"(?!0{8}-)')),
     ("token", re.compile(r"Bearer [A-Za-z0-9._~+/=-]{16,}|\b(?:gh[pousr]|github_pat)_[A-Za-z0-9_]{20,}|\b(?:sk|ctx7sk|xox[abp])-[A-Za-z0-9_-]{16,}")),
 ]
 

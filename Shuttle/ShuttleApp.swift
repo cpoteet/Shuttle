@@ -123,7 +123,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         perf = PerfDriver(workspace: workspace, storage: storage)
         #else
         workspace = Workspace(engines: [ClaudeEngine(drift: drift), CodexEngine(drift: drift)], storage: storage,
-                              drift: drift, releases: HomebrewReleases())
+                              drift: drift, releases: HomebrewReleases(),
+                              shuttleReleases: ShuttleReleases(version: Bundle.main.object(
+                                  forInfoDictionaryKey: "CFBundleShortVersionString") as? String))
         #endif
         notifications = NotificationService(workspace: workspace)
         search = SessionSearch(workspace: workspace, file: storage.appending(path: "search.sqlite"))

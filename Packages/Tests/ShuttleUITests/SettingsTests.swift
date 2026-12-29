@@ -385,6 +385,8 @@ import Testing
     private static let advisory = "Agent One 2.1.270 stops working on January 15. Update it with its own updater to "
         + "keep starting sessions from here."
 
+    private static let release = ShuttleRelease(installed: CLIVersion(2026, 12, 1), latest: CLIVersion(2026, 12, 3))
+
     private static let updates = [
         CLIUpdate(id: EngineID(rawValue: "one"), text: "Claude Code 2.1.355 is available",
                   command: "brew upgrade --cask claude-code@latest"),
@@ -444,7 +446,29 @@ import Testing
                     .frame(width: width)
             }
             #expect(withUpdates > withoutUpdates)
+            let withRelease = try await Self.render("sidebar-foot-release-\(Int(width))") {
+                SidebarFooter(release: Self.release, updates: Self.updates, advisories: [], onAddProject: {},
+                              onSettings: {}).frame(width: width)
+            }
+            #expect(withRelease > withoutUpdates)
         }
+    }
+
+    @Test func sidebarShowsAShuttleUpdate() async throws {
+        let storage = FileManager.default.temporaryDirectory.appendingPathComponent("shuttle-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: storage) }
+        let releases = ShuttleReleases(app: AppIdentity(bundleIdentifier: "com.siolon.Shuttle"), version: "2026.12.1") {
+            let url = try #require($0.url)
+            let answer = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+            return (Data(#"{"tag_name": "2026.12.3"}"#.utf8), answer)
+        }
+        let workspace = Workspace(engines: [], storage: storage, shuttleReleases: releases)
+        for name in ["storefront", "api", "web-app"] {
+            _ = workspace.addProject(storage.appendingPathComponent(name))
+        }
+        await workspace.appBecameActive()
+        #expect(workspace.shuttleRelease == Self.release)
+        try await Self.render("sidebar-release") { SidebarView(workspace: workspace).frame(width: 256, height: 420) }
     }
 
     @Test func sidebarShowsTheFoot() async throws {

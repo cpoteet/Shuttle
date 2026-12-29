@@ -1,6 +1,6 @@
 # The Shuttle promo
 
-A 47 second film for social media and the website. Why it looks and sounds this way: `docs/superpowers/specs/2026-12-25-promo-design.md`.
+A 47 second film for social media and the website.
 
 | Command | What it does |
 |---|---|

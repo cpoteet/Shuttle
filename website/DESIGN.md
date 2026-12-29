@@ -284,7 +284,7 @@ The page changes at these widths:
 The page is flat. Sections are told apart by color, not by shadow. Shadows belong to the window and to things that lie on top of something else. In light they are warm brown, in dark black.
 
 ### Shadow Vocabulary
-Light values. The dark ones are in `.impeccable/design.json`.
+Light values. The dark ones are in `assets/css/app.css`.
 - **Window** (`0 0 0 1px rgb(38 35 29 / .16), 0 24px 60px -12px rgb(60 40 0 / .34), 0 6px 16px rgb(60 40 0 / .1)`): lifts the window off the ribbon.
 - **Answer card** (`0 0 0 1px #e8dcc5, 0 8px 24px rgb(60 40 0 / .1)`): a card that needs you.
 - **Message box** (`0 0 0 1px #e8dcc5, 0 2px 8px rgb(60 40 0 / .06)`): at rest. With focus the line turns navy and is 1.5px wide.
@@ -330,7 +330,7 @@ A play sign in a circle, "Watch the film" and its length, beside the main button
 A pill-shaped track with a filled pill that slides to your choice in 0.32s. Each choice is 44px high. The fill is navy, or cream on the night field. The arrow keys work. Use it for two or three short choices.
 
 ### Navigation
-The brand on the left, then links and Download. Links are 44px high with a faint tint on hover. The current page has a 3px orange underline. Every link opens a page, never a part of one. On phones both links stay in the header.
+The brand on the left, then links and Download. Links are 44px high with a faint tint on hover. The current page has a 3px orange underline. Every link opens a page, never a part of one. The last one leaves the site, for GitHub, and is GitHub's mark at 20px instead of a word, as on Quill's site. On phones all three stay in the header.
 
 ### Command box
 One command and a copy button, in a 14px box that is 52px high. Long commands break only between words. After copying, the icon becomes a tick for 1.6 seconds. On the setup page it has a thin line around it.

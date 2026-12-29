@@ -114,7 +114,7 @@ Each part answers the next question a new visitor has.
 | **What's new** | Current users, and new ones checking for a pulse | Changes often so far, and can be linked from the app |
 | **Setup** | Both | The step after Download, and the page to link from support: install, sign in, keys, a few answers, updating a CLI, removing Shuttle |
 
-Not now: Pricing, Blog, Docs site, Compare pages, About. Each needs upkeep, and none answers a question the three pages don't. A Privacy page becomes necessary at launch.
+Not now: Pricing, Blog, Docs site, Compare pages, About. Each needs upkeep, and none answers a question the three pages don't. Privacy is a link to `PRIVACY.md` in the repository, so there is one text to keep right.
 
 No user guide either. Visitors know the agents already, and the window explains itself. Setup has a short "Good to know" for what still surprises people. An answer that needs more than two sentences is a reason to fix the app.
 
@@ -123,7 +123,7 @@ No user guide either. Visitors know the agents already, and the window explains 
 | Tempting | Why not |
 |---|---|
 | "Free" or "open source" | The code is Apache 2.0, but the repository is private and no price is decided |
-| "Nothing leaves your Mac" | The CLIs talk to their vendors, Shuttle asks Homebrew for new versions at most every six hours, and one view loads an icon font from the web. "No account, no analytics" is what the code supports |
+| "Nothing leaves your Mac" | The CLIs talk to their vendors, Shuttle asks Homebrew and GitHub for new versions at most every six hours and fetches the icons of MCP servers, and one view loads an icon font from the web. "No account, no analytics" is what the code supports |
 | "Works the same with both" | Sub-sessions are Claude Code only |
 | Quotes, user counts, logos | There are none |
 

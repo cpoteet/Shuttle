@@ -7,6 +7,8 @@ public struct AppIdentity: Equatable, Sendable {
     /// Also the name of its folder in Application Support.
     public let name: String
 
+    var isReleased: Bool { name == "Shuttle" }
+
     public init(bundleIdentifier: String?) {
         name = bundleIdentifier == "com.siolon.Shuttle" ? "Shuttle" : "Shuttle Dev"
     }

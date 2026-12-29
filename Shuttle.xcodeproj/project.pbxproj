@@ -11,11 +11,17 @@
 		5A1C0012A1B2C3D4E5F60012 /* ClaudeEngine in Frameworks */ = {isa = PBXBuildFile; productRef = 5A1C0013A1B2C3D4E5F60013 /* ClaudeEngine */; };
 		5A1C0014A1B2C3D4E5F60014 /* ShuttleUI in Frameworks */ = {isa = PBXBuildFile; productRef = 5A1C0015A1B2C3D4E5F60015 /* ShuttleUI */; };
 		5A1C0016A1B2C3D4E5F60016 /* CodexEngine in Frameworks */ = {isa = PBXBuildFile; productRef = 5A1C0017A1B2C3D4E5F60017 /* CodexEngine */; };
+		5A1C00E0A1B2C3D4E5F600E0 /* LICENSE in Resources */ = {isa = PBXBuildFile; fileRef = 5A1C00E1A1B2C3D4E5F600E1 /* LICENSE */; };
+		5A1C00E2A1B2C3D4E5F600E2 /* NOTICE in Resources */ = {isa = PBXBuildFile; fileRef = 5A1C00E3A1B2C3D4E5F600E3 /* NOTICE */; };
+		5A1C00E4A1B2C3D4E5F600E4 /* Clarc-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = 5A1C00E5A1B2C3D4E5F600E5 /* Clarc-LICENSE.txt */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
 		5A1C0020A1B2C3D4E5F60020 /* Shuttle.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Shuttle.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		5A1C0021A1B2C3D4E5F60021 /* Shuttle.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Shuttle.xcconfig; sourceTree = "<group>"; };
+		5A1C00E1A1B2C3D4E5F600E1 /* LICENSE */ = {isa = PBXFileReference; lastKnownFileType = text; path = LICENSE; sourceTree = "<group>"; };
+		5A1C00E3A1B2C3D4E5F600E3 /* NOTICE */ = {isa = PBXFileReference; lastKnownFileType = text; path = NOTICE; sourceTree = "<group>"; };
+		5A1C00E5A1B2C3D4E5F600E5 /* Clarc-LICENSE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; name = "Clarc-LICENSE.txt"; path = "licenses/Clarc-LICENSE.txt"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -47,6 +53,9 @@
 				5A1C0030A1B2C3D4E5F60030 /* Shuttle */,
 				5A1C0051A1B2C3D4E5F60051 /* Products */,
 				5A1C0021A1B2C3D4E5F60021 /* Shuttle.xcconfig */,
+				5A1C00E1A1B2C3D4E5F600E1 /* LICENSE */,
+				5A1C00E3A1B2C3D4E5F600E3 /* NOTICE */,
+				5A1C00E5A1B2C3D4E5F600E5 /* Clarc-LICENSE.txt */,
 			);
 			sourceTree = "<group>";
 		};
@@ -129,6 +138,9 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				5A1C00E0A1B2C3D4E5F600E0 /* LICENSE in Resources */,
+				5A1C00E2A1B2C3D4E5F600E2 /* NOTICE in Resources */,
+				5A1C00E4A1B2C3D4E5F600E4 /* Clarc-LICENSE.txt in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

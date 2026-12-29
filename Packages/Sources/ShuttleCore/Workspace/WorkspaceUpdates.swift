@@ -4,12 +4,16 @@ import Foundation
 extension Workspace {
     static let catalogMaxAge: TimeInterval = 3600
     static let updateCheckInterval: TimeInterval = 21600
+    static let releaseHiddenFor: TimeInterval = 7 * 24 * 3600
 
     public func appBecameActive() async {
+        showHiddenRelease()
+        let releaseCheck = checkForRelease()
         await refreshInstallations()
         let check = checkForUpdates()
         await readCatalogs(of: engineOrder.filter(hasOldCatalog))
         await check?.value
+        await releaseCheck?.value
     }
 
     // MARK: - Catalogs
@@ -109,8 +113,10 @@ extension Workspace {
         return check
     }
 
-    private var isUpdateCheckDue: Bool {
-        guard let age = updatesCheckedAt.map({ now().timeIntervalSince($0) }) else { return true }
+    private var isUpdateCheckDue: Bool { isCheckDue(since: updatesCheckedAt) }
+
+    private func isCheckDue(since last: Date?) -> Bool {
+        guard let age = last.map({ now().timeIntervalSince($0) }) else { return true }
         return age < 0 || age >= Self.updateCheckInterval
     }
 
@@ -119,6 +125,47 @@ extension Workspace {
         guard answers.values.contains(where: { $0 != .unreachable }) else { return }
         for case (let package, .version(let version)) in answers { latestVersions[package] = version.description }
         updatesCheckedAt = askedAt
+        save()
+    }
+
+    // MARK: - Shuttle's own updates
+
+    // See docs/notes/implementation-notes.md#shuttles-own-updates
+    public var shuttleRelease: ShuttleRelease? {
+        guard releaseHiddenUntil == nil, let installed = shuttleReleases?.installed,
+              let latest = latestRelease.flatMap({ CLIVersion($0) }), latest > installed else { return nil }
+        return ShuttleRelease(installed: installed, latest: latest)
+    }
+
+    public func hideShuttleRelease() {
+        releaseHiddenUntil = now().addingTimeInterval(Self.releaseHiddenFor)
+        save()
+    }
+
+    private func showHiddenRelease() {
+        guard let left = releaseHiddenUntil.map({ $0.timeIntervalSince(now()) }),
+              left <= 0 || left > Self.releaseHiddenFor else { return }
+        releaseHiddenUntil = nil
+        save()
+    }
+
+    /// nil when no check is due or one is under way.
+    private func checkForRelease() -> Task<Void, Never>? {
+        guard let shuttleReleases, releaseCheck == nil, isCheckDue(since: releaseCheckedAt) else { return nil }
+        let askedAt = now()
+        let check = Task { [weak self] in
+            let answer = await shuttleReleases.latest()
+            self?.noteRelease(answer, askedAt: askedAt)
+        }
+        releaseCheck = check
+        return check
+    }
+
+    private func noteRelease(_ answer: HomebrewReleases.Answer, askedAt: Date) {
+        releaseCheck = nil
+        guard answer != .unreachable else { return }
+        if case .version(let version) = answer { latestRelease = version.description }
+        releaseCheckedAt = askedAt
         save()
     }
 

@@ -3,6 +3,9 @@
 Explanations that are too long for a code comment. Code points here with one line, for example
 `// See docs/notes/implementation-notes.md#stdin-ordering`. One heading per concept.
 
+The specs and spikes named here (`docs/superpowers`, `docs/spikes`, "spike Q12") are working papers that aren't in the
+repository. What matters from them is in these notes.
+
 ## One process per session
 
 `ClaudeEngine` runs one long-lived `claude` process per session: print mode (`-p`) with stream-json in and out, so
@@ -3717,6 +3720,30 @@ doesn't start another.
 **What shows.** `Workspace.updates` is computed from `installations` and `latestVersions` and never stored, so the
 notice goes when the upgraded version is read, without asking the site. The same or an older version, or a CLI whose
 version can't be read, offers nothing.
+
+## Shuttle's own updates
+
+"Shuttle update available", with links to What's new and the download, stands above the CLIs' notices in the sidebar's
+foot (`ReleaseRow`). Shuttle never installs anything. How a release is made and numbered is in `docs/releasing.md`.
+
+**What is asked.** `ShuttleReleases` gets `https://api.github.com/repos/cpoteet/Shuttle/releases/latest`, which leaves out
+drafts and pre-releases, and reads `tag_name`. The request is made as [the CLIs' one](#update-notice) is, with nothing
+about the Mac or the version in use. GitHub answers 403 or 429 when one address asks too often. Both count as an answer
+that says nothing, so the next question waits six hours, and so does a 404, as before the first release. Only an outage
+or no connection lets the next activation ask again.
+
+**Who asks.** Only the released app (`AppIdentity.isReleased`): Shuttle Dev has no release number to compare. A copy from
+`scripts/install.sh` has the number of the last release, so it says when a newer one is out.
+
+**How often.** As the CLIs' check, every six hours at an activation, but with a time of its own (`releaseCheckedAt`), since
+one site can be down while the other isn't, and this one doesn't need a CLI.
+
+**Hiding.** The × hides the notice for a week, whatever comes out meanwhile (`releaseHiddenUntil`). Hiding one version
+instead would bring it back with each release, and releases are meant to be frequent. The next activation after the week
+shows it again. A time further ahead than a week, after the clock was set back, counts as over.
+
+**What's new** gets the version in use as `#from=2026.12.1`. A browser doesn't send that part of an address, so the site
+never learns it. The page draws a line above the first entry that version already has.
 
 ## Finding the CLI
 

@@ -3,21 +3,32 @@ import SwiftUI
 
 // See docs/notes/implementation-notes.md#main-window
 public struct SidebarFooter: View {
+    private let release: ShuttleRelease?
     private let updates: [CLIUpdate]
     private let advisories: [String]
+    private let onHideRelease: () -> Void
     private let onAddProject: () -> Void
     private let onSettings: () -> Void
 
-    public init(updates: [CLIUpdate] = [], advisories: [String], onAddProject: @escaping () -> Void,
+    public init(release: ShuttleRelease? = nil, updates: [CLIUpdate] = [], advisories: [String],
+                onHideRelease: @escaping () -> Void = {}, onAddProject: @escaping () -> Void,
                 onSettings: @escaping () -> Void) {
+        self.release = release
         self.updates = updates
         self.advisories = advisories
+        self.onHideRelease = onHideRelease
         self.onAddProject = onAddProject
         self.onSettings = onSettings
     }
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 2) {
+            if let release {
+                ReleaseRow(release: release, onHide: onHideRelease)
+                    .font(.system(size: TypeSize.small))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 6)
+            }
             ForEach(updates) { update in
                 UpdateRow(update: update)
                     .buttonStyle(.borderless)
@@ -64,6 +75,45 @@ public struct SidebarFooter: View {
         }
         .padding(.horizontal, 8)
         .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+    }
+}
+
+/// Says a newer Shuttle is out. It never installs anything itself.
+struct ReleaseRow: View {
+    let release: ShuttleRelease
+    let onHide: () -> Void
+
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: "arrow.down.circle")
+                .foregroundStyle(ShuttleTheme.secondaryText)
+                .frame(width: 16)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Shuttle update available")
+                    .foregroundStyle(ShuttleTheme.secondaryText)
+                    .help("Shuttle \(release.latest.description). You have \(release.installed.description).")
+                HStack(spacing: 14) {
+                    Button("What’s new") { openURL(release.whatsNew) }
+                    Button("Download") { openURL(ShuttleRelease.download) }
+                }
+                .foregroundStyle(ActivityPalette.link)
+                .lineLimit(1)
+            }
+            Spacer(minLength: 0)
+            Button(action: onHide) {
+                Image(systemName: "xmark")
+                    .font(.symbol(9, .semibold))
+                    .frame(width: 18, height: 18)
+                    .contentShape(.rect)
+            }
+            .foregroundStyle(ShuttleTheme.secondaryText)
+            .accessibilityLabel("Hide for a week")
+            .help("Hide for a week")
+        }
+        .buttonStyle(.borderless)
     }
 }
 

@@ -1,4 +1,4 @@
-// See docs/3-direction.md#icons.
+// See README.md#icons.
 
 import Foundation
 import SwiftUI
@@ -169,7 +169,7 @@ try? FileManager.default.removeItem(at: work)
 let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
     .appendingPathComponent("assets/js/symbols.js")
 let script = """
-// Written by scripts/export-symbols.swift; don't edit. Apple's SF Symbols; see docs/3-direction.md#icons.
+// Written by scripts/export-symbols.swift; don't edit. Apple's SF Symbols; see README.md#icons.
 (() => {
   const symbols = {
 \(lines.joined(separator: "\n"))

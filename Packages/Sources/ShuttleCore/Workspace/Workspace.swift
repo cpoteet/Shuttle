@@ -250,6 +250,12 @@ public final class Workspace {
     var latestVersions: [String: String]
     @ObservationIgnored var updatesCheckedAt: Date?
     @ObservationIgnored var updateCheck: Task<Void, Never>?
+    // See docs/notes/implementation-notes.md#shuttles-own-updates
+    @ObservationIgnored let shuttleReleases: ShuttleReleases?
+    var latestRelease: String?
+    var releaseHiddenUntil: Date?
+    @ObservationIgnored var releaseCheckedAt: Date?
+    @ObservationIgnored var releaseCheck: Task<Void, Never>?
     @ObservationIgnored let now: @Sendable () -> Date
     var titles: [String: String]
     // See docs/notes/implementation-notes.md#session-titles
@@ -309,9 +315,11 @@ public final class Workspace {
 
     public init(engines: [any AgentEngine], storage: URL, now: @escaping @Sendable () -> Date = Date.init,
                 sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
-                drift: DriftRecorder? = nil, releases: HomebrewReleases? = nil) {
+                drift: DriftRecorder? = nil, releases: HomebrewReleases? = nil,
+                shuttleReleases: ShuttleReleases? = nil) {
         self.drift = drift
         self.releases = releases
+        self.shuttleReleases = shuttleReleases
         var byID: [EngineID: any AgentEngine] = [:]
         var order: [EngineID] = []
         for engine in engines where byID[engine.descriptor.id] == nil {
@@ -353,6 +361,9 @@ public final class Workspace {
         lastUsedProject = state.lastUsedProject
         latestVersions = state.latestVersions
         updatesCheckedAt = state.updatesCheckedAt
+        latestRelease = state.latestRelease
+        releaseCheckedAt = state.releaseCheckedAt
+        releaseHiddenUntil = state.releaseHiddenUntil
         loadCatalogs()
         var usage = activityStore.loadUsage()
         for id in byID.keys { planUsage[id] = usage.removeValue(forKey: id.rawValue) }
@@ -1483,6 +1494,9 @@ public final class Workspace {
         state.lastUsedProject = lastUsedProject
         state.latestVersions = latestVersions
         state.updatesCheckedAt = updatesCheckedAt
+        state.latestRelease = latestRelease
+        state.releaseCheckedAt = releaseCheckedAt
+        state.releaseHiddenUntil = releaseHiddenUntil
         store.save(state)
     }
 

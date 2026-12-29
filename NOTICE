@@ -1,3 +1,9 @@
-Shuttle includes code from Clarc, https://github.com/ttnear/Clarc, licensed under the Apache License 2.0.
+Shuttle
+Copyright 2026 Chris Poteet
 
-The Claude and Codex logos are trademarks of Anthropic and OpenAI. Shuttle shows them only to say which agent is meant.
+Shuttle includes code from Clarc (https://github.com/ttnear/Clarc), Copyright 2026 TNEAR, licensed under the Apache
+License, Version 2.0. Each file copied from Clarc names its source at the top and says what was changed. A copy of
+Clarc's license is in licenses/Clarc-LICENSE.txt.
+
+The Claude and Codex names and logos are trademarks of Anthropic and OpenAI. Shuttle shows them only to say which agent
+is meant, and Shuttle's license doesn't cover them.

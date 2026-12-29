@@ -25,6 +25,10 @@ CODEX_APPROVED = {
     "account/rateLimits/updated": ["rateLimits.limitId", "rateLimits.limitName", "rateLimits.primary",
                                    "rateLimits.secondary", "rateLimits.rateLimitReachedType"],
 }
+CODEX_REPLACED = {
+    "remoteControl/status/changed": {"serverName": "host.local",
+                                     "installationId": "00000000-0000-0000-0000-000000000000"},
+}
 
 
 def text(value, scratch=None):
@@ -121,6 +125,9 @@ def codex_line(line, requests, scratch=None):
             line = dict(line, msg=dict(message, result={"_trimmed": True}))
     elif method in CODEX_APPROVED and isinstance(message.get("params"), dict):
         line = dict(line, msg=dict(message, params=keep_paths(message["params"], CODEX_APPROVED[method])))
+    elif method in CODEX_REPLACED and isinstance(message.get("params"), dict):
+        replaced = {key: value for key, value in CODEX_REPLACED[method].items() if key in message["params"]}
+        line = dict(line, msg=dict(message, params=dict(message["params"], **replaced)))
     elif method.startswith(CODEX_PRIVATE) and "params" in message:
         line = dict(line, msg=dict(message, params={"_trimmed": True}))
     return walk(line, scratch)

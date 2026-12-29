@@ -1,4 +1,4 @@
-// Written by scripts/export-symbols.swift; don't edit. Apple's SF Symbols; see docs/3-direction.md#icons.
+// Written by scripts/export-symbols.swift; don't edit. Apple's SF Symbols; see README.md#icons.
 (() => {
   const symbols = {
     plus: [15, 13, '<path d="M 7.8 10.91 L 7.8 1.57 C 7.8 1.27 7.55 1 7.24 1 C 6.93 1 6.67 1.27 6.67 1.57 L 6.67 10.91 C 6.67 11.21 6.93 11.48 7.24 11.48 C 7.55 11.48 7.8 11.21 7.8 10.91 Z M 2.57 6.81 L 11.91 6.81 C 12.21 6.81 12.47 6.55 12.47 6.24 C 12.47 5.93 12.21 5.67 11.91 5.67 L 2.57 5.67 C 2.26 5.67 2 5.93 2 6.24 C 2 6.55 2.26 6.81 2.57 6.81 Z M 2.57 6.81"/>'],

@@ -69,10 +69,31 @@
   const pick = document.querySelector("[data-agent-pick]");
   if (pick) S.segmented(pick, (agent) => boxes.forEach((box) => write(box, commands[box.dataset.command][agent])));
 
+  // MARK: - What's new since the version you have
+  const have = location.hash.match(/^#from=(\d+)\.(\d+)\.(\d+)$/)?.slice(1).map(Number);
+  const isNew = (entry) => {
+    const release = entry.dataset.release?.split(".").map(Number);
+    const place = release?.findIndex((part, i) => part !== have[i]) ?? -1;
+    return place >= 0 && release[place] > have[place];
+  };
+  const line = document.createElement("p");
+  line.className = "have-it";
+  const placeLine = () => {
+    line.remove();
+    const entries = all(".dates article"), old = entries.find((entry) => !entry.hidden && !isNew(entry));
+    if (!old) return;
+    line.textContent = isNew(entries[0]) ? "You already have everything below."
+      : "This update has small fixes only. You already have everything below.";
+    const day = old.closest("[data-date]");
+    if (old === day.querySelector("article:not([hidden])")) day.before(line); else old.before(line);
+  };
+  if (have) placeLine();
+
   // MARK: - What's new, for the agent you use
   const newsPick = document.querySelector("[data-news-pick]");
   if (newsPick) S.segmented(newsPick, (agent) => {
     all("[data-for]").forEach((entry) => { entry.hidden = agent !== "both" && entry.dataset.for !== "both" && entry.dataset.for !== agent; });
     all("[data-date]").forEach((date) => { date.hidden = !date.querySelector("[data-for]:not([hidden])"); });
+    if (have) placeLine();
   });
 })();

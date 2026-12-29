@@ -74,6 +74,9 @@ struct WorkspaceState: Codable, Equatable {
     /// By Homebrew package name.
     var latestVersions: [String: String] = [:]
     var updatesCheckedAt: Date?
+    var latestRelease: String?
+    var releaseCheckedAt: Date?
+    var releaseHiddenUntil: Date?
     /// By session id.
     var generatedTitles: [String: String] = [:]
     /// Session ids that got no title in two tries.
@@ -108,6 +111,9 @@ struct WorkspaceState: Codable, Equatable {
                                                          forKey: .serverDefaults)) ?? [:]
         latestVersions = (try? container.decodeIfPresent([String: String].self, forKey: .latestVersions)) ?? [:]
         updatesCheckedAt = try? container.decodeIfPresent(Date.self, forKey: .updatesCheckedAt)
+        latestRelease = try? container.decodeIfPresent(String.self, forKey: .latestRelease)
+        releaseCheckedAt = try? container.decodeIfPresent(Date.self, forKey: .releaseCheckedAt)
+        releaseHiddenUntil = try? container.decodeIfPresent(Date.self, forKey: .releaseHiddenUntil)
         generatedTitles = (try? container.decodeIfPresent([String: String].self, forKey: .generatedTitles)) ?? [:]
         titlesGivenUp = (try? container.decodeIfPresent(Set<String>.self, forKey: .titlesGivenUp)) ?? []
         marks = (try? container.decodeIfPresent([String: SessionMark].self, forKey: .marks)) ?? [:]

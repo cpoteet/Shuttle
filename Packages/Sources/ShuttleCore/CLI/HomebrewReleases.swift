@@ -2,6 +2,7 @@ import Foundation
 
 // See docs/notes/implementation-notes.md#update-notice
 public struct HomebrewReleases: Sendable {
+    public typealias Fetch = @Sendable (URLRequest) async throws -> (Data, URLResponse)
     public enum Answer: Sendable, Equatable { case version(CLIVersion), unreadable, unreachable }
 
     private struct Cask: Decodable {
@@ -16,15 +17,18 @@ public struct HomebrewReleases: Sendable {
     private static let site = URL(string: "https://formulae.brew.sh/api")!
     private static let timeLimit: TimeInterval = 10
 
-    private let fetch: @Sendable (URLRequest) async throws -> (Data, URLResponse)
+    private let fetch: Fetch
 
     /// `fetch` replaces the network, for tests.
-    public init(fetch: (@Sendable (URLRequest) async throws -> (Data, URLResponse))? = nil) {
+    public init(fetch: Fetch? = nil) {
         self.fetch = fetch ?? Self.privateFetch()
     }
 
     static func request(for install: HomebrewInstall) -> URLRequest {
-        let page = site.appending(path: install.isCask ? "cask" : "formula").appending(path: "\(install.name).json")
+        request(for: site.appending(path: install.isCask ? "cask" : "formula").appending(path: "\(install.name).json"))
+    }
+
+    static func request(for page: URL) -> URLRequest {
         var request = URLRequest(url: page)
         request.setValue("Shuttle", forHTTPHeaderField: "User-Agent")
         request.setValue("en", forHTTPHeaderField: "Accept-Language")
@@ -43,12 +47,12 @@ public struct HomebrewReleases: Sendable {
         return text.flatMap { CLIVersion($0) }.map(Answer.version) ?? .unreadable
     }
 
-    private static func isOutage(_ response: URLResponse) -> Bool {
+    static func isOutage(_ response: URLResponse) -> Bool {
         guard let status = (response as? HTTPURLResponse)?.statusCode else { return false }
         return status == 429 || (500..<600).contains(status)
     }
 
-    private static func privateFetch() -> @Sendable (URLRequest) async throws -> (Data, URLResponse) {
+    static func privateFetch() -> Fetch {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = timeLimit
         configuration.timeoutIntervalForResource = timeLimit

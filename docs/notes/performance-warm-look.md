@@ -1,7 +1,6 @@
 # Performance of the warm look
 
-What the warm look (`docs/superpowers/specs/2026-12-24-warm-look-design.md`) costs, measured with `scripts/perf.sh` as
-`implementation-notes.md`, "Measuring", describes: medians of three runs on an M5 with 16 GB and macOS 27.3.
+What the warm look costs, measured with `scripts/perf.sh` as `implementation-notes.md`, "Measuring", describes: medians of three runs on an M5 with 16 GB and macOS 27.3.
 
 Its limits, against the baseline:
 

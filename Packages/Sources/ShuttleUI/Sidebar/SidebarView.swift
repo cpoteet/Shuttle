@@ -62,7 +62,8 @@ public struct SidebarView: View {
             sectionList
 
             Hairline()
-            SidebarFooter(updates: workspace.updates, advisories: advisories, onAddProject: addProject,
+            SidebarFooter(release: workspace.shuttleRelease, updates: workspace.updates, advisories: advisories,
+                          onHideRelease: { workspace.hideShuttleRelease() }, onAddProject: addProject,
                           onSettings: onSettings)
         }
         .background { SidebarSurface() }

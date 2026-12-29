@@ -192,6 +192,13 @@ class ScrubTests(unittest.TestCase):
         asked = {"dir": "server", "t": 3, "msg": {"method": "account/login/completed", "params": {"token": "x"}}}
         self.assertEqual(self.scrub.codex_line(asked, requests)["msg"]["params"], {"_trimmed": True})
 
+    def test_codex_remote_control_loses_the_mac_it_names(self):
+        line = {"dir": "server", "t": 3, "msg": {"method": "remoteControl/status/changed", "params": {
+            "status": "disabled", "serverName": "Anns-MacBook.local", "installationId": "12ab34cd-1", "environmentId": None}}}
+        self.assertEqual(self.scrub.codex_line(line, {})["msg"]["params"], {
+            "status": "disabled", "serverName": "host.local",
+            "installationId": "00000000-0000-0000-0000-000000000000", "environmentId": None})
+
     def test_other_codex_messages_keep_their_shape(self):
         line = {"dir": "server", "t": 3, "msg": {"method": "turn/started", "params": {"turn": {"id": "t1"}}}}
         self.assertEqual(self.scrub.codex_line(line, {}), line)
@@ -272,6 +279,12 @@ class PrivateCheckTests(unittest.TestCase):
     def test_github_tokens_fail(self):
         for token in ("ghp_" + "a1B2" * 9, "github_pat_" + "a1B2_" * 8, "gho_" + "Z9y8" * 9):
             self.assertIn("token", self.check('{"key":"' + token + '"}').stdout, token[:8])
+
+    def test_the_macs_name_and_installation_fail(self):
+        self.assertIn("computer", self.check('{"serverName":"Anns-MacBook.local"}').stdout)
+        self.assertIn("computer", self.check('{"installationId": "12ab34cd-0000-0000-0000-000000000000"}').stdout)
+        clean = '{"serverName":"host.local","installationId":"00000000-0000-0000-0000-000000000000"}'
+        self.assertEqual(self.check(clean).returncode, 0)
 
     def test_the_output_never_repeats_what_it_found(self):
         result = self.check('{"email":"someone@example.org"}')
