@@ -52,11 +52,14 @@ extension Workspace {
         toolServerStore.file.deletingLastPathComponent().appending(path: "tool-server-icons", directoryHint: .isDirectory)
     }
 
+    /// The file a line goes in to keep the account's servers out of Terminal; nil when that can't be offered.
+    public func terminalStartupFile(of engine: EngineID) -> URL? { engines[engine]?.terminalStartupFile() }
+
     /// Changes the agent's own settings; the reason when it couldn't.
-    public func turnOnAccountServers(of engine: EngineID) async -> String? {
+    public func turnOnAccountServers(of engine: EngineID, exceptInTerminal: Bool = false) async -> String? {
         var problem: String?
         do {
-            try await engines[engine]?.turnOnAccountServers()
+            try await engines[engine]?.turnOnAccountServers(exceptInTerminal: exceptInTerminal)
         } catch {
             problem = error.localizedDescription
         }

@@ -291,7 +291,10 @@ public protocol AgentEngine: Sendable {
     /// Like `LiveSession.signIn`, without a session.
     func signIn(to server: String, in folder: URL, open: @escaping OpenSignInPage) async throws
     /// Changes the agent's own settings, so also what other apps that use it get.
-    func turnOnAccountServers() async throws
+    /// `exceptInTerminal`: a line in `terminalStartupFile()` keeps them out there.
+    func turnOnAccountServers(exceptInTerminal: Bool) async throws
+    /// nil when Shuttle can't keep the account's servers out of Terminal.
+    func terminalStartupFile() -> URL?
 }
 
 extension AgentEngine {
@@ -309,7 +312,8 @@ extension AgentEngine {
     public func signIn(to server: String, in folder: URL, open: @escaping OpenSignInPage) async throws {
         throw SignInFailed(nil)
     }
-    public func turnOnAccountServers() async throws { throw ToolServersUnknown() }
+    public func turnOnAccountServers(exceptInTerminal: Bool) async throws { throw ToolServersUnknown() }
+    public func terminalStartupFile() -> URL? { nil }
 }
 
 /// Thrown by `LiveSession.perform`: the engine can apply this only in a new process.

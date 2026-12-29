@@ -76,11 +76,50 @@ import Testing
             try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
             try FileManager.default.createSymbolicLink(at: link, withDestinationURL: file)
             let engine = ClaudeEngine(projectsRoot: root, tasksRoot: root, settingsFile: link)
-            try await engine.turnOnAccountServers()
+            try await engine.turnOnAccountServers(exceptInTerminal: false)
             #expect(try String(contentsOf: file, encoding: .utf8) == "{\"model\": \"opus\"}")
             #expect(try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? Int == 0o600)
             #expect(try FileManager.default.destinationOfSymbolicLink(atPath: link.path) == file.path)
-            await #expect(throws: ClaudeConnectorSetting.NotThere()) { try await engine.turnOnAccountServers() }
+            await #expect(throws: ClaudeConnectorSetting.NotThere()) { try await engine.turnOnAccountServers(exceptInTerminal: false) }
+        }
+    }
+
+    @Test(arguments: [
+        (nil, "export ENABLE_CLAUDEAI_MCP_SERVERS=false\n"), ("", "export ENABLE_CLAUDEAI_MCP_SERVERS=false\n"),
+        ("alias a=b", "alias a=b\nexport ENABLE_CLAUDEAI_MCP_SERVERS=false\n"),
+        ("alias a=b\n", "alias a=b\nexport ENABLE_CLAUDEAI_MCP_SERVERS=false\n"),
+        ("export ENABLE_CLAUDEAI_MCP_SERVERS=false\nalias a=b", "export ENABLE_CLAUDEAI_MCP_SERVERS=false\nalias a=b"),
+        ("# export ENABLE_CLAUDEAI_MCP_SERVERS=false\n",
+         "# export ENABLE_CLAUDEAI_MCP_SERVERS=false\nexport ENABLE_CLAUDEAI_MCP_SERVERS=false\n"),
+    ] as [(String?, String)])
+    func terminalKeepsConnectorsOutByOneLine(before: String?, after: String) async throws {
+        try await withTempFolder { home in
+            let profile = home.appendingPathComponent(".zshrc"), settings = home.appendingPathComponent("settings.json")
+            if let before { try Data(before.utf8).write(to: profile) }
+            try Data("{\"disableClaudeAiConnectors\": true}".utf8).write(to: settings)
+            let engine = ClaudeEngine(projectsRoot: home, tasksRoot: home, settingsFile: settings, home: home)
+            try await engine.turnOnAccountServers(exceptInTerminal: true)
+            #expect(try String(contentsOf: profile, encoding: .utf8) == after)
+            #expect(try String(contentsOf: settings, encoding: .utf8) == "{}")
+        }
+    }
+
+    @Test func theProfileStaysAsItIsWhenConnectorsCannotBeTurnedOn() async throws {
+        try await withTempFolder { home in
+            let settings = home.appendingPathComponent("settings.json")
+            try Data("{}".utf8).write(to: settings)
+            let engine = ClaudeEngine(projectsRoot: home, tasksRoot: home, settingsFile: settings, home: home)
+            await #expect(throws: ClaudeConnectorSetting.NotThere()) { try await engine.turnOnAccountServers(exceptInTerminal: true) }
+            #expect(!FileManager.default.fileExists(atPath: home.appendingPathComponent(".zshrc").path))
+        }
+    }
+
+    @Test func terminalIsOnlyOfferedWhereItsProfileIsKnown() async throws {
+        try await withTempFolder { home in
+            #expect(ClaudeTerminalSetting(home: home, shell: "/bin/zsh").startupFile()?.lastPathComponent == ".zshrc")
+            #expect(ClaudeTerminalSetting(home: home, shell: "/opt/homebrew/bin/fish").startupFile() == nil)
+            try Data("export ZDOTDIR=~/.config/zsh".utf8).write(to: home.appendingPathComponent(".zshenv"))
+            #expect(ClaudeTerminalSetting(home: home, shell: "/bin/zsh").startupFile() == nil)
         }
     }
 

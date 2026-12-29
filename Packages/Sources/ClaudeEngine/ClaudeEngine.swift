@@ -71,6 +71,7 @@ public struct ClaudeEngine: AgentEngine {
     private let unwanted = ClaudeUnwantedConnectors()
     private let connectorLimit: Duration
     private let settingsFile: URL
+    private let terminal: ClaudeTerminalSetting
 
     public static let defaultSessionsRoot = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent(".claude/sessions", isDirectory: true)
@@ -90,8 +91,9 @@ public struct ClaudeEngine: AgentEngine {
                 trash: @escaping @Sendable (URL) throws -> Void = {
                     try FileManager.default.trashItem(at: $0, resultingItemURL: nil)
                 }, sessionsRoot: URL = defaultSessionsRoot, connectorLimit: Duration = .seconds(3),
-                settingsFile: URL = defaultSettingsFile) {
+                settingsFile: URL = defaultSettingsFile, home: URL? = nil) {
         self.settingsFile = settingsFile
+        terminal = ClaudeTerminalSetting(home: home ?? FileManager.default.homeDirectoryForCurrentUser)
         self.connectorLimit = connectorLimit
         self.locator = locator
         self.executableOverride = executableOverride
@@ -304,7 +306,15 @@ public struct ClaudeEngine: AgentEngine {
         }
     }
 
-    public func turnOnAccountServers() async throws { try ClaudeConnectorSetting.remove(from: settingsFile) }
+    public func turnOnAccountServers(exceptInTerminal: Bool) async throws {
+        if exceptInTerminal {
+            guard try ClaudeConnectorSetting.canRemove(from: settingsFile) else { throw ClaudeConnectorSetting.NotThere() }
+            try terminal.keepConnectorsOut()
+        }
+        try ClaudeConnectorSetting.remove(from: settingsFile)
+    }
+
+    public func terminalStartupFile() -> URL? { terminal.startupFile() }
 
     // See docs/notes/implementation-notes.md#starting-from-the-users-settings
     public func defaultsInEffect(model: String?) async -> SessionDefaults? {

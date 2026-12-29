@@ -1014,7 +1014,9 @@ affected:
   `open` returns: nothing was sent to the first process. The names come all at once, but not at a fixed time (0.2 s once, later than 0.6 s another time).
 - `disableClaudeAiConnectors` in Claude Code's settings wins over all of it. Turn On in Settings takes the key out of
   `~/.claude/settings.json` and changes no other character (`ClaudeConnectorSetting`), after asking, since it also
-  changes Terminal and other apps.
+  changes Terminal and other apps. If the user ticks "Keep them off in Terminal", it first adds
+  `export ENABLE_CLAUDEAI_MCP_SERVERS=false` to the end of `~/.zshrc` (`ClaudeTerminalSetting`). That is offered only when
+  zsh is the login shell and `~/.zshenv` doesn't move its files elsewhere.
 
 **Codex.** `CodexServers.config` adds `mcp_servers.<name>.enabled` and `features.apps` to the thread's config. Codex
 refuses to open a thread that names a server its config doesn't have, or a plugin's, so only names in `config/read` are

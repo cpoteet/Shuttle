@@ -12,6 +12,10 @@ enum ClaudeConnectorSetting {
         }
     }
 
+    static func canRemove(from file: URL) throws -> Bool {
+        removing(from: try String(contentsOf: file, encoding: .utf8)) != nil
+    }
+
     /// Takes the key out and leaves every other character of the file as it was.
     static func remove(from file: URL) throws {
         let file = file.resolvingSymlinksInPath()

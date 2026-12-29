@@ -321,7 +321,7 @@ final class AgentsFakeEngine: AgentEngine {
 
     func failTurningOn(_ fails: Bool) { state.withLock { $0.failsTurningOn = fails } }
 
-    func turnOnAccountServers() async throws { if state.withLock({ $0.failsTurningOn }) { throw AgentMissing() } }
+    func turnOnAccountServers(exceptInTerminal: Bool) async throws { if state.withLock({ $0.failsTurningOn }) { throw AgentMissing() } }
 
     let signIns = SignInScript()
     func signIn(to server: String, in folder: URL, open: @escaping OpenSignInPage) async throws {

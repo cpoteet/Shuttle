@@ -13,7 +13,8 @@ public struct AgentToolServers: Identifiable {
     let set: (ToolServer, Bool) -> Void
     let signIn: (ToolServer) -> Void
     /// The reason when it didn't work.
-    let turnOnAccountServers: () async -> String?
+    let turnOnAccountServers: (_ exceptInTerminal: Bool) async -> String?
+    let terminalStartupFile: () -> URL?
 
     /// One per registered engine, read from the workspace as it is now.
     @MainActor public static func all(in workspace: Workspace) -> [AgentToolServers] {
@@ -29,7 +30,8 @@ public struct AgentToolServers: Identifiable {
                 icons: .of(workspace),
                 set: { workspace.setServerDefault($0, on: $1, for: engine.id) },
                 signIn: { workspace.pressSignIn(to: $0.id, of: engine.id, from: nil) },
-                turnOnAccountServers: { await workspace.turnOnAccountServers(of: engine.id) })
+                turnOnAccountServers: { await workspace.turnOnAccountServers(of: engine.id, exceptInTerminal: $0) },
+                terminalStartupFile: { workspace.terminalStartupFile(of: engine.id) })
         }
     }
 }
@@ -39,6 +41,8 @@ struct ToolServersPane: View {
     @AppStorage("toolServersAgent") private var chosen = ""
     @State private var asksToTurnOn = false
     @State private var isTurningOn = false
+    @State private var terminalFile: URL?
+    @State private var keepsOutOfTerminal = false
     @State private var problem: String?
 
     private var agent: AgentToolServers? { agents.first { $0.id.rawValue == chosen } ?? agents.first }
@@ -66,6 +70,7 @@ struct ToolServersPane: View {
         }
         .settingsPane()
         .onChange(of: agent?.id) { problem = nil }
+        .task(id: agent?.id) { terminalFile = agent?.terminalStartupFile() }
     }
 
     @ViewBuilder private func servers(of agent: AgentToolServers) -> some View {
@@ -82,9 +87,9 @@ struct ToolServersPane: View {
                 Button("Turn On") { turnOn(agent) }
                 Button("Cancel", role: .cancel) {}
             } message: {
-                Text(verbatim: "This changes \(agent.name)’s own settings, so your connectors also load in Terminal and in "
-                    + "other apps that use \(agent.name). In Shuttle they stay off until you turn them on.")
+                Text(verbatim: Self.warning(agentName: agent.name, terminalFile: terminalFile))
             }
+            .offersTerminalChoice(terminalFile != nil, isOn: $keepsOutOfTerminal)
         }
         let groups = agent.rows.groups(agentName: agent.name)
         if groups.isEmpty {
@@ -112,6 +117,14 @@ struct ToolServersPane: View {
         }
     }
 
+    nonisolated static func warning(agentName: String, terminalFile: URL?) -> String {
+        let warning = "This changes \(agentName)’s own settings, so your connectors also load in Terminal and in "
+            + "other apps that use \(agentName). In Shuttle they stay off until you turn them on."
+        guard let terminalFile else { return warning }
+        return warning + "\n\nTo keep them off in new Terminal windows, Shuttle can add a line to ~/\(terminalFile.lastPathComponent). "
+            + "Close the ones that are open."
+    }
+
     private func title(_ text: String) -> some View {
         Text(verbatim: text)
             .fontWeight(.semibold)
@@ -124,8 +137,18 @@ struct ToolServersPane: View {
     private func turnOn(_ agent: AgentToolServers) {
         isTurningOn = true
         Task {
-            problem = await agent.turnOnAccountServers()
+            problem = await agent.turnOnAccountServers(terminalFile != nil && keepsOutOfTerminal)
             isTurningOn = false
+        }
+    }
+}
+
+private extension View {
+    @ViewBuilder func offersTerminalChoice(_ isOffered: Bool, isOn: Binding<Bool>) -> some View {
+        if isOffered {
+            dialogSuppressionToggle("Keep them off in Terminal", isSuppressed: isOn)
+        } else {
+            self
         }
     }
 }
