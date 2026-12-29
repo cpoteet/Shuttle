@@ -12,15 +12,12 @@
     },
   };
   S.segmented(document.querySelector("[data-weigh-pick]"), (kind) => {
-    const values = rows.map((row) => row.dataset[kind].split(" ").map(Number));
-    const most = Math.max(...values.map(([all]) => all));
+    const values = rows.map((row) => Number(row.dataset[kind]));
+    const most = Math.max(...values);
     document.querySelector("[data-weigh-title]").textContent = kinds[kind].title;
     rows.forEach((row, i) => {
-      const [all, its] = values[i];
-      row.querySelector(".amount").style.width = `${(all / most) * 100}%`;
-      row.querySelector(".its").style.flexGrow = its;
-      row.querySelector(".agent").style.flexGrow = all - its;
-      row.querySelector(".value").textContent = kinds[kind].write(all);
+      row.querySelector(".amount").style.width = `${(values[i] / most) * 100}%`;
+      row.querySelector(".value").textContent = kinds[kind].write(values[i]);
     });
   });
 })();
