@@ -5,6 +5,17 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Set up Shuttle</title>
 <meta name="description" content="How to install Claude Code or Codex, sign in and open Shuttle, plus keyboard shortcuts, updates and how to remove it.">
+<link rel="canonical" href="https://shuttle.siolon.com/setup.html">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Shuttle">
+<meta property="og:title" content="Set up Shuttle">
+<meta property="og:description" content="How to install Claude Code or Codex, sign in and open Shuttle, plus keyboard shortcuts, updates and how to remove it.">
+<meta property="og:url" content="https://shuttle.siolon.com/setup.html">
+<meta property="og:image" content="https://shuttle.siolon.com/assets/img/share.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Shuttle. Don’t lose the thread. Five colored threads run across the picture and bend into an S.">
+<meta name="twitter:card" content="summary_large_image">
 <meta name="color-scheme" content="light dark">
 <meta name="theme-color" media="(prefers-color-scheme: light)" content="#fff5e2">
 <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#212f49">
@@ -56,6 +67,7 @@
         <h2>Install from Homebrew</h2>
         <div>
           <p>Shuttle only uses the Homebrew version. If you installed Claude Code or Codex some other way, that’s fine: install it from Homebrew too, and both copies will share your sign-in and sessions.</p>
+          <p>This installs <code>claude-code@latest</code>, which gets each new version of Claude Code as it comes out. If you already have <code>claude-code</code>, the stable one, keep it and leave it out of the command. Shuttle runs either.</p>
           <div class="command" data-command="install"><code>brew install --cask claude-code@latest codex</code></div>
           <p>No Homebrew yet? Get it from <a href="https://brew.sh">brew.sh</a> first.</p>
         </div>
@@ -89,12 +101,13 @@
         <article><h3>What happens when I close the window, or quit?</h3><p>Close the window and the agents keep working. Quit and they stop, but Shuttle asks first if any are busy or have a task scheduled. Messages you haven’t sent are still there next time.</p></article>
         <article><h3>Where do I add skills and MCP servers?</h3><p>In Claude Code or Codex, as you do now. Shuttle loads the same setup. To choose which MCP servers a session has, or to sign in to one, use the + menu or Settings.</p></article>
         <article><h3>Why can’t Claude see my connectors?</h3><p>Connectors and Artifacts start switched off in Shuttle, so new sessions have more room for your work. You can turn them on under MCP servers, in the + menu for one session or in Settings for every new one.</p></article>
+        <article><h3>Why are a project’s commands, skills or hooks missing?</h3><p>Shuttle uses a folder’s own setup for Claude Code only once you trust the folder. It asks the first time you open one that has a setup, and keeps your answer. If you said no and changed your mind, run <code>claude</code> in that folder once in a terminal and accept its question.</p></article>
       </div>
     </section>
     <section id="update">
       <h2>Keep the agents up to date</h2>
       <div>
-        <p>When Homebrew has a newer version, the sidebar says so and copies the command for you. <a href="whats-new.html">What’s new</a> lists the versions Shuttle was tested with.</p>
+        <p>When Homebrew has a newer version, the sidebar says so and copies the command for the version you have. <a href="whats-new.html">What’s new</a> lists the versions Shuttle was tested with. With the stable Claude Code, the name in this command is <code>claude-code</code>.</p>
         <div class="command" data-command="update"><code>brew upgrade --cask claude-code@latest codex</code></div>
       </div>
     </section>

@@ -73,11 +73,14 @@ public struct ClaudeEngine: AgentEngine {
     private let connectorLimit: Duration
     private let settingsFile: URL
     private let terminal: ClaudeTerminalSetting
+    private let trust: ClaudeFolderTrust
 
     public static let defaultSessionsRoot = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent(".claude/sessions", isDirectory: true)
     public static let defaultSettingsFile = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent(".claude/settings.json")
+    public static let defaultStateFile = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent(".claude.json")
     public static let defaultProjectsRoot = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent(".claude/projects", isDirectory: true)
     public static let defaultTasksRoot = FileManager.default.homeDirectoryForCurrentUser
@@ -85,7 +88,8 @@ public struct ClaudeEngine: AgentEngine {
     public static let defaultDesktopSessionsRoot = ClaudeDesktopSessions.defaultRoot
 
     /// The overrides are for tests; `cache` is not. `extraEnvironment` wins over the spawn environment.
-    public init(locator: CLILocator = .shared, executableOverride: URL? = nil, extraArguments: [String] = [],
+    public init(locator: CLILocator = .shared, executableOverride: URL? = nil, stateFile: URL = defaultStateFile,
+                extraArguments: [String] = [],
                 extraEnvironment: [String: String] = [:], projectsRoot: URL = defaultProjectsRoot,
                 tasksRoot: URL = defaultTasksRoot, desktopSessionsRoot: URL = defaultDesktopSessionsRoot,
                 cache: URL? = nil, drift: DriftRecorder? = nil,
@@ -94,6 +98,8 @@ public struct ClaudeEngine: AgentEngine {
                 }, sessionsRoot: URL = defaultSessionsRoot, connectorLimit: Duration = .seconds(3),
                 settingsFile: URL = defaultSettingsFile, home: URL? = nil) {
         self.settingsFile = settingsFile
+        trust = ClaudeFolderTrust(stateFile: stateFile, userSettings: settingsFile,
+                                  answersFile: cache?.appending(path: "trusted-folders.json"))
         terminal = ClaudeTerminalSetting(home: home ?? FileManager.default.homeDirectoryForCurrentUser)
         self.connectorLimit = connectorLimit
         self.locator = locator
@@ -112,6 +118,13 @@ public struct ClaudeEngine: AgentEngine {
     }
 
     public func hasProcess(for sessionID: String) async -> Bool? { runningSessions.hasProcess(for: sessionID) }
+
+    public func asksToTrust(_ folder: URL) async -> Bool { trust.asks(about: folder) }
+
+    public func setTrust(_ trusted: Bool, for folder: URL) async {
+        trust.answer(trusted, for: folder)
+        await folderModes.forget()
+    }
 
     public func availability() async -> EngineAvailability {
         if let executableOverride { return .installed(executable: executableOverride) }
@@ -209,7 +222,10 @@ public struct ClaudeEngine: AgentEngine {
         let requested = (request.newSessionID ?? "").isEmpty ? nil : request.newSessionID
         let newSessionID = resuming ? nil : requested ?? UUID().uuidString.lowercased()
         let arguments = ClaudeArguments.build(request, purpose: purpose, newSessionID: newSessionID,
-                                              copyEndsAt: cut, servers: servers, extra: extraArguments)
+                                              copyEndsAt: cut, servers: servers,
+                                              usesOwnSettingsOnly: request.hasNoFolder
+                                                  || !trust.isTrusted(request.runFolder),
+                                              extra: extraArguments)
         return try ClaudeLiveSession(executable: executable, arguments: arguments, environment: environment,
                                      folder: request.runFolder, initializes: true, fastMode: request.fastMode,
                                      purpose: purpose,

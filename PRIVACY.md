@@ -14,7 +14,8 @@ attachments and whatever the agents read while they work go from those commands 
 in a terminal. The agents can also use the web and any MCP servers you've connected.
 
 Shuttle also asks the agent for a short title when you start a session, so the beginning of the conversation is used for
-that too.
+that too. And it starts the agents in the background to read your models, commands and MCP servers and how much of your
+plan is left, so they can contact Anthropic or OpenAI before you've sent anything.
 
 What happens to that data depends on your plan and settings with each company:
 
@@ -48,18 +49,23 @@ Shuttle keeps its own files in `~/Library/Application Support/Shuttle`:
 - background tasks, plan usage, and the models and MCP servers your agents offer
 - the output of commands you run from a reply, which is removed when you quit
 - when it last checked for updates, and what it found
+- which folders you said to trust, or not to, when Shuttle asked about their own settings for Claude Code
 - the names of any messages from the agents that Shuttle didn't recognize, without their content
 
 Files made in a session without a folder can be there too, in `No Folder`. Pictures and drawings from your sessions are
-also written to macOS's temporary folder, and preferences like the theme are in macOS's own settings for the app.
+also written to macOS's temporary folder, and preferences like the theme are in macOS's own settings for the app. While
+a Codex session runs, a copy of your project's files as git stores them is in the temporary folder too, so Shuttle can
+show what a command changed. It's removed when the session ends.
 
 None of this is encrypted by Shuttle, so it's as private as your Mac account.
 
 The sessions themselves belong to Claude Code and Codex, which keep them in `~/.claude` and `~/.codex`. Shuttle reads
-them from there.
+them from there, along with which folders you've trusted in Claude Code (`~/.claude.json`), and changes them only when you ask: deleting a session moves Claude Code's files for it to the Trash
+or archives the Codex thread, and a new name is saved by the agent.
 
-If you choose to keep Claude's connectors out of Terminal, Shuttle adds one line to your `~/.zshrc`. It only does that
-when you ask.
+Two of your own settings files can change, and only when you ask. Turning Claude's connectors on removes
+`disableClaudeAiConnectors` from `~/.claude/settings.json` if it's there, and Shuttle tells you before it does. If you
+choose to keep the connectors out of Terminal, Shuttle adds one line to your `~/.zshrc`.
 
 ## Deleting your data
 

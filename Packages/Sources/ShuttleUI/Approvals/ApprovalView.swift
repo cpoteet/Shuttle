@@ -40,6 +40,7 @@ public enum ApprovalKey: Equatable, Sendable {
 @MainActor
 public final class ApprovalKeyRouter {
     private let settleTime: Duration
+    private let confirmTime: Duration
     private let now: () -> ContinuousClock.Instant
     private var owner: String?
     private var handler: ((ApprovalKey) -> Bool)?
@@ -47,9 +48,11 @@ public final class ApprovalKeyRouter {
 
     var hasCard: Bool { handler != nil }
 
-    public init(settleTime: Duration = .milliseconds(300),
+    /// `confirmTime` is how long a card is up before Return answers it; nil is a second, or none without `settleTime`.
+    public init(settleTime: Duration = .milliseconds(300), confirmTime: Duration? = nil,
                 now: @escaping () -> ContinuousClock.Instant = { ContinuousClock.now }) {
         self.settleTime = settleTime
+        self.confirmTime = confirmTime ?? (settleTime == .zero ? .zero : .seconds(1))
         self.now = now
     }
 
@@ -57,8 +60,14 @@ public final class ApprovalKeyRouter {
     public func handle(_ key: ApprovalKey, isRepeat: Bool) -> Bool {
         guard let handler else { return false }
         if isRepeat { return true }
-        if let attachedAt, now() - attachedAt < settleTime { return false }
+        guard takes(key) else { return false }
         return handler(key)
+    }
+
+    /// False while the card is too new for `key`.
+    func takes(_ key: ApprovalKey) -> Bool {
+        guard let attachedAt else { return true }
+        return now() - attachedAt >= (key == .confirm ? confirmTime : settleTime)
     }
 
     func attach(_ owner: String, _ handler: @escaping (ApprovalKey) -> Bool) {
@@ -397,6 +406,7 @@ private struct ApprovalKeys<Field: Hashable>: ViewModifier {
             .focusEffectDisabled()
             .onKeyPress(phases: .down) { press in
                 guard !isLeaving, !anchor.isEditingText, let key = ApprovalKey(press) else { return .ignored }
+                if key == .confirm, router?.takes(key) == false { return .handled }
                 return handle(key) ? .handled : .ignored
             }
             .simultaneousGesture(TapGesture().onEnded {

@@ -6,7 +6,7 @@ enum ClaudeArguments {
     /// `newSessionID` is ignored when `request` resumes a session; `extra` goes last (tests and spikes).
     static func build(_ request: SessionRequest, purpose: ClaudeLiveSession.Purpose = .session, newSessionID: String?,
                       copyEndsAt cut: String? = nil, servers: ClaudeServerChoices? = nil,
-                      extra: [String]) -> [String] {
+                      usesOwnSettingsOnly: Bool = false, extra: [String]) -> [String] {
         var arguments = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
                          "--include-partial-messages", "--thinking-display", "summarized"]
         // See docs/notes/implementation-notes.md#shuttles-tools
@@ -28,6 +28,7 @@ enum ClaudeArguments {
         arguments += ["--append-system-prompt", AgentInstructions.joined(
             [request.hasNoFolder ? ClaudeNoFolder.instruction : nil, AgentInstructions.replies])]
         arguments += noMods
+        if usesOwnSettingsOnly { arguments += ClaudeFolderTrust.ownSettingsOnly }
         let denials = purpose == .session ? (servers ?? ClaudeServerChoices(request)).settings : [:]
         guard !request.hasNoFolder else {
             return arguments + settings(ClaudeNoFolder.settings.merging(denials) { $1 }) + extra

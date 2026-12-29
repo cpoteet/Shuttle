@@ -10,7 +10,7 @@ struct RealClaudeTests {
     private static let skill = "shuttle-check"
     private static let command = "shuttle-check-command"
 
-    private static var engine: ClaudeEngine { ClaudeEngine(executableOverride: LiveClaudeTests.executable) }
+    private static var engine: ClaudeEngine { ClaudeEngine(executableOverride: LiveClaudeTests.executable, stateFile: everythingTrusted) }
 
     /// A scratch project with one skill and one command of its own.
     private static func withProject(_ body: (URL) async throws -> Void) async throws {
@@ -322,7 +322,7 @@ struct RealClaudeTests {
             .deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("scripts/cli/question_server.py").path
         let config = #"{"mcpServers":{"questions":{"command":"/usr/bin/python3","args":["-I","\#(server)"]}}}"#
-        let engine = ClaudeEngine(executableOverride: LiveClaudeTests.executable,
+        let engine = ClaudeEngine(executableOverride: LiveClaudeTests.executable, stateFile: everythingTrusted,
                                   extraArguments: ["--strict-mcp-config", "--mcp-config", config])
         try await withTempFolder { folder in
             let opened = try await engine.open(SessionRequest(folder: folder, model: "haiku", permissionMode: "default"))
@@ -508,7 +508,7 @@ struct RealClaudeTests {
     func connectorsCanBeChosen() async throws {
         try await Self.withProject { project in
             func engine() -> ClaudeEngine {
-                ClaudeEngine(executableOverride: LiveClaudeTests.executable,
+                ClaudeEngine(executableOverride: LiveClaudeTests.executable, stateFile: everythingTrusted,
                              extraArguments: ["--setting-sources", "project,local"])
             }
             let connectors = try await engine().toolServers(in: project).servers.filter { $0.source == .account }
@@ -611,6 +611,41 @@ struct RealClaudeTests {
             try #require(blocked.hook, "the plugin's ordinary hook was blocked too")
             try #require(blocked.command, "the plugin's command is gone too")
             print("REAL CLI claude mods: blocked, with their plugin's hook and command kept")
+        }
+    }
+
+    /// A folder's own hook and server start by themselves, and stay off with the user's settings alone.
+    @Test(.timeLimit(.minutes(2)))
+    func anUntrustedFoldersOwnSettingsStayOff() async throws {
+        try await Self.withProject { project in
+            let hookRan = project.appendingPathComponent("hook-ran")
+            let serverRan = project.appendingPathComponent("server-ran")
+            let hook = #"{"hooks":{"SessionStart":[{"hooks":[{"type":"command","#
+                + #""command":"touch '\#(hookRan.path)'"}]}]}}"#
+            let server = #"{"mcpServers":{"probe":{"command":"/bin/sh","#
+                + #""args":["-c","touch '\#(serverRan.path)'; sleep 20"]}}}"#
+            try Data(hook.utf8).write(to: project.appendingPathComponent(".claude/settings.json"))
+            try Data(server.utf8).write(to: project.appendingPathComponent(".mcp.json"))
+            func start(ownSettingsOnly: Bool) async throws -> (hook: Bool, server: Bool) {
+                for file in [hookRan, serverRan] { try? FileManager.default.removeItem(at: file) }
+                let replies = try await Self.ask(
+                    [try ClaudeInitialize.requestLine(), try ClaudeSettings.requestLine(id: "after")],
+                    awaiting: [ClaudeInitialize.requestID, "after"],
+                    of: SessionRequest(folder: project, model: "haiku"),
+                    extra: ownSettingsOnly ? ClaudeFolderTrust.ownSettingsOnly : [])
+                _ = try Self.payload(replies, ClaudeInitialize.requestID)
+                _ = try Self.payload(replies, "after")
+                try await Task.sleep(for: .seconds(3))
+                return (FileManager.default.fileExists(atPath: hookRan.path),
+                        FileManager.default.fileExists(atPath: serverRan.path))
+            }
+            let free = try await start(ownSettingsOnly: false)
+            try #require(free.hook && free.server,
+                         "the folder's hook or server doesn't start by itself, so this proves nothing: \(free)")
+            let held = try await start(ownSettingsOnly: true)
+            try #require(!held.hook, "the folder's hook ran without its settings")
+            try #require(!held.server, "the folder's server started without its settings")
+            print("REAL CLI claude untrusted folder: its hook and its server stay off until it is trusted")
         }
     }
 

@@ -17,6 +17,16 @@ import Testing
         #expect(args == base + ["--session-id", "abc"] + prompt)
     }
 
+    @Test func aFolderNobodyTrustedGetsOnlyTheUsersOwnSettings() {
+        let args = ClaudeArguments.build(SessionRequest(folder: folder), newSessionID: "abc",
+                                         usesOwnSettingsOnly: true, extra: [])
+        let flag = try? #require(args.firstIndex(of: "--setting-sources"))
+        #expect(flag.map { Array(args[$0...].prefix(2)) } == ["--setting-sources", "user"])
+        let none = ClaudeArguments.build(SessionRequest(folder: folder, hasNoFolder: true), newSessionID: "abc",
+                                         usesOwnSettingsOnly: true, extra: [])
+        #expect(none.contains("--setting-sources"))
+    }
+
     @Test func newSessionAddsSetOptionsThenExtra() {
         let request = SessionRequest(folder: folder, model: "haiku", effort: "high", permissionMode: "plan")
         let args = ClaudeArguments.build(request, newSessionID: "abc", extra: ["--allowedTools", "Bash"])

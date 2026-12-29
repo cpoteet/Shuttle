@@ -298,6 +298,16 @@ struct WorkspaceFamilyTests {
         workspace.terminateAllNow()
     }
 
+    @Test func theAgentsWordCountsOnlyInATurnTheUserBegan() async throws {
+        let parent = await bench.parent()
+        bench.play(parent, [.turnStarted(.agent)])
+        _ = bench.ask(parent)
+        let card = try #require(bench.model(parent)?.pendingApprovals.first)
+        #expect(card.kind == .subSession(title: "Child", brief: "Do it", model: nil))
+        #expect(workspace.children(of: parent).isEmpty)
+        workspace.terminateAllNow()
+    }
+
     @Test func notNowPassesTheNoteOn() async throws {
         let parent = await bench.parent()
         let id = bench.ask(parent, isAskedFor: false)

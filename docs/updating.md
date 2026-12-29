@@ -9,7 +9,8 @@ This page is the routine for each update. Why the checks are built the way they 
 - Shuttle runs only what Homebrew installed: `/opt/homebrew/bin/claude` and `/opt/homebrew/bin/codex`. They change
   only when you run `brew upgrade`.
 - Claude Code comes from the cask `claude-code@latest`, which follows each release, so new models arrive sooner and
-  Shuttle meets changes sooner.
+  Shuttle meets changes sooner. Shuttle runs the stable cask `claude-code` as well, and the website suggests
+  `@latest` without requiring it.
 - The Claude desktop app keeps its own copy at `~/.local/bin/claude`. Shuttle never uses it. It is first on
   your shell's `PATH`, so a bare `claude` in a terminal is that copy, not Shuttle's.
 - Settings shows the copy in use in each agent's pane, under "Command line tool", for example "Claude Code 2.1.352" and
@@ -84,6 +85,7 @@ feature is tested on sessions recorded from older versions and nothing looks at 
 | Models and their effort levels | `catalogListsModelsCommandsSkillsAndPlugins` | `catalogArrivesBeforeFirstReply` |
 | Slash menu: commands, skills, plugins listed | `catalogListsModelsCommandsSkillsAndPlugins` | |
 | Mods are blocked, and their plugin's hook and command stay (`--managed-settings`, `allowManagedModsOnly`) | `modsAreBlockedAndTheRestOfTheirPluginIsNot` | |
+| A folder nobody trusted keeps its own hooks and MCP servers off (`--setting-sources user`; trust read from `~/.claude.json`) | `anUntrustedFoldersOwnSettingsStayOff` | |
 | A skill runs from its command | | `aProjectSkillRunsFromItsCommand` |
 | Several skills in one message | | `twoSkillsInOneMessage` |
 | Model, effort, permission mode, fast mode, extra folders, interrupt | `aNewSessionTakesEveryControlBeforeAMessage` | `modeModelAndEffortChangeInPlace`, `extraFolderInPlace`, `liveRemoveFolder`, `controlsBeforeStart` |

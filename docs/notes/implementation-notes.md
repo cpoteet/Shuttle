@@ -1197,6 +1197,10 @@ Tool card, numbered in this order (a row is left out when it doesn't apply):
 | Deny | last digit, Esc | `.deny(nil, interrupt: true)` |
 | Deny with a note | Tab or the chevron, type, Return | `.deny(note, interrupt: false)`; a blank note is a bare Deny |
 
+Return answers only once the card has been up for a second, the other keys after 300 ms (`ApprovalKeyRouter`): with an
+empty message box Return goes to the card, and one meant for a message could allow something nobody had read. A card
+that has the focus itself waits the same second.
+
 Esc with the note open still sends a bare Deny and drops the note, as the terminal does. Allow is filled as
 Return's choice only while the note is closed; with it open, Return sends the note. The summary is monospaced
 for command tools (and when the thread's tool call is not passed); other tools show their full input in a "Full
@@ -1627,6 +1631,33 @@ starts there, and Codex gets it as `cwd` in `thread/resume`, without which the t
 folder. The permission mode shown before it opens is read there too, since each folder can have settings of its own. Both keep the session filed under the old folder, so it stays in its place in the sidebar. A new session or a
 copy gets no stand-in and says that the folder can't be found: it would be filed under the main folder and disappear
 from the project it was started in.
+
+## Folders nobody trusted yet
+
+In a terminal, Claude Code asks "Do you trust the files in this folder?" before it uses a folder's own settings. Under
+`-p`, which is how Shuttle starts it, that question is skipped and the settings are used at once: with Claude Code
+2.1.358 a `SessionStart` hook in `.claude/settings.json` and a server in `.mcp.json` both ran in a folder nobody had
+trusted, before any message was sent. A cloned repository could so run commands by being opened. Shuttle starts Claude
+there for more than sessions (the catalog at launch, modes, the list of servers), so every launch is covered.
+
+- **What counts as trusted** (`ClaudeFolderTrust`): the folder or one above it has `hasTrustDialogAccepted` in the
+  `projects` of `~/.claude.json`, where Claude Code's own dialog writes its answer (a folder under a trusted one is
+  never asked about there either), or the user said yes in Shuttle. Shuttle's answers are in
+  `trusted-folders.json` in its own folder: `~/.claude.json` is Claude Code's and is rewritten all the time, so Shuttle
+  only reads it. The home folder is never recorded there, so it counts as trusted only through Shuttle's answer.
+- **Until then** every launch in the folder gets `--setting-sources user`: the user's own settings load, the
+  project's and the local ones don't, and neither do `.mcp.json` or the folder's own commands and skills (tried with
+  2.1.358; the catalog lists neither). Its `CLAUDE.md` is still read. Sessions without a folder always get the flag.
+- **The question** (`Workspace.considerTrust`, `FolderTrustAlert`) comes when a session in the folder is selected, and
+  only if the folder has a `.claude` folder or `.mcp.json`, so a folder with nothing to lose never asks. It names the
+  whole path, since a yes covers the folders inside it too, and "Don't Trust" is the default button. Both answers are
+  kept and neither is asked for again. A no can be turned into a yes by running `claude` in the folder once and
+  accepting its question. A session that was already open when the answer came keeps what it started with until it
+  opens again; the mode a folder's sessions start in is read again at once (`ClaudeFolderModes.forget`).
+- **Tests** that run the real CLI in a scratch project give the engine a state file that trusts every folder
+  (`everythingTrusted`), since their project's skill, command, mode and servers are what they check.
+- **Codex** needs nothing from Shuttle: it loads a project's `.codex` config, hooks and exec policies only for a
+  project marked trusted in `~/.codex/config.toml`, also under the app server (read in its source, not tried).
 
 ## No folder
 
@@ -2263,7 +2294,10 @@ server is called, and gives the drawing along as `ToolOutput.drawing`. One that 
 
 `DrawingView` is a card in the thread, never folded into the work. It has no preview: that takes a web view, and
 Shuttle has none on purpose. "Open in Browser" writes the page to the temporary folder and opens it in the browser that
-takes web addresses, not in the app that takes `.html` files, which can be an editor. Nothing in the page is blocked.
+takes web addresses, not in the app that takes `.html` files, which can be an editor. The page's own scripts run, but
+its policy (`DrawingPage.policy`) lets it load only pictures and a few script libraries, and a script can make no
+requests of its own and send no form. A picture's address can still carry something out. The agent wrote the page, and
+it opens from a file on the Mac.
 
 The code is only the inside of a page and counts on names that the app defines: colors, sizes, a few classes and an icon
 font. `DrawingPage` puts them around it, in light and dark. The names are from the app's guide for the tool; the values
@@ -3232,6 +3266,9 @@ a top of its own.
 
 **Roles.** The controller asks for role and name at each open. A session with a starter or a parent is a `child`, any
 other a `parent`. A session without a folder gets neither, and is refused should it ask.
+
+**Asking first.** A start shows its card unless the mode never asks, or the agent says the user asked for it. Its word
+counts only in a turn the user began: in one that a report or another session began, nobody was there to ask.
 
 **Requests.** Each is in `FamilyWork.requests` until it is answered or withdrawn, or its process ends. Every step after a
 wait checks `isOpen` first and only `answer` takes a request out to reply, so none is answered twice, and none after its

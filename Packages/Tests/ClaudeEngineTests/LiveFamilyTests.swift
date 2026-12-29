@@ -140,7 +140,7 @@ struct LiveFamilyTests {
         try LiveClaudeTests.requireCleanEnvironment()
         let folder = try LiveClaudeTests.freshScratchFolder(run: "p12-live", name)
         let storage = FileManager.default.temporaryDirectory.appending(path: "shuttle-live-family-\(UUID().uuidString)")
-        let engine = ClaudeEngine(executableOverride: LiveClaudeTests.executable,
+        let engine = ClaudeEngine(executableOverride: LiveClaudeTests.executable, stateFile: everythingTrusted,
                                   desktopSessionsRoot: storage.appending(path: "none"),
                                   trash: { try FileManager.default.removeItem(at: $0) })
         let workspace = Workspace(engines: [engine], storage: storage)

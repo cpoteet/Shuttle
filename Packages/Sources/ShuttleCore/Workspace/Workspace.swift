@@ -146,6 +146,7 @@ public final class Workspace {
     public internal(set) var openCount = 0
     /// Where the selected session opens, until anything else is opened.
     public internal(set) var threadTarget: ThreadTarget?
+    public internal(set) var trustQuestion: TrustQuestion?
     /// How often the selected session got another controller by itself.
     public internal(set) var controllerChanges = 0
     @ObservationIgnored private(set) var isTerminating = false

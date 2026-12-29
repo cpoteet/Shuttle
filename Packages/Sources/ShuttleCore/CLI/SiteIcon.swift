@@ -59,7 +59,8 @@ public enum SiteIcon {
         configuration.urlCache = nil
         let session = URLSession(configuration: configuration)
         defer { session.finishTasksAndInvalidate() }
-        guard let (bytes, response) = try? await session.bytes(from: url), let answer = response as? HTTPURLResponse,
+        guard let (bytes, response) = try? await session.bytes(for: HomebrewReleases.request(for: url)),
+              let answer = response as? HTTPURLResponse,
               answer.statusCode == 200, let end = answer.url, end.scheme == "https",
               answer.expectedContentLength <= Int64(sizeLimit) else { return nil }
         var data = Data()

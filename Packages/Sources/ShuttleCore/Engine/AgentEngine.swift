@@ -294,6 +294,10 @@ public protocol AgentEngine: Sendable {
     func companionRecords() async -> CompanionRecords
     /// Whether a process has the session open, Shuttle's own or another app's; nil when the engine can't tell.
     func hasProcess(for sessionID: String) async -> Bool?
+    /// True while `folder` has settings of its own for the agent and nobody has said whether to use them.
+    func asksToTrust(_ folder: URL) async -> Bool
+    /// The user's answer, which the engine keeps; until a yes, the folder's own settings stay unused.
+    func setTrust(_ trusted: Bool, for folder: URL) async
     /// Every server a session in `folder` could have, the ones that are off included.
     func toolServers(in folder: URL) async throws -> ToolServerList
     /// Like `LiveSession.signIn`, without a session.
@@ -317,6 +321,8 @@ extension AgentEngine {
     public func companionRecords() async -> CompanionRecords { CompanionRecords() }
     public func canChangeSessions(_ path: String) -> Bool { true }
     public func hasProcess(for sessionID: String) async -> Bool? { nil }
+    public func asksToTrust(_ folder: URL) async -> Bool { false }
+    public func setTrust(_ trusted: Bool, for folder: URL) async {}
     public func toolServers(in folder: URL) async throws -> ToolServerList { throw ToolServersUnknown() }
     public func signIn(to server: String, in folder: URL, open: @escaping OpenSignInPage) async throws {
         throw SignInFailed(nil)

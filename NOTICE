@@ -5,5 +5,8 @@ Shuttle includes code from Clarc (https://github.com/ttnear/Clarc), Copyright 20
 License, Version 2.0. Each file copied from Clarc names its source at the top and says what was changed. A copy of
 Clarc's license is in licenses/Clarc-LICENSE.txt.
 
+The icons on the website are Apple's SF Symbols, drawn as they appear in the app (website/assets/js/symbols.js).
+They belong to Apple, and Shuttle's license doesn't cover them.
+
 The Claude and Codex names and logos are trademarks of Anthropic and OpenAI. Shuttle shows them only to say which agent
 is meant, and Shuttle's license doesn't cover them.

@@ -57,6 +57,7 @@ struct MainWindow: View {
                 }
         }
         .searchWindow(search)
+        .asksAboutTrust(in: workspace)
         .environment(\.fullScreenTitle, fullScreenTitle)
         .frame(minWidth: 900, minHeight: 520)
         .background(WindowReader { window in

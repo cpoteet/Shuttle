@@ -258,6 +258,8 @@ extension Workspace {
                 return answer(call, refusal, isError: true)
             }
             let asksNever = engines[call.ref.engine]?.descriptor.capabilities.modesWithoutAsking ?? []
+            // The agent's word for it counts only in a turn the user began.
+            let isAskedFor = isAskedFor && call.controller.model.turns.last?.origin != .agent
             if isAskedFor || call.controller.permissionMode.map(asksNever.contains) == true {
                 Task { await start(call, title: title, brief: brief, model: model) }
             } else {

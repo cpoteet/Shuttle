@@ -37,6 +37,7 @@ nonisolated enum DrawingPage {
             <html lang="en">
             <head>
             <meta charset="utf-8">
+            <meta http-equiv="Content-Security-Policy" content="\(policy)">
             <meta name="viewport" content="width=device-width, initial-scale=1">
             <title>\(name)</title>
             \(icons)<style>
@@ -52,6 +53,15 @@ nonisolated enum DrawingPage {
 
             """ + code + "\n</main>\n</body>\n</html>\n"
     }
+
+    private static let libraries = "https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://unpkg.com"
+
+    /// The page's own scripts run, but it reaches nothing beyond pictures and the libraries drawings load.
+    static let policy = """
+        default-src 'none'; script-src 'unsafe-inline' \(libraries) https://esm.sh; \
+        style-src 'unsafe-inline' \(libraries); font-src data: \(libraries); img-src data: blob: https:; \
+        media-src data: blob:; form-action 'none'; base-uri 'none'
+        """
 
     private static let iconFont =
         "https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@3.61.0/dist/tabler-icons.min.css"

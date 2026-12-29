@@ -30,6 +30,8 @@ terminal is light, but it's not much fun to work in all day. Shuttle sits in bet
 
 1. **Install Claude Code, Codex or both from [Homebrew](https://brew.sh).** Shuttle only uses the Homebrew versions. If
    you installed yours another way, add the Homebrew one too, and both copies will share your sign-in and sessions.
+   This command installs `claude-code@latest`, which gets each new version as it comes out. If you already have
+   `claude-code`, the stable one, keep it and leave it out of the command: Shuttle runs either.
 
    ```bash
    brew install --cask claude-code@latest codex

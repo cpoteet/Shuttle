@@ -19,7 +19,7 @@ import UniformTypeIdentifiers
 
     @Test(.enabled(if: enabled), .timeLimit(.minutes(3)))
     func backgroundTaskEndToEnd() async throws {
-        let engine = ClaudeEngine(executableOverride: Self.executable, extraArguments: ["--allowedTools", "Bash"])
+        let engine = ClaudeEngine(executableOverride: Self.executable, stateFile: everythingTrusted, extraArguments: ["--allowedTools", "Bash"])
         try await withTempFolder { folder in
             let session = try await engine.open(SessionRequest(folder: folder, model: "haiku", permissionMode: "auto"))
             let log = EventLog(session.events)
@@ -61,7 +61,7 @@ import UniformTypeIdentifiers
     /// A quit while a background command runs: nothing may outlive the app.
     @Test(.enabled(if: enabled), .timeLimit(.minutes(3)))
     func terminateNowStopsClaudeAndItsBackgroundCommand() async throws {
-        let engine = ClaudeEngine(executableOverride: Self.executable, extraArguments: ["--allowedTools", "Bash"])
+        let engine = ClaudeEngine(executableOverride: Self.executable, stateFile: everythingTrusted, extraArguments: ["--allowedTools", "Bash"])
         let prompt = "Use the Bash tool with run_in_background=true to run: sleep 313. "
             + "Then immediately reply with the single word started. Do not wait for it."
         try await withTempFolder { folder in
@@ -358,7 +358,7 @@ import UniformTypeIdentifiers
             }
             sessionID = log.events.lazy.compactMap { if case .sessionStarted(let id, _) = $0 { id } else { nil } }.first
         }
-        let entries = try await ClaudeEngine(executableOverride: Self.executable)
+        let entries = try await ClaudeEngine(executableOverride: Self.executable, stateFile: everythingTrusted)
             .history(of: try #require(sessionID), in: Self.scratchFolder(run: "p9-live", "two-skills"))
         #expect(entries.compactMap { if case .userMessage(let message) = $0 { message.text } else { nil } } == [text])
     }
@@ -556,7 +556,7 @@ import UniformTypeIdentifiers
             #expect(Self.subagentActions(log.events) == [.committed])
             sessionID = log.events.lazy.compactMap { if case .sessionStarted(let id, _) = $0 { id } else { nil } }.first
         }
-        let saved = try await ClaudeEngine(executableOverride: Self.executable)
+        let saved = try await ClaudeEngine(executableOverride: Self.executable, stateFile: everythingTrusted)
             .history(of: try #require(sessionID), in: Self.scratchFolder(run: "p8-live", "git-subagent"))
         #expect(Self.subagentActions(saved.compactMap { if case .event(let event) = $0 { event } else { nil } })
             == [.committed])
@@ -641,7 +641,7 @@ import UniformTypeIdentifiers
         #expect(firstKinds.contains(.edit) && firstKinds.contains(.command), "turn 1 tools: \(firstKinds)")
 
         let folder = Self.scratchFolder(run: "p3-live", "history")
-        let reader = ClaudeEngine(executableOverride: Self.executable)
+        let reader = ClaudeEngine(executableOverride: Self.executable, stateFile: everythingTrusted)
         let listed = try await reader.sessions(in: folder)
         print("LIVE| sessions(in:) for p3-live-history: \(listed.map { "\($0.id) \($0.title)" })")
         #expect(listed.contains { $0.id == id }, "session \(id) not listed")
@@ -691,7 +691,7 @@ import UniformTypeIdentifiers
         #expect(turn.reply.localizedCaseInsensitiveContains("resumed"), "reply: \(turn.reply)")
         #expect(!resumedIDs.isEmpty && resumedIDs.allSatisfy { $0 == id }, "ids after resume: \(resumedIDs), first \(id)")
 
-        let entries = try await ClaudeEngine(executableOverride: Self.executable).history(of: id, in: Self.scratchFolder(run: "p3-live", "resume"))
+        let entries = try await ClaudeEngine(executableOverride: Self.executable, stateFile: everythingTrusted).history(of: id, in: Self.scratchFolder(run: "p3-live", "resume"))
         let users = entries.compactMap { if case .userMessage(let message) = $0 { message.text } else { nil } }
         print("LIVE| history user texts after resume: \(users)")
         #expect(users == ["Reply with exactly: first", "Reply with exactly: resumed"])
@@ -700,7 +700,7 @@ import UniformTypeIdentifiers
     @Test(.enabled(if: enabled), .timeLimit(.minutes(3)))
     func aServerTurnedOnAfterAResumeWorks() async throws {
         try Self.requireCleanEnvironment()
-        let engine = ClaudeEngine(executableOverride: Self.executable, extraArguments: ["--allowedTools", "mcp__word"])
+        let engine = ClaudeEngine(executableOverride: Self.executable, stateFile: everythingTrusted, extraArguments: ["--allowedTools", "mcp__word"])
         try await withTempFolder { folder in
             try RealClaudeTests.addWordServer(to: folder)
             let word = try #require(try await engine.toolServers(in: folder).servers.first { $0.id == "word" })
@@ -736,7 +736,7 @@ import UniformTypeIdentifiers
     @Test(.enabled(if: enabled), .timeLimit(.minutes(3)))
     func theEstimateForArtifactsStillHolds() async throws {
         try Self.requireCleanEnvironment()
-        let engine = ClaudeEngine(executableOverride: Self.executable)
+        let engine = ClaudeEngine(executableOverride: Self.executable, stateFile: everythingTrusted)
         try await withTempFolder { folder in
             var tokens: [Int] = []
             for isOn in [false, true] {
@@ -780,14 +780,14 @@ import UniformTypeIdentifiers
         }
         #expect(worktree?.lastPathComponent == "probe")
         let id = try #require(sessionID)
-        #expect(try await ClaudeEngine(executableOverride: Self.executable).history(of: id, in: folder)
+        #expect(try await ClaudeEngine(executableOverride: Self.executable, stateFile: everythingTrusted).history(of: id, in: folder)
             .contains(.event(.worktreeChanged(worktree))))
         let file = try #require(ClaudeProjectDirectory.sessionFiles(for: folder, root: ClaudeEngine.defaultProjectsRoot)
             .first { $0.id == id })
         let directory = file.url.deletingLastPathComponent().lastPathComponent
         print("LIVE| the worktree session is saved in \(directory)")
         #expect(directory != ClaudeProjectDirectory.candidateName(for: folder), "the CLI no longer moves the file")
-        #expect(try await ClaudeEngine(executableOverride: Self.executable).sessions(in: folder).contains { $0.id == id })
+        #expect(try await ClaudeEngine(executableOverride: Self.executable, stateFile: everythingTrusted).sessions(in: folder).contains { $0.id == id })
     }
 
     @Test(.enabled(if: enabled), .timeLimit(.minutes(3)))
@@ -812,7 +812,7 @@ import UniformTypeIdentifiers
                                   extraArguments: ["--resume-session-at", reply], resumeSessionID: id) { session, log, _ in
             _ = try await Self.runTurn(session, log, "Reply with exactly: third", decide: Self.unexpected)
         }
-        let entries = try await ClaudeEngine(executableOverride: Self.executable).history(of: id, in: folder)
+        let entries = try await ClaudeEngine(executableOverride: Self.executable, stateFile: everythingTrusted).history(of: id, in: folder)
         let users = entries.compactMap { if case .userMessage(let message) = $0 { message.text } else { nil } }
         #expect(users == ["Reply with exactly: first", "Reply with exactly: third"])
     }
@@ -823,7 +823,7 @@ import UniformTypeIdentifiers
         let folder = Self.scratchFolder(run: "p14-live", "fork-edit")
         try? FileManager.default.removeItem(at: folder)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let engine = ClaudeEngine(executableOverride: Self.executable)
+        let engine = ClaudeEngine(executableOverride: Self.executable, stateFile: everythingTrusted)
         let id = UUID().uuidString.lowercased()
         let controller = await SessionController(engine: engine, request: SessionRequest(
             folder: folder, newSessionID: id, model: "haiku", permissionMode: "acceptEdits"))
@@ -911,7 +911,7 @@ import UniformTypeIdentifiers
     @Test(.enabled(if: enabled), .timeLimit(.minutes(3)))
     func theModeShownForASavedSessionIsTheOneItOpensIn() async throws {
         let folder = Self.scratchFolder(run: "p12-live", "saved-mode")
-        let engine = ClaudeEngine(executableOverride: Self.executable)
+        let engine = ClaudeEngine(executableOverride: Self.executable, stateFile: everythingTrusted)
         for mode in ["plan", "default"] {
             var sessionID: String?
             try await withLiveSession("saved-mode", run: "p12-live", mode: mode) { session, log, _ in
@@ -964,7 +964,7 @@ import UniformTypeIdentifiers
         }
         let (id, title) = try #require(made)
         #expect(!title.isEmpty && title != message)
-        let listed = try await ClaudeEngine(executableOverride: Self.executable)
+        let listed = try await ClaudeEngine(executableOverride: Self.executable, stateFile: everythingTrusted)
             .sessions(in: Self.scratchFolder(run: "p9-t13-live", "title")).first { $0.id == id }
         #expect(listed?.hasTitle == true)
         #expect(listed?.title == title)
@@ -990,7 +990,7 @@ import UniformTypeIdentifiers
             }
         }
         let folder = Self.scratchFolder(run: "side-live", "side")
-        let engine = ClaudeEngine(executableOverride: Self.executable)
+        let engine = ClaudeEngine(executableOverride: Self.executable, stateFile: everythingTrusted)
         let users = { (id: String) in
             try await engine.history(of: id, in: folder).compactMap {
                 if case .userMessage(let message) = $0 { message.text } else { nil }
@@ -1179,7 +1179,7 @@ import UniformTypeIdentifiers
             let title = try #require(made, "Claude gave no title")
             print("LIVE[nofolder-title]| \"\(title)\"")
             #expect(!title.isEmpty && title != message)
-            let listed = try await ClaudeEngine(executableOverride: Self.executable).sessions(in: own)
+            let listed = try await ClaudeEngine(executableOverride: Self.executable, stateFile: everythingTrusted).sessions(in: own)
                 .first { $0.id == id }
             #expect(listed?.title == title)
             #expect(listed?.hasTitle == true)
@@ -1250,7 +1250,7 @@ import UniformTypeIdentifiers
             receiverID = events.lazy.compactMap { if case .sessionStarted(let id, _) = $0 { id } else { nil } }.first
         }
         let id = try #require(receiverID)
-        let saved = try await ClaudeEngine(executableOverride: Self.executable).history(of: id, in: folder)
+        let saved = try await ClaudeEngine(executableOverride: Self.executable, stateFile: everythingTrusted).history(of: id, in: folder)
             .compactMap { if case .event(.sessionLine(let line)) = $0 { line } else { nil } }
         #expect(saved.map(\.kind) == [.received])
         #expect(saved.first?.name == received?.name && saved.first?.text == received?.text)
@@ -1417,7 +1417,7 @@ import UniformTypeIdentifiers
     func controlsBeforeStart() async throws {
         try Self.requireCleanEnvironment()
         let folder = try Self.freshScratchFolder(run: "p4-live", "controls-before-start")
-        let controller = SessionController(engine: ClaudeEngine(executableOverride: Self.executable),
+        let controller = SessionController(engine: ClaudeEngine(executableOverride: Self.executable, stateFile: everythingTrusted),
                                            request: SessionRequest(folder: folder, model: "haiku", permissionMode: "auto"))
         await controller.setModel("sonnet")
         #expect(!controller.isStarted)
@@ -1484,7 +1484,7 @@ import UniformTypeIdentifiers
         let files = ["first.txt", "second.txt"].map { other.appendingPathComponent($0) }
         for (token, file) in zip(tokens, files) { try token.write(to: file, atomically: true, encoding: .utf8) }
 
-        let controller = SessionController(engine: ClaudeEngine(executableOverride: Self.executable),
+        let controller = SessionController(engine: ClaudeEngine(executableOverride: Self.executable, stateFile: everythingTrusted),
                                            request: SessionRequest(folder: folder, model: "haiku",
                                                                    permissionMode: "default", extraFolders: [other]))
         let model = controller.model
@@ -1693,7 +1693,7 @@ import UniformTypeIdentifiers
     private func withLiveSession(_ name: String, _ request: SessionRequest, extraArguments: [String] = [],
                                  extraEnvironment: [String: String] = [:],
                                  _ body: (ClaudeLiveSession, EventLog) async throws -> Void) async throws {
-        let engine = ClaudeEngine(executableOverride: Self.executable, extraArguments: extraArguments,
+        let engine = ClaudeEngine(executableOverride: Self.executable, stateFile: everythingTrusted, extraArguments: extraArguments,
                                   extraEnvironment: extraEnvironment)
         let session = try await engine.open(request)
         let log = EventLog(session.events)
@@ -2060,7 +2060,7 @@ import UniformTypeIdentifiers
     }
 
     private static func subagentEvents(of sessionID: String, in folder: URL) async throws -> [EngineEvent] {
-        let engine = ClaudeEngine(executableOverride: executable)
+        let engine = ClaudeEngine(executableOverride: executable, stateFile: everythingTrusted)
         var events: [EngineEvent] = []
         for directory in engine.historyDirectories(for: folder) {
             let transcripts = directory.appendingPathComponent("\(sessionID)/subagents", isDirectory: true)

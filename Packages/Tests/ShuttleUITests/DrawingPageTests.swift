@@ -13,6 +13,15 @@ import Testing
         #expect(page.contains("<meta charset=\"utf-8\">"))
     }
 
+    @Test func thePageReachesNothingButPicturesAndLibraries() {
+        let page = DrawingPage.html(title: "a", code: "")
+        #expect(page.contains("<meta http-equiv=\"Content-Security-Policy\" content=\"\(DrawingPage.policy)\">"))
+        #expect(DrawingPage.policy.hasPrefix("default-src 'none'; script-src 'unsafe-inline' "))
+        #expect(!DrawingPage.policy.contains("connect-src"))
+        #expect(DrawingPage.policy.contains("form-action 'none'"))
+        #expect(!DrawingPage.policy.contains("\n"))
+    }
+
     @Test func theIconFontIsLoadedOnlyWhenUsed() {
         #expect(!DrawingPage.html(title: "a", code: "<p>title</p>").contains("tabler"))
         #expect(DrawingPage.html(title: "a", code: "<i class=\"ti ti-x\"></i>").contains("tabler-icons.min.css"))

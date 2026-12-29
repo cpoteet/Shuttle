@@ -229,10 +229,14 @@ struct ApprovalRouterSettleTests {
         #expect(keys.taken == [.digit(2)])
 
         router.attach("a") { keys.taken.append($0); return true }
+        #expect(!router.handle(.confirm, isRepeat: false))
+        clock.now += .milliseconds(700)
         #expect(router.handle(.confirm, isRepeat: false))
         router.attach("b") { keys.taken.append($0); return true }
+        clock.now += .milliseconds(999)
         #expect(!router.handle(.confirm, isRepeat: false))
-        clock.now += .milliseconds(300)
+        #expect(!router.takes(.confirm) && router.takes(.digit(1)))
+        clock.now += .milliseconds(1)
         #expect(router.handle(.confirm, isRepeat: false))
         #expect(keys.taken == [.digit(2), .confirm, .confirm])
     }

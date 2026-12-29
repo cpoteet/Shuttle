@@ -202,6 +202,7 @@ REAL CLI claude server list|RealClaudeTests/theServersCanBeListedAndKeptOut
 REAL CLI claude sign-in|RealClaudeTests/aServerCanBeSignedInTo
 REAL CLI claude connectors|RealClaudeTests/connectorsCanBeChosen
 REAL CLI claude mods|RealClaudeTests/modsAreBlockedAndTheRestOfTheirPluginIsNot
+REAL CLI claude untrusted folder|RealClaudeTests/anUntrustedFoldersOwnSettingsStayOff
 REAL CLI codex catalog|RealCodexTests/catalogListsModelsModesAndCommands
 REAL CLI codex thread|RealCodexTests/aNewThreadReportsUsageAndTakesSettings
 REAL CLI codex defaults|RealCodexTests/defaultsInEffectAreReadable

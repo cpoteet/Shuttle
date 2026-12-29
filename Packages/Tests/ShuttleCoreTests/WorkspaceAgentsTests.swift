@@ -142,6 +142,8 @@ final class AgentsFakeEngine: AgentEngine {
         var advisory: String?
         var installation: EngineInstallation?
         var cliChanges = 0
+        var untrusted: Set<URL> = []
+        var trustAnswers: [URL: Bool] = [:]
         var resumeMode: String?
         var resumeFolders: [URL] = []
         var modeInEffect: String?
@@ -437,6 +439,19 @@ final class AgentsFakeEngine: AgentEngine {
 
     /// The calls of `cliChanged()`, held ones included.
     var cliChanges: Int { state.withLock { $0.cliChanges } }
+
+    var trustAnswers: [URL: Bool] { state.withLock { $0.trustAnswers } }
+
+    func setUntrusted(_ folder: URL) { state.withLock { _ = $0.untrusted.insert(folder) } }
+
+    func asksToTrust(_ folder: URL) async -> Bool { state.withLock { $0.untrusted.contains(folder) } }
+
+    func setTrust(_ trusted: Bool, for folder: URL) async {
+        state.withLock {
+            $0.untrusted.remove(folder)
+            $0.trustAnswers[folder] = trusted
+        }
+    }
 
     func cliChanged() async {
         state.withLock { $0.cliChanges += 1 }

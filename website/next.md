@@ -8,6 +8,14 @@ the voice of `docs/1-content-strategy.md`. Put `Claude Code only` or `Codex only
 
 ---
 
+## Shuttle asks before it trusts a folder
+
+A project can bring its own setup for Claude Code: commands and skills, and also hooks and MCP servers, which can run
+commands without asking. The first time you open a folder that has one, Shuttle asks whether you trust it. Until you
+say yes, sessions there use only your own setup. Folders you've already trusted in Claude Code aren't asked about.
+
+Claude Code only
+
 ## Search everything that was said
 
 ⌘F, or the magnifying glass beside New session, now looks through your conversations as well as their titles. Pick a
@@ -77,6 +85,11 @@ Claude Code no longer reads through a week of your conversations each time Shutt
 cost over a second of processor time after every reply.
 
 Claude Code only
+
+## Return waits a moment before it allows
+
+Return still answers a card with Allow, but only once the card has been on screen for a second, so a Return meant for
+your message can't approve something you haven't read. The number keys work as before.
 
 ## Headings that are easier to find
 

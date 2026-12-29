@@ -186,7 +186,7 @@ struct FamilyReportsTests {
         #expect(bench.reports(parent) == [["Child: Serving\n\nStill running there: Server"]])
         await bench.until { !workspace.awaitsReports(parent) }
         #expect(!workspace.awaitsReports(parent))
-        bench.play(parent, turn("Fine"))
+        bench.play(parent, turn("Fine", origin: .user))
 
         for number in 1...4 {
             let id = bench.ask(parent, title: "More \(number)")

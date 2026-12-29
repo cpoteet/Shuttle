@@ -175,7 +175,7 @@ struct ApprovalCardWindowTests {
 
     private static func stage(settleTime: Duration = .zero) async -> (NSWindow, Requests, ApprovalKeyRouter) {
         let requests = Requests()
-        let router = ApprovalKeyRouter(settleTime: settleTime)
+        let router = ApprovalKeyRouter(settleTime: settleTime, confirmTime: settleTime)
         let window = KeyWindow(contentRect: NSRect(x: 200, y: 100, width: 720, height: 700), styleMask: [.borderless],
                                backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
