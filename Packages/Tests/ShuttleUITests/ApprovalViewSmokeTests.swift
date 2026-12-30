@@ -221,23 +221,56 @@ struct ApprovalRouterSettleTests {
         #expect(!router.handle(.confirm, isRepeat: false))
         #expect(!router.handle(.digit(1), isRepeat: false))
         #expect(router.handle(.confirm, isRepeat: true))
-        clock.now += .milliseconds(299)
+        clock.now += .milliseconds(999)
         #expect(!router.handle(.confirm, isRepeat: false))
+        #expect(!router.handle(.digit(1), isRepeat: false))
+        #expect(!router.handle(.digit(2), isRepeat: false))
         #expect(keys.taken.isEmpty)
         clock.now += .milliseconds(1)
         #expect(router.handle(.digit(2), isRepeat: false))
-        #expect(keys.taken == [.digit(2)])
+        #expect(router.handle(.confirm, isRepeat: false))
+        #expect(keys.taken == [.digit(2), .confirm])
+    }
 
+    @Test func aCardRightAfterADigitTakesTheNextDigitSooner() {
+        let clock = Clock()
+        let keys = Keys()
+        let router = ApprovalKeyRouter(now: { clock.now })
         router.attach("a") { keys.taken.append($0); return true }
-        #expect(!router.handle(.confirm, isRepeat: false))
-        clock.now += .milliseconds(700)
-        #expect(router.handle(.confirm, isRepeat: false))
+        clock.now += .seconds(1)
+        #expect(router.handle(.digit(1), isRepeat: false))
+
+        clock.now += .milliseconds(20)
         router.attach("b") { keys.taken.append($0); return true }
-        clock.now += .milliseconds(999)
-        #expect(!router.handle(.confirm, isRepeat: false))
-        #expect(!router.takes(.confirm) && router.takes(.digit(1)))
+        clock.now += .milliseconds(299)
+        #expect(!router.handle(.digit(1), isRepeat: false))
         clock.now += .milliseconds(1)
-        #expect(router.handle(.confirm, isRepeat: false))
-        #expect(keys.taken == [.digit(2), .confirm, .confirm])
+        #expect(!router.handle(.confirm, isRepeat: false))
+        #expect(router.handle(.digit(1), isRepeat: false))
+        #expect(keys.taken == [.digit(1), .digit(1)])
+    }
+
+    @Test func aCardThatComesAfterAPauseWaitsTheFullSecondAgain() {
+        let clock = Clock()
+        let router = ApprovalKeyRouter(now: { clock.now })
+        router.attach("a") { _ in true }
+        clock.now += .seconds(1)
+        #expect(router.handle(.digit(1), isRepeat: false))
+        router.detach("a")
+
+        clock.now += .milliseconds(500)
+        router.attach("b") { _ in true }
+        clock.now += .milliseconds(999)
+        #expect(!router.handle(.digit(1), isRepeat: false))
+        clock.now += .milliseconds(1)
+        #expect(router.handle(.digit(1), isRepeat: false))
+    }
+
+    @Test func escapeAndTabReachANewCardSooner() {
+        let clock = Clock()
+        let router = ApprovalKeyRouter(now: { clock.now })
+        router.attach("a") { _ in true }
+        clock.now += .milliseconds(300)
+        #expect(router.takes(.cancel) && router.takes(.tab))
     }
 }

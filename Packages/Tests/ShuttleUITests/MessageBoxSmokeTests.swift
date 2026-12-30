@@ -527,6 +527,26 @@ struct MessageBoxSmokeTests {
         window.close()
     }
 
+    @Test func aNumberedListStartedAsACardAppearsIsTyped() async {
+        let drafts = ComposerDrafts()
+        var now = ContinuousClock.now
+        let router = ApprovalKeyRouter(now: { now })
+        let log = Log()
+        router.attach("card") { key in
+            log.keys.append(key)
+            return true
+        }
+        let (window, textView) = await Self.show(Self.box(drafts, keys: router))
+        now += .milliseconds(500)
+        textView.keyDown(with: Self.keyEvent("1", code: 18, in: window))
+        now += .seconds(1)
+        textView.keyDown(with: Self.keyEvent(".", code: 47, in: window))
+        textView.keyDown(with: Self.keyEvent("2", code: 19, in: window))
+        #expect(log.keys.isEmpty)
+        #expect(drafts.draft(for: "a").text == "1.2")
+        window.close()
+    }
+
     @Test func aDigitHeldSinceACardTypesNothing() async {
         let drafts = ComposerDrafts()
         let router = ApprovalKeyRouter(settleTime: .zero)

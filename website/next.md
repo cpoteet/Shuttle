@@ -12,3 +12,9 @@ For something big, put `Announcement` on a line of its own. The entry becomes a 
 day.
 
 ---
+
+## Number keys wait a moment too
+
+A number key now answers a new card only once it has been on screen for a second, as Return does. If a card appears just
+as you start a message with "1.", the 1 goes into your message instead of allowing something you haven't read. When
+several cards are waiting, you can still answer one after another without the longer wait.

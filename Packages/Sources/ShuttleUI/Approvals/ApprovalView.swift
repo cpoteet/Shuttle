@@ -45,10 +45,12 @@ public final class ApprovalKeyRouter {
     private var owner: String?
     private var handler: ((ApprovalKey) -> Bool)?
     private var attachedAt: ContinuousClock.Instant?
+    private var digitTakenAt: ContinuousClock.Instant?
+    private var followsDigit = false
 
     var hasCard: Bool { handler != nil }
 
-    /// `confirmTime` is how long a card is up before Return answers it; nil is a second, or none without `settleTime`.
+    /// `confirmTime` is how long a new card holds back Return and digits; nil is a second, or none without `settleTime`.
     public init(settleTime: Duration = .milliseconds(300), confirmTime: Duration? = nil,
                 now: @escaping () -> ContinuousClock.Instant = { ContinuousClock.now }) {
         self.settleTime = settleTime
@@ -61,17 +63,31 @@ public final class ApprovalKeyRouter {
         guard let handler else { return false }
         if isRepeat { return true }
         guard takes(key) else { return false }
-        return handler(key)
+        let isTaken = handler(key)
+        if isTaken, case .digit = key { digitTakenAt = now() }
+        return isTaken
     }
 
     /// False while the card is too new for `key`.
     func takes(_ key: ApprovalKey) -> Bool {
         guard let attachedAt else { return true }
-        return now() - attachedAt >= (key == .confirm ? confirmTime : settleTime)
+        return now() - attachedAt >= wait(for: key)
+    }
+
+    private func wait(for key: ApprovalKey) -> Duration {
+        switch key {
+        case .confirm: confirmTime
+        case .digit: followsDigit ? settleTime : confirmTime
+        case .cancel, .tab, .previous, .next: settleTime
+        }
     }
 
     func attach(_ owner: String, _ handler: @escaping (ApprovalKey) -> Bool) {
-        if self.owner != owner { attachedAt = now() }
+        if self.owner != owner {
+            let time = now()
+            attachedAt = time
+            followsDigit = digitTakenAt.map { time - $0 < settleTime } ?? false
+        }
         self.owner = owner
         self.handler = handler
     }

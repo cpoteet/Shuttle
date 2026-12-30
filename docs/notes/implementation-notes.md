@@ -1197,9 +1197,13 @@ Tool card, numbered in this order (a row is left out when it doesn't apply):
 | Deny | last digit, Esc | `.deny(nil, interrupt: true)` |
 | Deny with a note | Tab or the chevron, type, Return | `.deny(note, interrupt: false)`; a blank note is a bare Deny |
 
-Return answers only once the card has been up for a second, the other keys after 300 ms (`ApprovalKeyRouter`): with an
-empty message box Return goes to the card, and one meant for a message could allow something nobody had read. A card
-that has the focus itself waits the same second.
+Return and the digits answer only once the card has been up for a second, the other keys after 300 ms
+(`ApprovalKeyRouter`): with an empty message box they go to the card, and a Return meant for a message, or the "1" of a
+numbered list, could allow something nobody had read. A card that comes up within 300 ms of a digit the last card took
+gets digits after 300 ms, whether it was waiting already or came just then: the reader is answering cards, and both look
+the same. Without that, a digit that comes too early is typed, and a box with text in it keeps every later key from the
+card, which would break answering several in a row. A card that has the focus itself waits the same second for Return;
+digits there can't be the start of a message.
 
 Esc with the note open still sends a bare Deny and drops the note, as the terminal does. Allow is filled as
 Return's choice only while the note is closed; with it open, Return sends the note. The summary is monospaced
@@ -1241,9 +1245,9 @@ blank note sends "Keep planning.".
 Keys reach a card while it has focus (a click on it) through `onKeyPress` (key-down only, no repeats), and from the
 message box through `ApprovalKeyRouter.handle(_:isRepeat:)`: the box forwards digits, Return, Esc and Tab while it
 is empty and uses the key only if `handle` returns true. A repeat is swallowed while a card is on screen, so a held
-Return can't answer the requests queued behind the first one. For 300 ms after a card appears (a new owner attaches)
-`handle` returns false for every other key, so a late Return stays an empty send and a digit that starts a message is
-typed; the clock is injectable for tests. A card answers once; a second press or click before
+Return can't answer the requests queued behind the first one. While a card is too new for a key (counted from when its
+owner attaches; the waits are above) `handle` returns false, so a late Return stays an empty send and a digit that starts
+a message is typed; the clock is injectable for tests. A card answers once; a second press or click before
 it is removed does nothing. Return or Esc in a card's text field can arrive twice (the field's submit and the card's
 key handler), so each card handles a given key event once (`KeyEventGate`).
 
@@ -1283,7 +1287,7 @@ height (measured: 584 pt card at 900 pt, 520 pt at 650 pt).
 
 `ApprovalStage` holds the place above the message box. A new card has its full height at once and is drawn 26 pt lower
 and clear, then rises with `move`, cut off at the message box's top edge. It takes clicks from the first moment, where it
-will stand; keys keep their 300 ms.
+will stand; keys keep their waits.
 
 - **Answered or withdrawn, the card itself sinks**, for the 0.32 s of the move. A still picture is too slow (see [Panel
   moves](#panel-moves)). The thread gets the room back at once, and the card is drawn over it (`StageLayout`). It is out
