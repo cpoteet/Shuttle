@@ -1,7 +1,7 @@
 # Shuttle
 
-**Don't lose the thread.** Shuttle is a small, native Mac app for the Claude Code and Codex you already have. When a
-session needs you, it moves to the top of the list, and you can approve it with a single keypress.
+**Claude Code and Codex, without the weight.** Shuttle is a small, native Mac app that runs both agents in one window.
+When a session needs you, it moves to the top of the list, and you can approve it with a single keypress.
 
 **[Download for Mac](https://github.com/cpoteet/Shuttle/releases/latest)** · Apple silicon, macOS 15 or later
 

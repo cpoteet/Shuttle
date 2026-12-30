@@ -4,8 +4,8 @@
 
 ## The short version
 
-- **Say one thing:** Shuttle puts the session that is waiting for you at the top, and you answer it with one key.
-- **Then say why it exists:** the desktop apps are pleasant but heavy, the terminal is light but a terminal, and Shuttle is in between. In plain words, with measured numbers.
+- **Open with why it exists:** Shuttle runs Claude Code and Codex without the weight of their desktop apps. In plain words, with measured numbers.
+- **Then say what it does for you:** it puts the session that is waiting for you at the top, and you answer it with one key.
 - **Prove it by letting people use it.** The opening is a working copy of the app, not a screenshot.
 - **One main page, two small ones:** Home, What's new, Setup.
 - **One action:** Download for Mac. On a phone it becomes "Send to my Mac", since nobody can install a Mac app there.
@@ -40,7 +40,7 @@ I read twelve product pages and searched for comparisons on 2026-12-25; the nine
 
 What to take from it:
 
-1. **"Parallel" is taken.** Most rivals sell *more agents at once*. The result of more agents is more things waiting for you, and nobody opens with that. That is Shuttle's opening.
+1. **"Parallel" is taken.** Most rivals sell *more agents at once*. The result of more agents is more things waiting for you, and nobody opens with that. Shuttle says it right under the headline, and the window below shows it.
 2. **Almost nobody lets you touch the product.** Only cmux embeds a tour. Shuttle's interface is small and calm enough to rebuild in a page, so we do that.
 3. **Requirements are buried**, usually in an FAQ. Shuttle needs a CLI, a Mac and a recent macOS. Saying so beside the button costs a few clicks and saves bad downloads.
 4. **Proof is logos and quotes.** Shuttle has neither, and must not imply them. It has something rarer: measured numbers with a written method.
@@ -52,9 +52,9 @@ The strongest rivals are the vendors' own apps, which are free with the plan. Sh
 
 **Position.** Shuttle is a Mac app for people who already use Claude Code or Codex and lose track of which session is waiting. One window sorts the sessions you run in it into Needs you, Working and Finished. Sessions running in a terminal or in the vendors' apps aren't watched, and the page says so.
 
-**Headline.** *Don't lose the thread.* It is the everyday phrase for the problem, sessions are threads, and a shuttle is what carries thread. The sentence under it does the explaining: *A small, native Mac app that runs the Claude Code and Codex you already have, without the weight of their desktop apps. When a session needs you, it goes to the top of the list. Approve with one keypress.*
+**Headline.** *Claude Code and Codex, without the weight.* It names what Shuttle runs and gives the reason it exists, and the measured numbers back it up. The sentence under it adds the number and the waiting: *Shuttle is a small, native Mac app that runs both agents in one window, using about a sixth to a quarter of the memory of their desktop apps. When a session needs you, it moves to the top of the list, and you can approve it with a single keypress.*
 
-Other headlines considered: "Know which one needs you" (clear, less memorable; used lower down), "One calm window for Claude Code and Codex" (any rival could say it).
+Until 2026-12-29 the headline was "Don't lose the thread." It didn't say what Shuttle is, so it now closes the film, where the viewer has just seen what it means. Other headlines considered: "Claude Code and Codex. No bloat." (worn, and it can sound like a dig at the agents themselves), "Know which one needs you" (clear, less memorable; used lower down), "One calm window for Claude Code and Codex" (any rival could say it).
 
 **Voice.** Plain and exact, written the way you'd explain Shuttle to a friend who codes. Calm and a little dry, never clipped. It names limits. No "supercharge", no "10x", no exclamation marks.
 
@@ -72,7 +72,7 @@ How that plays out on the page (updated 2026-12-28, after a pass that found the 
 
 ## Which features lead
 
-Ranked by how much each supports the one message, not by how hard it was to build. Lightness is ranked as a feature here, but it is also the reason Shuttle exists, so it has its own section near the top.
+Ranked by how much each does for the reader day to day, not by how hard it was to build. Lightness is ranked as a feature here, but it is also the reason Shuttle exists, so it has the headline and its own section near the top.
 
 | Rank | Feature | What we say | Where |
 |---|---|---|---|

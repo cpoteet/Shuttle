@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Shuttle share image</title>
+<style>
+  @font-face { font-family: "Tilt Warp"; src: url("../website/assets/fonts/tilt-warp-400-latin.woff2"); }
+  @font-face { font-family: "Figtree"; src: url("../website/assets/fonts/figtree-latin.woff2"); font-weight: 300 900; }
+  body { position: relative; width: 1200px; height: 630px; margin: 0; overflow: hidden; background: #fff5e2; color: #1b3a57; }
+  svg { position: absolute; inset: 0; }
+  h1, p { position: absolute; left: 70px; margin: 0; white-space: nowrap; }
+  h1, .headline { font-family: "Tilt Warp"; font-weight: 400; letter-spacing: -.012em; }
+  h1 { top: 118px; left: 67px; font-size: 127.5px; line-height: 1; }
+  .headline { top: 253px; font-size: 44px; line-height: 47px; }
+  .call { top: 527px; display: flex; align-items: center; gap: 19px; font: 600 26.25px/55px "Figtree"; }
+  .call b { padding: 0 24px; border-radius: 99px; background: #1b3a57; color: #fff5e2; font-weight: 700; }
+</style>
+<!-- The S has the measurements of the film's last wide frame: `mark` in film.mjs. -->
+<svg viewBox="0 36 1920 1008" width="1200" height="630">
+  <g fill="none" stroke-width="41.2">
+    <path stroke="#d9263e" d="M1960 80H1266A226 226 0 0 0 1266 532H1474A66 66 0 0 1 1474 664H-40"/>
+    <path stroke="#f46036" d="M1960 120H1266A186 186 0 0 0 1266 492H1474A106 106 0 0 1 1474 704H-40"/>
+    <path stroke="#f9b233" d="M1960 160H1266A146 146 0 0 0 1266 452H1474A146 146 0 0 1 1474 744H-40"/>
+    <path stroke="#2a9d8f" d="M1960 200H1266A106 106 0 0 0 1266 412H1474A186 186 0 0 1 1474 784H-40"/>
+    <path stroke="#1b3a57" d="M1960 240H1266A66 66 0 0 0 1266 372H1474A226 226 0 0 1 1474 824H-40"/>
+  </g>
+  <g id="eye" transform="translate(1338 452)">
+    <circle r="29.6" fill="#fff"/>
+    <circle cy="2.4" r="16.3" fill="#14283c"/>
+    <circle cx="5.3" cy="-4.1" r="5" fill="#fff"/>
+  </g>
+  <use href="#eye" x="64"/>
+</svg>
+<h1>Shuttle</h1>
+<p class="headline">Claude Code and Codex,<br>without the weight.</p>
+<p class="call"><b>Download today</b>shuttle.siolon.com</p>
+</html>

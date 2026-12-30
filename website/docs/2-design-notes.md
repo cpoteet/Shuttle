@@ -12,9 +12,9 @@ The metaphor has to do a job. A thread that moves only while an agent works tell
 
 | Decision | Why | What it costs |
 |---|---|---|
-| Lead with waiting, not with speed or scale | It is what Shuttle does and rivals don't say | People looking for twenty parallel agents will leave. That is fine |
+| Open with lightness, then waiting, never with scale | Lightness is why Shuttle exists, and waiting is what rivals don't say | People looking for twenty parallel agents will leave. That is fine |
 | Rebuild the window in the page | Trying beats reading | Two versions of the interface to keep in step. The copy covers one window and little else |
-| "Don't lose the thread." | Only Shuttle can own it | On its own it could belong to a chat app, so the line under it has to explain |
+| "Claude Code and Codex, without the weight." | It says what Shuttle is and why, and the numbers back it up | The waiting moves to the line under it. "Don't lose the thread." is left to the end of the film |
 | Say who it's wrong for | It earns trust and saves bad downloads | A few clicks |
 | Say where Terminal beats Shuttle | A comparison that only flatters isn't believed | A less impressive chart |
 | Three pages, no more | Each extra page needs upkeep | No comparison pages for search engines to find |

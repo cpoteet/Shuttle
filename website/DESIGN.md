@@ -251,7 +251,7 @@ These are not in the app's palette.
 Tilt Warp is a sign painter's face with corners like cut vinyl. It comes in one weight. Figtree is plain and easy to read. Both files are in `assets/fonts`, so nothing loads from another site. They contain Latin letters only.
 
 ### Hierarchy
-- **Display** (400, 52 to 96px, line height 0.96): one per page, the `h1`.
+- **Display** (400, 52 to 96px, line height 0.96): one per page, the `h1`. On the home page it is 11.2% of its column (32 to 72px), so each phrase keeps its own line.
 - **Headline** (400, 34 to 56px, 1.02): section headings on the home page, and Keys.
 - **Page headline** (400, 28 to 38px, 1.02): dates and steps on the other pages.
 - **Small Tilt Warp** (400, 22 to 34px): the name in the header, the afternoon's sentence, short headings.
