@@ -39,7 +39,7 @@ enum ClaudeArguments {
         if familyRole(of: request, purpose: purpose) != nil {
             arguments += ["--allowedTools", ClaudeFamilyTools.allowRule]
         }
-        if purpose == .mode { arguments += modeOnly }
+        if [.mode, .context].contains(purpose) { arguments += readingOnly }
         if purpose == .servers { arguments += listOnly }
         arguments += settings(denials)
         if purpose == .session, let name = nonEmpty(request.name) { arguments += ["--name", name] }
@@ -50,8 +50,8 @@ enum ClaudeArguments {
     private static let noMods = ["--managed-settings", #"{"pluginConfigs":{"cc-plugin-sec-default@builtin":"#
         + #"{"options":{"allowManagedModsOnly":true}}}}"#]
 
-    /// No hook runs, no server starts and nothing is saved just to read a mode.
-    private static let modeOnly = ["--strict-mcp-config"] + settings(["disableAllHooks": true])
+    /// No hook runs, no server starts and nothing is saved just to read something.
+    private static let readingOnly = ["--strict-mcp-config"] + settings(["disableAllHooks": true])
         + ["--no-session-persistence"]
 
     private static let listOnly = settings(["disableAllHooks": true]) + ["--no-session-persistence"]

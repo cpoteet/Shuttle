@@ -65,7 +65,7 @@ before relying on a new feature.
 | Claude startup | Claude didn't sign in with your subscription, lists no models, didn't find the scratch project's skill or command, or didn't connect a tool server that runs in the app, as Shuttle's own does. This is how a change to how `-p` starts shows up. |
 | Codex schema | A method Shuttle sends or handles is gone from the server, or the comparison didn't use the installed server's own list. Added and removed methods are listed either way. A failure in `everyItemTypeIsKnown` means Codex can put something new in a thread that Shuttle wouldn't show: handle it, or add it to `ignoredItems` or `unseenItems` in `CodexWireDrift`. |
 | Features that need no reply | Shuttle's own code, run against the real CLIs without sending a message, can't list models, commands, skills or plugins, can't read context, settings or the values in effect, can't ask Claude for a title or give Codex's title a thread without tools, can't open a session without a folder in a mode that asks, can't keep mods out (or keeps out their plugin's hooks as well), or a control (model, effort, mode, fast mode, folders, interrupt) was refused. `missing: …`, here and in the lines above and below, names a test that did not run, did not pass or was renamed; `not in expected_lines: …` names one the script was never told about. |
-| Recent history | Shuttle's reader can't open one of your newest saved sessions, reads no message in any of them, or finds messages without their time (Codex: no time on any). "Nothing to check" is not a failure: no saved session was found. |
+| Recent history | Shuttle's reader can't open one of your newest saved sessions, reads no message in any of them, can't read a saved session's context, or finds messages without their time (Codex: no time on any). "Nothing to check" is not a failure: no saved session was found. |
 | Test suite | Shuttle's own code is broken; not about the CLI. |
 | Drift record | Not a failure. Names of messages the app saw while you worked and didn't know. Settings shows the same list. |
 
@@ -91,6 +91,7 @@ feature is tested on sessions recorded from older versions and nothing looks at 
 | Model, effort, permission mode, fast mode, extra folders, interrupt | `aNewSessionTakesEveryControlBeforeAMessage` | `modeModelAndEffortChangeInPlace`, `extraFolderInPlace`, `liveRemoveFolder`, `controlsBeforeStart` |
 | Plan usage | `usageContextAndSettingsAreReadable` (reported, not required; that a reading skips the scan of transcripts is) | `aProjectSkillRunsFromItsCommand` |
 | Context meter and its breakdown | `usageContextAndSettingsAreReadable` | `liveContextUsage` |
+| The context of a saved session, before it is opened (`get_context_usage` on a `--fork-session` copy with `--no-session-persistence`) | `aSavedSessionsContextIsReadable` | |
 | Starting from your own settings | `usageContextAndSettingsAreReadable` | |
 | Settings: the value in effect | `defaultsInEffectAreReadable` | |
 | The permission mode of a saved session, before it is opened (`--strict-mcp-config`, `disableAllHooks`, `--no-session-persistence`), and that Plan comes back | `aFoldersModeIsReadable` | `theModeShownForASavedSessionIsTheOneItOpensIn` |
@@ -164,6 +165,7 @@ notice for servers that failed or need a sign-in, and a switch to another model 
 | A thread opens in the chosen mode; plan usage; mode, effort and model changes | `aNewThreadReportsUsageAndTakesSettings` | `liveOpenIsNoLooserThanShown`, `liveResumeKeepsTheStricterMode`, `livePlanOpensRestricted` |
 | Settings: the value in effect | `defaultsInEffectAreReadable` | |
 | Streaming, the end of a turn, context usage | | `liveTurnStreamsAndFinishes` |
+| The context of a saved thread, before it is opened (the last `token_count` line of its file) | `savedThreadsHaveTheirContext` | |
 | Interrupting, and background commands | | `liveInterruptLeavesTaskThenStop` |
 | Compact and review | | `liveCompactAndReviewWaitForTheRunningTurn` |
 | Steering a running turn, also during a command | | `liveAnswerReachesTheRunningTurn`, `liveSteeringIsReadDuringACommand` |

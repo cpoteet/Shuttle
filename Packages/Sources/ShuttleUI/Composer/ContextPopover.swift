@@ -15,6 +15,7 @@ nonisolated struct ContextPopoverModel: Equatable {
 
     let summary: String
     let compactLine: String?
+    let breakdownLine: String?
     let used: [Row]
     let unused: [Row]
     let lists: [ContextBreakdown.ItemList]
@@ -25,6 +26,7 @@ nonisolated struct ContextPopoverModel: Equatable {
         summary = "\(ActivityFormat.tokens(usage.usedTokens)) of \(ActivityFormat.tokens(window)) · "
             + ActivityFormat.percent(usage.fraction)
         compactLine = usage.autoCompactTokens.map { "Compacts automatically at \(ActivityFormat.tokens($0))" }
+        breakdownLine = usage.breakdownNeedsSession ? "The breakdown appears once this session is running." : nil
 
         let categories = usage.breakdown?.categories ?? []
         func rows(_ kind: ContextBreakdown.Category.Kind) -> [Row] {
@@ -104,8 +106,8 @@ public struct ContextPopover: View {
                 }
                 bar(usage, model)
                     .padding(.top, 10)
-                if let compactLine = model.compactLine {
-                    Text(compactLine)
+                ForEach([model.compactLine, model.breakdownLine].compactMap(\.self), id: \.self) { line in
+                    Text(line)
                         .foregroundStyle(ShuttleTheme.secondaryText)
                         .padding(.top, 8)
                 }
@@ -132,7 +134,7 @@ public struct ContextPopover: View {
         } else {
             VStack(alignment: .leading, spacing: 4) {
                 title
-                Text("Shown once this session is running.")
+                Text("No reading yet. It appears once this session is running.")
                     .foregroundStyle(ShuttleTheme.secondaryText)
             }
         }

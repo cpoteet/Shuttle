@@ -13,6 +13,11 @@ day.
 
 ---
 
+## See how full an older session is
+
+Open an older session and the ring by the message box shows how much of its context is used, before you send anything.
+Click it for the exact numbers. For Claude Code, the full breakdown still appears once the session is running.
+
 ## Number keys wait a moment too
 
 A number key now answers a new card only once it has been on screen for a second, as Return does. If a card appears just

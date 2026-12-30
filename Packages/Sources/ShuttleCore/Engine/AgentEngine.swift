@@ -284,6 +284,9 @@ public protocol AgentEngine: Sendable {
     /// Like the mode in `resumeSettings`, for an engine that must ask its agent first; shown, and never copied.
     /// `runFolder` is where the session would open, which isn't `folder` when that is gone.
     func modeInEffect(of sessionID: String, in folder: URL, runFolder: URL) async -> String?
+    /// How full a saved session's context is, without opening it; nil when the engine can't say.
+    /// `model` is the one it would open with, nil for its own; `runFolder` as in `modeInEffect`.
+    func savedContextUsage(of sessionID: String, in folder: URL, runFolder: URL, model: String?) async -> ContextUsage?
     /// How to show a mode id the catalog may not list; nil for an id the engine doesn't know.
     func modeOption(for id: String) -> PermissionModeOption?
     /// What a new session in the home folder would use, with `model` when given; nil when the agent can't be asked.
@@ -315,6 +318,8 @@ extension AgentEngine {
     public func installation() async -> EngineInstallation? { nil }
     public func resumeSettings(of sessionID: String, in folder: URL) async -> ResumeSettings? { nil }
     public func modeInEffect(of sessionID: String, in folder: URL, runFolder: URL) async -> String? { nil }
+    public func savedContextUsage(of sessionID: String, in folder: URL, runFolder: URL,
+                                  model: String?) async -> ContextUsage? { nil }
     public func modeOption(for id: String) -> PermissionModeOption? { nil }
     public func defaultsInEffect(model: String?) async -> SessionDefaults? { nil }
     public func cliChanged() async {}

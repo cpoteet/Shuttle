@@ -34,8 +34,17 @@ enum CodexUsage {
     }
 
     static func contextUsage(from params: JSONValue) -> ContextUsage? {
-        guard let used = int(params["tokenUsage"]?["last"]?["totalTokens"]),
-              let window = int(params["tokenUsage"]?["modelContextWindow"]), window > 0 else { return nil }
+        contextUsage(used: params["tokenUsage"]?["last"]?["totalTokens"],
+                     window: params["tokenUsage"]?["modelContextWindow"])
+    }
+
+    /// The `info` of a saved `token_count` line.
+    static func contextUsage(fromRollout info: JSONValue) -> ContextUsage? {
+        contextUsage(used: info["last_token_usage"]?["total_tokens"], window: info["model_context_window"])
+    }
+
+    private static func contextUsage(used: JSONValue?, window: JSONValue?) -> ContextUsage? {
+        guard let used = int(used), let window = int(window), window > 0 else { return nil }
         return ContextUsage(usedTokens: used, windowTokens: window)
     }
 

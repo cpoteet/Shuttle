@@ -225,7 +225,9 @@ REAL SCHEMA items, installed summary|CodexSchemaTests/everyItemTypeIsKnown
 REAL SCHEMA command approvals, installed summary|CodexSchemaTests/everyFieldOfACommandApprovalIsInTheSchema
 REAL SCHEMA history cuts, installed summary|CodexSchemaTests/forksAndRevertsCanEndAtATurn
 REAL HISTORY claude|RealHistoryTests/newestSessionsOpen
-REAL HISTORY codex|RealHistoryTests/newestThreadsOpen'
+REAL HISTORY codex|RealHistoryTests/newestThreadsOpen
+REAL HISTORY claude context|RealHistoryTests/aSavedSessionsContextIsReadable
+REAL HISTORY codex context|RealHistoryTests/savedThreadsHaveTheirContext'
 missing_lines() {
     local line test
     while IFS='|' read -r line test; do

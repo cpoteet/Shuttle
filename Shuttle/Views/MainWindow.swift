@@ -137,6 +137,11 @@ struct MainWindow: View {
     }
 }
 
+private struct ContextReadingKey: Equatable {
+    let controller: ObjectIdentifier
+    let model: String?
+}
+
 /// Reads the session list in its own body: it changes every other second while an agent works.
 private struct SessionTitle: ViewModifier {
     let workspace: Workspace
@@ -268,6 +273,11 @@ private struct SessionDetail: View {
                     .runsCommands(commands, showingIn: details, session: draftKey, folder: commandFolder, isInPanel: true)
                     .disabled(isLeaving)
             }
+        }
+        .task(id: ContextReadingKey(controller: ObjectIdentifier(controller), model: model.model)) {
+            // Going through the list asks nothing.
+            try? await Task.sleep(for: .milliseconds(300))
+            if !Task.isCancelled { await controller.loadSavedContext() }
         }
         .onChange(of: isLeaving) { flight.end() }
         .panelBack(in: details)

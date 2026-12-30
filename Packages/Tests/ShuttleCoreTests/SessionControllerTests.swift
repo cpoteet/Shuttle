@@ -460,6 +460,11 @@ private final class HistoryEngine: AgentEngine {
     private let modeInEffect: String?
     private let modeInEffectGate: AsyncStream<Void>?
     private let modeInEffectCalls = Mutex(0)
+    private let savedContext: ContextUsage?
+    private let savedContextGate: AsyncStream<Void>?
+    /// The only model there is a reading for; nil for any.
+    private let savedContextModel: String?
+    private let savedContextModels = Mutex<[String?]>([])
     private let resumeModeCalls = Mutex(0)
     private let requests = Mutex<[SessionRequest]>([])
 
@@ -468,7 +473,11 @@ private final class HistoryEngine: AgentEngine {
          resumeMode: String? = nil, resumeModeBeneath: String? = nil, resumeModel: String? = nil,
          resumeEffort: String? = nil,
          resumeModeGate: AsyncStream<Void>? = nil, modeInEffect: String? = nil,
-         modeInEffectGate: AsyncStream<Void>? = nil) {
+         modeInEffectGate: AsyncStream<Void>? = nil, savedContext: ContextUsage? = nil,
+         savedContextGate: AsyncStream<Void>? = nil, savedContextModel: String? = nil) {
+        self.savedContextModel = savedContextModel
+        self.savedContext = savedContext
+        self.savedContextGate = savedContextGate
         self.resumeModeGate = resumeModeGate
         self.modeInEffect = modeInEffect
         self.modeInEffectGate = modeInEffectGate
@@ -498,6 +507,13 @@ private final class HistoryEngine: AgentEngine {
         modeInEffectCalls.withLock { $0 += 1 }
         if let modeInEffectGate { for await _ in modeInEffectGate {} }
         return modeInEffect
+    }
+    /// The model of each reading asked for.
+    var savedContextReadings: [String?] { savedContextModels.withLock { $0 } }
+    func savedContextUsage(of sessionID: String, in folder: URL, runFolder: URL, model: String?) async -> ContextUsage? {
+        savedContextModels.withLock { $0.append(model) }
+        if let savedContextGate { for await _ in savedContextGate {} }
+        return savedContextModel == nil || savedContextModel == model ? savedContext : nil
     }
     func modeOption(for id: String) -> PermissionModeOption? {
         id == "own" ? PermissionModeOption(id: id, name: "Your own", summary: "From config", isReportedOnly: true) : nil
@@ -2430,6 +2446,92 @@ struct SessionControllerTests {
         release.finish()
         try? await Task.sleep(for: .milliseconds(30))
         #expect(controller.permissionMode == "read-only" && controller.request.permissionMode == "read-only")
+    }
+
+    // MARK: - The context of a saved session
+
+    private static let savedContext = ContextUsage(usedTokens: 215_100, windowTokens: 1_000_000)
+
+    @Test func aSavedSessionShowsItsContextBeforeItRuns() async {
+        let engine = HistoryEngine(entries: [], savedContext: Self.savedContext)
+        var request = resumed
+        request.model = "haiku"
+        let controller = SessionController(engine: engine, request: request)
+        await controller.loadHistory()
+        #expect(controller.model.contextUsage == nil && engine.savedContextReadings.isEmpty)
+        await controller.loadSavedContext()
+        #expect(controller.model.contextUsage == Self.savedContext)
+        #expect(engine.savedContextReadings == ["haiku"] && !controller.isStarted)
+
+        await controller.loadSavedContext()
+        #expect(engine.savedContextReadings.count == 1)
+    }
+
+    /// Its window can be another than the one of the agent's default model.
+    @Test func theSavedContextIsReadForTheModelTheSessionOpensWith() async {
+        let engine = HistoryEngine(entries: [.event(.modelChanged("old-model"))], savedContext: Self.savedContext)
+        let controller = SessionController(engine: engine, request: resumed)
+        await controller.loadHistory()
+        await controller.loadSavedContext()
+        #expect(engine.savedContextReadings == ["old-model"])
+
+        await controller.setModel("new-model")
+        await controller.loadSavedContext()
+        #expect(engine.savedContextReadings == ["old-model", "new-model"])
+    }
+
+    @Test func aPickTheEngineCannotReadForLeavesNoReading() async {
+        let engine = HistoryEngine(entries: [], savedContext: Self.savedContext, savedContextModel: "old-model")
+        var request = resumed
+        request.model = "old-model"
+        let controller = SessionController(engine: engine, request: request)
+        await controller.loadHistory()
+        await controller.loadSavedContext()
+        #expect(controller.model.contextUsage == Self.savedContext)
+        await controller.setModel("new-model")
+        await controller.loadSavedContext()
+        #expect(controller.model.contextUsage == nil)
+        await controller.setModel("old-model")
+        await controller.loadSavedContext()
+        #expect(controller.model.contextUsage == Self.savedContext)
+    }
+
+    @Test func aPickDoesNotReplaceALiveReading() async {
+        let live = ContextUsage(usedTokens: 7, windowTokens: 100)
+        let engine = HistoryEngine(entries: [], savedContext: Self.savedContext)
+        let controller = SessionController(engine: engine, request: resumed)
+        await controller.loadHistory()
+        await controller.loadSavedContext()
+        controller.model.apply(.contextUsage(live))
+        await controller.setModel("new-model")
+        await controller.loadSavedContext()
+        #expect(controller.model.contextUsage == live && engine.savedContextReadings.count == 1)
+    }
+
+    @Test func aNewSessionHasNoSavedContext() async {
+        let engine = HistoryEngine(entries: [], savedContext: Self.savedContext)
+        let controller = SessionController(engine: engine, request: request)
+        await controller.loadSavedContext()
+        #expect(controller.model.contextUsage == nil && engine.savedContextReadings.isEmpty)
+    }
+
+    @Test func aLateSavedContextNeverReplacesTheLiveOne() async {
+        let (gate, release) = AsyncStream<Void>.makeStream()
+        let live = ContextUsage(usedTokens: 7, windowTokens: 100)
+        let session = FakeLiveSession(emitting: [.sessionStarted(id: "s1", model: nil), .contextUsage(live)],
+                                      finishing: false)
+        let engine = HistoryEngine(entries: [], session: session, savedContext: Self.savedContext,
+                                   savedContextGate: gate)
+        let controller = SessionController(engine: engine, request: resumed)
+        await controller.loadHistory()
+        let reading = Task { await controller.loadSavedContext() }
+        await waitUntil { engine.savedContextReadings.count == 1 }
+        await controller.start()
+        await waitUntil { controller.model.contextUsage == live }
+        release.finish()
+        await reading.value
+        #expect(controller.model.contextUsage == live)
+        await controller.close()
     }
 
     @Test func aReopenedSessionKeepsShowingItsLastMode() async {

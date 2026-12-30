@@ -2006,7 +2006,8 @@ Where the data comes from, all passed in as values and closures (the window wire
 ## Context meter
 
 `ContextMeter` is the chip: a ring filled by `ContextUsage.fraction` and the whole-number percent, "Context" with an
-empty ring before the first reading. The arc is the accent below 70%, the warning color from 70% and the error color
+empty ring before the first reading. A session that isn't running gets one too ([Context of a saved
+session](#context-of-a-saved-session)). The arc is the accent below 70%, the warning color from 70% and the error color
 from 90%, by the fraction and not the rounded text (89.9% reads "90%" and is still a warning). Digits are monospaced,
 so the chip keeps its width between readings with as many digits.
 
@@ -3803,6 +3804,39 @@ A pending answer does not delay `close()` past its steps: the CLI may stay up fo
 The reply names files, servers, agents and skills of the user's setup. `WireControlResponse` decodes a
 `shuttle-context-` reply with `NarrowContextReply`, which keeps only the keys above; the paths of agents and skills, the
 terminal grid and the message breakdown are never decoded, and nothing of the reply is logged.
+
+## Context of a saved session
+
+The meter also shows a session that isn't running. `SessionController.loadSavedContext()` asks the engine's
+`savedContextUsage` and applies the answer like a live reading, unless a session opened or a reading came meanwhile. It
+is not part of `loadHistory`: the session's view calls it 300 ms after the session appears, so the thread never waits
+for it, and going through the list or a session loaded in the background starts no process.
+
+**Claude.** The saved file has the tokens of the last request but not the window, and after a compaction its number is
+out of date. So the CLI is asked: `Purpose.context` launches it with the flags of `Purpose.mode` (no hook, no server,
+nothing saved) and sends `initialize` and `get_context_usage`, no message. On 2.1.358 that takes 0.4 to 0.9 s, about
+0.2 s of processor time and 195 MB until it exits, and leaves the session's file alone. Its total was the file's own,
+to within 200 tokens, in seven sessions; the two that ended in a compaction got the CLI's estimate.
+
+- It resumes with `--fork-session`. Under the session's own id the CLI lists the process in `~/.claude/sessions`, and
+  [the check for sessions that run elsewhere](#a-session-that-runs-elsewhere) would take it for another app's.
+- The model goes along: the picked one, else the history's, as in a real open. Left out, the CLI takes the settings' model
+  for a session whose own is an older one, and with it another window (1M instead of 200K for Haiku 4.5). Picking a
+  model while the session is idle reads again.
+- `ClaudeSavedContext` keeps each answer until the session's file, the model or the CLI changes. A failed reading isn't
+  kept.
+- It runs one process at a time, the next one only when the last is gone, and none for a session that was left before
+  its turn came. Stopping a process that nobody waits for any more isn't worth it: after SIGTERM the CLI took 0.4 to
+  2.6 s to exit, no less than when it answers.
+- Without servers the breakdown would lack their tools, so only the totals are passed on. `breakdownNeedsSession` makes
+  the popover say when the rest comes.
+
+**Codex.** The last `token_count` line of the rollout with an `info` has the numbers of the live
+`thread/tokenUsage/updated`: `last_token_usage.total_tokens` of `model_context_window`. `CodexRollout` searches
+backwards from the end; the path comes from `thread/read`. A line with only rate limits has no `info` and is passed
+over. A thread that never got a reply has no reading. Models have different windows (258K for GPT-6.3-Astra, 475K for
+GPT-6.2-Sol) and Codex names one only during a turn, so the reading counts only for the model of the `turn_context` line
+before it. With another model picked the meter is empty until the first turn on it.
 
 ## CLI version warning
 

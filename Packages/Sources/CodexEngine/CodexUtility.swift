@@ -54,6 +54,13 @@ actor CodexUtility {
         }
     }
 
+    /// Reads without loading the thread.
+    func contextUsage(of threadID: String, for model: String?) async throws -> ContextUsage? {
+        let answer = try await use { try await $0.request("thread/read", ["threadId": .string(threadID)]) }
+        guard let thread = answer["thread"], let path = thread["path"]?.stringValue else { return nil }
+        return CodexRollout.contextUsage(at: URL(fileURLWithPath: path), for: model ?? thread["model"]?.stringValue)
+    }
+
     /// Oldest first, with every item.
     func turns(of threadID: String) async throws -> [JSONValue] {
         try await use { connection in

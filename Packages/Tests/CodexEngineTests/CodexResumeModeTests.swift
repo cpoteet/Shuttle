@@ -166,6 +166,70 @@ import Testing
             == .string((own.map { $0 + "\n\n" } ?? "") + AgentInstructions.everySession))
     }
 
+    // MARK: - Context of a saved thread
+
+    private static func tokens(_ used: Int, window: Int = 258_400) -> JSONValue {
+        ["type": "event_msg", "payload": ["type": "token_count", "info": [
+            "total_token_usage": ["total_tokens": 999_999],
+            "last_token_usage": ["total_tokens": .number(Double(used))],
+            "model_context_window": .number(Double(window)),
+        ]]]
+    }
+
+    private static func ran(on model: String) -> JSONValue {
+        ["type": "turn_context", "payload": ["model": .string(model)]]
+    }
+
+    private static let limitsOnly: JSONValue = ["type": "event_msg", "payload": ["type": "token_count", "info": .null]]
+
+    @Test func theLastReadingIsTheContext() async throws {
+        let quoted: JSONValue = ["type": "response_item", "payload": ["text": #"a "token_count" line"#]]
+        let usage = try await Self.withRollout([Self.tokens(100), Self.tokens(43_892), Self.limitsOnly, quoted]) {
+            CodexRollout.contextUsage(at: $0, for: nil)
+        }
+        #expect(usage == ContextUsage(usedTokens: 43_892, windowTokens: 258_400))
+    }
+
+    @Test func aThreadWithoutAReadingHasNoContext() async throws {
+        for lines in [[Self.context("read-only")], [Self.limitsOnly], [Self.tokens(5, window: 0)]] {
+            #expect(try await Self.withRollout(lines) { CodexRollout.contextUsage(at: $0, for: nil) } == nil)
+        }
+        #expect(CodexRollout.contextUsage(at: URL(fileURLWithPath: "/tmp/no-such-rollout.jsonl"), for: nil) == nil)
+    }
+
+    /// GPT-6.3-Astra has 258K and GPT-6.2-Sol 475K, and only a turn's own line says so.
+    @Test func aReadingCountsOnlyForTheModelItWasTakenOn() async throws {
+        let lines = [Self.ran(on: "sol"), Self.tokens(100, window: 475_000), Self.ran(on: "astra"), Self.tokens(200)]
+        try await Self.withRollout(lines) { file in
+            #expect(CodexRollout.contextUsage(at: file, for: "astra")?.usedTokens == 200)
+            #expect(CodexRollout.contextUsage(at: file, for: "sol") == nil)
+        }
+        try await Self.withRollout(lines + [Self.ran(on: "sol")]) { file in
+            #expect(CodexRollout.contextUsage(at: file, for: "sol") == nil)
+        }
+    }
+
+    @Test func aPickedModelGoesBeforeTheThreadsOwn() async throws {
+        try await Self.withRollout([Self.ran(on: "gpt-6-luna"), Self.tokens(5)]) { file in
+            let engine = Self.engine(Servers(path: file.path, config: nil))
+            for (picked, used) in [(nil, 5), ("gpt-6-luna", 5), ("gpt-6.2-sol", nil)] as [(String?, Int?)] {
+                let usage = await engine.savedContextUsage(of: Self.threadID, in: Self.folder, runFolder: Self.folder,
+                                                           model: picked)
+                #expect(usage?.usedTokens == used, "picked \(picked ?? "nothing")")
+            }
+        }
+    }
+
+    @Test func theEngineReadsTheThreadsFile() async throws {
+        try await Self.withRollout([Self.ran(on: "gpt-6-luna"), Self.tokens(43_892)]) { file in
+            let servers = Servers(path: file.path, config: nil)
+            let usage = await Self.engine(servers).savedContextUsage(of: Self.threadID, in: Self.folder,
+                                                                     runFolder: Self.folder, model: nil)
+            #expect(usage?.usedTokens == 43_892)
+            #expect(await servers.requests("thread/resume").isEmpty)
+        }
+    }
+
     // MARK: - Reading the file
 
     @Test func readsTheLastTurnContext() async throws {

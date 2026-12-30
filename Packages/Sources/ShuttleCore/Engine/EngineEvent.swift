@@ -116,13 +116,16 @@ public struct ContextUsage: Sendable, Equatable, Codable {
     public let autoCompactTokens: Int?
     /// nil when the agent reports totals only.
     public let breakdown: ContextBreakdown?
+    /// Read without a session, from an agent that gives the breakdown once one runs.
+    public let breakdownNeedsSession: Bool
 
     public init(usedTokens: Int, windowTokens: Int, autoCompactTokens: Int? = nil,
-                breakdown: ContextBreakdown? = nil) {
+                breakdown: ContextBreakdown? = nil, breakdownNeedsSession: Bool = false) {
         self.usedTokens = usedTokens
         self.windowTokens = windowTokens
         self.autoCompactTokens = autoCompactTokens
         self.breakdown = breakdown
+        self.breakdownNeedsSession = breakdownNeedsSession
     }
 
     public var fraction: Double {

@@ -10,7 +10,7 @@ private let ignoreSIGPIPE: Void = {
 // See docs/notes/implementation-notes.md#one-process-per-session
 actor ClaudeLiveSession: LiveSession {
     /// What the process is started for; only `session` takes messages.
-    enum Purpose { case session, catalog, defaults, mode, servers }
+    enum Purpose { case session, catalog, defaults, mode, context, servers }
 
     nonisolated let events: AsyncStream<EngineEvent>
     /// For tests.
@@ -96,7 +96,7 @@ actor ClaudeLiveSession: LiveSession {
     private let holdLimit: Duration
     private var holdCap: Task<Void, Never>?
     private let purpose: Purpose
-    private enum Report { case catalog(EngineCatalog), defaults(SessionDefaults), mode(String) }
+    private enum Report { case catalog(EngineCatalog), defaults(SessionDefaults), mode(String), context(ContextUsage) }
     private enum ReportAnswer { case pending, answered(Report?) }
     private var reportAnswer = ReportAnswer.pending
     private var reportWaiters: [UUID: (continuation: CheckedContinuation<Report?, Never>,
@@ -733,6 +733,13 @@ actor ClaudeLiveSession: LiveSession {
         if case .mode(let mode) = await report(within: timeout) { mode } else { nil }
     }
 
+    /// Totals only: no server starts for it, so the breakdown would lack their tools.
+    func reportedContext(within timeout: Duration) async -> ContextUsage? {
+        guard case .context(let usage) = await report(within: timeout) else { return nil }
+        return ContextUsage(usedTokens: usage.usedTokens, windowTokens: usage.windowTokens,
+                            autoCompactTokens: usage.autoCompactTokens, breakdownNeedsSession: true)
+    }
+
     private func report(within timeout: Duration) async -> Report? {
         if case .answered(let report) = reportAnswer { return report }
         if hasEnded { return nil }
@@ -788,7 +795,7 @@ actor ClaudeLiveSession: LiveSession {
 
     // See docs/notes/implementation-notes.md#context-from-the-cli
     private func requestContext(after trigger: ClaudeContextRequests.Trigger) {
-        guard requestsUsage, closing == nil, !hasEnded, exitCode == nil else { return }
+        guard requestsUsage || purpose == .context, closing == nil, !hasEnded, exitCode == nil else { return }
         if let id = contextRequests.trigger(trigger, at: contextClock()) { askForContext(id) }
     }
 
@@ -805,6 +812,7 @@ actor ClaudeLiveSession: LiveSession {
 
     /// `payload` is nil after an error reply or none in time.
     private func contextFinished(_ id: String, payload: JSONValue?) {
+        if purpose == .context { answerReport(payload.flatMap(ClaudeContext.usage).map(Report.context)) }
         let (isShown, next) = contextRequests.finish(id, at: contextClock())
         if isShown || next != nil { contextTimer?.cancel() }
         if isShown { emit(mapper.contextReplied(payload)) }
@@ -840,6 +848,7 @@ actor ClaudeLiveSession: LiveSession {
                 emit(mapper.initialized(payload))
                 startingMode = payload?["current_permission_mode"]?.stringValue
                 if purpose == .mode { return answerReport(startingMode.map(Report.mode)) }
+                if purpose == .context { return requestContext(after: .growth) }
                 if purpose != .defaults { answerReport(ClaudeInitialize.catalog(from: payload).map(Report.catalog)) }
                 requestSettings(.atOpen)
                 if pendingSettingsRequests.isEmpty { settingsKnown() }

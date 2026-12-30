@@ -144,6 +144,13 @@ struct ContextMeterTests {
                 < Self.size(ContextPopover(usage: ContextTestData.full)).height)
     }
 
+    @Test func onlyAReadingThatLacksItsBreakdownSaysWhenItComes() {
+        let saved = ContextUsage(usedTokens: 215_100, windowTokens: 1_000_000, breakdownNeedsSession: true)
+        #expect(ContextPopoverModel(saved).breakdownLine == "The breakdown appears once this session is running.")
+        #expect(ContextPopoverModel(ContextTestData.totalsOnly).breakdownLine == nil)
+        #expect(ContextPopoverModel(ContextTestData.full).breakdownLine == nil)
+    }
+
     @Test func pathsKeepTheirLastThreeParts() {
         #expect(ContextPopoverModel.shortened("/Users/me/Documents/Claude/Shuttle/CLAUDE.md")
                 == "…/Claude/Shuttle/CLAUDE.md")

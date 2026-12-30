@@ -137,6 +137,12 @@ public struct CodexEngine: AgentEngine {
         return nil
     }
 
+    // See docs/notes/implementation-notes.md#context-of-a-saved-session
+    public func savedContextUsage(of sessionID: String, in folder: URL, runFolder: URL,
+                                  model: String?) async -> ContextUsage? {
+        try? await utility.contextUsage(of: sessionID, for: model)
+    }
+
     public func modeOption(for id: String) -> PermissionModeOption? { CodexModes.option(for: id) }
 
     public func defaultsInEffect(model: String?) async -> SessionDefaults? {

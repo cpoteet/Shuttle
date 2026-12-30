@@ -57,4 +57,23 @@ struct RealHistoryTests {
         print("REAL HISTORY codex: \(newest.count) threads, \(entryCount) entries, \(passages) texts to search, "
             + "\(timed) of \(messages.count) messages with a time")
     }
+
+    /// Reads only, and prints counts.
+    @Test(.timeLimit(.minutes(2)))
+    func savedThreadsHaveTheirContext() async throws {
+        let engine = CodexEngine(executableOverride: LiveCodex.executable)
+        let newest = try await engine.sessions(in: Self.newestFolders(200)).sorted { $0.updatedAt > $1.updatedAt }.prefix(5)
+        guard !newest.isEmpty else {
+            print("REAL HISTORY codex context: nothing to check, no saved thread found")
+            return
+        }
+        var read = 0
+        for thread in newest {
+            let usage = await engine.savedContextUsage(of: thread.id, in: thread.folder, runFolder: thread.folder, model: nil)
+            if let usage, usage.usedTokens > 0 { read += 1 }
+        }
+        // A thread without a reply has none.
+        #expect(read > 0, "none of \(newest.count) threads has a readable context")
+        print("REAL HISTORY codex context: read for \(read) of \(newest.count) threads")
+    }
 }

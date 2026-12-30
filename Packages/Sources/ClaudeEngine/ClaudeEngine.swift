@@ -69,6 +69,7 @@ public struct ClaudeEngine: AgentEngine {
     private let drift: DriftRecorder?
     private let runningSessions: ClaudeRunningSessions
     private let folderModes = ClaudeFolderModes()
+    private let savedContext = ClaudeSavedContext()
     private let unwanted = ClaudeUnwantedConnectors()
     private let connectorLimit: Duration
     private let settingsFile: URL
@@ -373,13 +374,32 @@ public struct ClaudeEngine: AgentEngine {
         return ClaudeLastMode.read(from: data)
     }
 
-    public func cliChanged() async { await folderModes.forget() }
+    // See docs/notes/implementation-notes.md#context-of-a-saved-session
+    public func savedContextUsage(of sessionID: String, in folder: URL, runFolder: URL,
+                                  model: String?) async -> ContextUsage? {
+        guard let stamp = try? savedFiles(sessionID, in: folder).max(by: { $0.modified < $1.modified })?.stamp else {
+            return nil
+        }
+        return await savedContext.usage(of: sessionID, model: model, stamp: stamp) {
+            var request = SessionRequest(folder: folder, model: model, copiedSessionID: sessionID)
+            if runFolder != folder { request.standInFolder = runFolder }
+            return try? await launch(request, purpose: .context)
+        }
+    }
+
+    public func cliChanged() async {
+        await folderModes.forget()
+        await savedContext.forget()
+    }
+
+    private func sessionFiles(_ sessionID: String, in folder: URL) throws -> [URL] {
+        try savedFiles(sessionID, in: folder).map(\.url)
+    }
 
     /// Every `<id>.jsonl` for the folder; throws when `sessionID` is not a UUID or has no file.
-    private func sessionFiles(_ sessionID: String, in folder: URL) throws -> [URL] {
+    private func savedFiles(_ sessionID: String, in folder: URL) throws -> [ClaudeProjectDirectory.SessionFile] {
         guard UUID(uuidString: sessionID) != nil else { throw ClaudeEngineError.sessionNotFound(sessionID) }
-        let files = ClaudeProjectDirectory.sessionFiles(for: folder, root: projectsRoot)
-            .filter { $0.id == sessionID }.map(\.url)
+        let files = ClaudeProjectDirectory.sessionFiles(for: folder, root: projectsRoot).filter { $0.id == sessionID }
         guard !files.isEmpty else { throw ClaudeEngineError.sessionNotFound(sessionID) }
         return files
     }

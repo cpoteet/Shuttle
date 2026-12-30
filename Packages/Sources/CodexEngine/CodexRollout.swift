@@ -34,6 +34,20 @@ enum CodexRollout {
         return CodexSettings(.object(fields))
     }
 
+    /// The last reading of a thread's context; nil when its file has none, or one taken on another model than `model`.
+    static func contextUsage(at path: URL, for model: String?) -> ContextUsage? {
+        guard path.pathExtension == "jsonl", let file = try? Data(contentsOf: path, options: .mappedIfSafe),
+              case .found(let start, let line) = lastLine(#""token_count""#, in: file, where: {
+                  $0["payload"]?["type"] == "token_count" && $0["payload"]?["info"]?.objectValue != nil
+              }) else { return nil }
+        if let model {
+            guard case .found(_, let turn) = lastLine(#""turn_context""#, in: file[..<start], where: {
+                $0["type"] == "turn_context"
+            }), turn["model"]?.stringValue == model else { return nil }
+        }
+        return CodexUsage.contextUsage(fromRollout: line["info"] ?? .null)
+    }
+
     private static func sandboxType(_ policy: JSONValue?) -> String? {
         policy?["type"]?.stringValue.flatMap(CodexModes.sandboxType(named:))
     }

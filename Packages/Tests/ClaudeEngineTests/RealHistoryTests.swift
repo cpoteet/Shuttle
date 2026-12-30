@@ -61,4 +61,28 @@ struct RealHistoryTests {
             + "\(timed) of \(messages.count) messages with a time, "
             + "\(otherTypes.count) line types the reader skips")
     }
+
+    /// Through the installed CLI, without a message; prints numbers only.
+    @Test(.timeLimit(.minutes(1)))
+    func aSavedSessionsContextIsReadable() async throws {
+        let saved = Self.newestSessionFiles(20).lazy.compactMap { file -> (file: URL, folder: URL)? in
+            guard let data = try? Data(contentsOf: file, options: .mappedIfSafe) else { return nil }
+            let lines = FixtureLine.lines(data).lazy.compactMap { try? JSONValue(parsing: $0) }
+            guard let cwd = lines.compactMap({ $0["cwd"]?.stringValue }).first,
+                  lines.contains(where: { $0["type"] == "assistant" }),
+                  FileManager.default.fileExists(atPath: cwd) else { return nil }
+            return (file, URL(fileURLWithPath: cwd, isDirectory: true))
+        }.first
+        guard let saved else {
+            print("REAL HISTORY claude context: nothing to check, no saved session with a reply found")
+            return
+        }
+        let engine = ClaudeEngine(executableOverride: LiveClaudeTests.executable)
+        let id = saved.file.deletingPathExtension().lastPathComponent
+        let usage = try #require(await engine.savedContextUsage(of: id, in: saved.folder, runFolder: saved.folder,
+                                                                model: nil), "a saved session's context is not readable")
+        #expect(usage.usedTokens > 0 && usage.windowTokens > 0)
+        #expect(await engine.hasProcess(for: id) != nil, "the CLI's list of running sessions is not readable")
+        print("REAL HISTORY claude context: \(usage.usedTokens) of \(usage.windowTokens) tokens")
+    }
 }

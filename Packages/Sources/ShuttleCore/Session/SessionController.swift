@@ -43,6 +43,7 @@ public final class SessionController {
     private var resumeSettings = ResumeSettings()
     /// The engine's `resumeSettings(of:in:)`, kept after an open for the sessions copied from this one.
     private(set) var resumeAnswer: ResumeSettings?
+    private var savedContext: (model: String?, usage: ContextUsage)?
     /// The last mode shown while the request named none, kept through a failed open.
     private var shownMode: String?
 
@@ -429,6 +430,24 @@ public final class SessionController {
     private var wantsModeInEffect: Bool {
         isIdle && request.permissionMode == nil && resumeSettings.permissionMode == nil
             && lastReported.permissionMode == nil
+    }
+
+    // See docs/notes/implementation-notes.md#context-of-a-saved-session
+    /// For a session on screen: the reading can start a process.
+    public func loadSavedContext() async {
+        let asked = modelToLaunch
+        guard let sessionID = request.resumeSessionID, wantsSavedContext else { return }
+        let usage = await engine.savedContextUsage(of: sessionID, in: request.folder,
+                                                   runFolder: model.standInFolder ?? request.folder, model: asked)
+        guard !Task.isCancelled, wantsSavedContext, asked == modelToLaunch else { return }
+        savedContext = usage.map { (asked, $0) }
+        model.contextUsage = usage
+    }
+
+    /// Never over a live reading; one for another model may have the wrong window.
+    private var wantsSavedContext: Bool {
+        guard isIdle, let shown = model.contextUsage else { return isIdle }
+        return shown == savedContext?.usage && savedContext?.model != modelToLaunch
     }
 
     /// Never enters the request; see docs/notes/implementation-notes.md#controls-before-the-first-message
