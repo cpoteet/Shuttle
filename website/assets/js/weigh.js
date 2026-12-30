@@ -3,11 +3,11 @@
   const rows = [...document.querySelectorAll(".weigh-row")];
   const kinds = {
     memory: {
-      title: "Memory in use while the agent waits on a tool",
+      title: "Memory in use while the agent runs a command",
       write: (value) => (value >= 1000 ? `${(value / 1000).toFixed(1)} GB` : `${Math.round(value / 10) * 10} MB`),
     },
     processor: {
-      title: "CPU in use while the agent waits on a tool, as a share of one core",
+      title: "CPU in use while the agent runs a command, as a share of one core",
       write: (value) => (value < 10 ? `${value.toFixed(1)}%` : `${Math.round(value)}%`),
     },
   };
