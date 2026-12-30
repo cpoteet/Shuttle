@@ -2268,21 +2268,58 @@ or hear and `[Watch it](/path/a.mp4)` for a video; Claude mostly cites source, o
 - **Remote pictures** (`![x](https://…)`) become links and are never loaded: the address alone could carry something
   from the thread to a server. A playlist (`.m3u8`) gets no player for the same reason: it would fetch what it lists.
 - **In the thread.** `MarkdownBlock.media` is a line that holds one embedded file, or one link to a video, and no other
-  words; emoji, bold and `#` don't count. List items stay text. `LocalMediaView` looks the file up and falls back to a
-  link when it isn't there. Sound has a fixed height and a video's box is always 16:9, so nothing moves once they load.
+  words; emoji, bold and `#` don't count. List items stay text. `LocalMediaView` looks the file up; for one
+  that isn't there see below. Sound has a fixed height and a video's box is always 16:9, so nothing moves once they load.
 - **Playing.** Nothing is loaded before Play except the length and a video's still. One plays at a time, also when a
   video is resumed from its own controls, which is why `MediaPlayback` follows its player's rate. A player pauses when
   its row goes: when the session is left, and in a thread of over 400 rows also when it scrolls far away. Leaving it to
   the player's release doesn't do, since the app still held the file seconds later. A wheel over a video scrolls the
   thread: the player's own subviews take the event, so the view isn't there for a wheel's hit test.
 - **A file written again** under the same name is a new picture: `ResultImage.onDisk` takes the date into its id.
+- **A picture that is gone** is shown from [a copy](#copies-of-shown-pictures). Without one the thread says that it is
+  no longer available. Sound and video fall back to their link.
+
+### Copies of shown pictures
+
+A reply holds only a picture's path, and agents like to draw in `/tmp`, which macOS empties at every start and clears of
+files unused for three days. All 24 pictures that the saved Claude threads of December 2026 showed from temporary
+folders were gone by December 30. Asking the agents to save elsewhere was turned down: nothing would ever clear those.
+
+- **Shuttle's own copy** (`ShownPictures`) is `<storage>/Shown Pictures/<session id>/<hash of the path>/<file name>`.
+  It is made when a turn ends, from that turn's replies, and when a saved thread is loaded, from all of them, whether
+  anyone looks at the thread or not. Only pictures, linked or embedded, and only those in a temporary folder
+  (`ChangedFiles.isScratch`). On APFS a copy takes no space while the original is there.
+- **One queue** does the copying and removing in order, off the main actor. A file with the same date and size isn't
+  copied again; one drawn again replaces its copy, as the thread shows the newest too. A copy takes its place by a
+  rename, so a half-written one is never shown.
+- **What the agent saw** stands in when there is no own copy, as in threads from before this. `SessionModel` remembers
+  the picture of the last read of each path (19 of those 24 had one). It can be older than the file was, and larger
+  pictures are scaled down by the CLI. Codex gives only the path of what it looks at, so it has no such copy.
+- **A fork** shows the original's copies until the agent has saved it, and then takes the ones its own replies show:
+  Claude at the first turn, Codex as the fork opens (`savesCopiesAtOpen`). Before that it may never be saved, and what
+  was said after the point it was forked at is not its.
+- **`PictureFinder`** asks both, and only once the file isn't there. It isn't observed, or every streamed word would
+  redraw the rows that ask. The thread, a click on a link and Outputs use it.
+- **Removal.** Deleting a thread, or forgetting one that was never saved, removes its folder. Nothing reports a thread
+  that was deleted outside Shuttle, so at launch the folders of threads that nobody opened for 180 days go.
+- **Not covered:** pictures in side chats and subagents' transcripts, and a picture that was gone before Shuttle first
+  loaded the thread and that the agent never looked at. Also a path that a second thread uses for another picture:
+  loading the first one again then copies the new picture over the old. Of 28 such paths in the saved threads, none was
+  used by two.
+
+### No hand over links
+
+Over a link in a reply the pointer stays the text cursor. SwiftUI shows that over all of a text that can be selected, and
+`pointerStyle` doesn't change it (macOS 27.3). A clear AppKit view over each link that takes only pointer movement works,
+but Chris turned that down as a hack (December 30, 2026). Try `pointerStyle` again with a new macOS.
 
 ### Telling the agent what a reply can show
 
 Neither agent embeds a picture reliably by itself. Claude opened one in Preview, imitated it in a code block, and a turn
 later removed the scratch folder with the picture in it (Pilcrow, December 23, 2026); Codex wrote a plain link in a
 sentence, which stays a link. `AgentInstructions.shownFiles` says at every launch how to embed a file, and that it has to
-stay where it is, since the thread keeps only the path.
+stay where it is, since the thread keeps only the path. The [copies](#copies-of-shown-pictures) don't replace that: they
+are only for temporary folders.
 
 - **Claude** gets it in `--append-system-prompt`, after the no-folder instruction if there is one. The CLI records a
   conversation's system prompt at its first request and sends that record on every resume until the conversation is
@@ -2340,7 +2377,8 @@ the order it named them, since the finished thing usually comes first. It is the
   file links in the saved sessions of December 2026, two thirds were source or had a line. A new file counts only when
   it is a document (`LocalFile.isDocument`). A text file, web pages included, that a reply links to counts only if this
   thread changed it, or it was created between the thread's first message and the one after the reply: real threads link
-  to `CLAUDE.md` and `README.md` to cite them. A file that isn't there is left out.
+  to `CLAUDE.md` and `README.md` to cite them. A file that isn't there is left out, unless it is a picture with
+  [a copy](#copies-of-shown-pictures).
 - **Links:** web addresses in replies, not in code. One that a tool also gave is listed only as that page. The words
   an agent links are not its name, since they are often from the middle of a sentence ("not Claude Code") and nothing
   tells those from a real one. They are in the hover text.
@@ -4918,7 +4956,8 @@ then, so a fork of everything keeps its last message (`copyEnd`), and later open
 **The name.** Both agents give a fork the original's title. `SessionFork` keeps that title and the name the original
 had in Shuttle, and an agent's title that equals either doesn't count. After the first reply the fork is named after
 its own first message. Claude's `generate_session_title` answers with the inherited title whatever it is asked, with
-`persist` or without; then the message's first line is the name.
+`persist` or without; then the message's first line is the name. The fork keeps `SessionFork` when the original is
+deleted, or the inherited title would replace its own.
 
 **In the thread.** `ThreadRows` adds a `.replyFooter` where a run of turns ends, with copy and fork. They show while the
 pointer is on any row of the reply (`ReplyHover`), in an overlay over a fixed space, as [Following the

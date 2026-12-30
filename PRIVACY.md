@@ -46,6 +46,8 @@ Shuttle keeps its own files in `~/Library/Application Support/Shuttle`:
 - a search index with the text of your conversations
 - messages you haven't sent yet
 - copies of pictures you paste or attach, which are removed the next time Shuttle opens unless an unsent message uses them
+- copies of pictures that a reply shows from a temporary folder, so they're still there after a restart. They're removed
+  when you delete the session in Shuttle, or once you haven't opened it for 180 days
 - background tasks, plan usage, and the models and MCP servers your agents offer
 - the output of commands you run from a reply, which is removed when you quit
 - when it last checked for updates, and what it found

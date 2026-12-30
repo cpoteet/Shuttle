@@ -5,27 +5,48 @@ import SwiftUI
 
 // See docs/notes/implementation-notes.md#files-in-a-reply
 struct LocalMediaView: View {
+    enum Shown: Equatable {
+        case file(URL, LocalFile.Medium)
+        case copy(Attachment)
+        case gone(name: String)
+        case link
+    }
+
     let title: String
     let destination: String
     @Environment(\.sessionFolders) private var folders
+    @Environment(\.pictureFinder) private var pictures
+
+    static func shown(_ destination: String, in folders: [URL], pictures: PictureFinder?) -> Shown {
+        if let file = LocalFile.resolve(destination, in: folders) {
+            return LocalFile.medium(of: file).map { .file(file, $0) } ?? .link
+        }
+        let path = destination.removingPercentEncoding ?? destination
+        guard LocalFile.medium(of: URL(fileURLWithPath: path)) == .image else { return .link }
+        return pictures?.find(destination).map { .copy($0) } ?? .gone(name: (path as NSString).lastPathComponent)
+    }
 
     var body: some View {
-        let file = LocalFile.resolve(destination, in: folders)
-        switch (file.flatMap(LocalFile.medium), file) {
-        case (.image, let file?):
-            if let image = ResultImage.onDisk(file.path(percentEncoded: false), name: name(of: file)) {
+        switch Self.shown(destination, in: folders, pictures: pictures) {
+        case .file(let file, .image):
+            if let image = ResultImage.onDisk(file.path(percentEncoded: false), name: name(file.lastPathComponent)) {
                 LargeImage(image).id(image.id)
             }
-        case (.audio, let file?):
-            AudioPlayer(file: file, title: name(of: file)).id(file)
-        case (.video, let file?):
-            VideoPlayer(file: file, title: name(of: file)).id(file)
-        default:
+        case .file(let file, .audio):
+            AudioPlayer(file: file, title: name(file.lastPathComponent)).id(file)
+        case .file(let file, .video):
+            VideoPlayer(file: file, title: name(file.lastPathComponent)).id(file)
+        case .copy(let copy):
+            LargeImage(Attachment(id: copy.id, kind: .image, name: name(copy.name), mediaType: copy.mediaType,
+                                  fileURL: copy.fileURL, data: copy.data)).id(copy.id)
+        case .gone(let name):
+            SentFileRow(name: self.name(name), file: nil)
+        case .link:
             InlineMarkdownText(link)
         }
     }
 
-    private func name(of file: URL) -> String { title.isEmpty ? file.lastPathComponent : title }
+    private func name(_ fileName: String) -> String { title.isEmpty ? fileName : title }
 
     private var link: AttributedString {
         var link = AttributedString(title.isEmpty ? destination : title)

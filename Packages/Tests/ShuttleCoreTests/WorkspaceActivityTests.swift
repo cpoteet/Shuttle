@@ -337,6 +337,102 @@ final class WorkspaceActivityTests {
         workspace.terminateAllNow()
     }
 
+    // MARK: - Shown pictures
+
+    /// A picture in a temporary folder, and a reply that shows it.
+    private func makePicture() throws -> (file: URL, reply: EngineEvent) {
+        let file = storage.appending(path: "work/a.png")
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("one".utf8).write(to: file)
+        return (file, .assistantText(messageID: "m1", text: "![a](\(file.path))"))
+    }
+
+    @Test func aShownPictureIsKeptUntilItsThreadIsDeleted() async throws {
+        let workspace = makeWorkspace()
+        let project = workspace.addProject(folder)
+        let (ref, controller, session) = try await liveSession(workspace, in: project)
+        let (file, reply) = try makePicture()
+        session.emit(.turnStarted(.user))
+        session.emit(reply)
+        session.emit(.turnFinished(TurnUsage(inputTokens: 1, outputTokens: 1, cacheCreationTokens: 0,
+                                              cacheReadTokens: 0, durationMs: nil, outcome: .completed)))
+        await waitFor { !controller.model.isTurnRunning && controller.model.items.count == 1 }
+        await workspace.activityWritten()
+        try FileManager.default.removeItem(at: file)
+        let copy = try #require(controller.pictures.find(file.path)?.fileURL)
+        #expect(try Data(contentsOf: copy) == Data("one".utf8))
+
+        engine.list(ref.sessionID, in: folder)
+        engine.list(ref.sessionID, in: otherFolder)
+        let other = SessionRef(engine: .fake, sessionID: ref.sessionID, projectID: workspace.addProject(otherFolder).id)
+        let readOnly = await workspace.controller(for: other)
+        #expect(readOnly.model.lastError?.contains("Continue it there") == true)
+        #expect(readOnly.pictures.find(file.path)?.fileURL == copy)
+
+        try await workspace.delete(ref)
+        await workspace.activityWritten()
+        #expect(!FileManager.default.fileExists(atPath: copy.path))
+    }
+
+    @Test func openingASavedThreadKeepsWhatIsStillThere() async throws {
+        let id = UUID().uuidString.lowercased()
+        let (file, reply) = try makePicture()
+        engine.list(id, in: folder)
+        engine.setHistory([.userMessage(UserMessage(text: "hi")), .event(reply)], of: id)
+        let workspace = makeWorkspace()
+        let project = workspace.addProject(folder)
+        await workspace.refresh()
+        let ref = SessionRef(engine: .fake, sessionID: id, projectID: project.id)
+        let controller = await workspace.controller(for: ref)
+        await workspace.activityWritten()
+        try FileManager.default.removeItem(at: file)
+        #expect(controller.pictures.find(file.path) != nil)
+        workspace.terminateAllNow()
+    }
+
+    private func keptPictures(of id: String) -> [String] {
+        let files = FileManager.default.enumerator(atPath: storage.appending(path: "Shown Pictures/\(id)").path)
+        return (files?.allObjects as? [String] ?? []).filter { $0.hasSuffix(".png") }
+            .map { ($0 as NSString).lastPathComponent }.sorted()
+    }
+
+    @Test func aForkKeepsOnlyItsOwnPicturesOnceItIsSaved() async throws {
+        let id = UUID().uuidString.lowercased()
+        let (file, reply) = try makePicture()
+        let later = file.deletingLastPathComponent().appending(path: "later.png")
+        try Data("two".utf8).write(to: later)
+        let second = UserMessage(text: "again")
+        engine.list(id, in: folder)
+        engine.setHistory([.userMessage(UserMessage(text: "hi")), .event(.turnStarted(.user)), .event(reply),
+                           .userMessage(second), .event(.turnStarted(.user)),
+                           .event(.assistantText(messageID: "m2", text: "![b](\(later.path))"))], of: id)
+        let workspace = makeWorkspace()
+        let project = workspace.addProject(folder)
+        await workspace.refresh()
+        let ref = SessionRef(engine: .fake, sessionID: id, projectID: project.id)
+        _ = await workspace.controller(for: ref)
+        await workspace.activityWritten()
+        try FileManager.default.removeItem(at: file.deletingLastPathComponent())
+        #expect(keptPictures(of: id) == ["a.png", "later.png"])
+
+        let fork = workspace.fork(ref, before: second.id).ref
+        let controller = await workspace.controller(for: fork)
+        await waitFor { engine.sessions.count == 1 }
+        await workspace.activityWritten()
+        #expect(keptPictures(of: fork.sessionID) == [])
+        #expect(controller.pictures.find(file.path) != nil)
+
+        let session = try #require(engine.sessions.last)
+        session.emit(.turnStarted(.user))
+        session.emit(.assistantText(messageID: "m3", text: "Done"))
+        session.emit(.turnFinished(TurnUsage(inputTokens: 1, outputTokens: 1, cacheCreationTokens: 0,
+                                             cacheReadTokens: 0, durationMs: nil, outcome: .completed)))
+        await waitFor { !controller.model.isTurnRunning && controller.model.items.last?.id == "assistant-m3" }
+        await workspace.activityWritten()
+        #expect(keptPictures(of: fork.sessionID) == ["a.png"])
+        workspace.terminateAllNow()
+    }
+
     // MARK: - Forced writes
 
     /// Leaves `t2` only in the model: written once as `["t1"]`, then dirty while the cooldown holds.

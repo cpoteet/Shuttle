@@ -12,13 +12,15 @@ struct OutputsSection: View {
     @State private var showsAllLinks = false
     @State private var shownImage: Attachment?
     @Environment(\.sessionFolders) private var folders
+    @Environment(\.pictureFinder) private var pictures
     @Environment(\.openURL) private var openURL
 
     static let fewFiles = 6
     static let fewLinks = 4
 
     var body: some View {
-        let outputs = collector.collect(model.items, folders: folders, isRunning: model.isTurnRunning)
+        let outputs = collector.collect(model.items, folders: folders, pictures: pictures,
+                                        isRunning: model.isTurnRunning)
         if outputs != Outputs() {
             VStack(alignment: .leading, spacing: 8) {
                 ActivitySectionHeader(title: "Outputs", isCollapsed: $isCollapsed)

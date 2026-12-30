@@ -235,6 +235,62 @@ final class WorkspaceForkTests {
         workspace.terminateAllNow()
     }
 
+    @Test(.timeLimit(.minutes(1)))
+    func aForkKeepsItsNameWhenTheOriginalIsDeleted() async throws {
+        let workspace = makeWorkspace()
+        let ref = try await original(in: workspace)
+        let fork = workspace.fork(ref).ref
+        engine.list(fork.sessionID, title: "Add a parser", hasTitle: true, in: folder)
+        engine.titles.answer(.success("Use the old parser"))
+        let controller = await workspace.controller(for: fork)
+        await controller.send("Use the parser we have")
+        await reply(to: controller, try #require(engine.opened.last))
+        await waitUntil { row(fork, in: workspace)?.title == "Use the old parser" }
+
+        try await workspace.delete(ref)
+        #expect(row(fork, in: workspace)?.title == "Use the old parser")
+        let relaunched = makeWorkspace()
+        await relaunched.refresh()
+        #expect(row(fork, in: relaunched)?.title == "Use the old parser")
+        #expect(row(fork, in: relaunched)?.parent == nil)
+        workspace.terminateAllNow()
+    }
+
+    /// Codex saves a fork as it opens, so it is there at the next launch without a message.
+    @Test(.timeLimit(.minutes(1)))
+    func aForkSavedAtOpenHasItsPicturesAfterARelaunch() async throws {
+        let saving = AgentsFakeEngine(id: .fake, savesCopiesAtOpen: true)
+        let picture = storage.appending(path: "work/a.png")
+        try FileManager.default.createDirectory(at: picture.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("one".utf8).write(to: picture)
+        let history = turn(ids[0], "one") + [.event(.assistantText(messageID: "p", text: "![a](\(picture.path))"))]
+        saving.setHistory(history, of: "s1")
+        saving.list("s1", title: "Add a parser", hasTitle: true, in: folder)
+        let workspace = Workspace(engines: [saving], storage: storage)
+        let project = workspace.addProject(folder)
+        await workspace.refresh()
+        let ref = SessionRef(engine: .fake, sessionID: "s1", projectID: project.id)
+        _ = await workspace.controller(for: ref)
+        await workspace.activityWritten()
+        try FileManager.default.removeItem(at: picture)
+
+        saving.assignIDs(["fork"])
+        let fork = workspace.fork(ref).ref
+        let controller = await workspace.controller(for: fork)
+        await waitUntil { saving.opened.last != nil }
+        saving.opened.last?.emit(.sessionStarted(id: "fork", model: nil))
+        await waitUntil { controller.model.sessionID == "fork" }
+        workspace.terminateAllNow()
+
+        saving.setHistory(history, of: "fork")
+        saving.list("fork", title: "Add a parser", hasTitle: true, in: folder)
+        let relaunched = Workspace(engines: [saving], storage: storage)
+        await relaunched.refresh()
+        let reopened = await relaunched.controller(for: fork)
+        #expect(reopened.pictures.find(picture.path) != nil)
+        relaunched.terminateAllNow()
+    }
+
     // MARK: - After the fork was made
 
     @Test(.timeLimit(.minutes(1)))

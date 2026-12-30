@@ -166,6 +166,8 @@ public final class SessionModel {
     @ObservationIgnored private var taskFirstSeen: [String: Date] = [:]
     // See docs/notes/implementation-notes.md#loading-history-into-the-model
     @ObservationIgnored private var itemIndexes: [String: Int] = [:]
+    /// By path, the picture the agent last saw there. Not observed: a missing picture asks for it while it is drawn.
+    @ObservationIgnored private var looks: [String: Attachment] = [:]
     /// Never goes down, so a turn's id isn't given again after one was removed.
     @ObservationIgnored private var turnsStarted = 0
     /// By turn, as they were when it began.
@@ -241,6 +243,8 @@ public final class SessionModel {
     public func turn(containingItem itemID: String) -> TurnRecord? {
         turns.first { $0.itemIDs.contains(itemID) }
     }
+
+    func look(at path: String) -> Attachment? { looks[path] }
 
     public func items(of turn: TurnRecord) -> [ThreadItem] {
         turn.itemIDs.compactMap { itemIndexes[$0] }.sorted().map { items[$0] }
@@ -426,6 +430,9 @@ public final class SessionModel {
         case .toolResult(let result):
             if let index = itemIndexes["tool-" + result.toolCallID],
                case .tool(let call, let earlier) = items[index] {
+                if call.kind == .read, let path = call.filePath, let picture = result.images.first {
+                    for path in ShownPictures.paths(path) { looks[path] = picture }
+                }
                 items[index] = .tool(call: call, result: result)
                 if earlier == nil { countLines(of: (result.fileChange.map { [$0] } ?? []) + result.commandChanges) }
             }

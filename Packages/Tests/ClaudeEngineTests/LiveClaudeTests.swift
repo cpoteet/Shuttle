@@ -1351,6 +1351,14 @@ import UniformTypeIdentifiers
             }
             let file = try #require(images.first?.fileURL)
             #expect(CGImageSourceCreateWithURL(file as CFURL, nil).map(CGImageSourceGetCount) == 1)
+
+            let path = folder.appendingPathComponent("square.png").path
+            let found = await MainActor.run {
+                let model = SessionModel()
+                for event in turn.events { model.apply(event) }
+                return PictureFinder(model: model).find(path)?.fileURL
+            }
+            #expect(found == file)
         }
     }
 

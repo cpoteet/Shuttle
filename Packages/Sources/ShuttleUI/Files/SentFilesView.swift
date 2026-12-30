@@ -68,7 +68,7 @@ struct SentFilesView: View {
     }
 }
 
-private struct SentFileRow: View {
+struct SentFileRow: View {
     let name: String
     /// nil once it is gone.
     let file: URL?

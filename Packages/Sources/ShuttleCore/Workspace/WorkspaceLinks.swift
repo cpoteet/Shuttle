@@ -46,11 +46,13 @@ extension Workspace {
 
     private func listedRefs(in projectID: UUID) -> Set<SessionRef> { Set((sessions[projectID] ?? []).map(\.ref)) }
 
-    /// Its own link, and those that name it as the parent.
+    /// Its own link, and those that name it as the parent. A fork keeps its link: its name depends on the original's.
     func forgetLinks(of ref: SessionRef) {
         let ids = [ref.sessionID, agentSessionID(of: ref)]
         for (child, link) in links where ids.contains(link.parentID) { noteRoleChanged(of: child) }
-        links = links.filter { $0.key != ref.sessionID && !ids.contains($0.value.parentID) }
+        links = links.filter { child, link in
+            child != ref.sessionID && (link.fork != nil || !ids.contains(link.parentID))
+        }
     }
 
     // MARK: - Records of another app

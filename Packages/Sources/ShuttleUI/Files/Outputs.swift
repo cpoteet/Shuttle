@@ -47,7 +47,8 @@ final class OutputsCollector {
     private var foundTitles: [String: String] = [:]
     private var readSearches: Set<String> = []
 
-    func collect(_ items: [ThreadItem], folders: [URL], isRunning: Bool = false) -> Outputs {
+    func collect(_ items: [ThreadItem], folders: [URL], pictures: PictureFinder? = nil,
+                 isRunning: Bool = false) -> Outputs {
         let sentCount = items.count { if case .user = $0 { true } else { false } }
         let moment = Moment(folders: folders, sentCount: sentCount, isRunning: isRunning)
         if moment != self.moment {
@@ -65,7 +66,8 @@ final class OutputsCollector {
             switch item {
             case .assistant(let id, let text):
                 guard item.id != unfinishedID else { continue }
-                let found = outputs(ofReply: id, text, folders: folders, work: work, before: nextSent)
+                let found = outputs(ofReply: id, text, folders: folders, pictures: pictures, work: work,
+                                    before: nextSent)
                 all.files += found.files
                 all.links += found.links
             case .tool(let call, let result?) where !result.isError:
@@ -170,16 +172,17 @@ final class OutputsCollector {
 
     // MARK: - Replies
 
-    private func outputs(ofReply id: String, _ text: String, folders: [URL], work: Work,
+    private func outputs(ofReply id: String, _ text: String, folders: [URL], pictures: PictureFinder?, work: Work,
                          before end: Date?) -> Outputs {
         let length = text.utf8.count
         if let read = readReplies[id], read.length == length { return read.outputs }
-        let outputs = Self.read(text, folders: folders) { !LocalFile.isText($0) || work.made($0, before: end) }
+        let outputs = Self.read(text, folders: folders, pictures: pictures) { !LocalFile.isText($0) || work.made($0, before: end) }
         readReplies[id] = Read(length: length, outputs: outputs)
         return outputs
     }
 
-    private static func read(_ text: String, folders: [URL], isMade: (URL) -> Bool) -> Outputs {
+    private static func read(_ text: String, folders: [URL], pictures: PictureFinder?,
+                             isMade: (URL) -> Bool) -> Outputs {
         var outputs = Outputs()
         guard text.contains("](") || text.contains("://") else { return outputs }
         let prose = blanking(codeBlock, in: text)
@@ -189,8 +192,14 @@ final class OutputsCollector {
             let place = NSRange(range, in: prose)
             bare.replaceCharacters(in: place, with: String(repeating: " ", count: place.length))
             if LocalFile.isReference(link.destination) {
-                if !LocalFile.namesALine(link.destination), let file = LocalFile.resolve(link.destination, in: folders),
-                   LocalFile.isHandedOver(file), isMade(file) { outputs.files.append(item(file)) }
+                if LocalFile.namesALine(link.destination) { continue }
+                if let file = LocalFile.resolve(link.destination, in: folders) {
+                    if LocalFile.isHandedOver(file), isMade(file) { outputs.files.append(item(file)) }
+                } else if let copy = pictures?.find(link.destination), let file = copy.fileURL {
+                    let path = link.destination.removingPercentEncoding ?? link.destination
+                    let original = path.hasPrefix("file:") ? URL(string: link.destination) : URL(fileURLWithPath: path)
+                    outputs.files.append(OutputItem(url: file, title: copy.name, original: original))
+                }
             } else if let url = webURL(link.destination) {
                 let words = link.title.replacing(/[*`]/, with: "").trimmingCharacters(in: .whitespaces)
                 let saysMore = !words.isEmpty && words != name(of: url) && words != url.absoluteString

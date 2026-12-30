@@ -1,5 +1,6 @@
 // Copied from Clarc (https://github.com/ttnear/Clarc), Packages/Sources/ClarcChatKit/MarkdownView.swift, Apache License 2.0. Changed: Shuttle theme, public MarkdownView wrapper, no theme-change cache reset, no font scaling, links only to the web, mail and files, pictures and players for files, code blocks know their end.
 
+import ShuttleCore
 import SwiftUI
 
 // MARK: - Markdown View

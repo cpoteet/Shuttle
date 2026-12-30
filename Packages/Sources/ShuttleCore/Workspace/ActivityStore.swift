@@ -91,10 +91,12 @@ final class ActivityStore: Sendable {
 
     /// nil for an id that is not a plain file name.
     private func tasksFile(of sessionID: String) -> URL? {
+        Self.isPlainName(sessionID) ? tasksFolder.appending(path: sessionID + ".json") : nil
+    }
+
+    static func isPlainName(_ sessionID: String) -> Bool {
         let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_."))
-        guard !sessionID.isEmpty, !sessionID.hasPrefix("."),
-              sessionID.unicodeScalars.allSatisfy(allowed.contains) else { return nil }
-        return tasksFolder.appending(path: sessionID + ".json")
+        return !sessionID.isEmpty && !sessionID.hasPrefix(".") && sessionID.unicodeScalars.allSatisfy(allowed.contains)
     }
 
     private static func write(_ value: some Encodable, to file: URL) {

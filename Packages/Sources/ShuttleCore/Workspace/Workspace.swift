@@ -288,6 +288,7 @@ public final class Workspace {
     @ObservationIgnored var historyDirectoryUpdate: Task<Void, Never>?
     @ObservationIgnored var scheduledHistoryRefreshes: [EngineID: ScheduledRefresh] = [:]
     @ObservationIgnored private let activityStore: ActivityStore
+    @ObservationIgnored private let shownPictures: ShownPictures
     /// Readings for engines this build does not have, kept so a save does not erase them.
     @ObservationIgnored private var otherEnginesUsage: [String: PlanUsage] = [:]
     /// Catalogs of engines this build does not have, kept so a save does not erase them.
@@ -338,6 +339,8 @@ public final class Workspace {
         self.store = WorkspaceStore(storage: storage)
         self.catalogStore = CatalogStore(storage: storage)
         self.activityStore = ActivityStore(storage: storage)
+        shownPictures = ShownPictures(storage: storage)
+        shownPictures.removeUnopened(since: Date(timeIntervalSinceNow: -ShownPictures.longestUnopened))
         toolServerStore = ToolServerStore(storage: storage)
         self.now = now
         self.sleep = sleep
@@ -676,6 +679,7 @@ public final class Workspace {
         let store = activityStore
         let historyLoaded = Task {
             await controller.loadHistory()
+            self.keepPictures(controller.model.items, of: ref, in: controller)
             controller.model.restoreTasks(await store.tasks(of: ref.sessionID))
             self.tasksRestored(controller, ref: ref)
         }
@@ -788,6 +792,7 @@ public final class Workspace {
         forgetLinks(of: ref)
         aliases[ref.sessionID] = nil
         activityStore.removeTasks(of: ref.sessionID)
+        shownPictures.remove(ref.sessionID)
         sideChats[SessionKey(ref)] = nil
         onDeleted?(ref)
         for key in summaries.keys where key.engine == ref.engine {
@@ -809,6 +814,7 @@ public final class Workspace {
         for hosted in controllers.values { hosted.controller.terminateNow() }
         for controller in closing.values { controller.terminateNow() }
         activityStore.writtenNow()
+        shownPictures.writtenNow()
         catalogStore.writtenNow()
     }
 
@@ -1135,6 +1141,7 @@ public final class Workspace {
             _ = beginClosing([hosted.controller])
         }
         activityStore.removeTasks(of: ref.sessionID)
+        shownPictures.remove(ref.sessionID)
         sideChats[SessionKey(ref)] = nil
         titles[ref.sessionID] = nil
         generatedTitles[ref.sessionID] = nil
@@ -1157,6 +1164,7 @@ public final class Workspace {
             sideChats[SessionKey(ref)] = controller.sideChat
         }
         controller.model.catalog = catalog(for: ref.engine, folder: controller.request.folder)
+        controller.pictures.use(shownPictures, of: [sessionID] + [originalID(of: controller)].compactMap(\.self))
         observeFamily(controller, ref: ref)
         controller.offToolServers = { [weak self] in self?.offToolServers(for: ref.engine, $0) ?? [] }
         controller.mainFolder = { [weak self] in self?.projects.first { $0.id == ref.projectID }?.mainFolder }
@@ -1170,6 +1178,7 @@ public final class Workspace {
             Task { await self?.refresh(engine: ref.engine) }
             Task { await self?.suspendOutdatedSessions() }
             if let controller {
+                self?.keepNewPictures(of: ref, in: controller)
                 self?.replyEnded(in: controller, of: ref)
                 self?.familyTurnEnded(in: controller, of: ref)
             }
@@ -1199,6 +1208,7 @@ public final class Workspace {
             if controller.request.copiedSessionID != nil,
                engines[ref.engine]?.descriptor.capabilities.savesCopiesAtOpen == true {
                 storeSettings(of: sessionID, from: controller.request)
+                keepNewPictures(of: ref, in: controller)
             }
             passNamesOn()
         }
@@ -1294,6 +1304,23 @@ public final class Workspace {
         taskSaves[key] = save
     }
 
+    private func keepPictures(_ items: [ThreadItem], of ref: SessionRef, in controller: SessionController) {
+        guard hosts(controller, as: ref) else { return }
+        shownPictures.keep(items, of: ref.sessionID, original: originalID(of: controller),
+                           outside: controller.model.folders)
+    }
+
+    /// A fork has copies of its own only once the agent saves it, at its first turn or as it opens.
+    private func keepNewPictures(of ref: SessionRef, in controller: SessionController) {
+        let model = controller.model
+        let isFork = originalID(of: controller) != nil
+        keepPictures(isFork ? model.items : model.turns.last.map(model.items(of:)) ?? [], of: ref, in: controller)
+    }
+
+    private func originalID(of controller: SessionController) -> String? {
+        controller.request.copiedSessionID.map(shuttleSessionID(for:))
+    }
+
     private func tasksRestored(_ controller: SessionController, ref: SessionRef) {
         let key = SessionKey(ref)
         guard hosts(controller, as: ref), restoringTasks.remove(key) != nil,
@@ -1341,6 +1368,7 @@ public final class Workspace {
             }
         }
         await activityStore.written()
+        await shownPictures.written()
     }
 
     private static let taskSaveInterval: Duration = .seconds(1)
@@ -1415,6 +1443,7 @@ public final class Workspace {
                                hostedIn projectID: UUID) async -> SessionController {
         let request = SessionRequest(folder: folder, resumeSessionID: agentSessionID(of: ref))
         let controller = SessionController(engine: agent, request: landed(request, as: ref), now: now)
+        controller.pictures.use(shownPictures, of: [ref.sessionID])
         await controller.loadHistory()
         controller.beginClose()
         let name = sections.first { $0.id == projectID }?.name ?? "another project"

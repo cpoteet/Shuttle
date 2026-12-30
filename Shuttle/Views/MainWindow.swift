@@ -281,7 +281,7 @@ private struct SessionDetail: View {
         }
         .onChange(of: isLeaving) { flight.end() }
         .panelBack(in: details)
-        .opensLocalFiles(in: controller.model.folders)
+        .opensLocalFiles(in: controller.model.folders, pictures: controller.pictures)
         .allowsHitTesting(!isLeaving)
         .focusedSceneValue(\.composerActions,
                            controller.canSend && !isLeaving ? ComposerActions(addFiles: addFiles) : nil)

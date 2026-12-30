@@ -123,7 +123,7 @@ feature is tested on sessions recorded from older versions and nothing looks at 
 | No folder: save elsewhere | | `noFolderSaveElsewhere` |
 | No folder: an approved plan asks before it writes | | `noFolderPlanAsksBeforeWriting` |
 | Attachments: image, file | | `imageIsSeen`, `aFileAttachmentIsRead` |
-| Pictures in tool results | | `aToolsPictureIsShown` |
+| Pictures in tool results, and by the path that was read, for a picture whose file is gone | | `aToolsPictureIsShown` |
 | Pictures in a reply (`--append-system-prompt`) | | `aPictureIsShownInTheReply` |
 | Artifacts (`CLAUDE_CODE_ARTIFACT`): the server that publishes them is connected. Publishing is not checked, since each run would leave a page in your account | `artifactsCanBePublished` | |
 | Sent files in Outputs and drawings: tested on the shapes of saved Claude app sessions, since `-p` offers no such tool | | |

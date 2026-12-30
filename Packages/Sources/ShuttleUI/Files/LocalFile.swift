@@ -1,5 +1,6 @@
 import AVFoundation
 import AppKit
+import ShuttleCore
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -111,6 +112,7 @@ final class LocalFileOpener {
     /// The name of a file a click didn't find.
     var missing: String?
     @ObservationIgnored var folders: [URL] = []
+    @ObservationIgnored var pictures: PictureFinder?
     @ObservationIgnored private let perform: (URL, _ opens: Bool) -> Void
     /// Made once: a new one would redraw every text that has links.
     @ObservationIgnored private(set) lazy var action = OpenURLAction { [weak self] url in
@@ -125,7 +127,7 @@ final class LocalFileOpener {
     func handle(_ url: URL) -> Bool {
         let destination = url.absoluteString
         guard LocalFile.isReference(destination) else { return false }
-        if let file = LocalFile.resolve(destination, in: folders) {
+        if let file = LocalFile.resolve(destination, in: folders) ?? pictures?.find(destination)?.fileURL {
             perform(file, LocalFile.canOpen(file))
         } else {
             missing = url.lastPathComponent.isEmpty ? destination : url.lastPathComponent
@@ -136,13 +138,16 @@ final class LocalFileOpener {
 
 private struct OpensLocalFiles: ViewModifier {
     let folders: [URL]
+    let pictures: PictureFinder?
     @State private var opener = LocalFileOpener()
 
     func body(content: Content) -> some View {
         content
             .environment(\.openURL, opener.action)
             .environment(\.sessionFolders, folders)
+            .environment(\.pictureFinder, pictures)
             .onChange(of: folders, initial: true) { opener.folders = folders }
+            .onChange(of: pictures.map(ObjectIdentifier.init), initial: true) { opener.pictures = pictures }
             .alert("File not found", isPresented: Binding(get: { opener.missing != nil },
                                                           set: { if !$0 { opener.missing = nil } })) {
                 Button("OK") {}
@@ -154,11 +159,13 @@ private struct OpensLocalFiles: ViewModifier {
 
 extension View {
     /// Links to files on this Mac work in `self`; those without a full path are in the first of `folders` that has them.
-    public func opensLocalFiles(in folders: [URL]) -> some View {
-        modifier(OpensLocalFiles(folders: folders))
+    /// `pictures` finds what is left of one whose file is gone.
+    public func opensLocalFiles(in folders: [URL], pictures: PictureFinder? = nil) -> some View {
+        modifier(OpensLocalFiles(folders: folders, pictures: pictures))
     }
 }
 
 extension EnvironmentValues {
     @Entry var sessionFolders: [URL] = []
+    @Entry var pictureFinder: PictureFinder?
 }

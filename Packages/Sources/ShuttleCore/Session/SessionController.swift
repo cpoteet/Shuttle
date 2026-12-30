@@ -4,6 +4,7 @@ import Foundation
 @MainActor
 public final class SessionController {
     public let model: SessionModel
+    public let pictures: PictureFinder
     private let engine: any AgentEngine
     /// What a launch or resume uses; see docs/notes/implementation-notes.md#controls-before-the-first-message
     public private(set) var request: SessionRequest
@@ -156,6 +157,7 @@ public final class SessionController {
         self.now = now
         lastActivityAt = now()
         self.model = SessionModel(folder: request.folder, now: now)
+        pictures = PictureFinder(model: model)
         model.canSend = true
         model.toolServerChoices = request.toolServers
         showRequestedSettings()
