@@ -15,8 +15,14 @@ public enum AgentInstructions {
         + "command that needs it. Independent commands each get their own block. Label a block that is not such a "
         + "command, for example output, with its own language or text, never bash."
 
-    /// What every session is told about its replies.
-    public static let replies = joined([shownFiles, shellCommands])
+    // See docs/notes/implementation-notes.md#searching-the-whole-disk
+    public static let fileSearches = "Never search the whole disk or the whole home folder, for example with find / or "
+        + "find ~, also not as a fallback in a longer command. macOS then asks the user to let this app into their "
+        + "Desktop, Downloads, music and cloud drives. Search the session's folder, and look for anything else only in "
+        + "the specific folders where it is likely to be. If it isn't there, ask the user where it is. Search more "
+        + "widely only when the user asks for it."
+
+    public static let everySession = joined([shownFiles, shellCommands, fileSearches])
 
     public static func joined(_ parts: [String?]) -> String {
         parts.compactMap(\.self).filter { !$0.isEmpty }.joined(separator: "\n\n")

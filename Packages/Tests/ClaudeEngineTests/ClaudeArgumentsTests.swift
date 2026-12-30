@@ -9,7 +9,7 @@ import Testing
                          "--include-partial-messages", "--thinking-display", "summarized", "--replay-user-messages"]
     private static let noMods = ["--managed-settings", #"{"pluginConfigs":{"cc-plugin-sec-default@builtin":"#
         + #"{"options":{"allowManagedModsOnly":true}}}}"#]
-    private let prompt = ["--permission-prompt-tool", "stdio", "--append-system-prompt", AgentInstructions.replies]
+    private let prompt = ["--permission-prompt-tool", "stdio", "--append-system-prompt", AgentInstructions.everySession]
         + noMods + ["--allow-dangerously-skip-permissions"]
 
     @Test func newSessionWithDefaults() {
@@ -121,7 +121,7 @@ import Testing
 
     private func noFolder(_ mode: String) -> [String] {
         ["--permission-mode", mode, "--permission-prompt-tool", "stdio",
-         "--append-system-prompt", ClaudeNoFolder.instruction + "\n\n" + AgentInstructions.replies]
+         "--append-system-prompt", ClaudeNoFolder.instruction + "\n\n" + AgentInstructions.everySession]
             + Self.noMods + ["--settings", #"{"permissions":{"allow":["WebSearch","WebFetch"]}}"#]
     }
 
@@ -168,7 +168,21 @@ import Testing
             needs it. Independent commands each get their own block. Label a block that is not such a command, for \
             example output, with its own language or text, never bash.
             """)
-        #expect(AgentInstructions.replies == AgentInstructions.shownFiles + "\n\n" + AgentInstructions.shellCommands)
+    }
+
+    @Test func theFileSearchesInstructionIsTheTestedOne() {
+        #expect(AgentInstructions.fileSearches == """
+            Never search the whole disk or the whole home folder, for example with find / or find ~, also not as a \
+            fallback in a longer command. macOS then asks the user to let this app into their Desktop, Downloads, \
+            music and cloud drives. Search the session's folder, and look for anything else only in the specific \
+            folders where it is likely to be. If it isn't there, ask the user where it is. Search more widely only \
+            when the user asks for it.
+            """)
+    }
+
+    @Test func everySessionGetsEachInstruction() {
+        #expect(AgentInstructions.everySession == [AgentInstructions.shownFiles, AgentInstructions.shellCommands,
+                                                   AgentInstructions.fileSearches].joined(separator: "\n\n"))
     }
 
     @Test func theNoFolderInstructionIsTheTestedOne() {

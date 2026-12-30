@@ -26,7 +26,7 @@ enum ClaudeArguments {
         // See docs/notes/implementation-notes.md#approvals
         arguments += ["--permission-prompt-tool", "stdio"]
         arguments += ["--append-system-prompt", AgentInstructions.joined(
-            [request.hasNoFolder ? ClaudeNoFolder.instruction : nil, AgentInstructions.replies])]
+            [request.hasNoFolder ? ClaudeNoFolder.instruction : nil, AgentInstructions.everySession])]
         arguments += noMods
         if usesOwnSettingsOnly { arguments += ClaudeFolderTrust.ownSettingsOnly }
         let denials = purpose == .session ? (servers ?? ClaudeServerChoices(request)).settings : [:]

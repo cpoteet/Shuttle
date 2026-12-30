@@ -2285,6 +2285,27 @@ stay where it is, since the thread keeps only the path.
 - **Codex** gets it as `developerInstructions`, which replaces the config's `developer_instructions`. So those are read
   with `config/read` and sent along, first. A side question sends the same text as its session, for the prompt cache.
 
+### Searching the whole disk
+
+macOS holds Shuttle responsible for what its agents open, so an agent's `find /` brings up a row of prompts in Shuttle's
+name: Desktop, Downloads, Apple Music, network volumes, OneDrive. Claude ran one for `playwright-core` on December 29,
+2026, as the second half of a command whose first half had already found it. `AgentInstructions.fileSearches` asks both
+agents not to, and is sent like [the one about files](#telling-the-agent-what-a-reply-can-show), so older sessions
+don't have it.
+
+Asked to find a copy of `playwright-core` somewhere on the Mac, with every tool call refused, Claude started with a search
+of the home folder in 5 of 6 runs without the instruction and in none of 6 with it (Opus and Sonnet, 2.1.358). Codex, asked
+only for the commands it would run, named `find /` in 4 of 4 runs without it and in none of 4 with it (0.180.0). Test it that
+way: a search that really runs brings the prompts up again.
+
+An agent can still ignore it. A rule that refuses the command was left out: it matches only the spellings it names, and
+it would also refuse a search the user asked for. What Shuttle may open is up to System Settings › Privacy & Security ›
+Files & Folders.
+
+To see who caused such a prompt, read the log. `accessing` is the program that opened the file and `responsible` the app
+the prompt names:
+`log show --last 1h --predicate 'subsystem == "com.apple.TCC" AND eventMessage CONTAINS "com.siolon.Shuttle"'`
+
 ## Drawings
 
 The Claude app gives its sessions a tool that draws in the conversation: `mcp__visualize__show_widget`, with `title` and
@@ -4568,7 +4589,7 @@ What Shuttle takes for granted about the two CLIs, where it lives, and what noti
 | `claude -p` with stream-json in and out signs in with the subscription and finds the project's skills and commands | `ClaudeArguments.build` | Claude startup check; every live test |
 | The launch flags exist: `--include-partial-messages`, `--thinking-display summarized`, `--permission-prompt-tool stdio`, `--allow-dangerously-skip-permissions`, `--session-id`, `--resume`, `--permission-mode`, `--add-dir` | `ClaudeArguments.build` | Startup check (an unknown flag ends the CLI before it answers); `ClaudeArgumentsTests` pins what is sent |
 | `--settings` allows the web tools without a card, on top of the user's own settings, and stays through `apply_flag_settings`; without the bypass flag the CLI refuses Bypass permissions | `ClaudeNoFolder` | Free `aNoFolderSessionAsksAndAllowsTheWeb`; live `noFolderResearchNeverAsks`, also for a subagent |
-| `--append-system-prompt` adds the no-folder instruction and what a reply can show to the CLI's own prompt | `ClaudeArguments.build` | Live `aPictureIsShownInTheReply` for what a reply can show. Free `aNoFolderSessionAsksAndAllowsTheWeb` for the flag alone (an unknown flag ends the CLI). Live `noFolderAsksThenSaves` prints what was requested before a folder was named: nothing while Claude follows it, a write to the session's own folder once the flag is gone. It fails on neither, since such a write is refused |
+| `--append-system-prompt` adds the no-folder instruction and `AgentInstructions.everySession` to the CLI's own prompt | `ClaudeArguments.build` | Live `aPictureIsShownInTheReply` for what a reply can show. Free `aNoFolderSessionAsksAndAllowsTheWeb` for the flag alone (an unknown flag ends the CLI). Live `noFolderAsksThenSaves` prints what was requested before a folder was named: nothing while Claude follows it, a write to the session's own folder once the flag is gone. It fails on neither, since such a write is refused |
 | `developerInstructions` in `thread/start` and `thread/resume` reach the model, and `sandbox`, `approvalPolicy` and `approvalsReviewer` there win over the config and the thread's own | `CodexNoFolder`, `CodexLiveSession.openParams` | Free `aNoFolderThreadOpensReadOnly` for a new thread and for the field being read; live `noFolderAsksThenSaves` fails when Codex is told only to ask where (seen with Luna), but passes without any instruction. A resume that comes back looser is refused (`notReadOnly`). Nothing live sees the instruction or the sandbox missing on the resume alone: Codex then went on with the thread's own, and the save still asked. `CodexResumeModeTests` pins that they are sent |
 | Codex takes `decline` for a command although `availableDecisions` lists only `accept`, `acceptWithExecpolicyAmendment` and `cancel`: the item ends as `declined`, the turn goes on, and a note steered into it is followed | `CodexLiveSession.respond` | Live `noFolderSaveElsewhere` |
 | A saved tool-result line carries the user's refusal as `permissionDecision` (`decision` `reject`, `source` `user_reject`) | `ClaudeTools.deniedByUser` | Nothing free or live; seen on 2.1.355. Without it a refused call shows as a failed one after a reopen |
