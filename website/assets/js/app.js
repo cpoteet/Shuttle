@@ -6,8 +6,9 @@
   const { symbol } = S;
   const escape = (text) => text.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
   const mark = (thread) => `<svg class="mark" viewBox="0 0 14 14" width="14" height="14" style="color:var(--t${thread})" aria-hidden="true"><path d="M1.5 11.2H8.2a2.5 2.5 0 0 0 0-5H5.6a1.9 1.9 0 0 1 0-3.8h6.9" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
-  // The app draws this one itself.
+  // The app draws these two itself.
   const notStarted = '<svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.2" stroke-dasharray="2.4 1.84" aria-hidden="true"><circle cx="6" cy="6" r="5.4"/></svg>';
+  const stalled = '<svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><circle cx="6" cy="6" r="5.3"/></svg>';
   const wavePath = (period, amplitude, shift, width) => {
     let path = "";
     for (let x = -period; x <= width + period; x += 2) path += `${path ? "L" : "M"}${x} ${(9 + amplitude * Math.sin((x / period + shift) * 2 * Math.PI)).toFixed(2)}`;
@@ -144,7 +145,8 @@
       + group("Finished", finished, '<button class="clear" data-do="clear" data-key="clear">Clear</button>');
     const list = folders.map((folder) => {
       const inside = sessions.filter((session) => session.folder === folder.id);
-      return `<div class="folder"><div class="folder-name">${mark(folder.thread)}${folder.name}</div>${inside.map((session) => {
+      const needing = inside.filter((session) => looks[session.state]?.needs).length;
+      return `<div class="folder"><button class="folder-name" data-fold="${folder.id}" data-key="fold-${folder.id}" aria-expanded="${!folder.isClosed}">${mark(folder.thread)}<span class="name">${folder.name}</span>${symbol("right")}${folder.isClosed && needing ? `<small>${needing === 1 ? "1 needs you" : `${needing} need you`}</small>` : ""}</button>${folder.isClosed ? "" : inside.map((session) => {
         const look = looks[session.state];
         return `<button class="session ${session === current ? "is-current" : ""} ${session.state}" ${session === current ? 'aria-current="true"' : ""} data-open="${session.id}" data-key="${session.id}"><span class="lead-icon">${look?.icon ?? ""}</span><span class="name">${escape(session.title)}</span><time>${look?.word ?? ago(session.since)}</time></button>`;
       }).join("")}</div>`;
@@ -343,7 +345,7 @@
     say(text.replaceAll("`", ""));
   };
 
-  const finish = async (session, { time, rows, isOpen, reply, files: changed }) => {
+  const finish = async (session, { time, rows, isOpen, reply, files: changed, completes }) => {
     endPill(session);
     if (rows) add(session, { time, rows, isOpen });
     if (reply) await type(session, reply);
@@ -353,6 +355,7 @@
       session.stats.cut = changed.reduce((sum, key) => sum + files[key].cut, 0);
     }
     if (session.task) session.task.isDone = true;
+    if (completes && session.checklist) session.done = session.checklist.length;
     session.since = now();
     session.state = session === current ? "idle" : "finished";
     renderSide();
@@ -370,10 +373,13 @@
   // Each step names itself in the pill, then leaves its row in the thread, with what it printed.
   const perform = async (session, run) => {
     go(session, "working");
+    if (run.checklist) Object.assign(session, { checklist: run.checklist, done: 0 });
     startPill(session, [run.steps[0].pill]);
+    refreshActivity();
     const live = add(session, { rows: [], isOpen: true, isLive: true });
     for (const [i, step] of run.steps.entries()) {
       if (i) pillText(session, step.pill);
+      if (step.done) { session.done = step.done; refreshActivity(); }
       await wait(step.ms);
       const row = stepRow(step.row);
       row.classList.add("arrives");
@@ -383,7 +389,7 @@
     live.classList.remove("is-live");
     live.querySelector("button span").textContent = headline(run.time, run.steps.map((step) => step.row));
     if (run.stats) Object.assign(session.stats, run.stats, { active: run.time });
-    await finish(session, { reply: run.reply, files: run.files });
+    await finish(session, { reply: run.reply, files: run.files, completes: true });
   };
 
   // MARK: - What the cards lead to
@@ -398,6 +404,7 @@
       go(session, "idle");
       add(session, { reply: "Stopped. `src/auth/session.ts` is unchanged." });
       renderSide();
+      refreshActivity();
       readQueued(session);
       return;
     }
@@ -480,8 +487,11 @@
     const { task, stats, agent } = current;
     const running = task && !task.isDone;
     const { checklist } = current;
-    const done = current.state === "working" ? current.done : checklist?.length;
-    const list = checklist ? `<section><h5 aria-level="3">Checklist <span>${done} of ${checklist.length}</span></h5><ul class="checks">${checklist.map((text, i) => `<li class="${i < done ? "is-done" : i === done ? "is-now" : ""}">${i === done ? '<span class="ring" aria-hidden="true"></span>' : (i < done ? symbol("done") : notStarted)}${text}</li>`).join("")}</ul></section>` : "";
+    const done = current.done;
+    const isBusy = current.state === "working" || Boolean(current.card);
+    const open = checklist ? checklist.length - done : 0;
+    const stepMark = (i) => (i < done ? symbol("done") : i > done ? notStarted : isBusy ? '<span class="ring" aria-hidden="true"></span>' : stalled);
+    const list = checklist ? `<section><h5 aria-level="3">Checklist <span>${done} of ${checklist.length}</span></h5><ul class="checks">${checklist.map((text, i) => `<li class="${i < done ? "is-done" : i === done ? "is-now" : ""}">${stepMark(i)}${text}</li>`).join("")}</ul>${isBusy || !open ? "" : `<p class="quiet">${open} ${open === 1 ? "step" : "steps"} not updated</p>`}</section>` : "";
     return `${list}<section><h5 aria-level="3">Background tasks</h5>${running
       ? `<div class="task"><span class="ring" aria-hidden="true"></span><div><strong>${task.title}</strong><small>Command</small></div><time data-task-time>${span(now() - task.startedAt)}</time><p data-task-line>${task.done} of ${task.total} ${task.unit}</p></div>`
       : "<p class=\"quiet\">Nothing running right now.</p>"}</section>
@@ -810,6 +820,11 @@
     if (!menu.hidden && !event.target.closest("[data-menu-panel], .model")) closeMenu();
     if (!button) return;
     if (button.dataset.open) return pick(byId(button.dataset.open));
+    if (button.dataset.fold) {
+      const folder = folders.find(({ id }) => id === button.dataset.fold);
+      folder.isClosed = !folder.isClosed;
+      return renderSide();
+    }
     if (button.dataset.file) { returnTo = button; return openPanel("diff", button.dataset.file); }
     const actions = {
       new: newSession,
@@ -912,7 +927,7 @@
       if (session.endsIn && (session.task ? session.task.done >= session.task.total : seen >= session.endsIn) && session.state === "working") {
         session.endsIn = 0;
         elementOf(session);
-        finish(session, session.end);
+        finish(session, { ...session.end, completes: true });
       }
     });
     if (panel?.kind === "activity") {

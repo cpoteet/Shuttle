@@ -17,8 +17,8 @@ terminal is light, but it's not much fun to work in all day. Shuttle sits in bet
 - **Answer quickly.** Approval cards show the exact command or diff, and you can answer with a key or deny with a note.
   Short commands can be answered right from the notification.
 - **Use both agents in one window.** The cards, keys and panels work the same for Claude Code and Codex.
-- **Follow the work.** See the files that changed with their diffs, the tasks running in the background, and how much of
-  your plan is left.
+- **Follow the work.** Longer jobs get a checklist that the agent ticks off. You also see the files that changed with
+  their diffs, the tasks running in the background, and how much of your plan is left.
 - **Find what was said.** Search looks through your conversations, not only their titles, and opens the message.
 - **Pick up anywhere.** Fork a session, edit an earlier message, or run a command straight from a reply.
 - **Ask on the side.** A side chat answers questions about a session without adding to it.

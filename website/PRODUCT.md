@@ -31,7 +31,9 @@ Verified in code, specs or notes:
 - Status area: Needs you, Working, Finished. A pill says when another session needs you.
 - Approval, question and plan cards rise from the message box; digits, Return and Esc answer them; Deny can carry a note.
 - A short command can be allowed or denied from its Mac notification, under Options. Everything else opens Shuttle at the session.
-- Activity panel: background tasks with elapsed time, output and stop; plan usage limits; per-session tokens, cache hit, active time, lines.
+- Activity panel: a checklist for work that takes a few steps, background tasks with elapsed time, output and stop; plan usage limits; per-session tokens, cache hit, active time, lines.
+- A subagent's thread reads like the main one, and names the model it ran.
+- Folders can be renamed and given one of five colors in the sidebar. The folder on disk keeps its name.
 - Changed files card with diffs. A terminal icon marks files changed by commands. There is no undo.
 - Side chat: ask about a session without adding to it.
 - Search finds sessions by title and by what was said in them, and opens the message (⌘F).
@@ -51,7 +53,6 @@ Verified in code, specs or notes:
 - Apache 2.0 license; includes code from Clarc.
 
 Not decided or not true yet:
-- The repository is private and there is no release yet. `scripts/release.sh` notarizes the build.
 - Price, support address, Intel build.
 
 ## Brand Commitments

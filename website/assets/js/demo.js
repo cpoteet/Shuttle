@@ -112,6 +112,7 @@
         { time: "48s", isOpen: true, rows: [search("refreshToken"), read("src/auth/session.ts"), run("npm test -- session", "✕ refreshes once for parallel requests\n  expected 1 call to refreshToken, got 2")] },
         { reply: "It’s a race: the second refresh revokes the first. They should share one." },
       ],
+      checklist: ["Reproduce the logout", "Share one refresh", "Run the session tests", "Check the types"], done: 1,
       stats: { tokens: "212K", cache: "91%", active: "48s", add: 0, cut: 0 },
     },
     {
@@ -121,6 +122,7 @@
         { time: "31s", isOpen: true, rows: [read("src/server.ts"), read("src/middleware/index.ts"), search("ioredis")] },
         { reply: "Redis already holds your sessions, so the counters can live there too." },
       ],
+      checklist: ["Read the server setup", "Write the rate limiter", "Put it on /v1", "Test the limit"], done: 1,
       stats: { tokens: "74K", cache: "89%", active: "31s", add: 0, cut: 0 },
     },
     {
@@ -158,6 +160,7 @@
         { reply: "`new Date(\"2027-03-06\")` means midnight UTC, which is still March 5 in Los Angeles. The date is now built from its parts, and CI also runs the tests in that time zone." },
         { files: ["invoiceDate", "ci"] },
       ],
+      checklist: ["Reproduce the wrong day", "Build the date from its parts", "Test in a US time zone on CI"], done: 3,
       stats: { tokens: "61K", cache: "86%", active: "52s", add: 5, cut: 1 },
     },
     {
@@ -175,8 +178,8 @@
     allowEdit: {
       steps: [
         { pill: "Editing src/auth/session.ts", ms: 900, row: edit("session") },
-        { pill: "Running npm test -- session", ms: 2100, row: run("npm test -- session", "✓ refreshes once for parallel requests\n✓ 14 passed") },
-        { pill: "Running npm run typecheck", ms: 1600, row: run("npm run typecheck", "✓ no errors") },
+        { pill: "Running npm test -- session", ms: 2100, done: 2, row: run("npm test -- session", "✓ refreshes once for parallel requests\n✓ 14 passed") },
+        { pill: "Running npm run typecheck", ms: 1600, done: 3, row: run("npm run typecheck", "✓ no errors") },
       ],
       time: "26s",
       reply: "Fixed. Parallel requests now wait for the same refresh. The failing test passes, and so do the other 13.",
@@ -185,8 +188,8 @@
     limit: (choice) => ({
       steps: [
         { pill: "Writing src/middleware/rateLimit.ts", ms: 1500, row: edit("limiter") },
-        { pill: "Editing src/server.ts", ms: 900, row: edit("server") },
-        { pill: "Running npm test -- rateLimit", ms: 2000, row: run("npm test -- rateLimit", "✓ allows 100 requests a minute\n✓ answers 429 with Retry-After\n✓ 9 passed") },
+        { pill: "Editing src/server.ts", ms: 900, done: 2, row: edit("server") },
+        { pill: "Running npm test -- rateLimit", ms: 2000, done: 3, row: run("npm test -- rateLimit", "✓ allows 100 requests a minute\n✓ answers 429 with Retry-After\n✓ 9 passed") },
       ],
       time: "1m 12s",
       reply: `Everything under \`/v1\` is limited to 100 requests a minute, counted by ${choice}. Over that, it answers \`429\` with \`Retry-After\`.`,
@@ -194,12 +197,13 @@
     }),
     example: {
       stats: { tokens: "58K", cache: "87%" },
+      checklist: ["Find the export command", "Add --json", "Add a test", "Run the export tests"],
       steps: [
         { pill: "Searching for export", ms: 900, row: search("command(\"export\")") },
         { pill: "Reading src/commands/export.ts", ms: 900, row: read("src/commands/export.ts") },
-        { pill: "Editing src/commands/export.ts", ms: 1300, row: edit("exportCommand") },
-        { pill: "Editing src/commands/export.test.ts", ms: 1100, row: edit("exportTest") },
-        { pill: "Running npm test -- export", ms: 1900, row: run("npm test -- export", "✓ prints a table by default\n✓ prints JSON with --json\n✓ 7 passed") },
+        { pill: "Editing src/commands/export.ts", ms: 1300, done: 1, row: edit("exportCommand") },
+        { pill: "Editing src/commands/export.test.ts", ms: 1100, done: 2, row: edit("exportTest") },
+        { pill: "Running npm test -- export", ms: 1900, done: 3, row: run("npm test -- export", "✓ prints a table by default\n✓ prints JSON with --json\n✓ 7 passed") },
       ],
       time: "34s",
       reply: "`export --json` prints the same rows as JSON. Without the flag nothing changes. I added a test for it.",
