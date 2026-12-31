@@ -4,6 +4,7 @@ import SwiftUI
 // See docs/notes/implementation-notes.md#detail-panel
 struct TaskOutputPanel: View {
     let loader: TaskOutputLoader
+    var density = ThreadDensity.defaultValue
     let onOpenFile: (FileChange, URL) -> Void
 
     static func loader(task: TaskItem, currentTask: @escaping () -> TaskItem?,
@@ -15,7 +16,7 @@ struct TaskOutputPanel: View {
     }
 
     var body: some View {
-        TaskOutputContentView(content: loader.content, isRunning: { loader.source.isRunning },
+        TaskOutputContentView(content: loader.content, density: density, isRunning: { loader.source.isRunning },
                               onReaderAway: { loader.readerIsAway = $0 }, onOpenFile: onOpenFile)
             .environment(\.commandRunner, nil)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -27,16 +28,21 @@ struct TaskStatusLine: View {
     /// The row as the detail opened.
     let task: TaskItem
     let currentTask: () -> TaskItem?
+    /// The model its transcript names, for a row that was saved without one.
+    var transcriptModel: () -> String? = { nil }
+    @Environment(\.modelCatalog) private var catalog
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
-            Text(verbatim: text(now: context.date))
+            Text(verbatim: text(now: context.date, catalog: catalog))
                 .monospacedDigit()
         }
     }
 
-    func text(now: Date) -> String {
-        Self.text(of: currentTask() ?? (task.status == .running ? nil : task), now: now)
+    func text(now: Date, catalog: EngineCatalog = .empty) -> String {
+        let status = Self.text(of: currentTask() ?? (task.status == .running ? nil : task), now: now)
+        guard task.kind == .subagent, let model = (currentTask() ?? task).model ?? transcriptModel() else { return status }
+        return status + " · " + catalog.modelName(for: model)
     }
 
     nonisolated static func text(of task: TaskItem?, now: Date) -> String {
@@ -71,6 +77,7 @@ struct TaskOutputContentView: View {
     static func emptyText(isRunning: Bool) -> String { isRunning ? "No output yet." : "No output." }
 
     let content: TaskOutputLoader.Content
+    var density = ThreadDensity.defaultValue
     var isRunning: () -> Bool = { false }
     var onReaderAway: (Bool) -> Void = { _ in }
     var onOpenFile: (FileChange, URL) -> Void = { _, _ in }
@@ -86,7 +93,7 @@ struct TaskOutputContentView: View {
         case .log(let text):
             TaskLogView(text: text, onReaderAway: onReaderAway)
         case .transcript(let controller):
-            ThreadView(controller: controller, density: .full,
+            ThreadView(controller: controller, density: density,
                        onOpenFile: { onOpenFile($0, controller.request.folder) })
                 .onScrollGeometryChange(for: Bool.self) { ScrollMetrics($0).isAwayFromTheEnd } action: { _, isAway in
                     onReaderAway(isAway)
@@ -237,6 +244,10 @@ final class TaskOutputLoader {
                      logInterval: Duration = .seconds(1)) {
         self.init(currentOutput: { output }, isRunning: isRunning, loadTranscript: loadTranscript,
                   logInterval: logInterval)
+    }
+
+    var transcriptModel: String? {
+        if case .transcript(let controller) = content { controller.model.model } else { nil }
     }
 
     var source: Source { Source(output: currentOutput(), isRunning: isRunning()) }

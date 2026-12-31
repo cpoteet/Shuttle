@@ -266,7 +266,7 @@ private struct SessionDetail: View {
             if details.current == nil {
                 activityPanel
             } else {
-                DetailPanel(details: details, currentTask: currentTask, loadTranscript: loadTranscript,
+                DetailPanel(details: details, density: density, currentTask: currentTask, loadTranscript: loadTranscript,
                             sideChat: SideChatPanel(chat: controller.sideChat, note: sideChatNote, onAddToChat: addToChat,
                                                     onContinue: continueSideChat),
                             onClose: closePanel)
@@ -280,6 +280,7 @@ private struct SessionDetail: View {
             if !Task.isCancelled { await controller.loadSavedContext() }
         }
         .onChange(of: isLeaving) { flight.end() }
+        .namesModels(from: catalog)
         .panelBack(in: details)
         .opensLocalFiles(in: controller.model.folders, pictures: controller.pictures)
         .allowsHitTesting(!isLeaving)

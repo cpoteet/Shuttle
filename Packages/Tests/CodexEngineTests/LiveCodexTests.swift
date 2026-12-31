@@ -659,6 +659,7 @@ import UniformTypeIdentifiers
             #expect(events.filter(\.turnStarted).count == 1)
             #expect(events.compactMap(\.toolCall).map(\.kind) == [.subagent])
             #expect(events.compactMap(\.taskFinished).map(\.status) == [.completed])
+            #expect(events.compactMap(\.taskStarted).first?.model?.isEmpty == false, "no model for the subagent")
             print("LIVE[child-approval]| child \(events.compactMap(\.taskStarted).map(\.id))")
         }
     }

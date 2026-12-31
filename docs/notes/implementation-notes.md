@@ -3116,9 +3116,21 @@ above): the window run's session read 44 s Active from history against 24 s live
 
 `ClaudeEngine.transcript(.transcript(url))` reads a subagent's `agent-<id>.jsonl` with the history reader in
 transcript mode: every line is a sidechain line, so those are kept (meta lines still are not), and only `user` and
-`assistant` lines are read, so there is no compaction notice, file chip, trailing `.modelChanged` or checklist. The
-first user line, the subagent's prompt, opens a user turn; tool calls, results and the final text follow as in a
-session (spike Q13 §3). The URL may be a raw `output_file` path when that was not a link; a file that can't be read
+`assistant` lines are read, so there is no compaction notice, file chip or checklist. Tool calls, results and texts
+follow as in a session (spike Q13 §3). What the user never wrote doesn't look as if they had:
+
+- **The prompt**, the first user line, is a `.brief` line from "the main conversation" and opens an agent turn.
+- **The report** is often the `message` of a `SubagentHandback` call (six of seven saved transcripts, 88 of the 153
+  from `sdk-cli`, December 2026), mostly with no text before it. As a call it would fold into the work line, so the
+  reader makes it a reply and drops its result. It ends its turn: some subagents add a line such as "I sent the
+  report", and in Answers only the turn's last text would hide the report. An empty one stays a call.
+- **A later message** from the agent that started it is a meta line whose `origin.kind` is `coordinator`. It is a
+  `.received` line and begins a turn, so the time between isn't counted as work. The CLI's first line and its closing
+  "Address this before completing your current task." are left out. Other meta lines are the CLI's own reminders.
+
+Codex's `thread/turns/list` gives a subagent's thread without its prompt, and its report is an `agentMessage`.
+
+The URL may be a raw `output_file` path when that was not a link; a file that can't be read
 throws `transcriptUnreadable` with its name, and a `.log` output throws `noTranscript`, since a log is plain text
 Shuttle tails itself.
 
@@ -3778,9 +3790,23 @@ Elements need only `task_id` for the same reason: a task dropped from the list w
 A subagent's own `assistant`, `user` and `stream_event` lines come through the main stream, marked by a non-null
 `parent_tool_use_id`. Shuttle skips them: they are not Claude's reply, and one arriving after `result` would open a
 turn the CLI never started. A subagent's `message_start` would also take over the open streamed message, so its
-`stream_event`s are dropped at decoding, before the mapper sees them. A later plan may show them nested. Only their
-tool calls and results are read, to know [whose call of the checklist](#the-checklist-tool) it is and for commits and pushes
-(see [Git in the work line](#git-in-the-work-line)).
+`stream_event`s are dropped at decoding, before the mapper sees them. A later plan may show them nested. Only three
+things are read: their tool calls and results, to know [whose call of the checklist](#the-checklist-tool) it is and for
+commits and pushes (see [Git in the work line](#git-in-the-work-line)), and [the model](#a-subagents-model).
+
+## A subagent's model
+
+`TaskItem.model` is the id of the model that really ran, saved with the row; the interface names it through the catalog
+(`EngineCatalog.modelName(for:)`, `namesModels(from:)`), else shows the id.
+
+- **Claude** has no model in `task_started`, and the transcript's `.meta.json` holds what was asked for ("opus",
+  "inherit" or nothing), so neither is used. Each of the subagent's `assistant` lines has `message.model`, matched to the
+  task by `parent_tool_use_id`; `<synthetic>` is the CLI's stand-in and doesn't count. A background launch names it
+  sooner, in the Agent result's `resolvedModel`, which counts only until a line says otherwise. It goes out as
+  `.taskProgress` once, and again only when it changes. A subagent's own subagent has no row, so its model is dropped.
+- **Codex** has `model` on the `subAgentActivity` item that starts the subagent.
+- **Rows saved before December 31, 2026** have none. A Claude transcript ends in `.modelChanged`, which the detail's
+  header then shows.
 
 ## Foreground agent start time
 
@@ -4802,7 +4828,8 @@ Design: `docs/superpowers/specs/2026-12-28-run-commands-design.md`.
 (foreground commands and subagent-owned commands never do, foreground subagents do), so the view filters nothing.
 Running rows sort by start and finished rows by end (falling back to start), newest first; a row with no date sorts
 last, and append order breaks ties, so rows without dates read newest first too. A task with an empty description is
-titled by its kind ("Command", "Subagent", "Task"), which also names its stop button. A running card shows Stop
+titled by its kind ("Command", "Subagent", "Task"), which also names its stop button. A subagent's row has
+[its model](#a-subagents-model): in the running card's line, and under a finished row's title. A running card shows Stop
 only when the panel's `canStop` (the engine's `canStopTasks`) and the row's own `canStop` are both true, so an engine
 that can't stop its tasks, or only some of them, needs no change here.
 
@@ -4860,11 +4887,11 @@ by it: a task or path opened again gets a new loader and new diff rows, never th
 
 `DetailPanel` draws one header, 52 pt high like Activity's, for the entry on top: Back, the title with one line under
 it, and Close, which closes every detail in the stack.
-A task's line is its status, with "Refresh" beside Close when its loader
-offers it; a file's is its path, "New file" and the line counts. The entries' views lie on each other and stay alive, so
-Back returns to the same place in a transcript. The covered ones are transparent, disabled and hidden from VoiceOver, and
-their loaders go on as when they are in view. The panel keeps one loader per entry (`Loaders`), since the output and the
-header's Refresh both need it, and drops it with its entry.
+A task's line is its status and, for a subagent, [its model](#a-subagents-model), with "Refresh" beside Close when its
+loader offers it; a file's is its path, "New file" and the line counts. The entries' views lie on each other and stay
+alive, so Back returns to the same place in a transcript. The covered ones are transparent, disabled and hidden from
+VoiceOver, and their loaders go on as when they are in view. The panel keeps one loader per entry (`Loaders`), since
+the output and the header's Refresh both need it, and drops it with its entry.
 
 `TaskOutputPanel` shows one task's output. `TaskOutputLoader` does the reading so tests can drive it without hosting a
 window. A log is read once, then again every second while `isRunning()` is true, and its last read comes after
@@ -4884,7 +4911,7 @@ the view's `.task`, so it ends when the detail closes or the session changes.
   again when they return to the end.
 - **Transcript** (`.transcript`, a file, or `.conversation`, the agent's own id): `loadTranscript` returns a
   read-only `SessionController` (closed from the start, no composer) and
-  the panel shows it in a `ThreadView` in Full density, whose changed files are pushed on top of it.
+  the panel shows it in a `ThreadView` with the main thread's density, whose changed files are pushed on top of it.
   It is never read on a timer. It is read when the detail opens, when the row's output changes and once when the task
   ends: `TaskOutputLoader.source` holds the output and whether the task runs, and `.task(id:)` runs the loader again
   when it changes. A reload with new items swaps the controller, and `ThreadView` then starts again at the end, so

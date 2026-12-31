@@ -237,7 +237,7 @@ import Testing
         peer["isSidechain"] = true
         let entries = ClaudeHistoryReader.transcriptEntries(from: try Self.lines([prompt, peer]))
         let origins = entries.compactMap { if case .event(.turnStarted(let origin)) = $0 { origin } else { nil } }
-        #expect(origins == [.user])
+        #expect(origins == [.agent])
     }
 
     // MARK: - Checklist at load

@@ -572,7 +572,8 @@ struct CodexEventMapper {
             return [
                 row,
                 .taskStarted(TaskSnapshot(id: child, kind: .subagent, description: name, toolCallID: id,
-                                          startedAt: started, isBackground: true, canStop: false)),
+                                          startedAt: started, isBackground: true, canStop: false,
+                                          model: item["model"]?.stringValue)),
                 .taskProgress(TaskProgress(id: child, activity: nil, output: .conversation(child))),
             ]
         case "completed":

@@ -24,8 +24,9 @@ enum ClaudeWireEvent {
     /// A message another session or a subagent sent, which the CLI repeats as it hands it to the model.
     case peerMessage(WirePeerMessage)
     case peerMessageHeld(WirePeerHold)
-    /// A subagent's own tool calls and their results; nothing else of its lines is kept.
-    case subagentTools(parent: String?, calls: [WireContentBlock], results: WireToolResults?)
+    /// A subagent's own tool calls, and the model that wrote the line; nothing else of its replies is kept.
+    case subagentReply(parent: String?, model: String?, calls: [WireContentBlock])
+    case subagentResults(parent: String?, WireToolResults)
     case result(WireResult)
     case rateLimit([WireRateLimitWindow], writtenAt: Date?)
     case controlResponse(requestID: String, reply: ClaudeControlReply)
@@ -82,7 +83,7 @@ enum ClaudeWireEvent {
             default: return nil
             }
         case "assistant":
-            if head.isSubagentLine { return subagentCalls(line, of: head.parent, decoder) }
+            if head.isSubagentLine { return subagentReply(line, of: head.parent, decoder) }
             guard let wire = try? decoder.decode(WireAssistantLine.self, from: line) else { return nil }
             if let output = wire.commandOutput { return .commandOutput(id: output.id, text: output.text) }
             return .assistant(wire.message, thinkingDurationMs: wire.thinking_duration_ms, updates: wire.updates)
@@ -141,16 +142,17 @@ enum ClaudeWireEvent {
         }
     }
 
-    private static func subagentCalls(_ line: Data, of parent: String?, _ decoder: JSONDecoder) -> ClaudeWireEvent? {
+    private static func subagentReply(_ line: Data, of parent: String?, _ decoder: JSONDecoder) -> ClaudeWireEvent? {
         guard let wire = try? decoder.decode(WireAssistantLine.self, from: line) else { return nil }
         let calls = wire.message.content.filter { $0.type == "tool_use" }
-        return calls.isEmpty ? nil : .subagentTools(parent: parent, calls: calls, results: nil)
+        let model = wire.message.model.flatMap { $0.isEmpty || $0 == "<synthetic>" ? nil : $0 }
+        return calls.isEmpty && model == nil ? nil : .subagentReply(parent: parent, model: model, calls: calls)
     }
 
     private static func subagentResults(_ line: Data, of parent: String?, _ decoder: JSONDecoder) -> ClaudeWireEvent? {
         guard let wire = try? decoder.decode(WireUserLine.self, from: line) else { return nil }
         let results = wire.toolResults
-        return results.results.isEmpty ? nil : .subagentTools(parent: parent, calls: [], results: results)
+        return results.results.isEmpty ? nil : .subagentResults(parent: parent, results)
     }
 }
 

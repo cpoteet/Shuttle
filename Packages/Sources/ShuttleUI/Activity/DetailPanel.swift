@@ -4,6 +4,7 @@ import SwiftUI
 // See docs/notes/implementation-notes.md#detail-panel
 public struct DetailPanel: View {
     private let details: PanelDetails
+    private let density: ThreadDensity
     private let currentTask: (String) -> TaskItem?
     private let loadTranscript: (TaskOutput) async -> SessionController?
     private let sideChat: SideChatPanel?
@@ -12,10 +13,12 @@ public struct DetailPanel: View {
     @State private var last = LastEntries()
 
     /// `currentTask` reads a task's row as it stands, nil once it is gone.
-    public init(details: PanelDetails, currentTask: @escaping (String) -> TaskItem?,
+    public init(details: PanelDetails, density: ThreadDensity = .defaultValue,
+                currentTask: @escaping (String) -> TaskItem?,
                 loadTranscript: @escaping (TaskOutput) async -> SessionController?, sideChat: SideChatPanel? = nil,
                 onClose: @escaping () -> Void) {
         self.details = details
+        self.density = density
         self.sideChat = sideChat
         self.currentTask = currentTask
         self.loadTranscript = loadTranscript
@@ -49,7 +52,7 @@ public struct DetailPanel: View {
     private func content(_ entry: PanelDetails.Entry) -> some View {
         switch entry.detail {
         case .task(let task):
-            TaskOutputPanel(loader: loader(of: task, in: entry)) { change, folder in
+            TaskOutputPanel(loader: loader(of: task, in: entry), density: density) { change, folder in
                 details.push(.file(change, folder: folder))
             }
         case .file(let change, _):
@@ -77,7 +80,7 @@ public struct DetailPanel: View {
                 title(of: entry.detail)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                line(of: entry.detail)
+                line(of: entry)
                     .font(.system(size: TypeSize.small))
                     .foregroundStyle(ActivityPalette.secondary)
                     .lineLimit(1)
@@ -141,10 +144,12 @@ public struct DetailPanel: View {
     }
 
     @ViewBuilder
-    private func line(of detail: PanelDetail) -> some View {
-        switch detail {
+    private func line(of entry: PanelDetails.Entry) -> some View {
+        switch entry.detail {
         case .task(let task):
-            TaskStatusLine(task: task, currentTask: { currentTask(task.id) })
+            let loader = loader(of: task, in: entry)
+            TaskStatusLine(task: task, currentTask: { currentTask(task.id) },
+                           transcriptModel: { loader.transcriptModel })
         case .file(let change, let folder):
             HStack(spacing: 8) {
                 Text(verbatim: FilePaths.display(change.path, in: folder))

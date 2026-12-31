@@ -33,6 +33,28 @@ nonisolated enum TaskTitle {
     }
 }
 
+extension TaskTitle {
+    static func subagentLine(of task: TaskItem, catalog: EngineCatalog) -> String {
+        ["Subagent", task.model.map(catalog.modelName(for:)), task.activity].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    /// Under a finished subagent's title.
+    static func modelLine(of task: TaskItem, catalog: EngineCatalog) -> String? {
+        task.kind == .subagent ? task.model.map(catalog.modelName(for:)) : nil
+    }
+}
+
+extension EnvironmentValues {
+    /// Names the models subagents report.
+    @Entry var modelCatalog = EngineCatalog.empty
+}
+
+extension View {
+    public func namesModels(from catalog: EngineCatalog) -> some View {
+        environment(\.modelCatalog, catalog)
+    }
+}
+
 struct TaskSections: View {
     let groups: ActivityTaskGroups
     let reportsTasks: Bool
@@ -106,6 +128,7 @@ struct RunningTaskCard: View {
     let onOpen: (TaskItem) -> Void
 
     @State private var tail: [String] = []
+    @Environment(\.modelCatalog) private var catalog
 
     private var title: String { TaskTitle.of(task) }
 
@@ -166,7 +189,7 @@ struct RunningTaskCard: View {
     @ViewBuilder
     private var detail: some View {
         if task.kind == .subagent {
-            Text(verbatim: task.activity.map { "Subagent · \($0)" } ?? "Subagent")
+            Text(verbatim: TaskTitle.subagentLine(of: task, catalog: catalog))
                 .font(.system(size: TypeSize.small))
                 .foregroundStyle(ActivityPalette.secondary)
                 .lineLimit(2)
@@ -226,6 +249,7 @@ struct FinishedTaskRow: View {
     let onOpen: (TaskItem) -> Void
 
     @State private var isHovered = false
+    @Environment(\.modelCatalog) private var catalog
 
     private var duration: String? {
         guard let startedAt = task.startedAt, let endedAt = task.endedAt else { return nil }
@@ -245,12 +269,19 @@ struct FinishedTaskRow: View {
     private var row: some View {
         HStack(spacing: 10) {
             TaskStatusDot(status: task.status)
-            Text(verbatim: TaskTitle.of(task))
-                .font(.system(size: TypeSize.body))
-                .foregroundStyle(ActivityPalette.text)
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(verbatim: TaskTitle.of(task))
+                    .font(.system(size: TypeSize.body))
+                    .foregroundStyle(ActivityPalette.text)
+                if let model = TaskTitle.modelLine(of: task, catalog: catalog) {
+                    Text(verbatim: model)
+                        .font(.system(size: TypeSize.small))
+                        .foregroundStyle(ActivityPalette.secondary)
+                }
+            }
+            .lineLimit(1)
+            .truncationMode(.tail)
+            .frame(maxWidth: .infinity, alignment: .leading)
             if let duration {
                 Text(verbatim: duration)
                     .font(.system(size: TypeSize.small).monospacedDigit())

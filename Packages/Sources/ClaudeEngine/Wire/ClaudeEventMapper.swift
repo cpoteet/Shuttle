@@ -53,6 +53,8 @@ struct ClaudeEventMapper {
     private var subagentCalls: [String: WireContentBlock] = [:]
     /// A subagent's own subagents: the call that started each, to the call that started its parent.
     private var subagentParents: [String: String] = [:]
+    /// The model each shown subagent runs, by its task id.
+    private var subagentModels: [String: String] = [:]
 
     // See docs/notes/implementation-notes.md#the-checklist-tool
     private var checklist = ClaudeChecklist()
@@ -296,7 +298,7 @@ struct ClaudeEventMapper {
             let isPlain = line.results.count == 1 && line.results.first?.isError == false
             let scheduled = isPlain ? schedule.called(tool, result: line.toolUseResult) : []
             return toolResults(line).map { lines[$0.toolCallID].map(EngineEvent.sessionLine) ?? .toolResult($0) }
-                + blocks + backgroundOutput(line) + move + scheduled
+                + blocks + backgroundOutput(line) + launchedModel(line) + move + scheduled
 
         case let .peerMessage(message):
             let lines = received(message.origin, text: message.text, id: message.uuid, at: message.timestamp ?? Date())
@@ -306,16 +308,19 @@ struct ClaudeEventMapper {
         case let .peerMessageHeld(hold):
             return [.sessionLine(peers.held(hold))]
 
-        case let .subagentTools(parent, calls, results):
+        case let .subagentReply(parent, model, calls):
             for call in calls {
                 guard let id = call.id, let name = call.name else { continue }
                 subagentCalls[id] = call
                 if ClaudeTools.agentTools.contains(name) { subagentParents[id] = parent }
             }
-            return (results?.results ?? []).compactMap { wire in
+            return subagentModel(model, startedBy: parent)
+
+        case let .subagentResults(parent, results):
+            return results.results.compactMap { wire in
                 guard let call = subagentCalls.removeValue(forKey: wire.toolUseID), let name = call.name else { return nil }
                 let actions = ClaudeTools.gitActions(toolName: name, input: call.input, wire: wire,
-                                                     result: results?.toolUseResult)
+                                                     result: results.toolUseResult)
                 guard let parent, !actions.isEmpty else { return nil }
                 return .gitActions(toolCallID: ClaudeTools.root(of: parent, in: subagentParents), actions)
             }
@@ -460,6 +465,21 @@ struct ClaudeEventMapper {
         }
         if let output { outputs[taskID] = output }
         return [.taskProgress(TaskProgress(id: taskID, activity: activity, output: output))]
+    }
+
+    // See docs/notes/implementation-notes.md#a-subagents-model
+    private mutating func subagentModel(_ model: String?, startedBy call: String?) -> [EngineEvent] {
+        guard let model, let taskID = call.flatMap({ taskIDsByToolUse[$0] }), startedTaskKinds[taskID] == .subagent,
+              subagentModels[taskID] != model else { return [] }
+        subagentModels[taskID] = model
+        return [.taskProgress(TaskProgress(id: taskID, activity: nil, output: nil, model: model))]
+    }
+
+    /// The launch names the model before the subagent has said anything.
+    private mutating func launchedModel(_ line: WireToolResults) -> [EngineEvent] {
+        guard line.results.count == 1, let call = line.results.first?.toolUseID,
+              let taskID = taskIDsByToolUse[call], subagentModels[taskID] == nil else { return [] }
+        return subagentModel(line.toolUseResult?["resolvedModel"]?.stringValue, startedBy: call)
     }
 
     /// A background command's log path, which its Bash tool result names.

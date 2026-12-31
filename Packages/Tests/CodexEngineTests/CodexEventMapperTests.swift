@@ -161,6 +161,7 @@ import Testing
         let task = try #require(run.events.compactMap(\.taskStarted).first)
         #expect(task.id == child && task.kind == .subagent && task.description == "child")
         #expect(!task.canStop)
+        #expect(task.model == "gpt-6-luna")
         let progress = run.events.compactMap(\.taskProgress).filter { $0.id == child }
         #expect(progress.contains { $0.output == .conversation(child) })
         #expect(progress.compactMap(\.activity) == ["child-ok"])

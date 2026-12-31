@@ -28,6 +28,8 @@ struct ClaudeHistoryReader {
     /// A transcript is a subagent's file: its lines are all sidechain, and it has no compaction, chips or checklist.
     private enum Mode { case session, transcript }
 
+    private static let mainAgentName = "the main conversation"
+
     private let mode: Mode
     private var mapper: ClaudeEventMapper
     /// Who started this session, for a brief that doesn't say.
@@ -37,6 +39,8 @@ struct ClaudeHistoryReader {
     private var toolChecklist: Checklist?
     private var entries: [HistoryEntry] = []
     private var openTurn: OpenTurn?
+    /// The calls that handed back a report, which show as replies.
+    private var reports: Set<String> = []
     /// Ids of messages whose usage has been counted, in any turn.
     private var countedMessages: Set<String> = []
     private var compactionHeld = false
@@ -93,6 +97,7 @@ struct ClaudeHistoryReader {
     static func transcriptEntries(from data: Data) -> [HistoryEntry] {
         var reader = ClaudeHistoryReader(mode: .transcript, replaysChecklist: false)
         reader.readAll(data)
+        if let model = reader.lastModel { reader.entries.append(.event(.modelChanged(model))) }
         return reader.entries
     }
 
@@ -210,6 +215,7 @@ struct ClaudeHistoryReader {
 
     private mutating func read(_ data: Data) {
         guard let head = try? decoder.decode(HistoryLine.self, from: data) else { return }
+        if mode == .transcript, let text = head.mainAgentMessage { return mainAgentSaid(text, kind: .received, in: head) }
         guard !head.isMeta || head.isPeerMessage, mode == .transcript || !head.isSidechain else { return }
         if let id = head.uuid, rewound.contains(id) { return }
         guard mode == .session || head.type == "user" || head.type == "assistant" else { return }
@@ -219,6 +225,8 @@ struct ClaudeHistoryReader {
             let line = Self.classify(head, acceptsSidechain: mode == .transcript)
             let news = mapper.sessionLines(in: line.reminders, id: head.uuid, at: head.timestamp)
             switch line.kind {
+            case .message(let text, _) where mode == .transcript && entries.isEmpty && head.media.isEmpty:
+                mainAgentSaid(text, kind: .brief, in: head)
             case .message(let text, let isCommand):
                 let id = head.uuid.flatMap(UUID.init(uuidString:)) ?? UUID()
                 closeTurn(before: news)
@@ -256,11 +264,14 @@ struct ClaudeHistoryReader {
             }
         case "assistant":
             if let model = head.assistantModel { lastModel = model }
+            let known = reports.count
             mapThroughMapper(data, at: head.timestamp)
             if !head.isSyntheticAssistant { count(head.assistantUsage, of: head.assistantMessageID) }
             openTurn?.hasReply = head.endsReply
             checklist?.noteCalls(in: data)
             note(head.timestamp)
+            // What it says after its report would hide it in Answers only.
+            if reports.count > known { closeTurn() }
         case "system" where head.subtype == "compact_boundary":
             compactionHeld = true
         case "system" where head.subtype == "local_command":
@@ -320,10 +331,12 @@ struct ClaudeHistoryReader {
     private mutating func mapThroughMapper(_ line: Data, at timestamp: Date?) {
         let mapped = mapper.map(line: line)
         noteChecklist(in: mapped, at: timestamp)
-        let events = mapped.filter {
-            switch $0 {
-            case .assistantText, .thinking, .toolCall, .toolResult, .sessionLine, .permissionDenied: true
-            default: false
+        let events = mapped.compactMap { event -> EngineEvent? in
+            switch event {
+            case .toolCall(let call): report(in: call) ?? event
+            case .toolResult(let result): reports.contains(result.toolCallID) ? nil : event
+            case .assistantText, .thinking, .sessionLine, .permissionDenied: event
+            default: nil
             }
         }
         guard !events.isEmpty else { return }
@@ -331,6 +344,19 @@ struct ClaudeHistoryReader {
         releaseCompaction()
         entries += events.map(HistoryEntry.event)
         chipTarget = nil
+    }
+
+    private mutating func report(in call: ToolCall) -> EngineEvent? {
+        guard mode == .transcript, call.name == ClaudeTools.handbackTool, let text = call.input,
+              !text.allSatisfy(\.isWhitespace) else { return nil }
+        reports.insert(call.id)
+        return .assistantText(messageID: call.id, text: text)
+    }
+
+    private mutating func mainAgentSaid(_ text: String, kind: SessionLine.Kind, in line: HistoryLine) {
+        closeTurn(before: [SessionLine(id: (line.uuid ?? UUID().uuidString).lowercased(), kind: kind,
+                                       name: Self.mainAgentName, text: text, at: line.timestamp)])
+        startTurn(.agent, at: line.timestamp)
     }
 
     private mutating func add(_ lines: [SessionLine]) {
@@ -613,6 +639,8 @@ private struct HistoryLine: Decodable {
     /// Written by the app that runs the CLI, never by the user.
     let isFromHost: Bool
     let userText: String?
+    /// What the agent that started a subagent wrote to it later, without the words the CLI puts around it.
+    let mainAgentMessage: String?
     let media: [Media]
     let hasToolResult: Bool
     let systemContent: String?
@@ -645,6 +673,9 @@ private struct HistoryLine: Decodable {
         systemContent = type == "system" ? container.lenient(String.self, forKey: .content) : nil
         let message = type == "user" ? container.lenient(Message.self, forKey: .message) : nil
         userText = message?.text
+        let isMainAgents = isSidechain && isMeta && type == "user"
+            && container.lenient(PeerOrigin.self, forKey: .origin)?.kind == "coordinator"
+        mainAgentMessage = isMainAgents ? message?.text.map(Self.withoutFrame) : nil
         media = message?.media ?? []
         hasToolResult = message?.hasToolResult ?? false
         let attached = type == "attachment" ? container.lenient(Attached.self, forKey: .attachment) : nil
@@ -660,6 +691,16 @@ private struct HistoryLine: Decodable {
     enum CodingKeys: String, CodingKey {
         case type, subtype, uuid, timestamp, isSidechain, isMeta, isCompactSummary, turnOrigin, origin, content, message
         case attachment, cwd
+    }
+
+    private static func withoutFrame(_ text: String) -> String {
+        var text = text[...]
+        if text.hasPrefix("The coordinator sent a message"), let end = text.firstIndex(of: "\n") {
+            text = text[text.index(after: end)...]
+        }
+        let closing = "Address this before completing your current task."
+        if text.hasSuffix(closing) { text = text.dropLast(closing.count) }
+        return text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     /// An image or document block; its data is decoded only when the reader builds the attachment.

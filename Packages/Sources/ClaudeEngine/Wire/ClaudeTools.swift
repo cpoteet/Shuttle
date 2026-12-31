@@ -23,6 +23,8 @@ enum ClaudeTools {
     static let checklistTools: Set<String> = ["TaskCreate", "TaskUpdate", "TaskGet", "TaskList"]
 
     static let agentTools: Set<String> = ["Agent", "Task"]
+    /// A subagent's own, which sends its report to the agent that started it.
+    static let handbackTool = "SubagentHandback"
 
     /// The session's own call above a subagent's; `parents` maps a subagent's call to the one that started it.
     static func root(of call: String, in parents: [String: String]) -> String {
@@ -57,6 +59,8 @@ enum ClaudeTools {
         case _ where agentTools.contains(name):
             return ToolCall(id: id, name: name, kind: .subagent, summary: string("description") ?? name,
                             input: input?["prompt"]?.stringValue)
+        case handbackTool:
+            return ToolCall(id: id, name: name, kind: .other, summary: name, input: string("message"))
         case "SendUserFile":
             return ToolCall(id: id, name: name, kind: .sentFiles, summary: string("caption") ?? name,
                             input: prettyJSON(input))

@@ -82,6 +82,19 @@ struct ActivityContractTests {
         #expect(model.tasks[0].canStop)
     }
 
+    @Test @MainActor func aSubagentsModelComesWithTheStartOrLater() throws {
+        let model = SessionModel()
+        model.apply(.taskStarted(TaskSnapshot(id: "t1", kind: .subagent, description: "", toolCallID: nil,
+                                              startedAt: nil, model: "one")))
+        model.apply(.runningTasks([TaskSnapshot(id: "t1", kind: .subagent, description: "", toolCallID: nil,
+                                                startedAt: nil)]))
+        model.apply(.taskProgress(TaskProgress(id: "t1", activity: "Reading", output: nil)))
+        #expect(model.tasks[0].model == "one")
+        model.apply(.taskProgress(TaskProgress(id: "t1", activity: nil, output: nil, model: "two")))
+        #expect(model.tasks[0].model == "two" && model.tasks[0].activity == "Reading")
+        #expect(try JSONDecoder().decode([TaskItem].self, from: JSONEncoder().encode(model.tasks)) == model.tasks)
+    }
+
     @Test func taskItemDecodesTheSavedFormat() throws {
         let json = #"""
         [

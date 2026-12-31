@@ -18,3 +18,9 @@ day.
 When you ask for something that takes a few steps, the agent now writes them down first and ticks them off in the
 Activity panel as it goes. This works with Claude Code and Codex, also in the sessions you already have. Quick questions
 stay without one.
+
+## See what a subagent did, and which model it ran
+
+A subagent's thread now looks like the main one: its steps fold into a line you can open, and its report reads as a
+normal reply. It follows your "Show tool activity" setting too. The model it runs is shown in the Activity panel and at
+the top of its thread.

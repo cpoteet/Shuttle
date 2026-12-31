@@ -66,6 +66,35 @@ import Testing
         #expect(count > 0, "\(fixture) has no task lines for \(id)")
     }
 
+    // MARK: - Models
+
+    @Test(arguments: ["claude-background-subagent", "claude-foreground-subagent", "claude-stop-task-agent",
+                      "claude-p5-stop-foreground-agent", "claude-p5-subagent-nested-background-bash"])
+    func aSubagentsModelIsReportedOnce(_ fixture: String) throws {
+        let events = try replay(fixture)
+        let models = events.compactMap { if case .taskProgress(let progress) = $0 { progress.model } else { nil } }
+        #expect(models == ["claude-haiku-5-5"])
+        #expect(rows(after: events).filter { $0.kind == .subagent }.map(\.model) == ["claude-haiku-5-5"])
+    }
+
+    @Test func aBackgroundSubagentsModelComesWithItsLaunch() throws {
+        let lines = try FixtureLine.lines("claude-background-subagent")
+        #expect(rows(after: replay(Array(lines.prefix(9)))).map(\.model) == ["claude-haiku-5-5"])
+    }
+
+    @Test func theModelThatRunsWinsAndAStandInDoesNot() throws {
+        func said(by model: String) -> Data {
+            Data((#"{"type":"assistant","parent_tool_use_id":"t1","message":{"id":"m","model":"\#(model)","#
+                + #""content":[{"type":"text","text":"Hi"}]}}"#).utf8)
+        }
+        let start = Data((#"{"type":"system","subtype":"task_started","task_id":"a1","tool_use_id":"t1","#
+            + #""description":"Look","task_type":"local_agent","is_backgrounded":true}"#).utf8)
+        let events = replay([start, said(by: "claude-opus-5-6"), said(by: "<synthetic>"), said(by: "claude-opus-5-6"),
+                             said(by: "claude-sonnet-5-6")])
+        #expect(progress("a1", in: events).compactMap(\.progress.model) == ["claude-opus-5-6", "claude-sonnet-5-6"])
+        #expect(rows(after: events).first?.model == "claude-sonnet-5-6")
+    }
+
     // MARK: - Rows
 
     @Test func foregroundCommandEventsEmitNothing() throws {

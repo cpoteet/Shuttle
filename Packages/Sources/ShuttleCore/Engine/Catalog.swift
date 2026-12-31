@@ -133,6 +133,9 @@ public struct EngineCatalog: Sendable, Equatable {
             .max { ($0.resolvedID?.count ?? 0) < ($1.resolvedID?.count ?? 0) }
     }
 
+    /// What a reported model is called; the id itself when the catalog doesn't have it.
+    public func modelName(for id: String) -> String { model(matching: id)?.displayName ?? id }
+
     /// As the user may say it: an id, or the name it is shown by.
     func model(named name: String) -> ModelOption? {
         if let known = model(matching: name) { return known }

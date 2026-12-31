@@ -16,9 +16,11 @@ public struct TaskSnapshot: Sendable, Equatable {
     public let isBackground: Bool
     /// False when the engine has no way to stop this task on its own.
     public let canStop: Bool
+    /// The model a subagent runs, by the id its agent reports.
+    public let model: String?
 
     public init(id: String, kind: TaskKind, description: String, toolCallID: String?, startedAt: Date?,
-                isBackground: Bool = true, canStop: Bool = true) {
+                isBackground: Bool = true, canStop: Bool = true, model: String? = nil) {
         self.id = id
         self.kind = kind
         self.description = description
@@ -26,6 +28,7 @@ public struct TaskSnapshot: Sendable, Equatable {
         self.startedAt = startedAt
         self.isBackground = isBackground
         self.canStop = canStop
+        self.model = model
     }
 }
 
@@ -41,11 +44,13 @@ public struct TaskProgress: Sendable, Equatable {
     public let id: String
     public let activity: String?
     public let output: TaskOutput?
+    public let model: String?
 
-    public init(id: String, activity: String?, output: TaskOutput?) {
+    public init(id: String, activity: String?, output: TaskOutput?, model: String? = nil) {
         self.id = id
         self.activity = activity
         self.output = output
+        self.model = model
     }
 }
 

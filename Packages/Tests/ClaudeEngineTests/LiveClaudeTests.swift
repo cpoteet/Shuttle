@@ -334,6 +334,21 @@ import UniformTypeIdentifiers
                 // The word alone: a reply that only quotes the prompt holds it too.
                 return !isRunning && texts.values.contains { $0.lowercased().filter(\.isLetter) == "pong" }
             }, "the subagent's word never reached the thread; first reply: \(turn.reply.suffix(200))")
+
+            let progress = log.events.compactMap { event -> TaskProgress? in
+                if case .taskProgress(let progress) = event, progress.id == task.id { progress } else { nil }
+            }
+            let model = try #require(progress.compactMap(\.model).last, "no model for the subagent")
+            #expect(model.hasPrefix("claude-"))
+            let output = try #require(progress.compactMap(\.output).last, "no transcript for the subagent")
+            let entries = try await ClaudeEngine().transcript(output)
+            #expect(entries.contains(.event(.modelChanged(model))))
+            #expect(entries.contains {
+                if case .event(.sessionLine(let line)) = $0 { line.kind == .brief && line.text.contains("pong") } else { false }
+            }, "the transcript has no brief")
+            #expect(entries.contains {
+                if case .event(.assistantText(_, let text)) = $0 { text.lowercased().contains("pong") } else { false }
+            }, "the transcript has no report")
         }
     }
 

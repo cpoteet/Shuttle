@@ -105,7 +105,7 @@ feature is tested on sessions recorded from older versions and nothing looks at 
 | Changed files card: what a command changed (`CLAUDE_CODE_BASH_EDIT_DIFF`, `bashEditDiff`) | | `aCommandsChangesAreReported` |
 | Work line: commits, merges and pushes | | `aCommitAndPushAreReported`, a subagent's: `aSubagentsCommitIsReported` |
 | Background tasks: start, finish, stop, quit | | `backgroundTaskEndToEnd`, `stopTaskEndsABackgroundCommand`, `terminateNowStopsClaudeAndItsBackgroundCommand` |
-| Subagents | | `subagentRunsAsATask` |
+| Subagents: the task, its model (`message.model`, `resolvedModel`), and the brief and report in its transcript (`SubagentHandback`, when the CLI uses it) | | `subagentRunsAsATask` |
 | Scheduled tasks keep their session open (the `Stop` hook's `session_crons`, `session_cron_list` in the `initialize` reply) | `aNewSessionTakesEveryControlBeforeAMessage` (that `initialize` with the hook is taken) | `aScheduledRunOutlivesTheIdleLimit` |
 | Checklist (`update_checklist`, Shuttle's own tool): offered in every session, loaded from the start (`anthropic/alwaysLoad`), and used unasked | `shuttlesToolsAreConnected` (that it is offered) | `checklistAppears`, `aSkillWithStepsGetsAChecklist`, `aRequestDoneInOneMessageGetsAChecklist` |
 | Compacting | | `compactKeepsTheSessionGoing` |
@@ -149,11 +149,13 @@ feature is tested on sessions recorded from older versions and nothing looks at 
 | Message types Shuttle doesn't know | Drift record, as you work | |
 | Open in Claude Desktop: not checked, since the link belongs to the desktop app and would add a thread to it | | |
 
-Recorded only: thinking blocks, progress updates (`narration_block_indexes`; on saved lines `staysIfReplyIsCut` and
-`thinkingDisplay`, tested with made-up lines), PDF attachments, permission-denied notices (that they name a subagent is tested with
-made-up lines), running a plugin's command, and MCP servers beyond their count. Tested with made-up lines only: the
-notice for servers that failed or need a sign-in, and a switch to another model (`model_fallback`,
-`model_refusal_fallback`, `model_consent_fallback`), which can't be brought about on purpose.
+Recorded only: a later message to a subagent (`origin.kind` `coordinator`, and the words the CLI puts around it;
+tested with made-up lines, checked against 141 saved ones), thinking blocks, progress updates
+(`narration_block_indexes`; on saved lines `staysIfReplyIsCut` and `thinkingDisplay`, tested with made-up lines),
+PDF attachments, permission-denied notices (that they name a subagent is tested with made-up lines), running a
+plugin's command, and MCP servers beyond their count. Tested with made-up lines only: the notice for servers that
+failed or need a sign-in, and a switch to another model (`model_fallback`, `model_refusal_fallback`,
+`model_consent_fallback`), which can't be brought about on purpose.
 
 ### Codex
 
@@ -172,7 +174,7 @@ notice for servers that failed or need a sign-in, and a switch to another model 
 | Changed files card: what a command changed | | `liveCommandChangesAreFound` |
 | Work line: commits, merges and pushes, also from history | | `liveCommitAndPushAreReported`, a subagent's: `liveSubagentCommitIsReported` |
 | Command approvals: allow, and decline with a note | | `noFolderAsksThenSaves`, `noFolderSaveElsewhere` |
-| Approvals from a subagent | | `liveSubagentApproval` |
+| Approvals from a subagent, and the model it runs (`model` on `subAgentActivity`) | | `liveSubagentApproval` |
 | Command approvals: the exact command, and why it asks | Codex schema (`everyFieldOfACommandApprovalIsInTheSchema`) | `liveForcedDeleteSaysWhyItAsks` |
 | File approvals: what an edit would change | | `liveEditCardCarriesTheChange` |
 | Computer use: asking for an app, remembered for the session (needs the ChatGPT app) | Codex schema (`mcpServer/elicitation/request`) | `liveComputerUseAsksOnceForASession` |

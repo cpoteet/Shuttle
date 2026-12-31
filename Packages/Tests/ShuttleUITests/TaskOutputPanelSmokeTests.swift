@@ -791,6 +791,35 @@ import Testing
         #expect(TaskStatusLine.text(of: undated, now: Self.start) == "Running")
     }
 
+    private static let catalog = EngineCatalog(
+        current: [ModelOption(id: "opus", displayName: "Opus 5.6", summary: nil, resolvedID: "claude-opus-5-6",
+                              effortLevels: [], supportsFast: false, isRecommended: false)], more: [], commands: [])
+
+    @Test func aSubagentsStatusLineNamesItsModel() {
+        var agent = Self.task(Self.transcript, kind: .subagent, status: .completed)
+        func text(_ task: TaskItem, transcript: String? = nil) -> String {
+            TaskStatusLine(task: task, currentTask: { nil }, transcriptModel: { transcript })
+                .text(now: Self.start, catalog: Self.catalog)
+        }
+        #expect(text(agent) == "Completed")
+        #expect(text(agent, transcript: "claude-opus-5-6") == "Completed · Opus 5.6")
+        agent.model = "claude-other-1"
+        #expect(text(agent, transcript: "claude-opus-5-6") == "Completed · claude-other-1")
+        var command = Self.task(nil, status: .completed)
+        command.model = "claude-opus-5-6"
+        #expect(text(command) == "Completed")
+    }
+
+    @Test func aSubagentsRowNamesItsModel() {
+        var agent = Self.task(Self.transcript, kind: .subagent)
+        #expect(TaskTitle.subagentLine(of: agent, catalog: Self.catalog) == "Subagent")
+        #expect(TaskTitle.modelLine(of: agent, catalog: Self.catalog) == nil)
+        agent.model = "claude-opus-5-6"
+        agent.activity = "Reading a.swift"
+        #expect(TaskTitle.subagentLine(of: agent, catalog: Self.catalog) == "Subagent · Opus 5.6 · Reading a.swift")
+        #expect(TaskTitle.modelLine(of: agent, catalog: Self.catalog) == "Opus 5.6")
+    }
+
     @Test func statusLineFollowsTheLiveRow() throws {
         let model = SessionModel(now: { Self.start.addingTimeInterval(30) })
         model.apply(.taskStarted(TaskSnapshot(id: "t1", kind: .command, description: "swift test", toolCallID: "b1",

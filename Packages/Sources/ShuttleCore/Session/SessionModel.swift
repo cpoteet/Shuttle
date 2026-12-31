@@ -48,11 +48,13 @@ public struct TaskItem: Sendable, Equatable, Identifiable, Codable {
     public var activity: String?
     public var output: TaskOutput?
     public var canStop: Bool
+    /// The model a subagent runs, by the id its agent reports.
+    public var model: String?
 
     public init(id: String, kind: TaskKind, description: String, status: TaskStatus, toolCallID: String? = nil,
                 startedAt: Date? = nil, endedAt: Date? = nil, outputFile: String? = nil, summary: String? = nil,
                 isBackground: Bool = true, activity: String? = nil, output: TaskOutput? = nil,
-                canStop: Bool = true) {
+                canStop: Bool = true, model: String? = nil) {
         self.id = id
         self.kind = kind
         self.toolCallID = toolCallID
@@ -66,6 +68,7 @@ public struct TaskItem: Sendable, Equatable, Identifiable, Codable {
         self.activity = activity
         self.output = output
         self.canStop = canStop
+        self.model = model
     }
 
     // See docs/notes/implementation-notes.md#task-rows
@@ -84,6 +87,7 @@ public struct TaskItem: Sendable, Equatable, Identifiable, Codable {
         activity = try container.decodeIfPresent(String.self, forKey: .activity)
         output = (try? container.decodeIfPresent(TaskOutput.self, forKey: .output)) ?? nil
         canStop = try container.decodeIfPresent(Bool.self, forKey: .canStop) ?? true
+        model = (try? container.decodeIfPresent(String.self, forKey: .model)) ?? nil
     }
 }
 
@@ -502,6 +506,7 @@ public final class SessionModel {
             var task = tasks[index]
             if let activity = progress.activity { task.activity = activity }
             if let output = progress.output { task.output = output }
+            if let model = progress.model { task.model = model }
             if task != tasks[index] { tasks[index] = task }
 
         case .runningTasks(let snapshots):
@@ -743,12 +748,13 @@ public final class SessionModel {
             if let startedAt = snapshot.startedAt { task.startedAt = startedAt }
             task.isBackground = snapshot.isBackground
             task.canStop = snapshot.canStop
+            if let model = snapshot.model { task.model = model }
             if task != tasks[index] { tasks[index] = task }
         } else {
             taskFirstSeen[snapshot.id] = now()
             tasks.append(TaskItem(id: snapshot.id, kind: snapshot.kind, description: snapshot.description,
                                   status: .running, toolCallID: snapshot.toolCallID, startedAt: snapshot.startedAt,
-                                  isBackground: snapshot.isBackground, canStop: snapshot.canStop))
+                                  isBackground: snapshot.isBackground, canStop: snapshot.canStop, model: snapshot.model))
         }
     }
 }
