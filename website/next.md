@@ -19,6 +19,11 @@ When you ask for something that takes a few steps, the agent now writes them dow
 Activity panel as it goes. This works with Claude Code and Codex, also in the sessions you already have. Quick questions
 stay without one.
 
+## Name your folders, and pick their color
+
+Right-click a folder in the sidebar to give it another name or one of five colors. The folder on your Mac keeps the name
+it has.
+
 ## See what a subagent did, and which model it ran
 
 A subagent's thread now looks like the main one: its steps fold into a line you can open, and its report reads as a

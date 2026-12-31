@@ -46,11 +46,12 @@ public nonisolated struct FolderMenuItems: Sendable, Equatable {
     /// The folder's color in the sidebar, and those of the recent ones that have one.
     public let thread: FolderThread?
     public let recentThreads: [URL: FolderThread]
+    private let recentNames: [URL: String]
     private let isUnsent: Bool
 
     public init(folder: URL, label: String? = nil, place: Place, extraFolders: [URL], recentFolders: [URL],
                 isUnsent: Bool, home: URL = FileManager.default.homeDirectoryForCurrentUser,
-                thread: (URL) -> FolderThread? = { _ in nil }) {
+                thread: (URL) -> FolderThread? = { _ in nil }, chosenName: (URL) -> String? = { _ in nil }) {
         self.folder = folder
         self.label = label
         self.place = place
@@ -62,6 +63,7 @@ public nonisolated struct FolderMenuItems: Sendable, Equatable {
         recent = Array(others.prefix(Self.recentLimit))
         self.thread = thread(folder)
         recentThreads = recent.reduce(into: [:]) { $0[$1] = thread($1) }
+        recentNames = recent.reduce(into: [:]) { $0[$1] = chosenName($1) }
     }
 
     public var name: String {
@@ -98,7 +100,7 @@ public nonisolated struct FolderMenuItems: Sendable, Equatable {
 
     private var recentRows: [Row] {
         recent.isEmpty ? [] : [.divider, .header("Recent")]
-            + recent.map { .choice($0.lastPathComponent, .recent($0)) }
+            + recent.map { .choice(recentNames[$0] ?? $0.lastPathComponent, .recent($0)) }
     }
 
     /// Standardized, with no trailing slash: what "Copy path" puts on the pasteboard.

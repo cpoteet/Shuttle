@@ -106,6 +106,30 @@ final class WorktreeTests {
         #expect(workspace.addProject(main).label == "Shuttle")
     }
 
+    @Test func aChosenNameReplacesAllOfAWorktreeProjects() async throws {
+        let workspace = makeWorkspace()
+        let (ref, _) = try await savedSession(in: beside, workspace)
+        workspace.renameProject(ref.projectID, to: "Shuttle · beside")
+        #expect(workspace.projects.first?.chosenName == nil)
+        workspace.renameProject(ref.projectID, to: "Login")
+        #expect(workspace.projects.map(\.label) == ["Login"])
+        #expect(workspace.folderLabel(of: ref) == "Login")
+        workspace.renameProject(ref.projectID, to: "beside")
+        #expect(workspace.folderLabel(of: ref) == "beside")
+        #expect(makeWorkspace().projects.map(\.label) == ["beside"])
+        workspace.renameProject(ref.projectID, to: "")
+        #expect(workspace.projects.map(\.label) == ["Shuttle · beside"])
+    }
+
+    @Test func aRenamedProjectsSessionInAWorktreeSaysTheChosenName() async throws {
+        let workspace = makeWorkspace()
+        let (ref, controller) = try await savedSession(in: main, workspace)
+        workspace.renameProject(ref.projectID, to: "My app")
+        #expect(workspace.folderLabel(of: ref) == "My app")
+        controller.model.apply(.worktreeChanged(inside))
+        #expect(workspace.folderLabel(of: ref) == "My app · fix-login")
+    }
+
     @Test func projectsSavedEarlierAreToldApartAndRememberedOnceGone() async throws {
         WorkspaceStore(storage: storage).save({
             var state = WorkspaceState()

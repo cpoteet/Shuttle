@@ -95,6 +95,14 @@ struct FolderActionsTests {
                                 recentFolders: [], isUnsent: false).name == "No folder")
     }
 
+    @Test func aRecentFolderHasTheNameItWasGiven() {
+        let items = FolderMenuItems(folder: Self.folder, place: .unchosen, extraFolders: [],
+                                    recentFolders: [Self.other, Self.home], isUnsent: true, home: Self.home,
+                                    chosenName: { $0 == Self.other ? "My app" : nil })
+        #expect(items.rows.suffix(2) == [.choice("My app", .recent(Self.other)),
+                                         .choice("someone", .recent(Self.home))])
+    }
+
     @Test func onlyFoldersInTheSidebarHaveAColor() {
         let own = URL(fileURLWithPath: "/work/own", isDirectory: true)
         let items = FolderMenuItems(folder: Self.folder, place: .folder, extraFolders: [],

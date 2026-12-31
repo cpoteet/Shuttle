@@ -252,6 +252,7 @@ private struct SessionDetail: View {
                 .fadesUnderTitle()
                 .overlay {
                     StartSlot(isStart: isStart, isSessionLeaving: isLeaving, place: workspace.folderPlace(of: ref),
+                              name: workspace.projects.first { $0.id == ref.projectID }?.chosenName,
                               controller: controller, ribbon: ribbon) {
                         openMenu = .folder
                     }
@@ -523,17 +524,19 @@ private struct StartSlot: View {
     let isStart: Bool
     let isSessionLeaving: Bool
     let place: FolderMenuItems.Place
+    let name: String?
     let controller: SessionController
     let ribbon: RibbonOnce
     let onChangeFolder: () -> Void
 
     @State private var isHere: Bool
 
-    init(isStart: Bool, isSessionLeaving: Bool, place: FolderMenuItems.Place, controller: SessionController,
-         ribbon: RibbonOnce, onChangeFolder: @escaping () -> Void) {
+    init(isStart: Bool, isSessionLeaving: Bool, place: FolderMenuItems.Place, name: String?,
+         controller: SessionController, ribbon: RibbonOnce, onChangeFolder: @escaping () -> Void) {
         self.isStart = isStart
         self.isSessionLeaving = isSessionLeaving
         self.place = place
+        self.name = name
         self.controller = controller
         self.ribbon = ribbon
         self.onChangeFolder = onChangeFolder
@@ -543,7 +546,7 @@ private struct StartSlot: View {
     var body: some View {
         Group {
             if isStart || isHere {
-                SessionStart(place: place, folder: controller.request.folder,
+                SessionStart(place: place, folder: controller.request.folder, name: name,
                              agentName: controller.agentName, problem: SessionStart.problem(in: controller.model),
                              ribbon: ribbon, isLeaving: !isStart, counts: !isSessionLeaving,
                              onChangeFolder: onChangeFolder)
@@ -577,7 +580,8 @@ private struct FolderChip: View {
         FolderMenuItems(folder: controller.workFolder, label: workspace.folderLabel(of: ref),
                         place: workspace.folderPlace(of: ref), extraFolders: controller.model.extraFolders,
                         recentFolders: workspace.recentFolders, isUnsent: !workspace.hasSavedHistory(ref),
-                        thread: { workspace.thread(of: $0 == controller.workFolder ? controller.request.folder : $0) })
+                        thread: { workspace.thread(of: $0 == controller.workFolder ? controller.request.folder : $0) },
+                        chosenName: { workspace.chosenName(of: $0) })
     }
 }
 

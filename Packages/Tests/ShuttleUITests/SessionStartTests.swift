@@ -11,6 +11,7 @@ import Testing
 
     @Test func aFolderIsNamedWithItsPath() {
         #expect(SessionStart.title(.folder, folder: folder) == "What should we do in Shuttle?")
+        #expect(SessionStart.title(.folder, folder: folder, name: "My app") == "What should we do in My app?")
         #expect(SessionStart.detail(.folder, folder: folder, agentName: "Claude", home: home) == "~/Code/Shuttle")
     }
 

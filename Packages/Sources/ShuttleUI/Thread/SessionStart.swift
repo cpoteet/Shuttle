@@ -8,6 +8,7 @@ public struct SessionStart: View {
 
     private let place: FolderMenuItems.Place
     private let folder: URL
+    private let name: String?
     private let agentName: String
     private let problem: String?
     private let ribbon: RibbonOnce
@@ -23,10 +24,12 @@ public struct SessionStart: View {
     @Environment(\.startPlacement) private var placement
 
     /// Without `counts`, a ribbon that draws to its end plays again in the next new session.
-    public init(place: FolderMenuItems.Place, folder: URL, agentName: String, problem: String? = nil,
-                ribbon: RibbonOnce, isLeaving: Bool = false, counts: Bool = true, onChangeFolder: @escaping () -> Void) {
+    public init(place: FolderMenuItems.Place, folder: URL, name: String? = nil, agentName: String,
+                problem: String? = nil, ribbon: RibbonOnce, isLeaving: Bool = false, counts: Bool = true,
+                onChangeFolder: @escaping () -> Void) {
         self.place = place
         self.folder = folder
+        self.name = name
         self.agentName = agentName
         self.problem = problem
         self.ribbon = ribbon
@@ -89,7 +92,7 @@ public struct SessionStart: View {
 
     private var greeting: some View {
         VStack(spacing: 8) {
-            Text(verbatim: Self.title(place, folder: folder))
+            Text(verbatim: Self.title(place, folder: folder, name: name))
                 .font(.heading(TypeSize.greeting))
                 .tracking(-0.6)
                 .lineLimit(2)
@@ -124,9 +127,9 @@ public struct SessionStart: View {
         model.lastError ?? (model.hasEnded ? "Session ended." : nil)
     }
 
-    nonisolated static func title(_ place: FolderMenuItems.Place, folder: URL) -> String {
+    nonisolated static func title(_ place: FolderMenuItems.Place, folder: URL, name: String? = nil) -> String {
         switch place {
-        case .folder: "What should we do in \(folder.lastPathComponent)?"
+        case .folder: "What should we do in \(name ?? folder.lastPathComponent)?"
         case .noFolder: "What do you want to work on?"
         case .unchosen: "Where do you want to work?"
         }

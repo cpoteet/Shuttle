@@ -9,6 +9,8 @@ public struct Project: Identifiable, Codable, Equatable, Sendable {
     public var thread: FolderThread?
     /// The repository's main folder, when `folder` is a worktree of it. Kept once the worktree is gone.
     public var mainFolder: URL?
+    /// Set where the chosen name is the folder's own, which a worktree's label otherwise adds to.
+    private var choseOwnName: Bool?
 
     public init(id: UUID = UUID(), folder: URL, name: String, thread: FolderThread? = nil, mainFolder: URL? = nil) {
         self.id = id
@@ -19,7 +21,23 @@ public struct Project: Identifiable, Codable, Equatable, Sendable {
     }
 
     /// What the sidebar calls it; a worktree says whose it is.
-    public var label: String { mainFolder.map { "\($0.lastPathComponent) · \(name)" } ?? name }
+    public var label: String { chosenName ?? ownLabel }
+
+    /// nil while it has the folder's own name.
+    public var chosenName: String? { choseOwnName == true || name != folder.lastPathComponent ? name : nil }
+
+    private var ownLabel: String {
+        let own = folder.lastPathComponent
+        return mainFolder.map { "\($0.lastPathComponent) · \(own)" } ?? own
+    }
+
+    mutating func rename(to name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let own = folder.lastPathComponent
+        let isChosen = !trimmed.isEmpty && trimmed != ownLabel
+        self.name = isChosen ? trimmed : own
+        choseOwnName = isChosen && trimmed == own ? true : nil
+    }
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -28,6 +46,7 @@ public struct Project: Identifiable, Codable, Equatable, Sendable {
         name = try container.decode(String.self, forKey: .name)
         thread = try? container.decodeIfPresent(FolderThread.self, forKey: .thread)
         mainFolder = try? container.decodeIfPresent(URL.self, forKey: .mainFolder)
+        choseOwnName = try? container.decodeIfPresent(Bool.self, forKey: .choseOwnName)
     }
 }
 
@@ -407,6 +426,24 @@ public final class Workspace {
         save()
     }
 
+    // See docs/notes/implementation-notes.md#folder-names
+    public func renameProject(_ id: UUID, to name: String) {
+        changeProject(id) { $0.rename(to: name) }
+    }
+
+    public func setThread(_ thread: FolderThread, of id: UUID) {
+        changeProject(id) { $0.thread = thread }
+    }
+
+    private func changeProject(_ id: UUID, _ change: (inout Project) -> Void) {
+        guard let index = projects.firstIndex(where: { $0.id == id }) else { return }
+        var project = projects[index]
+        change(&project)
+        guard project != projects[index] else { return }
+        projects[index] = project
+        save()
+    }
+
     public func isNoFolder(_ ref: SessionRef) -> Bool { ref.projectID == Project.noFolderID }
 
     public func addProject(_ folder: URL) -> Project {
@@ -583,7 +620,7 @@ public final class Workspace {
         guard project.id != ref.projectID else {
             if folderless.remove(ref.sessionID) != nil { return .switched(ref) }
             return .refused(isNoFolder(ref) ? "This session already has no folder."
-                : "This session is already in \(project.folder.lastPathComponent).")
+                : "This session is already in \(project.chosenName ?? project.folder.lastPathComponent).")
         }
         var settings = settingsForFreshStart(from: ref, in: project.id)
         settings.extraFolders.removeAll { FolderPath.key($0) == FolderPath.key(project.folder) }
@@ -627,20 +664,25 @@ public final class Workspace {
         save()
     }
 
-    /// The color of the project at `folder`; nil when there is none.
     /// What to call the folder the session works in, where that isn't the folder's own name.
     public func folderLabel(of ref: SessionRef) -> String? {
         guard let project = projects.first(where: { $0.id == ref.projectID }) else { return nil }
         let model = controllers[SessionKey(ref)]?.controller.model
         if let worktree = model?.worktree {
-            return "\((project.mainFolder ?? project.folder).lastPathComponent) · \(worktree.lastPathComponent)"
+            let name = project.chosenName ?? (project.mainFolder ?? project.folder).lastPathComponent
+            return "\(name) · \(worktree.lastPathComponent)"
         }
-        return model?.standInFolder == nil && project.mainFolder != nil ? project.label : nil
+        guard model?.standInFolder == nil else { return nil }
+        return project.mainFolder != nil ? project.label : project.chosenName
     }
 
-    public func thread(of folder: URL) -> FolderThread? {
-        projects.first { Self.samePath($0.folder, folder) }?.thread
-    }
+    /// The color of the project at `folder`; nil when there is none.
+    public func thread(of folder: URL) -> FolderThread? { project(at: folder)?.thread }
+
+    /// What the user calls the project at `folder`; nil when that is the folder's own name.
+    public func chosenName(of folder: URL) -> String? { project(at: folder)?.chosenName }
+
+    private func project(at folder: URL) -> Project? { projects.first { Self.samePath($0.folder, folder) } }
 
     /// Per-folder commands when a session in that folder has reported them.
     public func catalog(for engine: EngineID, folder: URL?) -> EngineCatalog {

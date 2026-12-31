@@ -3580,8 +3580,25 @@ would look like an error. No folder is always navy and doesn't count as a use. T
 which saves at once. A thread this version doesn't know counts as none, since a value that failed to decode would lose
 the whole file. An older Shuttle ignores the field, and drops it when it saves.
 
+The folder's menu has the five as a row of marks (a palette `Picker`) under "Color". Their names aren't shown; they are
+there for VoiceOver. A chosen thread is saved in the same place and counts as a use like any other. A menu draws images
+only, so `ThreadMark.image` draws the same curve. Only the icon's five are offered: each has its own color for dark, and
+an older Shuttle would drop a thread it doesn't know.
+
 The mark has the chevron's column. The chevron follows the name and always shows: right on a closed folder, down on an
 open one. Only the plus waits for the pointer.
+
+## Folder names
+
+"Rename" changes `Project.name`; `folder`, and with it where history is filed, stays. A name that differs from the
+folder's own is `chosenName`, and an older Shuttle shows it too. An empty name, or the one it had anyway ("Shuttle ·
+fix-login" for a worktree), goes back to the folder's own.
+
+A chosen name replaces all of a worktree project's label, also when it is just "fix-login": `choseOwnName` says so,
+since the name alone can't. A session that moved into a worktree says "My app · fix-login". The sidebar, status rows,
+search and the window's subtitle use `label`. The folder chip and its Recent list, the start's question and the "already
+in" refusal ask for `chosenName` first. What is about the folder on disk keeps its real name: the trust question and
+"can't find the folder".
 
 ## Sidebar measures
 

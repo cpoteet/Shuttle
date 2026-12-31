@@ -29,6 +29,7 @@ public struct SidebarView: View {
     @State private var familyLimits: [String: Int] = [:]
     @State private var finishedLimit = SidebarSessions.short
     @State private var renaming: SidebarSession?
+    @State private var renamingProject: Project?
     @State private var renameText = ""
     @State private var deleting: SidebarSession?
     @State private var refusal: String?
@@ -36,6 +37,7 @@ public struct SidebarView: View {
     @State private var lastAddedProjectID: UUID?
     @State private var folderDrag = FolderDrag()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
 
     public init(workspace: Workspace, notices: InAppNotices = InAppNotices(), advisories: [String] = [],
                 onDeleteFinished: @escaping () -> Void = {}, onSettings: @escaping () -> Void = {},
@@ -78,8 +80,15 @@ public struct SidebarView: View {
             for (child, link) in new where old[child] == nil { openParent(of: child, link: link) }
         }
         .sheet(item: $renaming) { session in
-            RenameSessionSheet(title: $renameText) {
+            RenameSheet(heading: "Rename Session", field: "Title", prompt: "Leave empty to use the agent’s title",
+                        text: $renameText) {
                 workspace.rename(session.ref, to: renameText)
+            }
+        }
+        .sheet(item: $renamingProject) { project in
+            RenameSheet(heading: "Rename Project", field: "Name", prompt: "Leave empty to use the folder’s name",
+                        text: $renameText) {
+                workspace.renameProject(project.id, to: renameText)
             }
         }
         .alert(deletionTitle, isPresented: isPresent($deleting), presenting: deleting) { session in
@@ -234,9 +243,16 @@ public struct SidebarView: View {
         Button("New Session") { startSession(in: project.id) }
         let ids = workspace.sections.map(\.id)
         Divider()
+        if project.id != Project.noFolderID {
+            Button("Rename") {
+                renameText = project.label
+                renamingProject = project
+            }
+        }
         moveButton("Move Up", project.id, to: FolderOrder.up(project.id, in: ids))
         moveButton("Move Down", project.id, to: FolderOrder.down(project.id, in: ids))
         if project.id != Project.noFolderID {
+            Section("Color") { threadPicker(project) }
             Divider()
             Button("Remove project from sidebar") {
                 guard workspace.canRemoveProject(project.id) else {
@@ -252,6 +268,20 @@ public struct SidebarView: View {
                 }
             }
         }
+    }
+
+    private func threadPicker(_ project: Project) -> some View {
+        let thread = Binding(get: { project.thread ?? .navy }, set: { workspace.setThread($0, of: project.id) })
+        return Picker("Color", selection: thread) {
+            ForEach(FolderThread.allCases, id: \.self) { thread in
+                Label {
+                    Text(thread.colorName(isDark: colorScheme == .dark))
+                } icon: {
+                    Image(nsImage: ThreadMark.image(thread))
+                }
+            }
+        }
+        .pickerStyle(.palette)
     }
 
     private func moveButton(_ title: LocalizedStringKey, _ id: UUID, to landing: FolderOrder.Landing?) -> some View {
@@ -611,18 +641,21 @@ private struct ClosedSectionCount: View {
 
 // MARK: - Rename sheet
 
-private struct RenameSessionSheet: View {
-    @Binding var title: String
+private struct RenameSheet: View {
+    let heading: LocalizedStringKey
+    let field: LocalizedStringKey
+    let prompt: LocalizedStringKey
+    @Binding var text: String
     let onConfirm: () -> Void
 
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         VStack(spacing: 20) {
-            Text("Rename Session")
+            Text(heading)
                 .font(.heading(TypeSize.card))
 
-            TextField("Title", text: $title, prompt: Text("Leave empty to use the agent’s title"))
+            TextField(field, text: $text, prompt: Text(prompt))
                 .textFieldStyle(.roundedBorder)
                 .frame(width: 280)
                 .onSubmit(confirm)

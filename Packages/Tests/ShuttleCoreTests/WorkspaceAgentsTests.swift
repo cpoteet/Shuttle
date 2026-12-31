@@ -702,6 +702,8 @@ final class WorkspaceAgentsTests {
         #expect(workspace.changeEngine(of: ref, to: EngineID(rawValue: "gone"), model: "m")
             == .refused("That agent is not available."))
         #expect(workspace.changeFolder(of: ref, to: folderA) == .refused("This session is already in a."))
+        workspace.renameProject(project.id, to: "My app")
+        #expect(workspace.changeFolder(of: ref, to: folderA) == .refused("This session is already in My app."))
 
         let controller = await workspace.controller(for: ref)
         await waitUntil { first.opened.count == 1 }
