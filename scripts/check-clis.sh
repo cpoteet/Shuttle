@@ -197,6 +197,7 @@ REAL CLI claude no folder|RealClaudeTests/aNoFolderSessionAsksAndAllowsTheWeb
 REAL CLI claude tool questions|RealClaudeTests/toolServerQuestionsAreAnswered
 REAL CLI claude family tools|RealClaudeTests/shuttlesToolsAreConnected
 REAL CLI claude artifacts|RealClaudeTests/artifactsCanBePublished
+REAL CLI claude cloud sessions|RealClaudeTests/cloudSessionsCanBeRead
 REAL CLI claude publishing off|RealClaudeTests/publishingIsOffByDefault
 REAL CLI claude server list|RealClaudeTests/theServersCanBeListedAndKeptOut
 REAL CLI claude sign-in|RealClaudeTests/aServerCanBeSignedInTo

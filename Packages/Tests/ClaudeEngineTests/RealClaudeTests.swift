@@ -411,6 +411,26 @@ struct RealClaudeTests {
         }
     }
 
+    /// The tool belongs to no server that `mcp_status` lists.
+    @Test(.timeLimit(.minutes(2)))
+    func cloudSessionsCanBeRead() async throws {
+        try await Self.withProject { project in
+            let opened = try await Self.engine.open(SessionRequest(folder: project, model: "haiku"))
+            let session = try #require(opened as? ClaudeLiveSession)
+            let result: Result<JSONValue?, any Error>
+            do {
+                result = .success(try await session.sendControl(nil) { try ClaudeContext.requestLine(id: $0) })
+            } catch {
+                result = .failure(error)
+            }
+            await session.close()
+            let tools = try result.get()?["mcpTools"]?.arrayValue ?? []
+            try #require(tools.contains { $0["name"]?.stringValue == ClaudeInstructions.cloudReader },
+                         "the tool is renamed or gone, or this account has no cloud sessions")
+            print("REAL CLI claude cloud sessions: the tool that reads them is there")
+        }
+    }
+
     // MARK: - Tool servers
 
     static let wordServer = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()

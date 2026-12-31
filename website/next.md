@@ -29,3 +29,10 @@ it has.
 A subagent's thread now looks like the main one: its steps fold into a line you can open, and its report reads as a
 normal reply. It follows your "Show tool activity" setting too. The model it runs is shown in the Activity panel and at
 the top of its thread.
+
+## Claude can look up what you did in the cloud
+
+Claude Code only
+
+Ask about something you worked out in a Claude Code cloud session, and Claude now looks for that session in your commits
+and scheduled tasks and reads it. If it can't find the one you mean, it asks you for the link.

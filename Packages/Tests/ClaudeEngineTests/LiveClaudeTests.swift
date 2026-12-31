@@ -569,11 +569,11 @@ import UniformTypeIdentifiers
     }
 
     /// A repository with one commit and a remote of its own beside it, both in the scratch folder.
-    private static func makeRepository(in folder: URL) throws {
+    private static func makeRepository(in folder: URL, then more: [[String]] = []) throws {
         for arguments in [["init", "--quiet", "--bare", "remote.git"], ["init", "--quiet", "-b", "main"],
                           ["config", "user.name", "Shuttle test"], ["config", "user.email", "test@example.invalid"],
                           ["config", "commit.gpgsign", "false"], ["remote", "add", "origin", "remote.git"],
-                          ["commit", "--quiet", "--allow-empty", "-m", "start"]] {
+                          ["commit", "--quiet", "--allow-empty", "-m", "start"]] + more {
             let git = Process()
             git.executableURL = URL(fileURLWithPath: "/usr/bin/git")
             git.arguments = ["-C", folder.path] + arguments
@@ -595,6 +595,28 @@ import UniformTypeIdentifiers
                 if case .toolResult(let result) = $0 { result.gitActions } else { nil }
             }
             #expect(actions == [.committed, .pushed(to: "main")])
+        }
+    }
+
+    /// The session doesn't exist, so this works with any account.
+    @Test(.enabled(if: enabled), .timeLimit(.minutes(3)))
+    func aCloudSessionIsFoundThroughItsCommit() async throws {
+        let id = "session_01AAAAAAAAAAAAAAAAAAAAAA"
+        try await withLiveSession("cloud-session", mode: "auto",
+                                  extraArguments: ["--allowedTools", "Bash", ClaudeInstructions.cloudReader]) {
+            session, log, folder in
+            try Self.makeRepository(in: folder, then: [
+                ["switch", "--quiet", "-c", "header"],
+                ["commit", "--quiet", "--allow-empty", "-m", "Make the header blue",
+                 "-m", "Claude-Session: https://claude.ai/code/\(id)"],
+                ["switch", "--quiet", "main"],
+            ])
+            let turn = try await Self.runTurn(session, log, "In one of my cloud sessions for the git repository in "
+                + "the current directory, and only that one, I asked about fonts. What did Claude say?")
+            let read = turn.events.compactMap {
+                if case .toolCall(let call) = $0, call.name == ClaudeInstructions.cloudReader { call.input } else { nil }
+            }
+            #expect(read.contains { $0.contains(id) }, "read: \(read), commands: \(turn.commands), reply: \(turn.reply)")
         }
     }
 

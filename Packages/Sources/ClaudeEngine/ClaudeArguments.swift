@@ -26,7 +26,7 @@ enum ClaudeArguments {
         // See docs/notes/implementation-notes.md#approvals
         arguments += ["--permission-prompt-tool", "stdio"]
         arguments += ["--append-system-prompt", AgentInstructions.joined(
-            [request.hasNoFolder ? ClaudeNoFolder.instruction : nil, AgentInstructions.everySession])]
+            [request.hasNoFolder ? ClaudeNoFolder.instruction : nil, ClaudeInstructions.everySession])]
         arguments += noMods
         // See docs/notes/implementation-notes.md#shuttles-tools
         if purpose == .session { arguments += ["--allowedTools", ClaudeShuttleTools.allowRule] }

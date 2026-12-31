@@ -2401,6 +2401,28 @@ To see who caused such a prompt, read the log. `accessing` is the program that o
 the prompt names:
 `log show --last 1h --predicate 'subsystem == "com.apple.TCC" AND eventMessage CONTAINS "com.siolon.Shuttle"'`
 
+### Sessions in the cloud
+
+Claude Code has a tool of its own that reads the user's cloud sessions, `mcp__claude-code-remote__list_events`. It needs
+the session's ID, and nothing the CLI offers under `-p` lists them all: `ListAgents` shows only this Mac's sessions,
+`RemoteTrigger` only the runs of scheduled tasks, and the picker of `claude --teleport` needs a terminal and shows no IDs.
+A commit made in the cloud ends in a `Claude-Session` link, though. `ClaudeInstructions.cloudSessions` says where to look,
+and is sent like [the one about files](#telling-the-agent-what-a-reply-can-show), so older sessions don't have it. A
+session that left no commit and was no scheduled run can't be found; Claude then asks for its link.
+
+Asked about a cloud session that the commits don't describe, or for a list of them, Claude answered in 4 of 4 runs with
+the instruction and in 2 of 4 without it, where Sonnet gave up at once both times. When a commit does describe the work, it
+finds the session either way (Opus and Sonnet, 2.1.358). The instruction goes to everyone who uses Shuttle, so it assumes
+neither cloud sessions nor the tool nor a git repository.
+
+The tool is missing under `--strict-mcp-config`, and in a CLI started from a session of the desktop app, whose environment
+variables hide it. `mcp_status` doesn't list it and `mcp_call` can't reach it, so only Claude can use it, not Shuttle; the
+free check finds it in `get_context_usage`.
+
+**Codex** gets no such instruction. Its cloud sessions show only in its terminal screens (`codex resume --cloud`):
+`app-server` answers `thread/read` for one with "thread not loaded", and `codex exec --cloud` would send it a message
+(0.180.0). Look again when `app-server` can read them.
+
 ## Drawings
 
 The Claude app gives its sessions a tool that draws in the conversation: `mcp__visualize__show_widget`, with `title` and

@@ -114,6 +114,7 @@ feature is tested on sessions recorded from older versions and nothing looks at 
 | Side chat, and continuing it as its own session | `theSideQuestionRequestIsKnown` | `aSideQuestionLeavesTheThreadAlone` |
 | Forking from a message or a reply (`--resume-session-at`), and editing an earlier message (`rewind_conversation`) | `theRewindRequestIsKnown` | `aSessionIsForkedAndAnEarlierMessageEdited` |
 | Sub-sessions: which sessions have a process, in Shuttle or elsewhere (`~/.claude/sessions/<pid>.json`) | `aRunningSessionIsFound` | |
+| Cloud sessions: the tool that reads them (`mcp__claude-code-remote__list_events`), and that Claude finds one through its commit (`--append-system-prompt`). Needs an account with cloud sessions | `cloudSessionsCanBeRead` | `aCloudSessionIsFoundThroughItsCommit` |
 | No folder: asking first, web allowed | `aNoFolderSessionAsksAndAllowsTheWeb` | |
 | No folder: research without cards | | `noFolderResearchNeverAsks` |
 | Outputs: what a web search calls the pages it found (`toolUseResult.results`) | | `noFolderResearchNeverAsks` |

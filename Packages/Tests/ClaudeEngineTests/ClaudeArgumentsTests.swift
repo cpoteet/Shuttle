@@ -9,7 +9,7 @@ import Testing
                          "--include-partial-messages", "--thinking-display", "summarized", "--replay-user-messages"]
     private static let noMods = ["--managed-settings", #"{"pluginConfigs":{"cc-plugin-sec-default@builtin":"#
         + #"{"options":{"allowManagedModsOnly":true}}}}"#]
-    private let prompt = ["--permission-prompt-tool", "stdio", "--append-system-prompt", AgentInstructions.everySession]
+    private let prompt = ["--permission-prompt-tool", "stdio", "--append-system-prompt", ClaudeInstructions.everySession]
         + noMods + tools + ["--allow-dangerously-skip-permissions"]
     private static let tools = ["--allowedTools", "mcp__shuttle"]
 
@@ -122,7 +122,7 @@ import Testing
 
     private func noFolder(_ mode: String) -> [String] {
         ["--permission-mode", mode, "--permission-prompt-tool", "stdio",
-         "--append-system-prompt", ClaudeNoFolder.instruction + "\n\n" + AgentInstructions.everySession]
+         "--append-system-prompt", ClaudeNoFolder.instruction + "\n\n" + ClaudeInstructions.everySession]
             + Self.noMods + Self.tools + ["--settings", #"{"permissions":{"allow":["WebSearch","WebFetch"]}}"#]
     }
 
@@ -184,6 +184,23 @@ import Testing
     @Test func everySessionGetsEachInstruction() {
         #expect(AgentInstructions.everySession == [AgentInstructions.shownFiles, AgentInstructions.shellCommands,
                                                    AgentInstructions.fileSearches].joined(separator: "\n\n"))
+    }
+
+    @Test func theCloudSessionsInstructionIsTheTestedOne() {
+        #expect(ClaudeInstructions.cloudSessions == """
+            Claude Code sessions can also run in the cloud, and those leave no history on this Mac. When the user asks \
+            about one, or about earlier work that may have been done in one, and you have the tool \
+            mcp__claude-code-remote__list_events, read the session with it, paging back as far as you need. It takes \
+            the session's ID, which is the end of its link: https://claude.ai/code/session_... Look for that link in \
+            commit messages, also on branches that are not merged and, after git fetch, on remote ones. RemoteTrigger \
+            lists the runs of scheduled tasks. If you don't find the ID, ask the user for the link. Only read: don't \
+            start, message or resume a cloud session unless the user asks for that.
+            """)
+    }
+
+    @Test func everyClaudeSessionAlsoHearsOfCloudSessions() {
+        #expect(ClaudeInstructions.everySession
+            == AgentInstructions.everySession + "\n\n" + ClaudeInstructions.cloudSessions)
     }
 
     @Test func theNoFolderInstructionIsTheTestedOne() {
