@@ -51,7 +51,7 @@
         <p>You can do step 1 in the meantime. If nothing happens, <a href="https://github.com/cpoteet/Shuttle/releases/latest/download/Shuttle.zip">download it here</a>.</p>
       </div>
       <div class="tested at-rest">
-        <p>You’ll need a Mac with Apple silicon, macOS 15 or later, and Claude Code or Codex.</p>
+        <p>You’ll need a Mac with Apple silicon, macOS 26 or later, and Claude Code or Codex.</p>
         <a class="button" href="https://github.com/cpoteet/Shuttle/releases/latest/download/Shuttle.zip" data-download><span>Download for Mac</span></a>
       </div>
     </div>
@@ -63,19 +63,21 @@
       <button type="button" role="radio" aria-checked="false" data-value="codex" tabindex="-1">Codex</button>
     </div>
     <ol class="long-steps">
-      <li>
+      <li id="install">
         <h2>Install from Homebrew</h2>
         <div>
           <p>Shuttle only uses the Homebrew version. If you installed Claude Code or Codex some other way, that’s fine: install it from Homebrew too, and both copies will share your sign-in and sessions.</p>
-          <p>This installs <code>claude-code@latest</code>, which gets each new version of Claude Code as it comes out. If you already have <code>claude-code</code>, the stable one, keep it and leave it out of the command. Shuttle runs either.</p>
+          <p>You don’t need a terminal for this, because Homebrew has a Mac app. Get the file that ends in <code>.pkg</code> from <a href="https://github.com/Homebrew/BrewUI/releases/latest">its download page</a> and open it. If you don’t have Homebrew yet, it sets that up too.</p>
+          <p>Then open the Homebrew app, go to Discover, search for <span data-picked="both"><code>claude-code@latest</code> and then <code>codex</code></span><span data-picked="claude" hidden><code>claude-code@latest</code></span><span data-picked="codex" hidden><code>codex</code></span>, and click Install.<span data-picked="both codex"> Codex shows up twice in the list. You want the one that “runs in your terminal”, since the other is OpenAI’s desktop app.</span></p>
+          <p data-picked="both claude"><code>claude-code@latest</code> gets each new version of Claude Code as it comes out. If you already have <code>claude-code</code>, the stable one, keep it and skip this one. Shuttle runs either.</p>
+          <p>If you’d rather use a terminal and already have Homebrew, this command does the same:</p>
           <div class="command" data-command="install"><code>brew install --cask claude-code@latest codex</code></div>
-          <p>No Homebrew yet? Get it from <a href="https://brew.sh">brew.sh</a> first.</p>
         </div>
       </li>
       <li>
         <h2>Sign in</h2>
         <div>
-          <p>You only need to do this once, in a terminal. Shuttle uses whatever plan or API key you sign in with.</p>
+          <p>This is the one step that needs a terminal, and you only do it once. Open Terminal on your Mac, paste this in, and your browser opens to sign you in. If you’re already signed in, you can skip it. Shuttle uses whatever plan or API key you sign in with.</p>
           <div class="command" data-command="login"><code>claude auth login &amp;&amp; codex login</code></div>
         </div>
       </li>
@@ -98,16 +100,17 @@
       <div class="entries">
         <article><h3>Shuttle can’t find Claude Code or Codex</h3><p>It only looks in Homebrew. Install it from there, as in step 1, and your sign-in and sessions come along.</p></article>
         <article><h3>A session in my terminal isn’t under Working</h3><p>Shuttle only tracks status for the sessions it runs. Terminal sessions still show up in their project’s list, just without a status.</p></article>
-        <article><h3>What happens when I close the window, or quit?</h3><p>Close the window and the agents keep working. Quit and they stop, but Shuttle asks first if any are busy or have a task scheduled. Messages you haven’t sent are still there next time.</p></article>
+        <article><h3>Can I use my cloud sessions?</h3><p>Shuttle runs sessions on your Mac, so it can’t start a cloud session, continue one or list them in the sidebar. Claude Code can read one, though. Ask about it, and Claude looks for it in your commits and scheduled tasks, or you can paste its link. Codex can’t read its cloud sessions from Shuttle.</p></article>
         <article><h3>Where do I add skills and MCP servers?</h3><p>In Claude Code or Codex, as you do now. Shuttle loads the same setup. To choose which MCP servers a session has, or to sign in to one, use the + menu or Settings.</p></article>
         <article><h3>Why can’t Claude see my connectors?</h3><p>Connectors and Artifacts start switched off in Shuttle, so new sessions have more room for your work. You can turn them on under MCP servers, in the + menu for one session or in Settings for every new one.</p></article>
-        <article><h3>Why are a project’s commands, skills or hooks missing?</h3><p>Shuttle uses a folder’s own setup for Claude Code only once you trust the folder. It asks the first time you open one that has a setup, and keeps your answer. If you said no and changed your mind, run <code>claude</code> in that folder once in a terminal and accept its question.</p></article>
+        <article><h3>Does computer use work in Shuttle?</h3><p>It works with Codex if you also have the ChatGPT app, and Codex asks before it uses an app on your Mac. Claude Code’s own computer use isn’t available in Shuttle, but Claude can still take screenshots, click and type by running commands. That’s more basic, it shares your mouse and keyboard, and macOS may ask you to give Shuttle access first.</p><p>If you want either agent to do more, try <a href="https://vmpal.com">VMPal</a>, which is free for individuals. It gives an agent a separate virtual Mac, Windows or Linux computer, where it can click, type and test while you keep using yours. In VMPal, open Settings, choose AI Agents and add the agents you use. It then works in new Shuttle sessions through VMPal’s MCP server.</p></article>
       </div>
     </section>
     <section id="update">
       <h2>Keep the agents up to date</h2>
       <div>
-        <p>When Homebrew has a newer version, the sidebar says so and copies the command for the version you have. <a href="whats-new.html">What’s new</a> lists the versions Shuttle was tested with. With the stable Claude Code, the name in this command is <code>claude-code</code>.</p>
+        <p>When Homebrew has a newer version, the sidebar says so. You can install it from Upgrades in the Homebrew app, or use the command the sidebar copies for you. <a href="whats-new.html">What’s new</a> lists the versions Shuttle was tested with.</p>
+        <p>This is the command for a terminal.<span data-picked="both claude"> With the stable Claude Code, the name in it is <code>claude-code</code>.</span></p>
         <div class="command" data-command="update"><code>brew upgrade --cask claude-code@latest codex</code></div>
       </div>
     </section>

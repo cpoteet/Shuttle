@@ -52,7 +52,7 @@
         <div class="act">
           <a class="button" href="setup.html?download#download" data-download data-main-download><span>Download for Mac</span></a>
           <a class="film-link" href="assets/film/shuttle-wide.mp4" data-film><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="none" stroke="currentColor" stroke-width="2"/><path d="M9.8 7.7v8.6l6.9-4.3z" fill="currentColor" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg><span>Watch the film <small>47 sec</small></span></a>
-          <p class="needs">For Apple silicon and macOS 15 or later. Needs <a href="#start">Claude Code or Codex from Homebrew</a>.</p>
+          <p class="needs">For Apple silicon and macOS 26 or later. Needs <a href="#start">Claude Code or Codex from Homebrew</a>.</p>
         </div>
       </div>
 
@@ -175,12 +175,12 @@
       <ol class="steps">
         <li>
           <h3>Install from Homebrew</h3>
-          <p>Shuttle only uses the Homebrew version, so it always knows exactly what it’s running. If you installed yours another way, add the Homebrew one too. They share your sign-in and sessions. If Homebrew already gave you <code>claude-code</code>, the stable version, keep it: Shuttle runs either one.</p>
+          <p>Shuttle runs the Homebrew version of each agent. You can install it with Homebrew’s Mac app, and <a href="setup.html#install">the setup guide</a> shows you how. If you’d rather use a terminal, this does the same:</p>
           <div class="command" data-command="install"><code>brew install --cask claude-code@latest codex</code></div>
         </li>
         <li>
           <h3>Sign in</h3>
-          <p>You only do this once, in a terminal. Already signed in? Skip it.</p>
+          <p>This is the one step that needs a terminal, and you only do it once. If you’re already signed in, you can skip it.</p>
           <div class="command" data-command="login"><code>claude auth login &amp;&amp; codex login</code></div>
         </li>
         <li>
@@ -193,6 +193,7 @@
         <h3>Stick with the desktop apps if you want</h3>
         <ul>
           <li>Sessions that run in the cloud</li>
+          <li>Claude’s built-in computer use</li>
           <li>A browser or a terminal in the same window</li>
           <li>A new worktree made for each session</li>
         </ul>

@@ -104,7 +104,8 @@ Each part answers the next question a new visitor has.
 
 **Getting the download**
 - The button is in the opening, in the header once the opening has scrolled away, and in the steps. Same words every time.
-- Requirements sit beside it: Apple silicon, macOS 15 or later, and Claude Code or Codex **from Homebrew**. Shuttle doesn't use a copy installed another way, and that surprises people.
+- Requirements sit beside it: Apple silicon, macOS 26 or later, and Claude Code or Codex **from Homebrew**. Shuttle doesn't use a copy installed another way, and that surprises people.
+- The install step leads with [Homebrew's own Mac app](https://github.com/Homebrew/BrewUI), because Shuttle is for people who'd rather not work in a terminal. The command comes second. Signing in still takes a terminal once, and the page says so.
 - No email field, no account, no pop-up.
 - Most drop-off will come *after* the click, when someone has no CLI installed. So the button leads to Setup (`setup.html?download`), which starts the download of the latest release and says what to do meanwhile.
 

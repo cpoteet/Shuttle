@@ -3,7 +3,7 @@
 **Claude Code and Codex, without the weight.** Shuttle is a small, native Mac app that runs both agents in one window.
 When a session needs you, it moves to the top of the list, and you can approve it with a single keypress.
 
-**[Download for Mac](https://github.com/cpoteet/Shuttle/releases/latest)** · Apple silicon, macOS 15 or later
+**[Download for Mac](https://github.com/cpoteet/Shuttle/releases/latest)** · Apple silicon, macOS 26 or later
 
 ![Shuttle with four sessions waiting for an answer and one working. The open session asks to edit a file and shows the diff, with Allow and Deny below it.](docs/images/shuttle.png)
 
@@ -28,16 +28,22 @@ terminal is light, but it's not much fun to work in all day. Shuttle sits in bet
 
 ## Get started
 
-1. **Install Claude Code, Codex or both from [Homebrew](https://brew.sh).** Shuttle only uses the Homebrew versions. If
-   you installed yours another way, add the Homebrew one too, and both copies will share your sign-in and sessions.
-   This command installs `claude-code@latest`, which gets each new version as it comes out. If you already have
-   `claude-code`, the stable one, keep it and leave it out of the command: Shuttle runs either.
+1. **Install Claude Code, Codex or both from Homebrew.** Shuttle only uses the Homebrew versions. If you installed yours
+   another way, add the Homebrew one too, and both copies will share your sign-in and sessions.
+
+   You don't need a terminal for this, because Homebrew has a Mac app. Open the `.pkg` from
+   [its latest release](https://github.com/Homebrew/BrewUI/releases/latest), which also sets up Homebrew if you don't
+   have it. Then search for `claude-code@latest` and `codex` under Discover, and click Install. Codex shows up twice, and
+   you want the one that "runs in your terminal".
+
+   `claude-code@latest` gets each new version as it comes out. If you already have `claude-code`, the stable one, keep it
+   and skip this one: Shuttle runs either. If you'd rather use a terminal, this command does the same:
 
    ```bash
    brew install --cask claude-code@latest codex
    ```
 
-2. **Sign in, if you haven't already.** You only need to do this once for each agent.
+2. **Sign in, if you haven't already.** This is the one step that needs a terminal, once for each agent.
 
    ```bash
    claude auth login

@@ -288,10 +288,11 @@ tbody tr:first-child td::before { border-radius: 9px 9px 0 0; }
 .start-head { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 22px; }
 .start .segmented { background: light-dark(rgb(27 58 87 / .14), rgb(255 236 200 / .12)); }
 .steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 30px clamp(24px, 3.4vw, 48px); margin-top: 44px; padding: 0; list-style: none; counter-reset: step; }
-.steps li { display: grid; grid-template-rows: auto auto 1fr; gap: 8px; align-content: start; counter-increment: step; }
+.steps li { display: grid; gap: 8px; align-content: start; counter-increment: step; }
 .steps h3 { display: flex; align-items: center; gap: 12px; font-size: 1.375rem; }
 .steps h3::before { content: counter(step); display: grid; place-items: center; flex: none; width: 38px; height: 38px; border-radius: 99px; background: var(--gold-ink); color: var(--gold-ground); font: 400 1.1875rem/1 var(--display); }
 .steps p { max-width: 30em; }
+.steps p a { color: var(--gold-ink); }
 .steps .button { justify-self: start; align-self: start; margin-top: 10px; }
 .command { display: flex; align-items: center; gap: 6px; align-self: start; margin-top: 10px; min-height: 52px; padding: 4px 4px 4px 16px; border-radius: 14px; background: light-dark(#fff8ea, #1f1a0f); color: var(--text); }
 .command code { flex: 1; min-width: 0; font-size: .875rem; line-height: 1.45; }

@@ -77,7 +77,10 @@
     });
   });
   const pick = document.querySelector("[data-agent-pick]");
-  if (pick) S.segmented(pick, (agent) => boxes.forEach((box) => write(box, commands[box.dataset.command][agent])));
+  if (pick) S.segmented(pick, (agent) => {
+    boxes.forEach((box) => write(box, commands[box.dataset.command][agent]));
+    all("[data-picked]").forEach((part) => { part.hidden = !part.dataset.picked.split(" ").includes(agent); });
+  });
 
   // MARK: - What's new since the version you have
   const have = location.hash.match(/^#from=(\d+)\.(\d+)\.(\d+)$/)?.slice(1).map(Number);

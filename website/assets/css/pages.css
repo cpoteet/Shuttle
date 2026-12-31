@@ -44,6 +44,7 @@ article p { max-width: 36em; margin-top: 4px; color: var(--soft); }
 .keys dd { margin: 0; display: flex; gap: 5px; }
 .keys kbd { min-width: 30px; padding: 5px 9px; border-radius: 8px; background: var(--gold-ink); color: light-dark(#fff, #26231d); font: 600 .9375rem/1.2 system-ui, sans-serif; text-align: center; }
 .rest .entries { gap: 28px; }
+.rest .entries p + p { margin-top: 8px; }
 .rest { padding-bottom: clamp(72px, 9vw, 128px); }
 
 @media (max-width: 1079px) {
