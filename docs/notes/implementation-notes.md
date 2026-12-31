@@ -3580,8 +3580,8 @@ would look like an error. No folder is always navy and doesn't count as a use. T
 which saves at once. A thread this version doesn't know counts as none, since a value that failed to decode would lose
 the whole file. An older Shuttle ignores the field, and drops it when it saves.
 
-The mark has the chevron's column. The chevron follows the name: always there on a closed folder, under the pointer on
-an open one, its place kept so the name doesn't move.
+The mark has the chevron's column. The chevron follows the name and always shows: right on a closed folder, down on an
+open one. Only the plus waits for the pointer.
 
 ## Sidebar measures
 

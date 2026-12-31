@@ -570,8 +570,6 @@ private struct SectionHeader: View {
                         .foregroundStyle(ActivityPalette.secondary)
                         .rotationEffect(.degrees(isExpanded ? 90 : 0))
                         .frame(width: 10)
-                        .opacity(isExpanded && !isHovering ? 0 : 1)
-                        .animation(Motion.quick.fade(), value: isHovering)
                         .accessibilityHidden(true)
                     Spacer(minLength: 4)
                     if !isExpanded { ClosedSectionCount(workspace: workspace, projectID: project.id) }
