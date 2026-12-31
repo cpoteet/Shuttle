@@ -44,7 +44,7 @@ Verified in code, specs or notes:
 - Sessions without a folder; Shuttle asks where before anything is saved.
 - Sessions are read from the CLIs' own history, so earlier ones are already there.
 - Shuttle never upgrades a CLI; it says when Homebrew has a newer one.
-- Native SwiftUI, no third-party dependencies, macOS 15 or later. The installed build is Apple silicon only and 17 MB.
+- Native SwiftUI, no third-party dependencies, macOS 26 or later. The installed build is Apple silicon only and 17 MB.
 - Measured against the Claude app, the Codex app and Terminal with the same task: `docs/notes/performance-2026-12-29.md`.
 - Knows the live state only of sessions it runs. Quitting ends their agents, after asking.
 - No account and no analytics in the code. Asks Homebrew for CLI versions and GitHub for Shuttle's own at most every 6 hours, and fetches the icons of MCP servers.

@@ -36,3 +36,8 @@ Claude Code only
 
 Ask about something you worked out in a Claude Code cloud session, and Claude now looks for that session in your commits
 and scheduled tasks and reads it. If it can't find the one you mean, it asks you for the link.
+
+## Shuttle now needs macOS 26
+
+If your Mac is still on macOS 15, the version of Shuttle you have keeps working, but this one and later ones won't open
+until you update macOS.

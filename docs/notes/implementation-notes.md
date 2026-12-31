@@ -4304,8 +4304,8 @@ the draft. The app delegate owns it, since `nextResponder` doesn't retain it and
 `ActivityPanel`; it is app-wide, so it stays as it was across sessions and launches. The title bar's primary-action
 item "Activity" is `ActivityToolbarChip`, a plain button that toggles that value, drawn as the mockup's chip: sidebar-right
 icon, "Activity" and a count badge in the accent of the shown session's `runningTasks` (hidden at 0), a capsule 28 pt high, with
-the `ActivityPalette.hover` fill while the panel shows or the pointer is over it and no fill otherwise. On
-macOS 26 and later its toolbar item hides the shared glass background (`sharedBackgroundVisibility(.hidden)`), which
+the `ActivityPalette.hover` fill while the panel shows or the pointer is over it and no fill otherwise. Its
+toolbar item hides the shared glass background (`sharedBackgroundVisibility(.hidden)`), which
 otherwise wraps it in a capsule; a button-style toggle drew the open state as a filled blue capsule. The on state is
 exposed as the selected trait. The count is read in its own view, so task progress never rebuilds the window.
 Below 732 pt of detail the panel lies over the thread instead of docking (see Minimum width above). Activity's
@@ -4332,14 +4332,14 @@ versions, rereads the models that are due (see [Catalog](#catalog)) and checks f
 
 ## Title
 
-The toolbar shows no background and no line. From macOS 26 on a thread without the scroll edge effect is enough for that,
-so there they are hidden only while no thread shows, and on macOS 15 always (`plainToolbar`). Hiding them makes the title bar transparent, and then AppKit works out
+The toolbar shows no background and no line. A thread without the scroll edge effect is enough for that, so they are
+hidden only while no thread shows (`plainToolbar`). Hiding them makes the title bar transparent, and then AppKit works out
 which part of it drags the window from every view in the window, again on every scroll: 25 to 45% more work to scroll a
 thread of 200 rows and 12% more while a reply streams (`-[NSWindow _resetDragMargins]` in a sample).
 
 `fadesUnderTitle()` lays the window's color over the top of the thread, solid behind the toolbar and fading out over the
 24 pt below it, so no text shows behind the title. It is an overlay and not a mask, which would have the thread drawn
-again on every scroll. From macOS 26 on, the system's own scroll edge effect is turned off there. The sidebar and the
+again on every scroll. The system's own scroll edge effect is turned off there. The sidebar and the
 right panel reach up beside it with their own backgrounds.
 
 **In full screen** macOS moves the title bar and the toolbar to a window of their own over ours, with backgrounds of its

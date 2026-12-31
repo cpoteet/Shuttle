@@ -21,10 +21,6 @@ struct TitleFade: View {
 extension View {
     /// Fades a thread out below the window's title.
     public func fadesUnderTitle() -> some View {
-        withoutTopEdgeEffect().overlay(alignment: .top) { TitleFade() }
-    }
-
-    @ViewBuilder private func withoutTopEdgeEffect() -> some View {
-        if #available(macOS 26.0, *) { scrollEdgeEffectHidden(true, for: .top) } else { self }
+        scrollEdgeEffectHidden(true, for: .top).overlay(alignment: .top) { TitleFade() }
     }
 }

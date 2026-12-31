@@ -28,9 +28,9 @@ struct SearchResultRow: View {
                     .foregroundStyle(ActivityPalette.secondary)
                     .lineLimit(1)
                 if let hit = result.hit {
-                    (Text(verbatim: Self.speaker(of: hit, agent: result.agent) + ": ")
+                    let speaker = Text(verbatim: Self.speaker(of: hit, agent: result.agent) + ": ")
                         .foregroundStyle(ActivityPalette.secondary)
-                        + Text(Self.marked(hit.snippet, hit.marks)))
+                    Text("\(speaker)\(Text(Self.marked(hit.snippet, hit.marks)))")
                         .lineLimit(2)
                         .padding(.top, 1)
                 }

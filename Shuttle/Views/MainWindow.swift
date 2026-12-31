@@ -171,8 +171,7 @@ private extension Workspace {
 private extension View {
     // See docs/notes/implementation-notes.md#title
     func plainToolbar(hasThread: Bool) -> some View {
-        let threadHidesIt = if #available(macOS 26.0, *) { hasThread } else { false }
-        return toolbarBackgroundVisibility(threadHidesIt ? .automatic : .hidden, for: .windowToolbar)
+        toolbarBackgroundVisibility(hasThread ? .automatic : .hidden, for: .windowToolbar)
     }
 }
 
@@ -632,15 +631,10 @@ private struct ActivityToolbarItem: ToolbarContent {
     let isSwitching: Bool
 
     var body: some ToolbarContent {
-        if #available(macOS 26.0, *) {
-            ToolbarItem(placement: .primaryAction) { sideChat }
-                .sharedBackgroundVisibility(.hidden)
-            ToolbarItem(placement: .primaryAction) { activity }
-                .sharedBackgroundVisibility(.hidden)
-        } else {
-            ToolbarItem(placement: .primaryAction) { sideChat }
-            ToolbarItem(placement: .primaryAction) { activity }
-        }
+        ToolbarItem(placement: .primaryAction) { sideChat }
+            .sharedBackgroundVisibility(.hidden)
+        ToolbarItem(placement: .primaryAction) { activity }
+            .sharedBackgroundVisibility(.hidden)
     }
 
     private var sideChat: some View {

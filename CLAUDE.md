@@ -59,7 +59,7 @@ Interface and session core never mention a specific CLI; that lives in engine mo
 - End every reply that changed files with a "What changed" list.
 - All committed text in English.
 - Keep Clarc copyright headers on any file copied from Clarc.
-- No third-party dependencies. App Sandbox off, Hardened Runtime on, macOS 15+, Swift 6.
+- No third-party dependencies. App Sandbox off, Hardened Runtime on, macOS 26+, Swift 6.
 - Display settings never change what the agent sees.
 - Comments: none by default; add one only when naming and structure can't make the code clear, and keep it to one
   line. Anything longer goes in `docs/notes/implementation-notes.md` under a heading, and the code may point at it in

@@ -164,7 +164,7 @@ struct PillLabel: View {
 
     private static func text(_ words: [String]) -> Text {
         words.enumerated().reduce(Text(verbatim: "")) { text, word in
-            text + Text(verbatim: word.element).customAttribute(WordIndex(index: word.offset))
+            Text("\(text)\(Text(verbatim: word.element).customAttribute(WordIndex(index: word.offset)))")
         }
     }
 
