@@ -28,6 +28,8 @@ enum ClaudeArguments {
         arguments += ["--append-system-prompt", AgentInstructions.joined(
             [request.hasNoFolder ? ClaudeNoFolder.instruction : nil, AgentInstructions.everySession])]
         arguments += noMods
+        // See docs/notes/implementation-notes.md#shuttles-tools
+        if purpose == .session { arguments += ["--allowedTools", ClaudeShuttleTools.allowRule] }
         if usesOwnSettingsOnly { arguments += ClaudeFolderTrust.ownSettingsOnly }
         let denials = purpose == .session ? (servers ?? ClaudeServerChoices(request)).settings : [:]
         guard !request.hasNoFolder else {
@@ -36,9 +38,6 @@ enum ClaudeArguments {
         arguments += ["--allow-dangerously-skip-permissions"]
         // See docs/notes/implementation-notes.md#extra-folders
         for folder in request.extraFolders { arguments += ["--add-dir", folder.standardizedFileURL.path] }
-        if familyRole(of: request, purpose: purpose) != nil {
-            arguments += ["--allowedTools", ClaudeFamilyTools.allowRule]
-        }
         if [.mode, .context].contains(purpose) { arguments += readingOnly }
         if purpose == .servers { arguments += listOnly }
         arguments += settings(denials)
@@ -65,7 +64,7 @@ enum ClaudeArguments {
         return ["--settings", String(decoding: data, as: UTF8.self)]
     }
 
-    /// nil when the session gets none of Shuttle's tools.
+    /// nil when the session gets no family tools.
     static func familyRole(of request: SessionRequest, purpose: ClaudeLiveSession.Purpose) -> FamilyRole? {
         purpose == .session && !request.hasNoFolder ? request.familyRole : nil
     }

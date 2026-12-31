@@ -107,7 +107,7 @@ feature is tested on sessions recorded from older versions and nothing looks at 
 | Background tasks: start, finish, stop, quit | | `backgroundTaskEndToEnd`, `stopTaskEndsABackgroundCommand`, `terminateNowStopsClaudeAndItsBackgroundCommand` |
 | Subagents | | `subagentRunsAsATask` |
 | Scheduled tasks keep their session open (the `Stop` hook's `session_crons`, `session_cron_list` in the `initialize` reply) | `aNewSessionTakesEveryControlBeforeAMessage` (that `initialize` with the hook is taken) | `aScheduledRunOutlivesTheIdleLimit` |
-| Checklist | | `checklistAppears` |
+| Checklist (`update_checklist`, Shuttle's own tool): offered in every session, loaded from the start (`anthropic/alwaysLoad`), and used unasked | `shuttlesToolsAreConnected` (that it is offered) | `checklistAppears`, `aSkillWithStepsGetsAChecklist`, `aRequestDoneInOneMessageGetsAChecklist` |
 | Compacting | | `compactKeepsTheSessionGoing` |
 | A local command's output (`/context`) | | `localCommandIsOutput` |
 | A title for the session | `theTitleRequestIsAccepted` | `aSessionGetsATitle`, `noFolderSessionGetsATitle` |
@@ -192,7 +192,7 @@ notice for servers that failed or need a sign-in, and a switch to another model 
 | Every item type is known | Codex schema (`everyItemTypeIsKnown`) | |
 | Generated images | Codex schema (that the item exists) | |
 | Running skills, several in one message, and the typed `/name` in saved history | | `liveTwoSkillsInOneMessage` |
-| Checklist | | `liveChecklistAppears` |
+| Checklist, and that Codex makes one by itself for work in steps (`developerInstructions`) | | `liveChecklistAppears`, `liveASkillWithStepsGetsAChecklist` |
 | A title for the session, from a throwaway thread | Codex schema (`thread/name/set`), `theTitleThreadIsIsolated` | `liveASessionGetsATitle`, `noFolderSessionGetsATitle` |
 | Side chat, and continuing it as its own session | Codex schema (`thread/fork`) | `liveASideQuestionLeavesTheThreadAlone` |
 | A thread whose worktree is gone goes on in the main folder (`cwd` in `thread/resume`) | | `liveAThreadGoesOnInTheMainFolderOnceItsWorktreeIsGone` |

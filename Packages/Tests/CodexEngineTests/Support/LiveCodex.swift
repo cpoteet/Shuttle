@@ -127,7 +127,8 @@ enum LiveCodex {
     }
 
     /// The session is closed and its thread archived in every path; nothing it started may outlive it.
-    static func withSession(_ name: String, mode: String, files: [String: String] = [:], noFolderIn own: URL? = nil,
+    static func withSession(_ name: String, model: String = model, mode: String, files: [String: String] = [:],
+                            noFolderIn own: URL? = nil,
                             toolServers: ToolServerChoices? = nil,
                             _ body: (Live) async throws -> Void) async throws {
         try requireCleanEnvironment()

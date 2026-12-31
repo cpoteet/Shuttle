@@ -120,7 +120,7 @@ actor CodexLiveSession: LiveSession {
     /// The user's own come first: what is sent replaces the config's.
     private static func instructions(_ request: SessionRequest, _ lists: CodexLists) -> String {
         AgentInstructions.joined([lists.developerInstructions, request.hasNoFolder ? CodexNoFolder.instruction : nil,
-                                  AgentInstructions.everySession])
+                                  CodexInstructions.everySession])
     }
 
     private static func openParams(_ request: SessionRequest, _ mode: CodexOpeningMode,

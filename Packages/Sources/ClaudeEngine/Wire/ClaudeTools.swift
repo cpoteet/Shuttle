@@ -19,9 +19,8 @@ enum ClaudeTools {
     }
 
     static let resultTextLimit = 100_000
+    /// The CLI's own, which older sessions used.
     static let checklistTools: Set<String> = ["TaskCreate", "TaskUpdate", "TaskGet", "TaskList"]
-    /// The checklist tools that can change the list.
-    static let checklistChangingTools: Set<String> = ["TaskCreate", "TaskUpdate"]
 
     static let agentTools: Set<String> = ["Agent", "Task"]
 
@@ -65,6 +64,8 @@ enum ClaudeTools {
             return ToolCall(id: id, name: name, kind: .question, summary: name)
         case "ExitPlanMode", "EnterPlanMode":
             return ToolCall(id: id, name: name, kind: .plan, summary: name)
+        case ClaudeChecklistTool.fullName:
+            return ToolCall(id: id, name: name, kind: .checklist, summary: ClaudeChecklistTool.name)
         case _ where checklistTools.contains(name):
             return ToolCall(id: id, name: name, kind: .checklist, summary: string("subject") ?? name)
         default:

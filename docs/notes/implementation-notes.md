@@ -828,6 +828,58 @@ stalled (a plain still circle, its plain title, since the active wording claims 
 under the list counts every step that isn't done, one with an unknown status included, as "not updated". Marks are
 12 pt in a 16 pt column as tall as one line of title, so a wrapped title keeps its mark beside the first line.
 
+### Asking for a checklist
+
+Neither agent keeps a list by itself. Of the 24 longer Claude sessions in Shuttle on 2.1.358, all had the CLI's
+`TaskCreate` and none used it, and a Codex thread of 114 tool calls (Astra, 0.180.0) made no plan. The Claude app gets
+its lists by asking for them, and so does Shuttle. Chris asked for the app's rule on December 31, 2026: every request
+that edits files, runs more than one command or reads more than one file gets a list; conversation and a single command
+don't. Claude reads the rule in the description of [Shuttle's own tool](#the-checklist-tool), Codex in
+`CodexInstructions.checklist`, sent like [the one about files](#telling-the-agent-what-a-reply-can-show).
+
+**Codex** (Astra, Luna) made no plan in 3 of 3 small jobs before, and one in every job that should have one after, for a
+few seconds more. The sentence about sub-agents is there because Luna at low effort started the one it was asked for in 2
+of 6 runs without it and in 5 of 6 with it, as often as before the instruction. Astra always started it. Part of the
+misses came from the test's `--ephemeral`. Luna leaves pictures out of its reply more often once it keeps a plan: 0 of 4
+runs showed one, against 2 of 3 (it links to the file instead). Astra still shows them, so
+`liveAPictureIsShownInTheReply` runs on Astra. Codex threads get the instruction at their next open.
+
+### The checklist tool
+
+`update_checklist` is one of [Shuttle's tools](#shuttles-tools), in every Claude session, also without a folder. A call
+has either `items`, the whole list, or `start`, the number of the step that begins: the steps before it are then done,
+and one past the last step completes the list.
+
+- **Not the CLI's own tools.** `TaskCreate` and `TaskUpdate` are deferred. Claude has to look them up first, which
+  comes too late for a request it finishes in one message, and it then sends a call per step and per change. Loading
+  them means loading every tool, at four to five times the cost of a session's first request (no switch of 2.1.358 loads
+  only some). They are off under `-p` unless `CLAUDE_CODE_ENABLE_TODO_TOOLS` is set, and Shuttle no longer sets it.
+- **Always loaded.** `_meta` `anthropic/alwaysLoad` on the tool does it; the family's tools stay deferred.
+- **The rule is in the description, not in the system prompt.** The CLI keeps a conversation's first system prompt on
+  every resume, but reads the tools anew, so older sessions get lists too.
+- **`start` and not "next step".** With a call that only moves on by one, Claude did one step per message. A six-step
+  skill took 19 to 23 seconds then, 12 to 21 with `start`, about 12 with no list, and 25 with the CLI's own tools.
+- **The last step is checked off by Shuttle**, when a turn ends well, nothing runs in the background and no step waits.
+  A call only for that would be a message of its own. With steps still waiting nothing is checked off: "Commit" may
+  wait for the user. So the description asks to leave out steps that only the reply does, and to mark every step a
+  message works on: several can be in progress. Without that, a thread resumed with a request it could do in one
+  message ended with a step it had done still open; with it, 19 of 19 runs ended right.
+
+  After a turn that was stopped or failed, the next one doesn't check off what it left. A history has no `result` lines,
+  so there a turn ended well when its last line is a reply with `stop_reason` `end_turn`.
+
+**State.** The list comes from the main thread's calls as the CLI prints them, in `ClaudeEventMapper`, live and from
+history alike, so it shows before the call is answered. A subagent has the tool too; its call changes nothing and is
+turned down. A reopened session starts without a list in memory: a `start` is then answered with the wish for the whole
+list. In a history the later of this list and one from [the CLI's own tools](#checklist-store) shows.
+
+**Which models.** Opus made a list for every request that should have one. Haiku and Sonnet leave it out now and then:
+Haiku for a skill in 2 of 4 runs of the live test, so that one runs on Sonnet, and both for short jobs, so
+`aRequestDoneInOneMessageGetsAChecklist` runs on Opus. Pictures in a reply are as before on every model; with the CLI's
+own tools Haiku mostly dropped them.
+
+`readOnlyHint` lets it run beside other calls and in Plan, and the rule for Shuttle's tools keeps it from asking.
+
 ## Plan usage
 
 Plan usage belongs to the account, not to a session, so the model ignores `.planUsage`; the controller forwards it
@@ -1130,7 +1182,7 @@ its servers (`SessionModel.connectedServers`), and a new notice takes that back.
 
 ## Shuttle's tools
 
-`ClaudeFamilyTools` is a tool server that runs in Shuttle. `initialize` names it in `sdkMcpServers`, and the CLI then
+`ClaudeShuttleTools` is a tool server that runs in Shuttle. `initialize` names it in `sdkMcpServers`, and the CLI then
 talks to it in `mcp_message` control requests: one JSON-RPC message each, answered with `{"mcp_response": …}`. Checked
 with CLI 2.1.358:
 
@@ -1138,7 +1190,8 @@ with CLI 2.1.358:
   Shuttle's `initialize`, and holds the first turn until they are answered. So these answers, and those to calls, go
   straight to stdin and never behind held lines.
 - The JSON-RPC id can be 0 and comes back as it was. A notification has none; its answer carries 0.
-- The model reads only the names and the server's `instructions` until it looks a tool up, so the instructions say when
+- The model reads only the names and the server's `instructions` until it looks a tool up, except
+  [the checklist](#the-checklist-tool), so the instructions say when
   to use each and the descriptions hold the rules.
 - **No card of Claude Code's own.** Without a rule, a call brings up `can_use_tool` in Manual. `--allowedTools
   mcp__shuttle` allows the server's tools in Manual, Auto and Don't ask. The flag adds to the user's rules and can be
@@ -1151,8 +1204,9 @@ with CLI 2.1.358:
   open request is then never answered. `control_cancel_request` is taken the same way. Closing or losing the process
   withdraws every open call.
 
-Only sessions opened with a `familyRole` get the tools, the rule and the variable; a session without a folder and the
-short processes that read the catalog or the defaults never do. `--replay-user-messages` goes to every session that takes
+Every session gets the server and the rule, with the checklist. Only one opened with a `familyRole` gets the family's
+tools and the variable; a session without a folder never does. The short processes that read the catalog or the defaults
+get nothing. `--replay-user-messages` goes to every session that takes
 messages, also without a folder: it is the only way to see another session's message live. It also echoes Shuttle's own
 answers to the CLI's requests, whose ids nobody waits for.
 
@@ -2113,9 +2167,8 @@ replayed line.
 
 ## CLI feature variables
 
-`ClaudeEngine.open` sets `CLAUDE_CODE_ENABLE_TODO_TOOLS=1` (Claude's task checklist tools) in the CLI's environment.
-They are off under `-p` otherwise (spike Q8). `CLAUDE_CODE_BASH_EDIT_DIFF=1` makes every Bash result say what the
-command changed (see [Changes made by commands](#changes-made-by-commands)); without it, in 2.1.357, Opus got the report
+`ClaudeEngine.open` sets these in the CLI's environment. `CLAUDE_CODE_BASH_EDIT_DIFF=1` makes every Bash result say what
+the command changed (see [Changes made by commands](#changes-made-by-commands)); without it, in 2.1.357, Opus got the report
 and Haiku and Sonnet didn't. It adds 10 to 70 ms to a command. `CLAUDE_CODE_ARTIFACT=1` turns on artifacts (see
 [Publishing pages](#publishing-pages)). `extraEnvironment` still wins over them.
 
@@ -2924,7 +2977,7 @@ model the request sets win, and a resume launches with the session's own setting
 
 **Checklist at load.** After `.modelChanged` comes `.checklist`, last, when the session has one. `ClaudeEngine` reads
 the CLI's store for the session id under its `tasksRoot` ([Checklist store](#checklist-store)) and hands it to the
-reader, which then uses it as is. Without a store the reader rebuilds the list from the history's own main-thread
+reader, which then uses it as is, unless [the checklist tool](#the-checklist-tool) left a later list. Without a store the reader rebuilds the list from the history's own main-thread
 `TaskCreate`, `TaskUpdate` and `TaskList` calls (spike Q13 §8–§9), matching each result line to its call by
 `tool_use_id`, since parallel results arrive in any order:
 
@@ -3726,7 +3779,7 @@ A subagent's own `assistant`, `user` and `stream_event` lines come through the m
 `parent_tool_use_id`. Shuttle skips them: they are not Claude's reply, and one arriving after `result` would open a
 turn the CLI never started. A subagent's `message_start` would also take over the open streamed message, so its
 `stream_event`s are dropped at decoding, before the mapper sees them. A later plan may show them nested. Only their
-tool calls and results are read, for the checklist (see [Checklist store](#checklist-store)) and for commits and pushes
+tool calls and results are read, to know [whose call of the checklist](#the-checklist-tool) it is and for commits and pushes
 (see [Git in the work line](#git-in-the-work-line)).
 
 ## Foreground agent start time
@@ -3776,12 +3829,8 @@ newest modification time of the `*.json` files and `.highwatermark` (deleting a 
 high-water mark); `.lock` keeps its creation time, so it never counts. A missing folder reads nil, a folder with no
 task file an empty list, and a session id that is not a UUID nil, so it can't name another path.
 
-The live session reads the store after any tool result for a `TaskCreate` or `TaskUpdate` call and after every
-`result`. A subagent's calls change the same list (§10), so the decoder keeps the tool calls and results of a
-subagent's lines (nothing else), and the mapper reports the change out of band
-(`takeChecklistChange()`). Reads run detached, off the pump. Each is numbered: a read finishing after a newer one was
-applied is dropped, and so is one finishing once the session is closing or has ended. `.checklist` goes out only when
-a read differs from the last one sent; a missing store sends nothing. Sessions built without a tasks root never read.
+Only the history reads it, for sessions from before [the checklist tool](#the-checklist-tool) and those that also ran
+in the terminal. A live session never does: the old list would replace the new one.
 
 ## Plan usage from the CLI
 
@@ -4670,7 +4719,7 @@ What Shuttle takes for granted about the two CLIs, where it lives, and what noti
 | Codex takes `decline` for a command although `availableDecisions` lists only `accept`, `acceptWithExecpolicyAmendment` and `cancel`: the item ends as `declined`, the turn goes on, and a note steered into it is followed | `CodexLiveSession.respond` | Live `noFolderSaveElsewhere` |
 | A saved tool-result line carries the user's refusal as `permissionDecision` (`decision` `reject`, `source` `user_reject`) | `ClaudeTools.deniedByUser` | Nothing free or live; seen on 2.1.355. Without it a refused call shows as a failed one after a reopen |
 | Claude expands a path that starts with "~/" to the home folder, and the request already names it in full | `ClaudeApprovals.request` | Nothing; probed on 2.1.355 |
-| `CLAUDE_CODE_ENABLE_TODO_TOOLS=1` turns on the checklist tools | `ClaudeEngine.launchEnvironment` | Live `checklistAppears` |
+| A tool with `anthropic/alwaysLoad` in its `_meta` is there from the start, also from a server in the app | `ClaudeChecklistTool` | Live `aRequestDoneInOneMessageGetsAChecklist` |
 | `CLAUDE_CODE_ARTIFACT=1` turns on artifacts, and the server that publishes them is `claude-artifacts` | `ClaudeEngine.launchEnvironment`, `ClaudeTools.outputs` | Free `artifactsCanBePublished` |
 | `ENABLE_CLAUDEAI_MCP_SERVERS=false` keeps connectors from being fetched, and `deniedMcpServers` in `--settings` keeps out a server by the name `mcp_status` gives | `ClaudeServerChoices`, `ClaudeEngine.launchEnvironment` | `theServersCanBeListedAndKeptOut`, `connectorsCanBeChosen`, live `aServerTurnedOnAfterAResumeWorks` |
 | `mcp_servers.<name>.enabled` and `features.apps` in a thread's config turn Codex's servers on and off, and an unknown name is refused | `CodexServers` | `theServersCanBeListedAndSwitched`, live `liveAServerTurnedOnAfterAResumeWorks` |
@@ -4683,7 +4732,7 @@ What Shuttle takes for granted about the two CLIs, where it lives, and what noti
 | `codex app-server` starts with no arguments and accepts `experimentalApi: true` | `ProcessTransport`, `CodexConnection.initialize` | Every Codex live test; `record_codex.py --scenario initialize` |
 | Every method Shuttle sends or handles exists | `CodexSchemaTests.sent`, `CodexWireDrift` | Codex schema check |
 | Every answer to an open or a settings change names who reviews, `user` or `auto_review`, and a reviewer sent with a profile is taken | `CodexSettings.isAutoReviewed`, `CodexModes.overrides` | Free `aProfileSaysWhoReviews` |
-| `tools.update_plan.enabled` in the opening `config` turns on Codex's plan tool | `CodexLiveSession.openParams` | Live `liveChecklistAppears` |
+| `tools.update_plan.enabled` in the opening `config` turns on Codex's plan tool | `CodexLiveSession.openParams` | Live `liveChecklistAppears`; that Codex uses it unasked, live `liveASkillWithStepsGetsAChecklist` |
 | `initialize` answers with a `userAgent` that carries the server's version | `CodexWireDrift.version(inUserAgent:)` | Fixture `codex-initialize`; without it drift entries only lose their version |
 | `~/.claude/sessions/<pid>.json` names the `pid`, the `sessionId` and `startedAt` in milliseconds of every running CLI, whichever app started it | `ClaudeRunningSessions` | Free `aRunningSessionIsFound` |
 | `side_question` answers from the thread without adding to it, takes earlier answers as `history`, and marks a text of its own with `synthetic` | `ClaudeSideQuestion` | Free `theSideQuestionRequestIsKnown`; live `aSideQuestionLeavesTheThreadAlone` |
@@ -5165,7 +5214,8 @@ is all Shuttle's Codex checklist is made from. Every `thread/start` and `thread/
 exception to the rule that a session sends nothing the user didn't choose: it adds a tool the agent may use and
 changes no model, mode or permission. `{"update_plan": true}` is rejected; the value has to be the struct.
 
-Checked on 0.179.0: with the setting, `gpt-6.3-astra` updated its plan four times on a three-step task without being
+The setting only offers the tool; [an instruction](#asking-for-a-checklist) makes Codex use it. Checked on 0.179.0,
+before there was one: with the setting, `gpt-6.3-astra` updated its plan four times on a three-step task without being
 asked, and `gpt-6-luna` only when told to use the tool; without it neither made a plan even when told to. It takes
 effect on resume too, so a thread started before this change gets a checklist from its next open.
 `everyThreadOpensWithThePlanToolOn` pins the field on both requests, and live `liveChecklistAppears` asks the real

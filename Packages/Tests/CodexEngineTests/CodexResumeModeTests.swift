@@ -163,7 +163,7 @@ import Testing
         let method = resume == nil ? "thread/start" : "thread/resume"
         let opening = try #require(await servers.written().joined().first { $0["method"]?.stringValue == method })
         #expect(opening["params"]?["developerInstructions"]
-            == .string((own.map { $0 + "\n\n" } ?? "") + AgentInstructions.everySession))
+            == .string((own.map { $0 + "\n\n" } ?? "") + CodexInstructions.everySession))
     }
 
     // MARK: - Context of a saved thread
@@ -573,7 +573,7 @@ import Testing
 
     private static let asking: [String: JSONValue] = [
         "sandbox": "read-only", "approvalPolicy": "on-request", "approvalsReviewer": "user",
-        "developerInstructions": .string(CodexNoFolder.instruction + "\n\n" + AgentInstructions.everySession),
+        "developerInstructions": .string(CodexNoFolder.instruction + "\n\n" + CodexInstructions.everySession),
     ]
 
     private static func noFolderOpening(_ resume: String?) -> JSONValue {

@@ -102,20 +102,16 @@ actor ClaudeLiveSession: LiveSession {
     private var reportWaiters: [UUID: (continuation: CheckedContinuation<Report?, Never>,
                                        timer: Task<Void, Never>)] = [:]
     private var startingMode: String?
-    private let tasksRoot: URL?
     private let drift: DriftRecorder?
     private var cliVersion: String?
-    private var checklistReadsStarted = 0
-    private var checklistReadsApplied = 0
-    private var lastChecklist: Checklist?
-    private var familyTools: ClaudeFamilyTools?
+    private var tools: ClaudeShuttleTools?
 
     /// Throws if the process cannot be launched. Graces: docs/notes/implementation-notes.md#closing-a-session
     init(executable: URL, arguments: [String], environment: [String: String], folder: URL,
          closeGrace: Duration = .seconds(5), killGrace: Duration = .seconds(2),
          drainAfterExit: Duration = .seconds(2), controlTimeout: Duration = .seconds(30),
          holdLimit: Duration = .seconds(3), initializes: Bool = false, fastMode: Bool? = nil,
-         purpose: Purpose = .session, projectDirectory: URL? = nil, tasksRoot: URL? = nil,
+         purpose: Purpose = .session, projectDirectory: URL? = nil,
          launchedFolders: [URL] = [], contextTimeout: Duration = .seconds(30),
          contextClock: @escaping @Sendable () -> ContinuousClock.Instant = { .now },
          drift: DriftRecorder? = nil, hasNoFolder: Bool = false, familyRole: FamilyRole? = nil,
@@ -165,7 +161,6 @@ actor ClaudeLiveSession: LiveSession {
         self.awaitsSettings = initializes && purpose == .session && fastMode == nil
         self.awaitsServers = initializes && purpose == .session
         self.holdLimit = holdLimit
-        self.tasksRoot = tasksRoot
         self.savedHistory = savedHistory
         self.launchedFolders = Set(launchedFolders.map(Self.folderKey)).subtracting([Self.folderKey(folder)])
         self.hasNoFolder = hasNoFolder
@@ -173,7 +168,7 @@ actor ClaudeLiveSession: LiveSession {
         self.contextClock = contextClock
         self.mapper = ClaudeEventMapper(folder: hasNoFolder ? nil : folder, projectDirectory: projectDirectory,
                                         sessionsRoot: sessionsRoot, localSession: localSession)
-        self.familyTools = familyRole.map(ClaudeFamilyTools.init)
+        self.tools = purpose == .session ? ClaudeShuttleTools(role: familyRole) : nil
         let fastModeLine = initializes && purpose == .session && fastMode == true
             ? try? ClaudeControl.requestLine(id: "shuttle-1", .setFastMode(true)) : nil
         if fastModeLine != nil { controlsSent = 1 }
@@ -184,7 +179,7 @@ actor ClaudeLiveSession: LiveSession {
                   chunk: { raw.yield(.stdout($0)) }, eof: { raw.yield(.stdoutEOF) })
         Self.read(stderrPipe.fileHandleForReading, name: "stderr",
                   chunk: { raw.yield(.stderr($0)) }, eof: { raw.yield(.stderrEOF) })
-        if initializes, let line = try? ClaudeInitialize.requestLine(offersFamilyTools: familyRole != nil) {
+        if initializes, let line = try? ClaudeInitialize.requestLine(offersTools: purpose == .session) {
             stdin.write(line) { _ in }
             // No waiter: its reply changes nothing; see docs/notes/implementation-notes.md#opening-a-session
             if let fastModeLine { stdin.write(fastModeLine) { _ in } }
@@ -375,7 +370,7 @@ actor ClaudeLiveSession: LiveSession {
 
     func answer(_ requestID: String, with answer: FamilyAnswer) async throws {
         guard closing == nil, !hasEnded, exitCode == nil,
-              let line = familyTools?.answer(requestID, with: answer) else { return }
+              let line = tools?.answer(requestID, with: answer) else { return }
         let writer = stdin
         // Never behind the held lines: the turn waits for it.
         let result: Result<Void, any Error> = await withCheckedContinuation { continuation in
@@ -385,8 +380,8 @@ actor ClaudeLiveSession: LiveSession {
     }
 
     private func serverMessageReceived(_ message: JSONValue, server: String, requestID: String) {
-        guard server == ClaudeFamilyTools.server,
-              let received = familyTools?.receive(message, requestID: requestID) else {
+        guard server == ClaudeShuttleTools.server,
+              let received = tools?.receive(message, requestID: requestID, checklist: mapper.checklistAnswer) else {
             emit(mapper.map(.unhandledRequest(requestID: requestID, subtype: "mcp_message")))
             drift?.note(engine: .claude, name: "control_request:mcp_message", reason: .refused, cliVersion: cliVersion)
             return refuse(requestID)
@@ -419,7 +414,7 @@ actor ClaudeLiveSession: LiveSession {
     }
 
     private func dropFamilyRequests() {
-        emit(familyTools?.withdrawAll() ?? [])
+        emit(tools?.withdrawAll() ?? [])
     }
 
     // MARK: - Closing
@@ -516,14 +511,13 @@ actor ClaudeLiveSession: LiveSession {
             return
         }
         emit(mapper.map(wire))
-        if mapper.takeChecklistChange() { readChecklist() }
         switch wire {
         case .serverMessage(let id, let server, let message):
             serverMessageReceived(message, server: server, requestID: id)
         case .hookCalled(let id, _):
             if let line = try? ClaudeControl.answerLine(to: id, [:]) { stdin.write(line) { _ in } }
         case .promptWithdrawn(let id):
-            emit(familyTools?.withdraw(id) ?? [])
+            emit(tools?.withdraw(id) ?? [])
         case .elicitation(let id, _) where !mapper.isPending(id):
             drift?.note(engine: .claude, name: "control_request:elicitation", reason: .refused, cliVersion: cliVersion)
             refuse(id)
@@ -781,7 +775,7 @@ actor ClaudeLiveSession: LiveSession {
                                                permissionMode: startingMode, fastMode: applied.fastMode == true)))
     }
 
-    // MARK: - Plan usage and checklist
+    // MARK: - Plan usage
 
     // See docs/notes/implementation-notes.md#plan-usage-from-the-cli
     private func requestUsage() {
@@ -818,25 +812,6 @@ actor ClaudeLiveSession: LiveSession {
         if isShown { emit(mapper.contextReplied(payload)) }
         if isShown, let payload { instructionTokens = ClaudeContext.instructionTokens(from: payload) }
         if let next, closing == nil, !hasEnded, exitCode == nil { askForContext(next) }
-    }
-
-    // See docs/notes/implementation-notes.md#checklist-store
-    private func readChecklist() {
-        guard let tasksRoot, let sessionID = mapper.sessionID, closing == nil, !hasEnded else { return }
-        checklistReadsStarted += 1
-        let read = checklistReadsStarted
-        Task.detached { [weak self] in
-            let checklist = ClaudeChecklistStore.read(sessionID: sessionID, root: tasksRoot)
-            await self?.checklistRead(checklist, read: read)
-        }
-    }
-
-    private func checklistRead(_ checklist: Checklist?, read: Int) {
-        guard read > checklistReadsApplied, closing == nil, !hasEnded else { return }
-        checklistReadsApplied = read
-        guard let checklist, checklist != lastChecklist else { return }
-        lastChecklist = checklist
-        emit([.checklist(checklist)])
     }
 
     // MARK: - Control replies

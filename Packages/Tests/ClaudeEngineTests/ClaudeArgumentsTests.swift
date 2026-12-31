@@ -10,7 +10,8 @@ import Testing
     private static let noMods = ["--managed-settings", #"{"pluginConfigs":{"cc-plugin-sec-default@builtin":"#
         + #"{"options":{"allowManagedModsOnly":true}}}}"#]
     private let prompt = ["--permission-prompt-tool", "stdio", "--append-system-prompt", AgentInstructions.everySession]
-        + noMods + ["--allow-dangerously-skip-permissions"]
+        + noMods + tools + ["--allow-dangerously-skip-permissions"]
+    private static let tools = ["--allowedTools", "mcp__shuttle"]
 
     @Test func newSessionWithDefaults() {
         let args = ClaudeArguments.build(SessionRequest(folder: folder), newSessionID: "abc", extra: [])
@@ -86,12 +87,11 @@ import Testing
     // MARK: - Families
 
     @Test(arguments: [FamilyRole.parent, .child])
-    func aFamilyRoleAllowsShuttlesToolsAndOnlyThose(role: FamilyRole) {
+    func aFamilyRoleChangesNoArgument(role: FamilyRole) {
         let request = SessionRequest(folder: folder, extraFolders: [URL(fileURLWithPath: "/tmp/B2")], familyRole: role,
                                      name: "Fix the login page")
         #expect(ClaudeArguments.build(request, newSessionID: "abc", extra: ["--x"])
-            == base + ["--session-id", "abc"] + prompt + ["--add-dir", "/tmp/B2", "--allowedTools", "mcp__shuttle",
-                                                          "--name", "Fix the login page", "--x"])
+            == base + ["--session-id", "abc"] + prompt + ["--add-dir", "/tmp/B2", "--name", "Fix the login page", "--x"])
     }
 
     @Test func aNameNeedsNoRoleAndAnEmptyOneIsUnset() {
@@ -103,10 +103,11 @@ import Testing
     }
 
     @Test(arguments: [ClaudeLiveSession.Purpose.catalog, .defaults])
-    func aReadingGetsNothingOfAFamily(purpose: ClaudeLiveSession.Purpose) {
+    func aReadingGetsNoToolsAndNothingOfAFamily(purpose: ClaudeLiveSession.Purpose) {
         let request = SessionRequest(folder: folder, familyRole: .parent, name: "Named")
         let args = ClaudeArguments.build(request, purpose: purpose, newSessionID: "abc", extra: [])
-        #expect(args == base.dropLast() + ["--session-id", "abc"] + prompt)
+        let withoutTools = prompt.filter { !Self.tools.contains($0) }
+        #expect(args == Array(base.dropLast()) + ["--session-id", "abc"] + withoutTools)
         #expect(ClaudeArguments.familyRole(of: request, purpose: purpose) == nil)
     }
 
@@ -122,7 +123,7 @@ import Testing
     private func noFolder(_ mode: String) -> [String] {
         ["--permission-mode", mode, "--permission-prompt-tool", "stdio",
          "--append-system-prompt", ClaudeNoFolder.instruction + "\n\n" + AgentInstructions.everySession]
-            + Self.noMods + ["--settings", #"{"permissions":{"allow":["WebSearch","WebFetch"]}}"#]
+            + Self.noMods + Self.tools + ["--settings", #"{"permissions":{"allow":["WebSearch","WebFetch"]}}"#]
     }
 
     @Test(arguments: [nil, "", "default", "acceptEdits", "auto", "dontAsk", "bypassPermissions", "of-tomorrow"],

@@ -250,13 +250,13 @@ func withTempFolder<T>(_ body: (URL) async throws -> T) async throws -> T {
         try await withFakeSession(["FAKE_STDERR": "stop", "FAKE_ENV_LOG": "env.log"]) { _, log, folder in
             #expect(await log.waitUntilFinished())
             let written = try String(contentsOf: folder.appendingPathComponent("env.log"), encoding: .utf8)
-            #expect(written == "todos=1\nchanges=1\n")
+            #expect(written == "changes=1\n")
         }
         try await withFakeSession(["FAKE_STDERR": "stop", "FAKE_ENV_LOG": "env.log",
-                                   "CLAUDE_CODE_ENABLE_TODO_TOOLS": "0"]) { _, log, folder in
+                                   "CLAUDE_CODE_BASH_EDIT_DIFF": "0"]) { _, log, folder in
             #expect(await log.waitUntilFinished())
             let written = try String(contentsOf: folder.appendingPathComponent("env.log"), encoding: .utf8)
-            #expect(written == "todos=0\nchanges=1\n")
+            #expect(written == "changes=0\n")
         }
     }
 

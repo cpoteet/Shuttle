@@ -12,7 +12,7 @@ enum ClaudeToolServers {
     }
 
     private static func server(_ entry: JSONValue, _ instructionTokens: [String: Int]) -> ToolServer? {
-        guard let id = entry["name"]?.stringValue, id != ClaudeFamilyTools.server else { return nil }
+        guard let id = entry["name"]?.stringValue, id != ClaudeShuttleTools.server else { return nil }
         let isOffInAgent = entry["status"]?.stringValue == "disabled"
         var server = kind(of: id, entry, canSwitch: !isOffInAgent)
         server.state = state(of: entry)

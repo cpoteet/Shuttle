@@ -49,7 +49,7 @@ extension JSONValue {
             return self
         }
         fields["config"] = nil
-        if fields["developerInstructions"] == .string(AgentInstructions.everySession) {
+        if fields["developerInstructions"] == .string(CodexInstructions.everySession) {
             fields["developerInstructions"] = nil
         }
         return .object(fields)

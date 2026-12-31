@@ -532,12 +532,12 @@ struct RealClaudeTests {
         }
     }
 
-    /// What the CLI lists has come through `ClaudeFamilyTools`, so its handshake and its list were taken.
+    /// What the CLI lists has come through `ClaudeShuttleTools`, so its handshake and its list were taken.
     @Test(.timeLimit(.minutes(2)))
     func shuttlesToolsAreConnected() async throws {
         try await Self.withProject { project in
-            var listed: [FamilyRole: [String]] = [:]
-            for role in [FamilyRole.parent, .child] {
+            var listed: [FamilyRole?: [String]] = [:]
+            for role in [nil, FamilyRole.parent, .child] {
                 let request = SessionRequest(folder: project, model: "haiku", familyRole: role, name: "Shuttle check")
                 let session = try #require(try await Self.engine.open(request) as? ClaudeLiveSession)
                 var failure: (any Error)?
@@ -551,9 +551,11 @@ struct RealClaudeTests {
                 if let failure { throw failure }
             }
             #expect(try await Self.engine.sessions(in: project).isEmpty, "a name alone saved a session")
-            try #require(listed[.parent] == ["family", "start_session"], "a parent's tools: \(listed[.parent] ?? [])")
-            try #require(listed[.child] == ["family"], "a sub-session's tools: \(listed[.child] ?? [])")
-            print("REAL CLI claude family tools: connected, two for a parent and one for a sub-session, name taken")
+            try #require(listed[.parent] == ["family", "start_session", "update_checklist"], "a parent's tools: \(listed[.parent] ?? [])")
+            try #require(listed[.child] == ["family", "update_checklist"], "a sub-session's tools: \(listed[.child] ?? [])")
+            try #require(listed[nil] == ["update_checklist"], "any session's tools: \(listed[nil] ?? [])")
+            print("REAL CLI claude family tools: connected, the checklist everywhere and the family's where it belongs, "
+                + "name taken")
         }
     }
 

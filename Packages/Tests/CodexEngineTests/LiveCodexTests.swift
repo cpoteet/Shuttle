@@ -34,9 +34,10 @@ import UniformTypeIdentifiers
 
     // MARK: - Features with no other live check; see docs/updating.md#when-shuttle-gains-a-feature
 
+    // Luna often only links to the picture; see docs/notes/implementation-notes.md#asking-for-a-checklist
     @Test(.enabled(if: LiveCodex.enabled), .timeLimit(.minutes(3)))
     func liveAPictureIsShownInTheReply() async throws {
-        try await LiveCodex.withSession("reply-image", mode: CodexModes.workspace) { live in
+        try await LiveCodex.withSession("reply-image", model: "gpt-6.3-astra", mode: CodexModes.workspace) { live in
             try Self.redSquarePNG().write(to: live.folder.appendingPathComponent("square.png"))
             let events = try await LiveCodex.runTurn(live, UserInput(text: """
                 Make a copy of square.png called large.png at twice the size, with sips. What does it look like?
@@ -187,6 +188,27 @@ import UniformTypeIdentifiers
             let titles: [String] = lists.last?.items.map { $0.title.lowercased() } ?? []
             #expect(titles.contains { $0.contains("alpha") }, "checklist: \(titles)")
             #expect(titles.contains { $0.contains("beta") }, "checklist: \(titles)")
+        }
+    }
+
+    /// Nothing here asks for a plan: that Codex makes one by itself is what is checked.
+    @Test(.enabled(if: LiveCodex.enabled), .timeLimit(.minutes(4)))
+    func liveASkillWithStepsGetsAChecklist() async throws {
+        let files = [".codex/skills/review-notes/SKILL.md":
+                        "---\nname: review-notes\ndescription: Reviews the notes in this folder.\n---\n"
+                         + "1. Read alpha.md and find its spelling mistakes.\n2. Do the same for beta.md.\n"
+                         + "3. Do the same for gamma.md.\n4. Check which notes have no summary under the title.\n"
+                         + "5. Report what you found. Change no file.\n",
+                     "alpha.md": "# Alpha\n\nTeh alpha note.\n", "beta.md": "# Beta\n\nRecieve it.\n",
+                     "gamma.md": "# Gamma\n\nA seperate note.\n"]
+        try await LiveCodex.withSession("skill-checklist", mode: CodexModes.readOnly, files: files) { live in
+            let events = try await LiveCodex.runTurn(live, UserInput(text: "Review the notes in this folder with the "
+                + "review-notes skill and tell me what you found."))
+            #expect(events.compactMap(\.turnFinished).first?.outcome == .completed)
+            let lists: [Checklist] = events.compactMap { if case .checklist(let list) = $0 { list } else { nil } }
+            let items = lists.last?.items ?? []
+            #expect(items.count >= 3 && items.allSatisfy { $0.status == .done },
+                    "checklist: \(items.map { "\($0.title): \($0.status)" })")
         }
     }
 

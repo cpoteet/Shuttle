@@ -482,7 +482,8 @@ import Testing
         let request = SessionRequest(folder: URL(fileURLWithPath: "/tmp"))
         let session = ClaudeArguments.build(request, newSessionID: "n", extra: [])
         let mode = ClaudeArguments.build(request, purpose: .mode, newSessionID: "n", extra: [])
-        #expect(mode == session.filter { $0 != "--replay-user-messages" }
+        let ofASessionOnly = ["--replay-user-messages", "--allowedTools", "mcp__shuttle"]
+        #expect(mode == session.filter { !ofASessionOnly.contains($0) }
             + ["--strict-mcp-config", "--settings", #"{"disableAllHooks":true}"#, "--no-session-persistence"])
     }
 

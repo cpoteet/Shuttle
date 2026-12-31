@@ -142,12 +142,38 @@ import Testing
     }
 
     @Test(.timeLimit(.minutes(1)))
-    func withoutARoleTheMessagesAreRefused() async throws {
+    func withoutARoleAStartIsRefused() async throws {
         try await Self.withSession(nil, printing: [Self.start]) { _, log, folder in
-            #expect(await Self.answer(to: "start", in: folder)?["subtype"] == "error")
-            #expect(Self.written(folder).first?["request"]?["sdkMcpServers"] == nil)
-            #expect(await log.wait { $0.contains { if case .notice(_, .refused, _) = $0 { true } else { false } } })
+            let answer = await Self.answer(to: "start", in: folder)?["response"]?["mcp_response"]
+            #expect(answer?["error"]?["code"] == -32602)
             #expect(!log.events.contains(Self.startRequested))
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aChecklistCallShowsTheListAndIsAnswered() async throws {
+        func used(_ id: String, _ input: String, parent: String = "null") -> String {
+            #"{"type":"assistant","parent_tool_use_id":\#(parent),"message":{"id":"m-\#(id)","role":"assistant","content":[{"type":"tool_use","id":"\#(id)","name":"mcp__shuttle__update_checklist","input":\#(input)}]}}"#
+        }
+        func call(_ id: String, _ input: String) -> String {
+            Self.message(id, #"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"update_checklist","arguments":\#(input),"_meta":{"claudecode/toolUseId":"\#(id)"}}}"#)
+        }
+        let items = #"{"items":[{"title":"One","status":"in_progress"},{"title":"Two","status":"pending"}]}"#
+        let lines = [call("early", #"{"start":2}"#), used("a", items), call("a", items),
+                     used("b", #"{"start":2}"#), call("b", #"{"start":2}"#),
+                     used("c", items, parent: #""toolu_agent""#), call("c", items)]
+        try await Self.withSession(nil, printing: lines) { _, log, folder in
+            func answer(_ id: String) async -> JSONValue? {
+                await Self.answer(to: id, in: folder)?["response"]?["mcp_response"]?["result"]
+            }
+            #expect(await answer("early")?["content"]?[0]?["text"]?.stringValue?.contains("whole list") == true)
+            #expect(await answer("a")?["isError"] == false)
+            #expect(await answer("b")?["isError"] == false)
+            #expect(await answer("c")?["isError"] == true)
+            func lists(_ events: [EngineEvent]) -> [[ChecklistStatus]] {
+                events.compactMap { if case .checklist(let list) = $0 { list.items.map(\.status) } else { nil } }
+            }
+            #expect(await log.wait { lists($0) == [[.active, .pending], [.done, .active]] }, "\(lists(log.events))")
         }
     }
 
@@ -170,14 +196,14 @@ import Testing
     }
 
     @Test(.timeLimit(.minutes(1)))
-    func onlyAFamilyGetsTheToolsTheirRuleAndNoIdleLimit() async throws {
+    func everySessionGetsTheToolsAndOnlyAFamilyNoIdleLimit() async throws {
         let parent = try await Self.opened { SessionRequest(folder: $0, familyRole: .parent, name: "Named") }
         #expect(parent.idle == "0" && parent.offers)
         #expect(parent.arguments.contains("mcp__shuttle") && parent.arguments.contains("Named"))
         let alone = try await Self.opened { SessionRequest(folder: $0) }
-        #expect(alone.idle.isEmpty && !alone.offers && !alone.arguments.contains("mcp__shuttle"))
+        #expect(alone.idle.isEmpty && alone.offers && alone.arguments.contains("mcp__shuttle"))
         let noFolder = try await Self.opened { SessionRequest(folder: $0, hasNoFolder: true, familyRole: .parent) }
-        #expect(noFolder.idle.isEmpty && !noFolder.offers && !noFolder.arguments.contains("mcp__shuttle"))
+        #expect(noFolder.idle.isEmpty && noFolder.offers && noFolder.arguments.contains("mcp__shuttle"))
     }
 
     @Test func theEngineSaysItHasSubSessions() {

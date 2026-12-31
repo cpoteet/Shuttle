@@ -3,7 +3,7 @@ import ShuttleCore
 
 // See docs/notes/implementation-notes.md#reading-the-clis-session-history
 struct ClaudeChecklistReplay {
-    private static let tools = ClaudeTools.checklistChangingTools.union(["TaskList"])
+    private static let tools: Set<String> = ["TaskCreate", "TaskUpdate", "TaskList"]
 
     private struct Row: Equatable {
         let id: String

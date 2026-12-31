@@ -50,11 +50,13 @@ struct ClaudeEventMapper {
     private var outputs: [String: TaskOutput] = [:]
     private var heldProgress: [String: (activity: String?, output: TaskOutput?)] = [:]
 
-    // See docs/notes/implementation-notes.md#checklist-store
     private var subagentCalls: [String: WireContentBlock] = [:]
     /// A subagent's own subagents: the call that started each, to the call that started its parent.
     private var subagentParents: [String: String] = [:]
-    private var checklistChanged = false
+
+    // See docs/notes/implementation-notes.md#the-checklist-tool
+    private var checklist = ClaudeChecklist()
+    private var hasRunningTasks = false
 
     // See docs/notes/implementation-notes.md#plan-usage-from-the-cli
     private var planName: String?
@@ -74,10 +76,28 @@ struct ClaudeEventMapper {
         peers = ClaudePeers(sessionsRoot: sessionsRoot, localSession: localSession)
     }
 
-    /// True once after a line that may have changed the agent's checklist.
-    mutating func takeChecklistChange() -> Bool {
-        defer { checklistChanged = false }
-        return checklistChanged
+    /// What the agent hears for a call of the checklist tool; its own line has already changed the list.
+    func checklistAnswer(to arguments: JSONValue?, call: String?) -> FamilyAnswer {
+        if let call, subagentCalls[call] != nil {
+            return FamilyAnswer(text: "The checklist belongs to the main conversation. Go on without it.",
+                                isError: true)
+        }
+        switch ClaudeChecklistTool.change(arguments) {
+        case .replace: return FamilyAnswer(text: "ok")
+        case .start(let step) where checklist.hasStep(step): return FamilyAnswer(text: "ok")
+        case .start: return FamilyAnswer(text: "Shuttle has no such step. Send the whole list as items.")
+        case nil: return FamilyAnswer(text: "Send the whole list as items, or start with a step's number.",
+                                      isError: true)
+        }
+    }
+
+    /// After a turn that ended well, the steps still in progress are done.
+    mutating func endChecklistTurn(well: Bool) -> [EngineEvent] {
+        guard well else {
+            checklist.stop()
+            return []
+        }
+        return checklist.finish().map { [.checklist($0)] } ?? []
     }
 
     /// A `get_usage` reply's payload as a complete reading; nothing when it has no readable limit.
@@ -254,6 +274,10 @@ struct ClaudeEventMapper {
                         openCalls[id] = (name, block.input)
                         peers.noteCall(name: name, input: block.input)
                         events.append(.toolCall(ClaudeTools.call(id: id, name: name, input: block.input)))
+                        if name == ClaudeChecklistTool.fullName, let change = ClaudeChecklistTool.change(block.input),
+                           let list = checklist.apply(change) {
+                            events.append(.checklist(list))
+                        }
                     }
                 default:
                     break
@@ -290,7 +314,6 @@ struct ClaudeEventMapper {
             }
             return (results?.results ?? []).compactMap { wire in
                 guard let call = subagentCalls.removeValue(forKey: wire.toolUseID), let name = call.name else { return nil }
-                if ClaudeTools.checklistChangingTools.contains(name) { checklistChanged = true }
                 let actions = ClaudeTools.gitActions(toolName: name, input: call.input, wire: wire,
                                                      result: results?.toolUseResult)
                 guard let parent, !actions.isEmpty else { return nil }
@@ -299,7 +322,6 @@ struct ClaudeEventMapper {
 
         case let .result(result):
             let outcome = Self.outcome(result, interruptSent: interruptSent)
-            checklistChanged = true
             turnOpen = false
             interruptSent = false
             blocksSeen.removeAll()
@@ -308,7 +330,9 @@ struct ClaudeEventMapper {
             let fast = result.fast_mode_state.map {
                 fastModeChanged(state: $0, reason: result.fast_mode_disabled_reason)
             } ?? []
-            return fast + [.turnFinished(TurnUsage(
+            let endedWell = outcome == .completed
+            let finished = endedWell && hasRunningTasks ? [] : endChecklistTurn(well: endedWell)
+            return fast + finished + [.turnFinished(TurnUsage(
                 inputTokens: usage.input_tokens ?? 0,
                 outputTokens: usage.output_tokens ?? 0,
                 cacheCreationTokens: usage.cache_creation_input_tokens ?? 0,
@@ -322,7 +346,9 @@ struct ClaudeEventMapper {
         case let .backgroundTasksChanged(tasks):
             for task in tasks where !(task.parent_task_id ?? "").isEmpty { hiddenTaskIDs.insert(task.task_id) }
             let moved = tasks.flatMap { movedToBackground($0.task_id) }
-            return moved + [.runningTasks(tasks.filter { !hiddenTaskIDs.contains($0.task_id) }.map {
+            let shown = tasks.filter { !hiddenTaskIDs.contains($0.task_id) }
+            hasRunningTasks = !shown.isEmpty
+            return moved + [.runningTasks(shown.map {
                 TaskSnapshot(id: $0.task_id, kind: Self.kind($0.task_type), description: $0.description ?? "",
                              toolCallID: nil, startedAt: $0.start_time.map(Self.date))
             })]
@@ -649,7 +675,6 @@ struct ClaudeEventMapper {
         let single = line.results.count == 1
         return line.results.map { wire in
             let call = openCalls.removeValue(forKey: wire.toolUseID)
-            if let call, ClaudeTools.checklistChangingTools.contains(call.name) { checklistChanged = true }
             let fileChange = single && !wire.isError
                 ? call.flatMap {
                     ClaudeTools.fileChange(toolName: $0.name, input: $0.input, result: line.toolUseResult)

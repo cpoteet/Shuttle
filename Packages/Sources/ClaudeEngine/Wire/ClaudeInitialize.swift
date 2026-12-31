@@ -5,11 +5,11 @@ import ShuttleCore
 enum ClaudeInitialize {
     static let requestID = "shuttle-initialize"
 
-    static func requestLine(offersFamilyTools: Bool = false) throws -> Data {
+    static func requestLine(offersTools: Bool = false) throws -> Data {
         // See docs/notes/implementation-notes.md#auto-mode-without-its-check
         var request: [String: JSONValue] = ["subtype": "initialize", "askWhenAutoModeCannotCheck": true,
                                             "hooks": ClaudeSchedule.hooks]
-        if offersFamilyTools { request["sdkMcpServers"] = [.string(ClaudeFamilyTools.server)] }
+        if offersTools { request["sdkMcpServers"] = [.string(ClaudeShuttleTools.server)] }
         return try ClaudeControl.requestLine(id: requestID, request: .object(request))
     }
 

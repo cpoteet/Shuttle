@@ -417,7 +417,9 @@ public final class SessionModel {
             upsert(.thinking(id: id, text: text, durationMs: durationMs))
 
         case .toolCall(let call):
-            if isTurnRunning { setCurrentStep(call.summary.isEmpty ? call.name : call.summary) }
+            if isTurnRunning, call.kind != .checklist {
+                setCurrentStep(call.summary.isEmpty ? call.name : call.summary)
+            }
             let item = ThreadItem.tool(call: call, result: nil)
             if let index = itemIndexes[item.id], case .tool(let earlier, let result) = items[index] {
                 var call = call

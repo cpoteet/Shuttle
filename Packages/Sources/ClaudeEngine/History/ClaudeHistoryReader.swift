@@ -33,6 +33,8 @@ struct ClaudeHistoryReader {
     /// Who started this session, for a brief that doesn't say.
     private let startedBy: (id: String, title: String)?
     private var checklist: ClaudeChecklistReplay?
+    /// As the checklist tool left it.
+    private var toolChecklist: Checklist?
     private var entries: [HistoryEntry] = []
     private var openTurn: OpenTurn?
     /// Ids of messages whose usage has been counted, in any turn.
@@ -59,7 +61,8 @@ struct ClaudeHistoryReader {
         checklist = replaysChecklist ? ClaudeChecklistReplay() : nil
     }
 
-    /// `storedChecklist`, the CLI's own copy, wins over the list the history's checklist calls rebuild.
+    /// `storedChecklist`, the CLI's own copy, wins over the list the history's calls of the CLI's tools rebuild. The
+    /// checklist tool's list wins over both, unless they changed later.
     /// `localSession` finds a session the desktop app names by its own id.
     static func entries(from data: Data, folder: URL? = nil, storedChecklist: Checklist? = nil,
                         startedBy: (id: String, title: String)? = nil,
@@ -68,11 +71,22 @@ struct ClaudeHistoryReader {
                                          startedBy: startedBy, localSession: localSession)
         reader.readAll(data)
         if let model = reader.lastModel { reader.entries.append(.event(.modelChanged(model))) }
-        if let checklist = storedChecklist ?? reader.checklist?.checklist {
+        if let checklist = later(reader.toolChecklist, than: storedChecklist ?? reader.checklist?.checklist) {
             reader.entries.append(.event(.checklist(checklist)))
         }
         // First, so that the changes made there count.
         return reader.moves.dropFirst().map { .event(.worktreeChanged($0)) } + reader.entries
+    }
+
+    private static func later(_ checklist: Checklist?, than other: Checklist?) -> Checklist? {
+        guard let checklist, let other else { return checklist ?? other }
+        return (checklist.updatedAt ?? .distantPast) >= (other.updatedAt ?? .distantPast) ? checklist : other
+    }
+
+    private mutating func noteChecklist(in events: [EngineEvent], at timestamp: Date?) {
+        for case .checklist(let list) in events {
+            toolChecklist = Checklist(items: list.items, updatedAt: timestamp ?? toolChecklist?.updatedAt)
+        }
     }
 
     /// A subagent's transcript as a thread; its first user line is the subagent's prompt.
@@ -227,6 +241,7 @@ struct ClaudeHistoryReader {
                 releaseCompaction()
             case .toolResults:
                 mapThroughMapper(data, at: head.timestamp)
+                openTurn?.hasReply = false
                 checklist?.noteResult(in: data, at: head.timestamp)
                 note(head.timestamp)
             case .interruption:
@@ -243,6 +258,7 @@ struct ClaudeHistoryReader {
             if let model = head.assistantModel { lastModel = model }
             mapThroughMapper(data, at: head.timestamp)
             if !head.isSyntheticAssistant { count(head.assistantUsage, of: head.assistantMessageID) }
+            openTurn?.hasReply = head.endsReply
             checklist?.noteCalls(in: data)
             note(head.timestamp)
         case "system" where head.subtype == "compact_boundary":
@@ -302,7 +318,9 @@ struct ClaudeHistoryReader {
 
     /// Only thread rows are kept: turns are the reader's, since history has no `result` lines.
     private mutating func mapThroughMapper(_ line: Data, at timestamp: Date?) {
-        let events = mapper.map(line: line).filter {
+        let mapped = mapper.map(line: line)
+        noteChecklist(in: mapped, at: timestamp)
+        let events = mapped.filter {
             switch $0 {
             case .assistantText, .thinking, .toolCall, .toolResult, .sessionLine, .permissionDenied: true
             default: false
@@ -382,6 +400,8 @@ struct ClaudeHistoryReader {
         var first: Date?
         var last: Date?
         var interrupted = false
+        /// Whether its last line ends a reply; not so when the app quit in the middle or an error came instead.
+        var hasReply = false
         var input = 0, output = 0, cacheCreation = 0, cacheRead = 0
         var unreadMessages: Set<String> = []
         var hasUnreadLine = false
@@ -452,6 +472,7 @@ struct ClaudeHistoryReader {
     /// Lines are not always in time order, so a duration is never negative.
     private mutating func closeTurn() {
         guard let turn = openTurn else { return }
+        noteChecklist(in: mapper.endChecklistTurn(well: turn.hasReply && !turn.interrupted), at: turn.last)
         var durationMs = 0
         if let first = turn.first, let last = turn.last {
             durationMs = max(0, Int((last.timeIntervalSince(first) * 1000).rounded()))
@@ -605,6 +626,7 @@ private struct HistoryLine: Decodable {
     let assistantUsage: WireUsage?
     /// The CLI's own stand-in reply (an API error, an empty answer), which no API call produced.
     let isSyntheticAssistant: Bool
+    let endsReply: Bool
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -633,6 +655,7 @@ private struct HistoryLine: Decodable {
         assistantMessageID = assistant?.id.flatMap { $0.isEmpty ? nil : $0 }
         assistantUsage = assistant?.usage
         isSyntheticAssistant = assistant?.model == "<synthetic>"
+        endsReply = assistant?.stopReason == "end_turn"
     }
     enum CodingKeys: String, CodingKey {
         case type, subtype, uuid, timestamp, isSidechain, isMeta, isCompactSummary, turnOrigin, origin, content, message
@@ -651,13 +674,15 @@ private struct HistoryLine: Decodable {
         let model: String?
         let id: String?
         let usage: WireUsage?
+        let stopReason: String?
         init(from decoder: Decoder) throws {
             let container = try decoder.container(keyedBy: CodingKeys.self)
             model = container.lenient(String.self, forKey: .model)
             id = container.lenient(String.self, forKey: .id)
             usage = container.lenient(WireUsage.self, forKey: .usage)
+            stopReason = container.lenient(String.self, forKey: .stopReason)
         }
-        enum CodingKeys: String, CodingKey { case model, id, usage }
+        enum CodingKeys: String, CodingKey { case model, id, usage, stopReason = "stop_reason" }
     }
 
     struct Message: Decodable {

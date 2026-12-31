@@ -264,6 +264,48 @@ import UniformTypeIdentifiers
         }
     }
 
+    private static let notes = ["alpha.md": "# Alpha\n\nTeh alpha note.\n", "beta.md": "# Beta\n\nRecieve it.\n",
+                                "gamma.md": "# Gamma\n\nA seperate note.\n"]
+
+    /// Nothing here asks for a list: that Claude makes one by itself is what is checked.
+    @Test(.enabled(if: enabled), .timeLimit(.minutes(4)))
+    func aSkillWithStepsGetsAChecklist() async throws {
+        var files = Self.notes
+        files[".claude/skills/tidy-notes/SKILL.md"] = "---\nname: tidy-notes\ndescription: Tidies the notes here.\n---\n"
+            + "1. Read every note and list its spelling mistakes.\n2. Fix the spelling in each note.\n"
+            + "3. Add a one-line summary under each title.\n4. Write index.md with a link to every note.\n"
+            + "5. Check that every link in index.md points at a file.\n"
+        // Haiku skips the list for a skill now and then.
+        try await withLiveSession("skill-checklist", run: "p8-live", model: "sonnet", mode: "acceptEdits",
+                                  extraArguments: ["--allowedTools", "Bash", "Skill"], files: files) { session, log, _ in
+            let lists = try await Self.checklists(of: "/tidy-notes", session, log)
+            #expect(lists.contains { $0.items.count >= 3 })
+        }
+    }
+
+    /// The tool has to be loaded from the start: one that is looked up first comes after the work.
+    @Test(.enabled(if: enabled), .timeLimit(.minutes(4)))
+    func aRequestDoneInOneMessageGetsAChecklist() async throws {
+        // The smaller models skip the list for a short job now and then.
+        try await withLiveSession("short-checklist", run: "p8-live", model: "opus", mode: "auto",
+                                  files: Self.notes) { session, log, _ in
+            _ = try await Self.checklists(of: "Read alpha.md, beta.md and gamma.md, and tell me in one sentence which "
+                + "has the most spelling mistakes. Change no files.", session, log)
+        }
+    }
+
+    /// Every list of a turn that has to leave the last one completed, without a tool search or a card.
+    private static func checklists(of text: String, _ session: ClaudeLiveSession, _ log: EventLog) async throws
+        -> [Checklist] {
+        let turn = try await runTurn(session, log, text, timeout: .seconds(200), decide: unexpected)
+        #expect(turn.outcome == .completed && turn.approvals.isEmpty)
+        #expect(!turn.events.contains { if case .toolCall(let call) = $0 { call.name == "ToolSearch" } else { false } })
+        let lists = turn.events.compactMap { if case .checklist(let list) = $0 { list } else { nil } }
+        let last = try #require(lists.last, "no checklist")
+        #expect(last.items.allSatisfy { $0.status == .done }, "\(last.items.map { "\($0.title): \($0.status)" })")
+        return lists
+    }
+
     @Test(.enabled(if: enabled), .timeLimit(.minutes(6)))
     func subagentRunsAsATask() async throws {
         try await withLiveSession("subagent", run: "p8-live", mode: "auto") { session, log, _ in
@@ -1676,7 +1718,8 @@ import UniformTypeIdentifiers
 
     /// A session in `.superpowers/spikes/runs/<run>-<name>`.
     /// The folder is made fresh unless the session resumes.
-    private func withLiveSession(_ name: String, run: String = "p2-live", mode: String, extraArguments: [String] = [],
+    private func withLiveSession(_ name: String, run: String = "p2-live", model: String = "haiku", mode: String,
+                                 extraArguments: [String] = [],
                                  resumeSessionID: String? = nil, files: [String: String] = [:],
                                  _ body: (ClaudeLiveSession, EventLog, URL) async throws -> Void) async throws {
         try Self.requireCleanEnvironment()
@@ -1692,7 +1735,7 @@ import UniformTypeIdentifiers
             try Data(text.utf8).write(to: file)
         }
 
-        let request = SessionRequest(folder: folder, resumeSessionID: resumeSessionID, model: "haiku",
+        let request = SessionRequest(folder: folder, resumeSessionID: resumeSessionID, model: model,
                                      permissionMode: mode)
         try await withLiveSession(name, request, extraArguments: extraArguments) { try await body($0, $1, folder) }
     }

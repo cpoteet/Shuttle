@@ -2,7 +2,7 @@ import Foundation
 import ShuttleCore
 
 // See docs/notes/implementation-notes.md#shuttles-tools
-struct ClaudeFamilyTools {
+struct ClaudeShuttleTools {
     static let server = "shuttle"
     /// Every tool of the server, so none brings up a permission card.
     static let allowRule = "mcp__shuttle"
@@ -17,24 +17,32 @@ struct ClaudeFamilyTools {
         static let badArguments = -32602
     }
 
-    let role: FamilyRole
+    /// nil when the session is in no family; it then has only the checklist.
+    let role: FamilyRole?
     /// The JSON-RPC id of each call that waits for its answer, by the CLI's request id.
     private var openCalls: [String: JSONValue] = [:]
 
-    init(role: FamilyRole) { self.role = role }
+    init(role: FamilyRole?) { self.role = role }
 
     /// The line to send back at once, if any, and what the session has to hear.
-    mutating func receive(_ message: JSONValue, requestID: String) -> (reply: Data?, events: [EngineEvent]) {
+    /// `checklist` answers a call of the checklist tool: its arguments, and the id of the call.
+    mutating func receive(_ message: JSONValue, requestID: String,
+                          checklist: (JSONValue?, String?) -> FamilyAnswer) -> (reply: Data?, events: [EngineEvent]) {
         let id = message["id"]
         let parameters = message["params"]
         switch message["method"]?.stringValue {
         case "initialize":
-            return (reply(to: requestID, id: id, result: [
+            var result: [String: JSONValue] = [
                 "protocolVersion": parameters?["protocolVersion"] ?? "2025-06-18", "capabilities": ["tools": [:]],
-                "serverInfo": ["name": .string(Self.server), "version": "1"], "instructions": .string(instructions),
-            ]), [])
+                "serverInfo": ["name": .string(Self.server), "version": "1"],
+            ]
+            result["instructions"] = instructions.map(JSONValue.string)
+            return (reply(to: requestID, id: id, result: .object(result)), [])
         case "tools/list":
             return (reply(to: requestID, id: id, result: ["tools": .array(tools)]), [])
+        case "tools/call" where parameters?["name"]?.stringValue == ClaudeChecklistTool.name:
+            let answer = checklist(parameters?["arguments"], Self.toolCallID(parameters))
+            return (reply(to: requestID, id: id, result: Self.content(answer)), [])
         case "tools/call":
             return call(parameters, requestID: requestID, id: id)
         case "notifications/cancelled":
@@ -82,14 +90,18 @@ struct ClaudeFamilyTools {
             }
             kind = .start(title: title.split(whereSeparator: \.isNewline).joined(separator: " "), brief: brief,
                           model: text("model"), isAskedFor: arguments?["asked_by_user"]?.boolValue == true)
-        case Tool.family:
+        case Tool.family where role != nil:
             kind = .family(wake: text("wake"))
         case let name:
             return (failure(to: requestID, id: id, code: Failure.badArguments, "Unknown tool: \(name ?? "none")"), [])
         }
         openCalls[requestID] = id ?? 0
         return (nil, [.familyRequested(FamilyRequest(
-            id: requestID, toolCallID: parameters?["_meta"]?["claudecode/toolUseId"]?.stringValue, kind: kind))])
+            id: requestID, toolCallID: Self.toolCallID(parameters), kind: kind))])
+    }
+
+    private static func toolCallID(_ parameters: JSONValue?) -> String? {
+        parameters?["_meta"]?["claudecode/toolUseId"]?.stringValue
     }
 
     private static func content(_ answer: FamilyAnswer) -> JSONValue {
@@ -112,20 +124,28 @@ struct ClaudeFamilyTools {
 
     // MARK: - What Claude reads
 
-    /// All it sees of the tools until it looks one up.
-    private var instructions: String {
-        let role = switch role {
+    /// All it sees of the family's tools until it looks one up.
+    private var instructions: String? {
+        guard let role else { return nil }
+        let place = switch role {
         case .parent:
             "Use mcp__shuttle__start_session when the user asks for a sub-session, another session or a separate "
                 + "thread of work: it starts one in this folder that the user can follow, and that reports back to "
                 + "you by itself."
         case .child: "Another session there started it."
         }
-        return "This session runs in Shuttle, a Mac app. " + role + " Use mcp__shuttle__family when SendMessage can't "
+        return "This session runs in Shuttle, a Mac app. " + place + " Use mcp__shuttle__family when SendMessage can't "
             + "reach a session of this family, or to see how those sessions stand."
     }
 
-    private var tools: [JSONValue] { role == .parent ? [Self.startTool, Self.familyTool] : [Self.familyTool] }
+    private var tools: [JSONValue] {
+        let family = switch role {
+        case .parent: [Self.startTool, Self.familyTool]
+        case .child: [Self.familyTool]
+        case nil: [] as [JSONValue]
+        }
+        return [ClaudeChecklistTool.definition] + family
+    }
 
     private static let startTool: JSONValue = [
         "name": .string(Tool.start),

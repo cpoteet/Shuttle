@@ -197,7 +197,6 @@ public struct ClaudeEngine: AgentEngine {
     static func launchEnvironment(_ inherited: [String: String], purpose: ClaudeLiveSession.Purpose,
                                   servers: ClaudeServerChoices) -> [String: String] {
         var environment = inherited
-        environment["CLAUDE_CODE_ENABLE_TODO_TOOLS"] = "1"
         environment["CLAUDE_CODE_BASH_EDIT_DIFF"] = "1"
         // See docs/notes/implementation-notes.md#publishing-pages
         environment["CLAUDE_CODE_ENTRYPOINT"] = nil
@@ -232,7 +231,7 @@ public struct ClaudeEngine: AgentEngine {
                                      purpose: purpose,
                                      projectDirectory: ClaudeProjectDirectory.projectDirectory(for: request.folder,
                                                                                                root: projectsRoot),
-                                     tasksRoot: tasksRoot, launchedFolders: request.extraFolders, drift: drift,
+                                     launchedFolders: request.extraFolders, drift: drift,
                                      hasNoFolder: request.hasNoFolder, familyRole: familyRole,
                                      sessionsRoot: runningSessions.root,
                                      localSession: desktopSessions.sessionID(forLocal:),

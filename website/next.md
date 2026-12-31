@@ -12,3 +12,9 @@ For something big, put `Announcement` on a line of its own. The entry becomes a 
 day.
 
 ---
+
+## Checklists show up for real work
+
+When you ask for something that takes a few steps, the agent now writes them down first and ticks them off in the
+Activity panel as it goes. This works with Claude Code and Codex, also in the sessions you already have. Quick questions
+stay without one.

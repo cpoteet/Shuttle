@@ -3,7 +3,13 @@ import ShuttleCore
 import Testing
 @testable import ClaudeEngine
 
-@Suite struct ClaudeFamilyToolsTests {
+private extension ClaudeShuttleTools {
+    mutating func receive(_ message: JSONValue, requestID: String) -> (reply: Data?, events: [EngineEvent]) {
+        receive(message, requestID: requestID) { _, _ in FamilyAnswer(text: "list") }
+    }
+}
+
+@Suite struct ClaudeShuttleToolsTests {
     private static func request(_ method: String, id: JSONValue? = 1, _ parameters: JSONValue = [:]) -> JSONValue {
         var message: [String: JSONValue] = ["jsonrpc": "2.0", "method": .string(method), "params": parameters]
         if let id { message["id"] = id }
@@ -28,15 +34,15 @@ import Testing
         return answer
     }
 
-    private static func tools(_ role: FamilyRole) throws -> [JSONValue] {
-        var family = ClaudeFamilyTools(role: role)
+    private static func tools(_ role: FamilyRole?) throws -> [JSONValue] {
+        var family = ClaudeShuttleTools(role: role)
         let (reply, events) = family.receive(request("tools/list"), requestID: "r")
         #expect(events.isEmpty)
         return try #require(try answer(reply)["result"]?["tools"]?.arrayValue)
     }
 
     private static func requested(_ arguments: JSONValue) -> FamilyRequest.Kind? {
-        var family = ClaudeFamilyTools(role: .parent)
+        var family = ClaudeShuttleTools(role: .parent)
         let (reply, events) = family.receive(call("start_session", arguments), requestID: "r")
         guard reply == nil, case .familyRequested(let request)? = events.first else { return nil }
         return request.kind
@@ -44,7 +50,7 @@ import Testing
 
     @Test(arguments: [FamilyRole.parent, .child])
     func initializeTakesTheCLIsProtocolAndSaysWhatTheToolsAreFor(role: FamilyRole) throws {
-        var family = ClaudeFamilyTools(role: role)
+        var family = ClaudeShuttleTools(role: role)
         let (reply, events) = family.receive(Self.request("initialize", id: 0, ["protocolVersion": "2025-11-25"]),
                                              requestID: "r")
         #expect(events.isEmpty)
@@ -61,7 +67,7 @@ import Testing
 
     @Test(arguments: [0, 7, "text-id"] as [JSONValue])
     func theIDComesBackAsItWas(id: JSONValue) throws {
-        var family = ClaudeFamilyTools(role: .parent)
+        var family = ClaudeShuttleTools(role: .parent)
         let ping = family.receive(Self.request("ping", id: id), requestID: "r").reply
         #expect(try Self.answer(ping)["id"] == id)
         _ = family.receive(Self.call("family", [:], id: id), requestID: "c")
@@ -71,7 +77,7 @@ import Testing
     }
 
     @Test func aNotificationIsAnsweredAndChangesNothing() throws {
-        var family = ClaudeFamilyTools(role: .child)
+        var family = ClaudeShuttleTools(role: .child)
         let (reply, events) = family.receive(Self.request("notifications/initialized", id: nil), requestID: "r")
         #expect(events.isEmpty)
         let answer = try Self.answer(reply)
@@ -79,7 +85,7 @@ import Testing
     }
 
     @Test func anUnknownMethodIsAnError() throws {
-        var family = ClaudeFamilyTools(role: .parent)
+        var family = ClaudeShuttleTools(role: .parent)
         let (reply, events) = family.receive(Self.request("resources/list"), requestID: "r")
         #expect(events.isEmpty)
         let answer = try Self.answer(reply)
@@ -91,42 +97,73 @@ import Testing
     // MARK: - The tools
 
     @Test func onlyAParentStartsSessions() throws {
-        #expect(try Self.tools(.parent).map { $0["name"] } == ["start_session", "family"])
-        #expect(try Self.tools(.child).map { $0["name"] } == ["family"])
+        #expect(try Self.tools(.parent).map { $0["name"] } == ["update_checklist", "start_session", "family"])
+        #expect(try Self.tools(.child).map { $0["name"] } == ["update_checklist", "family"])
 
-        var child = ClaudeFamilyTools(role: .child)
+        var child = ClaudeShuttleTools(role: .child)
         let (reply, events) = child.receive(Self.call("start_session", ["title": "T", "prompt": "P"]), requestID: "r")
         #expect(events.isEmpty)
         #expect(try Self.answer(reply)["error"]?["code"] == -32602)
     }
 
+    @Test func aSessionInNoFamilyHasOnlyTheChecklist() throws {
+        #expect(try Self.tools(nil).map { $0["name"] } == ["update_checklist"])
+        var tools = ClaudeShuttleTools(role: nil)
+        let hello = try Self.answer(tools.receive(Self.request("initialize"), requestID: "r").reply)
+        #expect(hello["result"]?["serverInfo"]?["name"] == "shuttle" && hello["result"]?["instructions"] == nil)
+        for name in ["start_session", "family"] {
+            let (reply, events) = tools.receive(Self.call(name, ["title": "T", "prompt": "P"]), requestID: "r")
+            #expect(events.isEmpty)
+            #expect(try Self.answer(reply)["error"]?["code"] == -32602)
+        }
+    }
+
+    /// Deferred, it would come too late for a request that is done in one message.
+    @Test(arguments: [nil, FamilyRole.parent, .child])
+    func onlyTheChecklistIsAlwaysLoaded(role: FamilyRole?) throws {
+        let loaded = try Self.tools(role).filter { $0["_meta"]?["anthropic/alwaysLoad"] == true }
+        #expect(loaded.map { $0["name"] } == ["update_checklist"])
+    }
+
+    @Test(arguments: [nil, FamilyRole.parent, .child])
+    func aChecklistCallIsAnsweredAtOnce(role: FamilyRole?) throws {
+        var tools = ClaudeShuttleTools(role: role)
+        var heard: [(JSONValue?, String?)] = []
+        let (reply, events) = tools.receive(Self.call("update_checklist", ["start": 2]), requestID: "r") {
+            heard.append(($0, $1))
+            return FamilyAnswer(text: "no", isError: true)
+        }
+        #expect(events.isEmpty && heard.count == 1 && heard[0].0 == ["start": 2] && heard[0].1 == "toolu_1")
+        #expect(try Self.answer(reply)["result"] == ["content": [["type": "text", "text": "no"]], "isError": true])
+    }
+
     @Test func theSchemasNameWhatIsRead() throws {
         let tools = try Self.tools(.parent)
-        let start = try #require(tools[0]["inputSchema"])
+        let start = try #require(tools[1]["inputSchema"])
         #expect(Set(try #require(start["properties"]?.objectValue).keys) == ["title", "prompt", "asked_by_user", "model"])
         #expect(start["required"] == ["title", "prompt", "asked_by_user"])
-        let family = try #require(tools[1]["inputSchema"])
+        let family = try #require(tools[2]["inputSchema"])
         #expect(Set(try #require(family["properties"]?.objectValue).keys) == ["wake"])
         #expect(family["required"] == nil)
     }
 
     @Test func theDescriptionsCarryTheRules() throws {
         let tools = try Self.tools(.parent)
-        let start = try #require(tools[0]["description"]?.stringValue)
+        let start = try #require(tools[1]["description"]?.stringValue)
         for rule in ["does not see this conversation", "must never touch the same files", "At most four",
                      "SendMessage", "you get a report by itself"] {
             #expect(start.contains(rule), "missing: \(rule)")
         }
-        let asked = tools[0]["inputSchema"]?["properties"]?["asked_by_user"]?["description"]?.stringValue
+        let asked = tools[1]["inputSchema"]?["properties"]?["asked_by_user"]?["description"]?.stringValue
         #expect(asked?.contains("True only when the user's own words") == true)
-        let family = try #require(tools[1]["description"]?.stringValue)
+        let family = try #require(tools[2]["description"]?.stringValue)
         #expect(family.contains("nobody of a name is reachable") && family.contains("as wake"))
     }
 
     // MARK: - Calls
 
     @Test func aStartBecomesARequest() {
-        var family = ClaudeFamilyTools(role: .parent)
+        var family = ClaudeShuttleTools(role: .parent)
         let arguments: JSONValue = ["title": " Fix the\nlogin page ", "prompt": "Goal:\n\nfix it\n", "model": "opus",
                                     "asked_by_user": true]
         let (reply, events) = family.receive(Self.call("start_session", arguments), requestID: "r")
@@ -146,7 +183,7 @@ import Testing
     @Test(arguments: [["title": "T"], ["prompt": "P"], ["title": " ", "prompt": "P"], ["title": "T", "prompt": 3], [:]]
         as [JSONValue])
     func aStartWithoutTitleOrPromptIsTurnedDown(arguments: JSONValue) throws {
-        var family = ClaudeFamilyTools(role: .parent)
+        var family = ClaudeShuttleTools(role: .parent)
         let (reply, events) = family.receive(Self.call("start_session", arguments), requestID: "r")
         #expect(events.isEmpty)
         let result = try #require(try Self.answer(reply)["result"])
@@ -156,14 +193,14 @@ import Testing
 
     @Test func theFamilyIsListedOrWoken() {
         for (arguments, wake) in [([:], nil), (["wake": "Docs"], "Docs"), (["wake": ""], nil)] as [(JSONValue, String?)] {
-            var family = ClaudeFamilyTools(role: .child)
+            var family = ClaudeShuttleTools(role: .child)
             #expect(family.receive(Self.call("family", arguments), requestID: "r").events
                 == [.familyRequested(FamilyRequest(id: "r", toolCallID: "toolu_1", kind: .family(wake: wake)))])
         }
     }
 
     @Test func anAnswerGoesOutOnce() throws {
-        var family = ClaudeFamilyTools(role: .parent)
+        var family = ClaudeShuttleTools(role: .parent)
         _ = family.receive(Self.call("family", [:], id: 5), requestID: "one")
         _ = family.receive(Self.call("family", [:], id: 6), requestID: "two")
         let refused = try Self.answer(family.answer("two", with: FamilyAnswer(text: "No.", isError: true)), to: "two")
@@ -176,7 +213,7 @@ import Testing
     }
 
     @Test func aCancelledCallIsWithdrawnOnce() throws {
-        var family = ClaudeFamilyTools(role: .parent)
+        var family = ClaudeShuttleTools(role: .parent)
         _ = family.receive(Self.call("family", [:], id: 2), requestID: "one")
         _ = family.receive(Self.call("family", [:], id: 3), requestID: "two")
         let cancelled = Self.request("notifications/cancelled", id: nil, ["requestId": 2, "reason": "AbortError"])
@@ -195,7 +232,7 @@ import Testing
         let plain = try JSONDecoder().decode(JSONValue.self, from: ClaudeInitialize.requestLine())
         #expect(plain["request"]?["sdkMcpServers"] == nil)
         let offering = try JSONDecoder().decode(JSONValue.self,
-                                                from: ClaudeInitialize.requestLine(offersFamilyTools: true))
+                                                from: ClaudeInitialize.requestLine(offersTools: true))
         #expect(offering["request"]?["sdkMcpServers"] == ["shuttle"])
         #expect(offering["request"]?["askWhenAutoModeCannotCheck"] == true)
     }
