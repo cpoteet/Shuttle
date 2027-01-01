@@ -3797,6 +3797,11 @@ A `control_request:<something>` or `request:<something>` in the record is the cu
 - `system:session_metadata`: the artifacts of the session (`url`, `title`), sent as one is published. The publish tool's
   result says the same and is saved, which this line isn't. An artifact a subagent published is in Outputs only when
   the reply links it.
+- `system:dev_intent`: the session builds an app for a phone, watch, TV or headset (`kind`, such as `ios_app` or
+  `android_app`). `trigger` says how Claude Code knows: from what Claude ran or wrote, or `project_scan` of the
+  repository, which can come at startup, before `system/init` and without a message. It is for apps with tools of their
+  own for that: Claude's desktop app then loads its Simulator tools. Shuttle has none, and the line says nothing about the
+  reply. Should Shuttle ever show a simulator, this is the cue for it.
 - `stream:ping`: a sign of life while a reply is slow. Shuttle has no timeout on a silent reply for it to hold off.
 
 ## A list with no readable task is skipped

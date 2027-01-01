@@ -21,8 +21,8 @@ enum ClaudeWireDrift {
 
     static let ignored: Set<String> = [
         "type:conversation_reset", "type:tool_progress",
-        "system:control_request_progress", "system:elicitation_complete", "system:hook_response", "system:hook_started",
-        "system:informational",
+        "system:control_request_progress", "system:dev_intent", "system:elicitation_complete", "system:hook_response",
+        "system:hook_started", "system:informational",
         "system:model_refusal_no_fallback", "system:permission_check_status", "system:post_turn_summary",
         "system:session_metadata", "system:session_title_changed", "system:task_summary", "system:thinking_tokens",
         "system:ui_invalidate", "system:ui_log", "system:ui_panes", "system:ui_status", "system:ui_toast",
