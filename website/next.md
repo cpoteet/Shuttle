@@ -12,18 +12,3 @@ For something big, put `Announcement` on a line of its own. The entry becomes a 
 day.
 
 ---
-
-## Shuttle helps you get started
-
-If neither Claude Code nor Codex is ready yet, Shuttle now opens with a short checklist that takes you to your first
-message. You can sign in right from the app, and your browser does the rest.
-
-## Shuttle only shows the agents you use
-
-An agent you haven't installed or signed in to no longer fills the model menu and Settings with things that can't work. You'll
-find it in Settings whenever you want to set it up.
-
-## Sessions without a folder stop asking about everything
-
-A session without a folder now follows your usual permission mode, and you can switch to any other, just as you can in a
-project. The agent still asks you where a new file should go.
