@@ -11,9 +11,6 @@ the voice of `docs/1-content-strategy.md`. Put `Claude Code only` or `Codex only
 For something big, put `Announcement` on a line of its own. The entry becomes a gold card at the top of the release's
 day.
 
-For the next release: `setup.html`, `index.html`, the README and `docs/1-content-strategy.md` still say that signing in
-needs a terminal. Change that when Shuttle's own sign-in ships, then remove this paragraph.
-
 ---
 
 ## Shuttle helps you get started

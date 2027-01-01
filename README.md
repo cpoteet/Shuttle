@@ -43,18 +43,12 @@ terminal is light, but it's not much fun to work in all day. Shuttle sits in bet
    brew install --cask claude-code@latest codex
    ```
 
-2. **Sign in, if you haven't already.** This is the one step that needs a terminal, once for each agent.
+2. **Open Shuttle and sign in.** [Download it](https://github.com/cpoteet/Shuttle/releases/latest), drag it to
+   Applications and open it. Click Sign in, and your browser does the rest. If you're already signed in to Claude Code or
+   Codex, Shuttle skips this step. One agent is enough to get started, and you can set up the other one in Settings.
 
-   ```bash
-   claude auth login
-   ```
-
-   ```bash
-   codex login
-   ```
-
-3. **Open Shuttle.** [Download it](https://github.com/cpoteet/Shuttle/releases/latest), drag it to Applications, pick a
-   project folder and give it a task.
+3. **Choose a folder.** Pick a project and give the agent a task. Sessions you've already had there show up in the
+   sidebar.
 
 ## Good to know
 

@@ -55,7 +55,6 @@
   // MARK: - Commands to copy
   const commands = {
     install: { both: "brew install --cask claude-code@latest codex", claude: "brew install --cask claude-code@latest", codex: "brew install --cask codex" },
-    login: { both: "claude auth login && codex login", claude: "claude auth login", codex: "codex login" },
     update: { both: "brew upgrade --cask claude-code@latest codex", claude: "brew upgrade --cask claude-code@latest", codex: "brew upgrade --cask codex" },
   };
   const boxes = all("[data-command]");

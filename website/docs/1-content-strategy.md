@@ -60,7 +60,7 @@ Until 2026-12-29 the headline was "Don't lose the thread." It didn't say what Sh
 
 How that plays out on the page (updated 2026-12-28, after a pass that found the copy too rigid):
 
-- **Write whole sentences.** Give a sentence a subject and a verb: "You only do this once, in a terminal", not "Once, in a terminal." One short line for emphasis is fine; a run of them reads like a spec sheet.
+- **Write whole sentences.** Give a sentence a subject and a verb: "You only sign in once, in your browser", not "Once, in your browser." One short line for emphasis is fine; a run of them reads like a spec sheet.
 - **Join ideas that belong together.** Use "and", "so", "because" and the odd parenthesis. Mix short and long sentences instead of stacking claims of the same length.
 - **Use the words people use.** Contractions are welcome ("there's", "you'll"). Say "hover over", not "point at"; "CPU", not "processor"; "lets you know", not "gets hold of you"; "the Homebrew version", not "Homebrew's copy and no other".
 - **Talk to the reader.** "You can answer short commands from the notification" reads better than a bare imperative or a sentence about the feature.
@@ -105,7 +105,7 @@ Each part answers the next question a new visitor has.
 **Getting the download**
 - The button is in the opening, in the header once the opening has scrolled away, and in the steps. Same words every time.
 - Requirements sit beside it: Apple silicon, macOS 26 or later, and Claude Code or Codex **from Homebrew**. Shuttle doesn't use a copy installed another way, and that surprises people.
-- The install step leads with [Homebrew's own Mac app](https://github.com/Homebrew/BrewUI), because Shuttle is for people who'd rather not work in a terminal. The command comes second. Signing in still takes a terminal once, and the page says so.
+- The install step leads with [Homebrew's own Mac app](https://github.com/Homebrew/BrewUI), because Shuttle is for people who'd rather not work in a terminal. The command comes second. Signing in happens in Shuttle, so no step needs a terminal.
 - No email field, no account, no pop-up.
 - Most drop-off will come *after* the click, when someone has no CLI installed. So the button leads to Setup (`setup.html?download`), which starts the download of the latest release and says what to do meanwhile.
 
@@ -115,7 +115,7 @@ Each part answers the next question a new visitor has.
 |---|---|---|
 | **Home** | New visitors | One argument in one scroll |
 | **What's new** | Current users, and new ones checking for a pulse | Changes often so far, and can be linked from the app |
-| **Setup** | Both | The step after Download, and the page to link from support: install, sign in, keys, a few answers, updating a CLI, removing Shuttle |
+| **Setup** | Both | The step after Download, and the page to link from support: install, sign in, choose a folder, keys, a few answers, updating a CLI, removing Shuttle |
 
 Not now: Pricing, Blog, Docs site, Compare pages, About. Each needs upkeep, and none answers a question the three pages don't. Privacy is a link to `PRIVACY.md` in the repository, so there is one text to keep right.
 
