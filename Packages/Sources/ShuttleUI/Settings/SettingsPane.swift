@@ -48,10 +48,13 @@ nonisolated struct SettingsPaneRow: Identifiable, Equatable {
     @MainActor static func all(agents: [AgentSettings], notificationsBlocked: Bool) -> [SettingsPaneRow] {
         [SettingsPaneRow(pane: .appearance, title: "Appearance"),
          SettingsPaneRow(pane: .notifications, title: "Notifications", sign: notificationsBlocked ? .warning : nil)]
-            + (agents.isEmpty ? [] : [SettingsPaneRow(pane: .toolServers, title: "MCP servers")])
+            + (agents.allSatisfy { $0.setup != nil } ? [] : [SettingsPaneRow(pane: .toolServers, title: "MCP servers")])
             + agents.map { agent in
-                SettingsPaneRow(pane: .agent(agent.id), title: agent.items.name, logo: agent.logo,
-                                sign: agent.advisory != nil ? .warning : agent.update != nil ? .update : nil)
+                guard agent.setup == nil else {
+                    return SettingsPaneRow(pane: .agent(agent.id), title: "Set up \(agent.items.name)", logo: agent.logo)
+                }
+                return SettingsPaneRow(pane: .agent(agent.id), title: agent.items.name, logo: agent.logo,
+                                       sign: agent.advisory != nil ? .warning : agent.update != nil ? .update : nil)
             }
     }
 }

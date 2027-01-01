@@ -159,7 +159,7 @@ struct SignInCard: View {
     }
 }
 
-private struct CardButtonStyle: ButtonStyle {
+struct CardButtonStyle: ButtonStyle {
     let isMain: Bool
 
     func makeBody(configuration: Configuration) -> some View { Pill(configuration: configuration, isMain: isMain) }
@@ -181,6 +181,7 @@ private struct CardButtonStyle: ButtonStyle {
                 .overlay { if !isMain { Capsule().strokeBorder(ActivityPalette.outline) } }
                 .opacity(isMain && configuration.isPressed ? 0.8 : isMain && isHovered ? 0.9 : 1)
                 .contentShape(Capsule())
+                .contentShape(.focusEffect, Capsule())
                 .onHover { isHovered = $0 }
         }
 

@@ -33,6 +33,7 @@ public struct MessageBox<Plus: View, Bar: View>: View {
     @State private var textPlace = TextPlace()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.panelBack) private var panelBack
+    @Environment(\.isArriving) private var isArriving
 
     /// `onRoute` hears every Send; on `.send` the message is already going, other routes are the caller's to act on.
     /// With `onNeedsFolder` a message stays in the box, and a Send asks for the folder instead.
@@ -110,6 +111,7 @@ public struct MessageBox<Plus: View, Bar: View>: View {
         .overlay(ComposerLook.boxShape.strokeBorder(isDropTargeted ? ShuttleTheme.accent : ShuttleTheme.hairline,
                                                     lineWidth: isDropTargeted ? 2 : 1))
         .shadow(color: .black.opacity(0.04), radius: 1, y: 1)
+        .arrivalRing(plays: isArriving)
         .onDrop(of: [.fileURL, .image], isTargeted: $isDropTargeted, perform: drop)
         .coordinateSpace(.named(ComposerLook.boxSpace))
         .onGeometryChange(for: CGFloat.self) {

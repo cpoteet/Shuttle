@@ -167,6 +167,11 @@ final class AgentsFakeEngine: AgentEngine {
         var serverList: Result<ToolServerList, CatalogRefused> = .success(ToolServerList(servers: []))
         var serverFolders: [URL] = []
         var failsTurningOn = false
+        var agentState = AgentState.unknown
+        var stateChecks = 0
+        var hasCopyElsewhere = false
+        var copyChecks = 0
+        var signInCommand: CLICommand?
     }
 
     let descriptor: EngineDescriptor
@@ -178,6 +183,9 @@ final class AgentsFakeEngine: AgentEngine {
     let openGate = Gate()
     let recordsGate = Gate()
     let serversGate = Gate()
+    /// Each `state()` takes its answer, then waits here.
+    let stateGate = Gate()
+    let historyGate = Gate()
     let titles = FakeTitles()
 
     init(id: EngineID, displayName: String = "Fake", assignsSessionIDs: Bool = true, assignedIDs: [String] = [],
@@ -346,6 +354,31 @@ final class AgentsFakeEngine: AgentEngine {
         return try result.get()
     }
 
+    func setState(_ agentState: AgentState) { state.withLock { $0.agentState = agentState } }
+    var stateChecks: Int { state.withLock { $0.stateChecks } }
+
+    func state() async -> AgentState {
+        let answer = state.withLock { state in
+            state.stateChecks += 1
+            return state.agentState
+        }
+        await stateGate.pass()
+        return answer
+    }
+
+    func setCopyElsewhere(_ isThere: Bool) { state.withLock { $0.hasCopyElsewhere = isThere } }
+    var copyChecks: Int { state.withLock { $0.copyChecks } }
+
+    func hasCopyElsewhere() async -> Bool {
+        state.withLock { state in
+            state.copyChecks += 1
+            return state.hasCopyElsewhere
+        }
+    }
+
+    func setSignInCommand(_ command: CLICommand?) { state.withLock { $0.signInCommand = command } }
+    func signInCommand() async -> CLICommand? { state.withLock { $0.signInCommand } }
+
     func setAdvisory(_ advisory: String?) { state.withLock { $0.advisory = advisory } }
 
     func setInstallation(_ installation: EngineInstallation?) { state.withLock { $0.installation = installation } }
@@ -402,7 +435,8 @@ final class AgentsFakeEngine: AgentEngine {
     }
 
     func history(of sessionID: String, in folder: URL) async throws -> [HistoryEntry] {
-        state.withLock { state in
+        await historyGate.pass()
+        return state.withLock { state in
             state.historyRequests.append(sessionID)
             return state.history[sessionID] ?? []
         }

@@ -77,6 +77,10 @@ struct WorkspaceState: Codable, Equatable {
     var latestRelease: String?
     var releaseCheckedAt: Date?
     var releaseHiddenUntil: Date?
+    /// By raw engine id.
+    var agentStates: [String: AgentState] = [:]
+    /// Raw engine ids.
+    var agentsUsedAnyway: Set<String> = []
     /// By session id.
     var generatedTitles: [String: String] = [:]
     /// Session ids that got no title in two tries.
@@ -114,6 +118,8 @@ struct WorkspaceState: Codable, Equatable {
         latestRelease = try? container.decodeIfPresent(String.self, forKey: .latestRelease)
         releaseCheckedAt = try? container.decodeIfPresent(Date.self, forKey: .releaseCheckedAt)
         releaseHiddenUntil = try? container.decodeIfPresent(Date.self, forKey: .releaseHiddenUntil)
+        agentStates = (try? container.decodeIfPresent([String: AgentState].self, forKey: .agentStates)) ?? [:]
+        agentsUsedAnyway = (try? container.decodeIfPresent(Set<String>.self, forKey: .agentsUsedAnyway)) ?? []
         generatedTitles = (try? container.decodeIfPresent([String: String].self, forKey: .generatedTitles)) ?? [:]
         titlesGivenUp = (try? container.decodeIfPresent(Set<String>.self, forKey: .titlesGivenUp)) ?? []
         marks = (try? container.decodeIfPresent([String: SessionMark].self, forKey: .marks)) ?? [:]

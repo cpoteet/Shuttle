@@ -183,7 +183,8 @@ suite_failed() { grep -qx "$1" <<< "$failed_suites"; }
 other_failures=$(echo "$failed_suites" | grep -vx -e CodexSchemaTests -e RealHistoryTests -e RealClaudeTests \
     -e RealCodexTests -e '' | tr '\n' ' ')
 # The line each check prints and the test that prints it.
-expected_lines='REAL CLI claude catalog|RealClaudeTests/catalogListsModelsCommandsSkillsAndPlugins
+expected_lines='REAL CLI claude sign-in state|RealClaudeTests/theSignInStateIsReadable
+REAL CLI claude catalog|RealClaudeTests/catalogListsModelsCommandsSkillsAndPlugins
 REAL CLI claude controls|RealClaudeTests/aNewSessionTakesEveryControlBeforeAMessage
 REAL CLI claude readings|RealClaudeTests/usageContextAndSettingsAreReadable
 REAL CLI claude defaults|RealClaudeTests/defaultsInEffectAreReadable
@@ -204,6 +205,7 @@ REAL CLI claude sign-in|RealClaudeTests/aServerCanBeSignedInTo
 REAL CLI claude connectors|RealClaudeTests/connectorsCanBeChosen
 REAL CLI claude mods|RealClaudeTests/modsAreBlockedAndTheRestOfTheirPluginIsNot
 REAL CLI claude untrusted folder|RealClaudeTests/anUntrustedFoldersOwnSettingsStayOff
+REAL CLI codex sign-in state|RealCodexTests/theSignInStateIsReadable
 REAL CLI codex catalog|RealCodexTests/catalogListsModelsModesAndCommands
 REAL CLI codex thread|RealCodexTests/aNewThreadReportsUsageAndTakesSettings
 REAL CLI codex defaults|RealCodexTests/defaultsInEffectAreReadable

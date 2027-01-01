@@ -2067,7 +2067,9 @@ A sidebar of 208 pt and one open pane: Appearance, Notifications, [MCP servers](
 spec is
 `docs/superpowers/specs/2026-12-27-settings-redesign-design.md`. `SettingsView` takes one `AgentSettings` per agent
 (choices, logo, advisory, [update](#update-notice), the line about its CLI, a closure that stores a change) and names no
-agent, model or mode itself. `SettingsPaneRow.all` makes the sidebar's rows and their signs from the same values, so a
+agent, model or mode itself. An agent that isn't installed or signed in has only a "Set up" row and the one step it needs
+(`AgentSetupPane`), and without any agent that works there is no MCP servers pane; see
+[Agent states and setup](#agent-states-and-setup). `SettingsPaneRow.all` makes the sidebar's rows and their signs from the same values, so a
 notice shows there whichever pane is open. The app holds the open pane until it quits; one whose agent is gone shows
 Appearance.
 
@@ -4057,6 +4059,91 @@ shows it again. A time further ahead than a week, after the clock was set back, 
 **What's new** gets the version in use as `#from=2026.12.1`. A browser doesn't send that part of an address, so the site
 never learns it. The page draws a line above the first entry that version already has.
 
+## Agent states and setup
+
+The spec is `docs/superpowers/specs/2027-01-01-first-run-setup-design.md`. Each engine answers `state()`: not installed,
+signed out, ready or unknown. The first two hide the agent everywhere (`Workspace.isShown`), and with no agent left the
+start page is a checklist. Everything Shuttle can't tell is "unknown" and counts as working: a hidden agent that works
+would be worse than a message that fails.
+
+**What the CLIs answer** (tried on Claude Code 2.1.358 and Codex 0.180.0):
+
+- `claude auth status` prints JSON and exits with 1 when signed out, so `loggedIn` counts and not the exit code. With
+  `ANTHROPIC_AUTH_TOKEN` in the environment or under `env` in the settings it says `true`, tried with a made-up token (the
+  design recorded `false`). With `ANTHROPIC_BASE_URL` alone it says `false`, though such a gateway can work. So after a
+  `false`, either variable in the environment, or under `env` in the user's or the managed settings, makes the state
+  unknown. So does a settings file that can't be read, since the gateway may be in there. A key that only a project's settings have isn't seen; "I use a key or
+  gateway Shuttle can't see" is for that.
+- `codex login status` exits with 0 when signed in. Its "no" also covers people with a model provider of their own, so
+  `account/read` decides: `requiresOpenaiAuth: false` is ready. That has to be asked in a new process, since an app-server
+  that runs keeps its first answer, also after a sign-in made elsewhere.
+
+`state()` uses the app's own environment and never waits for the login shell, so a slow `.zshrc` doesn't hold it up. A
+sign-in does use the sessions' environment.
+
+**Short commands** go through `CLIProbe`, `--version` too. The answer is complete 200 ms after the exit at the latest,
+because something the command left running can hold its output open. At the limit its whole process group is killed.
+
+**The launch.** `beginLaunch()` runs before the first window body, so that its answer to "does anything work?" is there when
+the start page opens. If an agent was ready or unknown last time it shows at once and the checks run behind it. If none
+was, the launch waits for the new answers, one second at most, and then goes on as unknown. Until then `setupStage` is
+`checking`, the start page stays empty and no process starts: the open of a missing agent would fail and leave a dead
+start page. So a checklist never comes from a saved state. If the agents that worked turn out not to while another hasn't
+answered yet, the launch waits for that one in the same way, since its saved state is just as old.
+
+**When it is asked again:** an agent that isn't ready whenever Shuttle comes to the front, and every 3 seconds while the
+checklist is on screen in front; a ready one with its hourly catalog reading. Checks are numbered, so an older answer never
+replaces a newer one.
+
+**A missing copy.** Homebrew removes the old files for a moment while it upgrades. An agent that is shown therefore counts
+as not installed only when a second look, a minute later, finds nothing either. The version reading at each return to
+Shuttle is what notices.
+
+**When an agent changes.** `settleBlankSessions` keeps sessions without a message usable. Those of a hidden agent move to
+one that works, with their folder and extra folders, and `onMoved` lets the app move the draft along. A copy stays, as its
+conversation may still be loading; one that turns out empty moves once it has loaded. Once their own agent
+works they open; a failed open is tried again, and a session whose process ended is replaced. An agent that starts to work,
+also one that couldn't say before, is read again as after a CLI update, and its idle processes start anew, because they don't notice a sign-in. Sessions with
+messages stay where they are; without a process they show a row in the message box's place. `SessionModel.hasProcess` is
+there for that row, since the controller can't be observed.
+
+**Signing in** runs `claude auth login` or `codex login` (`AgentSignInRun`). Both open the browser themselves and need no
+terminal. Input, output and errors are the null device, because what they print holds the sign-in address. The result always
+comes from a new check, never from the exit code, and the check runs every 3 seconds whether Shuttle is in front or not,
+since the browser is. Once it says ready the command gets 5 seconds to end by itself: Claude's status says yes 1.6 s before
+its command ends. Claude's command doesn't notice a refusal in the browser and goes on waiting (Codex's wasn't tried), so Shuttle can't say
+that it failed before the limit. Cancel, "I use a key or gateway", quitting and the limit of 10 minutes end the process group. A second sign-in waits until the
+canceled one is gone, since Codex always listens on the same port.
+
+**The checklist** (`SetupSteps`, `SetupChecklist`) is a layer of the main window (`SetupLayer`), not part of the session's
+detail: choosing a folder replaces the session, and with it everything inside its detail. `SetupPlace` decides what a
+session shows, and reads the draft and the thread's items only where they matter, as both change all the time. Once up it
+stays until the folder step is done, also when an agent becomes ready meanwhile. An agent that stops working after the
+start page shows brings it only while the message box is empty. With a draft in it, Send brings it instead of a message
+that fails (`waitsForSetup`), but never in a thread whose process still runs. After a launch that waited for the answers there was no box yet, so it shows whatever the draft. Tab reaches its buttons only with "Keyboard navigation" on in System Settings, as everywhere on a Mac. Return
+presses the open step's main button when there is only one, and Escape cancels a sign-in.
+
+### Into the message box
+
+`Arrival` has the times, and everything after `begin` is counted from there. When the last step is done
+`finishSetup()` runs at once, so the message box exists and has the focus from then on and nothing typed is lost; it is only
+invisible until the ribbon passes (`ArrivalRise`). The finished list stays over it for a moment to fold away, and the
+Activity panel waits until it has, or it would slide in underneath. `RibbonOnce.playAgain()` lets the ribbon draw itself once
+more. `ArrivalRingView` runs the five colors around the box with `strokeStart` and `strokeEnd`, so nothing is drawn per
+frame, and it is removed when the arrival is over. All of it waits until Shuttle's window is active: when signing in is the
+last step, the browser is in front. Selecting another session ends the arrival. With Reduce Motion the list
+and the box only fade.
+
+### Seeing the setup states
+
+`scripts/setup-state.sh none|signed-out|both` opens Shuttle Dev with a Homebrew prefix, config folders and storage of
+its own in `build/setup-state`, so nobody is signed out for a test. It passes the folder in `SHUTTLE_SETUP_FOLDER`,
+which only Shuttle Dev reads (`SetupFolder`). A folder that isn't complete ends the app rather than falling back to
+the real sign-ins. The script starts the app with a clean environment: `open` hands the shell's variables on, and in a
+Claude Code session `ANTHROPIC_BASE_URL` is among them, which makes Claude "unknown". Claude Code names its keychain
+entry after the config folder (`Claude Code-credentials-` and the first 8 characters of the path's SHA-256). `clean`
+removes the folder and that entry; the user's own entry has no suffix.
+
 ## Finding the CLI
 
 Shuttle runs only the CLIs Homebrew installed. `CLILocator.locate` looks for `<prefix>/bin/<name>` in Homebrew's
@@ -4166,6 +4253,7 @@ a closed controller. The session list refreshes itself when any session's turn e
 ### The start page
 
 Something is always selected while the window shows: whenever nothing is, the main window calls `Workspace.openStart`.
+While no agent works it shows the [checklist](#agent-states-and-setup) instead.
 That covers a launch, since the selection isn't saved, as well as deleting the open session, opening it in the companion
 app and removing its project. It takes the project of the session that was selected, if there still is one, else
 `startProject`: the project a message was last sent in, else the only one. An unsent message from the last launch
@@ -4382,9 +4470,10 @@ without it, SwiftUI animates each frame's opacity once more, and the fade trails
 
 ## New session start
 
-`SessionStart` fills the thread of a session that has no saved history and no message yet: the folder's name, its path
-and "Change folder", which opens the folder chip's menu. New session uses the selected session's folder, so a wrong one
-is easy to miss, and a session can't move once it has started.
+While no agent works the [checklist](#agent-states-and-setup) is in its place. `SessionStart` fills the thread of a
+session that has no saved history and no message yet: the folder's name, its path and "Change folder", which opens the
+folder chip's menu. New session uses the selected session's folder, so a wrong one is easy to miss, and a session
+can't move once it has started.
 
 **The message box is in the middle** (`StartPlacement`, a pure type). The composer keeps its place at the bottom of the
 layout and is lifted by an `offset`, so its slash list and menus follow. The greeting and what is over it have a fixed
@@ -4777,6 +4866,9 @@ What Shuttle takes for granted about the two CLIs, where it lives, and what noti
 | The command names and actions offered before a session reports its own | `ClaudeBundledCatalog` | Live `catalogArrivesBeforeFirstReply`, `localCommandIsOutput` |
 | Wire names and shapes of stream-json lines | `ClaudeWireEvent`, `ClaudeWireDrift` | Drift record; `shape_diff.py` on a fresh recording |
 | History is `~/.claude/projects/<encoded folder>/<id>.jsonl`, with tasks in `~/.claude/tasks` and subagent transcripts beside the session | `ClaudeProjectDirectory`, `ClaudeHistoryReader`, `ClaudeChecklistStore` | Recent history check; live `historyMatchesTheLiveThread`, `resumeContinuesHistory` |
+| `claude auth status` prints JSON with `loggedIn`, and `codex login status` exits with 0 when signed in, else `account/read` has `account` and `requiresOpenaiAuth` | `ClaudeSignInState`, `CodexSignInState` | Free `theSignInStateIsReadable`, in both; an answer that can't be read counts as working |
+| `claude auth login` and `codex login` open the browser themselves, need no terminal and end once signed in | `signInCommand()` of both engines, `AgentSignInRun` | Free `theSignInStateIsReadable` only sees that they exist; completing one is done by hand |
+| Claude Code names its keychain entry after the path in `CLAUDE_CONFIG_DIR` | `scripts/setup-state.sh clean` | Nothing; a test entry would stay behind |
 | `codex app-server` starts with no arguments and accepts `experimentalApi: true` | `ProcessTransport`, `CodexConnection.initialize` | Every Codex live test; `record_codex.py --scenario initialize` |
 | Every method Shuttle sends or handles exists | `CodexSchemaTests.sent`, `CodexWireDrift` | Codex schema check |
 | Every answer to an open or a settings change names who reviews, `user` or `auto_review`, and a reviewer sent with a profile is taken | `CodexSettings.isAutoReviewed`, `CodexModes.overrides` | Free `aProfileSaysWhoReviews` |

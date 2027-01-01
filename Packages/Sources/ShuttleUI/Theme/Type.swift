@@ -11,6 +11,8 @@ nonisolated enum TypeSize {
     /// "Needs you" and the other groups in the sidebar.
     static let group: CGFloat = 12
     static let folder: CGFloat = 13.5
+    /// A step of the setup checklist.
+    static let step: CGFloat = 14
     static let card: CGFloat = 16
     static let panel: CGFloat = 18
     /// A pane's name in Settings.

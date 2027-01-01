@@ -22,6 +22,7 @@ public struct SessionStart: View {
     @State private var last = LastPlacement()
     @Environment(\.widthUnderPanel) private var widthUnderPanel
     @Environment(\.startPlacement) private var placement
+    @Environment(\.isArriving) private var isArriving
 
     /// Without `counts`, a ribbon that draws to its end plays again in the next new session.
     public init(place: FolderMenuItems.Place, folder: URL, name: String? = nil, agentName: String,
@@ -47,6 +48,7 @@ public struct SessionStart: View {
                     art(placement.art)
                     greeting
                         .layoutPriority(1)
+                        .modifier(ArrivalFade(isArriving: isArriving))
                         .opacity(isLeaving ? 0 : 1)
                         .animation(Motion.swap.fade(), value: isLeaving)
                 }
@@ -80,7 +82,7 @@ public struct SessionStart: View {
             }
             .padding(.bottom, 14)
         case .ribbon:
-            RibbonView(isDrawn: play == .drawn, isLeaving: isLeaving) {
+            RibbonView(isDrawn: play == .drawn, delay: isArriving ? Arrival.begin : 0, isLeaving: isLeaving) {
                 play = .drawn
                 if counts { ribbon.shown() }
             }

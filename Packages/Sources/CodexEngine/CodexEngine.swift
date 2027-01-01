@@ -20,7 +20,8 @@ public struct CodexEngine: AgentEngine {
         deletedHistoryNote: "It is archived in Codex, where it can be restored.",
         sideChatNote: "It's told to answer only from what was said here. It could still read files, "
             + "but it runs in a read-only sandbox.",
-        logo: CodexLogo.logo)
+        logo: CodexLogo.logo,
+        setup: AgentSetup(installCommand: "brew install --cask codex", signInCommand: "codex login"))
 
     private let locator: CLILocator
     private let executableOverride: URL?
@@ -29,6 +30,8 @@ public struct CodexEngine: AgentEngine {
     private let resumeLimit: Duration
     private let drift: DriftRecorder?
     private let connect: @Sendable (URL) async throws -> CodexConnection
+    private let stateLimit: Duration
+    private let stateTransport: (@Sendable (URL) throws -> any CodexTransport)?
 
     static let userCodexHome = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent(".codex", isDirectory: true)
@@ -47,7 +50,7 @@ public struct CodexEngine: AgentEngine {
     /// `transport` makes the server for a working folder in place of the real `codex`.
     init(locator: CLILocator = .shared, executableOverride: URL? = nil, codexHome: URL = defaultCodexHome,
          idleLimit: Duration = .seconds(60), backgroundIdleLimit: Duration = .seconds(5),
-         resumeLimit: Duration = .seconds(3), drift: DriftRecorder? = nil,
+         resumeLimit: Duration = .seconds(3), drift: DriftRecorder? = nil, stateLimit: Duration = .seconds(5),
          transport: (@Sendable (URL) throws -> any CodexTransport)?) {
         self.locator = locator
         self.drift = drift
@@ -55,6 +58,8 @@ public struct CodexEngine: AgentEngine {
         self.executableOverride = executableOverride
         self.codexHome = codexHome
         self.resumeLimit = resumeLimit
+        self.stateLimit = stateLimit
+        stateTransport = transport
         let connect: @Sendable (URL) async throws -> CodexConnection = { folder in
             if let transport { return CodexConnection(transport: try transport(folder)) }
             guard let executable = await Self.executable(executableOverride, locator) else {
@@ -98,6 +103,26 @@ public struct CodexEngine: AgentEngine {
                                   versionOutput: await CLIVersion.output(of: executable, environment: environment),
                                   versionPrefix: "codex-cli ", testedVersion: CodexTestedVersion.version)
     }
+
+    // See docs/notes/implementation-notes.md#agent-states-and-setup
+    public func state() async -> AgentState {
+        guard let executable = await Self.executable(executableOverride, locator) else { return .notInstalled }
+        let environment = Self.serverEnvironment(ProcessInfo.processInfo.environment, codexHome: codexHome)
+        let status = CLICommand(executable: executable, arguments: ["login", "status"], environment: environment)
+        if await CLIProbe.run(status, limit: stateLimit)?.status == 0 { return .ready }
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        guard let transport = try? stateTransport.map({ try $0(home) })
+            ?? ProcessTransport(executable: executable, environment: environment, folder: home) else { return .unknown }
+        return await CodexSignInState.read(through: CodexConnection(transport: transport), within: stateLimit)
+    }
+
+    public func signInCommand() async -> CLICommand? {
+        guard let executable = await Self.executable(executableOverride, locator) else { return nil }
+        let environment = Self.serverEnvironment(await locator.environment(), codexHome: codexHome)
+        return CLICommand(executable: executable, arguments: ["login"], environment: environment)
+    }
+
+    public func hasCopyElsewhere() async -> Bool { locator.copyElsewhere(descriptor.cliName) != nil }
 
     public func open(_ request: SessionRequest) async throws -> any LiveSession {
         var request = CodexNoFolder.request(request)

@@ -58,6 +58,7 @@ public struct SessionLayout<Thread: View, Composer: View, Panel: View>: View {
     private let content: PanelContent
     private let moves: Bool
     private let isStart: Bool
+    private let isArriving: Bool
     private let flight: SendFlight?
     private let thread: Thread
     private let composer: Composer
@@ -78,11 +79,13 @@ public struct SessionLayout<Thread: View, Composer: View, Panel: View>: View {
     @Environment(\.displayScale) private var displayScale
 
     /// Without `moves`, a change of content shows in place. `isStart`: no message yet, so the composer is in the middle.
-    public init(content: PanelContent, moves: Bool = true, isStart: Bool = false, flight: SendFlight? = nil,
+    /// `isArriving`: the checklist was just finished, so the composer rises into place.
+    public init(content: PanelContent, moves: Bool = true, isStart: Bool = false, isArriving: Bool = false, flight: SendFlight? = nil,
                 @ViewBuilder thread: () -> Thread, @ViewBuilder composer: () -> Composer, @ViewBuilder panel: () -> Panel) {
         self.content = content
         self.moves = moves
         self.isStart = isStart
+        self.isArriving = isArriving
         self.flight = flight
         self.thread = thread()
         self.composer = composer()
@@ -116,11 +119,13 @@ public struct SessionLayout<Thread: View, Composer: View, Panel: View>: View {
                     .frame(minHeight: 120)
                     .anchorPreference(key: ThreadBounds.self, value: .bounds) { $0 }
                 composer
+                    .modifier(ArrivalRise(isArriving: isArriving))
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { composerHeight = $0 }
                     .offset(y: -middle.composerLift)
                     .animation(Motion.send.move(reduceMotion: reduceMotion), value: middle.composerLift > 0)
                     .layoutPriority(1)
             }
+            .environment(\.isArriving, isArriving)
             .frame(minWidth: PanelPlacement.threadMinWidth, maxWidth: .infinity, maxHeight: .infinity)
             .overlay { if let flight { SendFlightView(flight: flight) } }
             .coordinateSpace(.named(ComposerLook.sessionSpace))

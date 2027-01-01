@@ -152,6 +152,8 @@ public final class SessionModel {
     public internal(set) var isSendingNow = false
     public internal(set) var stoppingTaskIDs: Set<String> = []
     public internal(set) var hasEnded = false
+    /// As `SessionController.isStarted`, which can't be observed.
+    public internal(set) var hasProcess = false
     /// Set by `SessionController`; a bare model never sends.
     public internal(set) var canSend = false
     /// The first item another session brought in since the user last looked; the thread marks it "New".

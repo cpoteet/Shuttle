@@ -23,6 +23,10 @@ struct MainWindow: View {
     @State private var reload = 0
     @State private var details = PanelDetails()
     @State private var ribbon = RibbonOnce()
+    /// The finished checklists whose way into the message box is over.
+    @State private var arrivals = 0
+    /// Those whose list has folded away.
+    @State private var folds = 0
     @State private var fullScreenTitle = FullScreenTitle()
 
     private struct ShownSession {
@@ -53,7 +57,7 @@ struct MainWindow: View {
                 .toolbar {
                     ActivityToolbarItem(isActivityOn: $activityPanelShown, details: details,
                                         controller: shownController,
-                                        isSwitching: shown?.ref != workspace.selection)
+                                        isSwitching: shown?.ref != workspace.selection, place: shownPlace)
                 }
         }
         .searchWindow(search)
@@ -68,6 +72,7 @@ struct MainWindow: View {
         .task { await workspace.refresh() }
         .onChange(of: workspace.selection, initial: true) { old, selection in
             details.closeAll()
+            if arrivals != workspace.setupsFinished { (arrivals, folds) = (workspace.setupsFinished, workspace.setupsFinished) }
             if old != selection { search.closed() }
             if let selection { notices.dismiss(selection) } else { openStart(after: old) }
             if let old, old != selection { leave(old) }
@@ -83,8 +88,18 @@ struct MainWindow: View {
             SessionDetail(workspace: workspace, notices: notices, ref: shown.ref, controller: shown.controller,
                           density: density, drafts: drafts, commands: commands, details: details, intake: intake,
                           engines: workspace.engineDescriptors, isLeaving: shown.ref != workspace.selection,
-                          hidesThread: isSwitchSlow, fadesIn: shown.fadesIn, ribbon: ribbon)
+                          hidesThread: isSwitchSlow, fadesIn: shown.fadesIn, ribbon: ribbon,
+                          isArriving: workspace.setupsFinished > arrivals, isFolding: workspace.setupsFinished > folds)
                 .id(shown.ref)
+                .overlay { SetupLayer(workspace: workspace, ref: shown.ref, controller: shown.controller, drafts: drafts,
+                                      ribbon: ribbon) }
+                .task(id: workspace.setupsFinished) {
+                    guard workspace.setupsFinished > arrivals else { return }
+                    try? await Task.sleep(for: .seconds(Arrival.begin))
+                    folds = workspace.setupsFinished
+                    try? await Task.sleep(for: .seconds(Arrival.end - Arrival.begin))
+                    arrivals = workspace.setupsFinished
+                }
         } else {
             Color.clear
         }
@@ -94,12 +109,17 @@ struct MainWindow: View {
         workspace.selection == nil ? nil : shown?.controller
     }
 
+    private func shownPlace() -> SetupPlace {
+        shown.map { workspace.setupPlace(of: $0.ref, controller: $0.controller, drafts: drafts) } ?? .none
+    }
+
     private var advisories: [String] {
-        workspace.engineDescriptors.compactMap { workspace.advisories[$0.id] }
+        workspace.shownEngines.compactMap { workspace.advisories[$0.id] }
     }
 
     private func pasteTarget() -> ComposerPasteTarget? {
-        guard let shown, shown.ref == workspace.selection, shown.controller.canSend else { return nil }
+        guard let shown, shown.ref == workspace.selection, shown.controller.canSend,
+              shownPlace() == .none else { return nil }
         let draft = drafts.draft(for: shown.ref.sessionID)
         return ComposerPasteTarget(draft: draft, intake: intake,
                                    onExtraFolder: folderIntake(for: shown.controller, draft: draft,
@@ -208,6 +228,9 @@ private struct SessionDetail: View {
     let hidesThread: Bool
     let fadesIn: Bool
     let ribbon: RibbonOnce
+    let isArriving: Bool
+    /// The checklist still lies over the panel's place.
+    let isFolding: Bool
 
     @AppStorage(activityPanelKey) private var activityPanelShown = true
     @State private var focusedTaskID: String?
@@ -236,12 +259,15 @@ private struct SessionDetail: View {
     }
 
     var body: some View {
-        SessionLayout(content: panelContent, moves: !isLeaving, isStart: isStart, flight: flight) {
+        let place = workspace.setupPlace(of: ref, controller: controller, drafts: drafts)
+        let isSettingUp = place == .checklist || place == .blank
+        SessionLayout(content: isSettingUp || isFolding ? .none : panelContent, moves: !isLeaving, isStart: isStart, isArriving: isArriving,
+                      flight: flight) {
             ThreadView(controller: controller, density: density, skillNames: catalog.mentionableNames,
                        flight: flight, onShowTask: showTask,
                        onOpenFile: { details.show(.file($0, folder: controller.workFolder)) },
                        folderThread: workspace.sections.first { $0.id == ref.projectID }?.thread ?? .navy,
-                       otherSessions: otherSessions, isStart: isStart, forks: forks, edit: drafts.edit(for: draftKey),
+                       otherSessions: otherSessions, isStart: isStart, forks: forks, edit: place == .threadRow ? nil : drafts.edit(for: draftKey),
                        intake: intake, target: workspace.threadTarget.flatMap { $0.ref == ref ? $0 : nil },
                        onTarget: workspace.wentTo)
                 .runsCommands(commands, showingIn: details, session: draftKey, folder: commandFolder)
@@ -250,18 +276,24 @@ private struct SessionDetail: View {
                 }
                 .fadesUnderTitle()
                 .overlay {
-                    StartSlot(isStart: isStart, isSessionLeaving: isLeaving, place: workspace.folderPlace(of: ref),
+                    if !isSettingUp { StartSlot(isStart: isStart, isSessionLeaving: isLeaving, place: workspace.folderPlace(of: ref),
                               name: workspace.projects.first { $0.id == ref.projectID }?.chosenName,
                               controller: controller, ribbon: ribbon) {
                         openMenu = .folder
-                    }
+                    } }
                 }
                 .opacity(isLeaving && hidesThread ? 0 : 1)
                 .fadesIn(fadesIn)
                 .overlay(alignment: .top) { NoticePill(notices: notices, workspace: workspace) }
         } composer: {
-            composer
-                .disabled(isLeaving)
+            Group {
+                switch place {
+                case .none: composer
+                case .threadRow: setupRow
+                case .blank, .checklist: EmptyView()
+                }
+            }
+            .disabled(isLeaving)
         } panel: {
             if details.current == nil {
                 activityPanel
@@ -277,7 +309,7 @@ private struct SessionDetail: View {
         .task(id: ContextReadingKey(controller: ObjectIdentifier(controller), model: model.model)) {
             // Going through the list asks nothing.
             try? await Task.sleep(for: .milliseconds(300))
-            if !Task.isCancelled { await controller.loadSavedContext() }
+            if !Task.isCancelled, workspace.isShown(ref.engine) { await controller.loadSavedContext() }
         }
         .onChange(of: isLeaving) { flight.end() }
         .namesModels(from: catalog)
@@ -285,7 +317,7 @@ private struct SessionDetail: View {
         .opensLocalFiles(in: controller.model.folders, pictures: controller.pictures)
         .allowsHitTesting(!isLeaving)
         .focusedSceneValue(\.composerActions,
-                           controller.canSend && !isLeaving ? ComposerActions(addFiles: addFiles) : nil)
+                           controller.canSend && !isLeaving && place == .none ? ComposerActions(addFiles: addFiles) : nil)
     }
 
     private var otherSessions: OtherSessions {
@@ -367,12 +399,26 @@ private struct SessionDetail: View {
         await workspace.transcriptController(for: output, of: ref)
     }
 
+    @ViewBuilder private var setupRow: some View {
+        if let engine = engines.first(where: { $0.id == ref.engine }), let agent = SetupAgent(engine, in: workspace) {
+            SetupThreadRow(agent: agent, actions: .of(workspace))
+                .padding(EdgeInsets(top: 12, leading: 24, bottom: 18, trailing: 24))
+                .frame(maxWidth: .infinity)
+        }
+    }
+
+    /// A message waits in the box while it can't go anywhere.
+    private var onNeedsFolder: (() -> Void)? {
+        if workspace.waitsForSetup(ref) { return { workspace.beginSetup() } }
+        return workspace.needsFolder(ref) ? { openMenu = .folder } : nil
+    }
+
     private var composer: some View {
         VStack(spacing: 0) {
             ApprovalSlot(controller: controller, keys: approvalKeys)
             MessageBox(controller: controller, catalog: catalog, intake: intake, drafts: drafts, draftKey: draftKey,
                        approvalKeys: approvalKeys, flight: flight,
-                       onNeedsFolder: workspace.needsFolder(ref) ? { openMenu = .folder } : nil, onRoute: route, onExtraFolder: folders.take) {
+                       onNeedsFolder: onNeedsFolder, onRoute: route, onExtraFolder: folders.take) {
                 PlusMenu(menu: $openMenu, commands: catalog.commands,
                          toolServers: ToolServersSource(workspace: workspace, ref: ref, controller: controller),
                          onAddFiles: addFiles,
@@ -389,8 +435,8 @@ private struct SessionDetail: View {
                 } context: {
                     ContextMeter(menu: $openMenu, usage: model.contextUsage)
                 } model: {
-                    ModelChip(menu: $openMenu, workspace: workspace, ref: ref, controller: controller, engines: engines,
-                              catalog: catalog, onChangeEngine: changeEngine)
+                    ModelChip(menu: $openMenu, workspace: workspace, ref: ref, controller: controller,
+                              engines: workspace.menuEngines(for: ref.engine), catalog: catalog, onChangeEngine: changeEngine)
                 }
             }
             .disabled(!controller.canSend)
@@ -629,6 +675,7 @@ private struct ActivityToolbarItem: ToolbarContent {
     let details: PanelDetails
     let controller: SessionController?
     let isSwitching: Bool
+    let place: () -> SetupPlace
 
     var body: some ToolbarContent {
         ToolbarItem(placement: .primaryAction) { sideChat }
@@ -638,12 +685,27 @@ private struct ActivityToolbarItem: ToolbarContent {
     }
 
     private var sideChat: some View {
-        SideChatToolbarChip(details: details)
-            .disabled(controller == nil || isSwitching)
+        NotInSetup(place: place) { place in
+            SideChatToolbarChip(details: details)
+                .disabled(controller == nil || isSwitching || place == .threadRow)
+        }
     }
 
     private var activity: some View {
-        ActivityCount(isActivityOn: $isActivityOn, details: details, controller: controller)
+        NotInSetup(place: place) { _ in
+            ActivityCount(isActivityOn: $isActivityOn, details: details, controller: controller)
+        }
+    }
+}
+
+/// Reads the place in its own body, so the window isn't drawn again with it.
+private struct NotInSetup<Content: View>: View {
+    let place: () -> SetupPlace
+    @ViewBuilder let content: (SetupPlace) -> Content
+
+    var body: some View {
+        let place = place()
+        if place != .checklist, place != .blank { content(place) }
     }
 }
 

@@ -55,7 +55,8 @@ public struct ClaudeEngine: AgentEngine {
             hasSubSessions: true, canGoBack: true),
         bundledCatalog: ClaudeBundledCatalog.catalog, usagePageURL: URL(string: "https://claude.ai/settings/usage"),
         companionApp: CompanionApp(name: "Claude Desktop", sessionLinkPrefix: "claude://resume?session="),
-        sideChatNote: "It knows what was said here, but can't open files or run anything.", logo: ClaudeLogo.logo)
+        sideChatNote: "It knows what was said here, but can't open files or run anything.", logo: ClaudeLogo.logo,
+        setup: AgentSetup(installCommand: "brew install --cask claude-code@latest", signInCommand: "claude auth login"))
 
     private let locator: CLILocator
     private let executableOverride: URL?
@@ -73,6 +74,8 @@ public struct ClaudeEngine: AgentEngine {
     private let unwanted = ClaudeUnwantedConnectors()
     private let connectorLimit: Duration
     private let settingsFile: URL
+    private let managedSettings: URL
+    private let stateLimit: Duration
     private let terminal: ClaudeTerminalSetting
     private let trust: ClaudeFolderTrust
 
@@ -80,6 +83,8 @@ public struct ClaudeEngine: AgentEngine {
         .appendingPathComponent(".claude/sessions", isDirectory: true)
     public static let defaultSettingsFile = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent(".claude/settings.json")
+    public static let defaultManagedSettings = URL(
+        fileURLWithPath: "/Library/Application Support/ClaudeCode/managed-settings.json")
     public static let defaultStateFile = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent(".claude.json")
     public static let defaultProjectsRoot = FileManager.default.homeDirectoryForCurrentUser
@@ -97,7 +102,10 @@ public struct ClaudeEngine: AgentEngine {
                 trash: @escaping @Sendable (URL) throws -> Void = {
                     try FileManager.default.trashItem(at: $0, resultingItemURL: nil)
                 }, sessionsRoot: URL = defaultSessionsRoot, connectorLimit: Duration = .seconds(3),
-                settingsFile: URL = defaultSettingsFile, home: URL? = nil) {
+                settingsFile: URL = defaultSettingsFile, managedSettings: URL = defaultManagedSettings,
+                stateLimit: Duration = .seconds(5), home: URL? = nil) {
+        self.managedSettings = managedSettings
+        self.stateLimit = stateLimit
         self.settingsFile = settingsFile
         trust = ClaudeFolderTrust(stateFile: stateFile, userSettings: settingsFile,
                                   answersFile: cache?.appending(path: "trusted-folders.json"))
@@ -192,6 +200,23 @@ public struct ClaudeEngine: AgentEngine {
                                   versionOutput: await CLIVersion.output(of: executable, environment: environment),
                                   testedVersion: ClaudeTestedVersion.version)
     }
+
+    // See docs/notes/implementation-notes.md#agent-states-and-setup
+    public func state() async -> AgentState {
+        guard case .installed(let executable) = await availability() else { return .notInstalled }
+        let environment = ProcessInfo.processInfo.environment.merging(extraEnvironment) { _, extra in extra }
+        let command = CLICommand(executable: executable, arguments: ["auth", "status"], environment: environment)
+        return ClaudeSignInState.state(answer: await CLIProbe.run(command, limit: stateLimit)?.output,
+                                       environment: environment, settings: [settingsFile, managedSettings])
+    }
+
+    public func signInCommand() async -> CLICommand? {
+        guard case .installed(let executable) = await availability() else { return nil }
+        let environment = await locator.environment().merging(extraEnvironment) { _, extra in extra }
+        return CLICommand(executable: executable, arguments: ["auth", "login"], environment: environment)
+    }
+
+    public func hasCopyElsewhere() async -> Bool { locator.copyElsewhere(descriptor.cliName) != nil }
 
     // See docs/notes/implementation-notes.md#cli-feature-variables
     static func launchEnvironment(_ inherited: [String: String], purpose: ClaudeLiveSession.Purpose,

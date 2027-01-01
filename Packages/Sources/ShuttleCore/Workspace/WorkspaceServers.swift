@@ -65,11 +65,16 @@ extension Workspace {
         }
         // One under way may have seen the settings as they were.
         for (place, reading) in serverReadings.underWay where place.engine == engine { await reading.value }
+        forgetToolServerAge(of: engine)
+        await refreshToolServers(of: engine, in: nil)
+        return toolServers(of: engine, in: nil)?.accountServersAreOff == true ? problem : nil
+    }
+
+    /// The next look at a list reads it again.
+    func forgetToolServerAge(of engine: EngineID) {
         for folder in (serverReadings.known[engine.rawValue] ?? [:]).keys {
             serverReadings.known[engine.rawValue]?[folder]?.readAt = .distantPast
         }
-        await refreshToolServers(of: engine, in: nil)
-        return toolServers(of: engine, in: nil)?.accountServersAreOff == true ? problem : nil
     }
 
     /// Returns once read; nothing is asked while the last reading is fresh.

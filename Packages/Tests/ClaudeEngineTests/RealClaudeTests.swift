@@ -49,6 +49,26 @@ struct RealClaudeTests {
         return (enabled.count, withCommands.count)
     }
 
+    /// The command that signs in is only asked for its help, so no browser opens.
+    @Test(.timeLimit(.minutes(1)))
+    func theSignInStateIsReadable() async throws {
+        try await withTempFolder { folder in
+            let nobody = ClaudeEngine(executableOverride: LiveClaudeTests.executable,
+                                      extraEnvironment: ["CLAUDE_CONFIG_DIR": folder.path, "ANTHROPIC_API_KEY": "",
+                                                         "ANTHROPIC_AUTH_TOKEN": "", "ANTHROPIC_BASE_URL": ""],
+                                      settingsFile: folder.appendingPathComponent("settings.json"))
+            let (empty, own) = await (nobody.state(), Self.engine.state())
+            #expect(empty == .signedOut, "an empty config folder is \(empty)")
+            #expect(own == .ready, "your own sign-in is \(own)")
+            let signIn = try #require(await nobody.signInCommand())
+            let help = await CLIProbe.run(CLICommand(executable: signIn.executable, arguments: signIn.arguments + ["--help"],
+                                                     environment: signIn.environment))
+            #expect(help?.status == 0, "claude \(signIn.arguments.joined(separator: " ")) is gone")
+            guard empty == .signedOut, own == .ready, help?.status == 0 else { return }
+            print("REAL CLI claude sign-in state: an empty folder is signed out, yours is ready, the command is there")
+        }
+    }
+
     @Test(.timeLimit(.minutes(2)))
     func catalogListsModelsCommandsSkillsAndPlugins() async throws {
         try await Self.withProject { project in

@@ -9,6 +9,8 @@ struct RibbonView: View {
     var isMark = false
     /// It has drawn itself here before, so it is there at once.
     var isDrawn = false
+    /// Before it begins to draw itself.
+    var delay = 0.0
     let isLeaving: Bool
     /// Once it has drawn to its end where the user could see it.
     var onDrawn: () -> Void = {}
@@ -17,7 +19,7 @@ struct RibbonView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        LoopingLayers(make: { RibbonLayerView(drawsItself: !isMark && !isDrawn, runsOut: !isMark) },
+        LoopingLayers(make: { RibbonLayerView(drawsItself: !isMark && !isDrawn, runsOut: !isMark, delay: delay) },
                       isStill: reduceMotion) {
             $0.isLeaving = isLeaving
             $0.onDrawn = onDrawn
@@ -36,13 +38,14 @@ struct RibbonView: View {
 
 // See docs/notes/implementation-notes.md#new-session-start
 final class RibbonLayerView: LoopingLayerView {
-    private static let drawTime = 1.15
+    private static let drawTime = Arrival.ribbon
     private static let drawGap = 0.045
     private static let leaveTime = 0.55
     private static let leaveGap = 0.025
 
     private let drawsItself: Bool
     private let runsOut: Bool
+    private let delay: Double
     private let stripes = (0..<5).map { _ in CAShapeLayer() }
     private var hasBegun = false
     private var end: Task<Void, Never>?
@@ -52,7 +55,8 @@ final class RibbonLayerView: LoopingLayerView {
         didSet { if isLeaving, !oldValue, runsOut { runOut() } }
     }
 
-    init(drawsItself: Bool, runsOut: Bool = true) {
+    init(drawsItself: Bool, runsOut: Bool = true, delay: Double = 0) {
+        self.delay = delay
         self.drawsItself = drawsItself
         self.runsOut = runsOut
         super.init(frame: .zero)
@@ -93,7 +97,7 @@ final class RibbonLayerView: LoopingLayerView {
         guard drawsItself, !hasBegun, window != nil, !bounds.isEmpty else { return }
         hasBegun = true
         drawIn()
-        let time = isStill ? Motion.swap.rawValue : Self.drawTime + Double(stripes.count - 1) * Self.drawGap
+        let time = isStill ? Motion.swap.rawValue : delay + Self.drawTime + Double(stripes.count - 1) * Self.drawGap
         end = Task { [weak self] in
             try? await Task.sleep(for: .seconds(time))
             guard !Task.isCancelled, let self, !isLeaving,
@@ -123,7 +127,7 @@ final class RibbonLayerView: LoopingLayerView {
 
     private func drawIn() {
         guard !isStill, !isLeaving else { return }
-        run("strokeEnd", for: Self.drawTime, gap: Self.drawGap, CAMediaTimingFunction(controlPoints: 0.5, 0, 0.15, 1))
+        run("strokeEnd", for: Self.drawTime, gap: Self.drawGap, after: delay, CAMediaTimingFunction(controlPoints: 0.5, 0, 0.15, 1))
     }
 
     private func runOut() {
@@ -132,14 +136,14 @@ final class RibbonLayerView: LoopingLayerView {
         run("strokeStart", for: Self.leaveTime, gap: Self.leaveGap, CAMediaTimingFunction(controlPoints: 0.5, 0, 0.6, 1))
     }
 
-    private func run(_ key: String, for time: Double, gap: Double, _ pace: CAMediaTimingFunction) {
+    private func run(_ key: String, for time: Double, gap: Double, after delay: Double = 0, _ pace: CAMediaTimingFunction) {
         for (index, stripe) in stripes.enumerated() {
             let move = CABasicAnimation(keyPath: key)
             move.fromValue = 0
             move.toValue = 1
             move.duration = time
             move.timingFunction = pace
-            move.beginTime = stripe.convertTime(CACurrentMediaTime(), from: nil) + Double(index) * gap
+            move.beginTime = stripe.convertTime(CACurrentMediaTime(), from: nil) + delay + Double(index) * gap
             move.fillMode = .backwards
             stripe.add(move, forKey: key)
         }

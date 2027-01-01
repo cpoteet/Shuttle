@@ -125,7 +125,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         #if SHUTTLE_PERF
         let storage = PerfDriver.prepareStorage()
         #else
-        let storage = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        let setup = SetupFolder.current
+        let storage = setup?.storage ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appending(path: AppIdentity.current.name, directoryHint: .isDirectory)
         #endif
         drift = DriftRecorder(file: storage.appending(path: "drift.json"))
@@ -133,7 +134,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         workspace = Workspace(engines: [PerfEngine()], storage: storage, drift: drift)
         perf = PerfDriver(workspace: workspace, storage: storage)
         #else
-        workspace = Workspace(engines: [ClaudeEngine(cache: storage, drift: drift), CodexEngine(drift: drift)], storage: storage,
+        let engines: [any AgentEngine] = [setup?.claude(drift: drift) ?? ClaudeEngine(cache: storage, drift: drift),
+                                          setup?.codex(drift: drift) ?? CodexEngine(drift: drift)]
+        workspace = Workspace(engines: engines, storage: storage,
                               drift: drift, releases: HomebrewReleases(),
                               shuttleReleases: ShuttleReleases(version: Bundle.main.object(
                                   forInfoDictionaryKey: "CFBundleShortVersionString") as? String))
@@ -150,7 +153,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             drafts.discard($0.sessionID)
             commands.discard(session: $0.sessionID)
         }
+        workspace.onMoved = { [drafts] in drafts.move(from: $0.sessionID, to: $1.sessionID) }
         workspace.startWatchingHistory()
+        workspace.beginLaunch()
         Task { await workspace.refreshCatalogs() }
     }
 

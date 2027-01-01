@@ -54,4 +54,6 @@ extension EnvironmentValues {
 
     func art(for art: StartPlacement.Art) -> StartPlacement.Art { art == .ribbon && hasShown ? .mark : art }
     func shown() { hasShown = true }
+    /// For the way from the checklist into the message box.
+    public func playAgain() { hasShown = false }
 }

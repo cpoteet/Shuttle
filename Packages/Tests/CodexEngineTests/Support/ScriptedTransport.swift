@@ -48,6 +48,12 @@ actor ScriptedTransport: CodexTransport {
         continuation.finish()
     }
 
+    /// True once it was closed; false after 5 s.
+    func waitUntilEnded() async -> Bool {
+        for _ in 0..<500 where !ended { try? await Task.sleep(for: .milliseconds(10)) }
+        return ended
+    }
+
     /// The first `count` written lines, once there are that many; nil after 5 s.
     func waitForWrites(_ count: Int) async -> [JSONValue]? {
         for _ in 0..<500 {

@@ -79,30 +79,7 @@ public struct CLIVersion: Sendable, Hashable, Comparable, CustomStringConvertibl
 
     private static func freshOutput(of executable: URL, environment: [String: String],
                                     limit: Duration) async -> String? {
-        let process = Process()
-        let stdout = Pipe()
-        process.executableURL = executable
-        process.arguments = ["--version"]
-        process.environment = environment
-        process.standardInput = FileHandle.nullDevice
-        process.standardOutput = stdout
-        process.standardError = FileHandle.nullDevice
-        do { try process.run() } catch { return nil }
-
-        let (answers, answer) = AsyncStream.makeStream(of: String.self)
-        let reader = stdout.fileHandleForReading
-        Thread.detachNewThread {
-            if let data = try? reader.readToEnd() { answer.yield(String(decoding: data, as: UTF8.self)) }
-            answer.finish()
-        }
-        let timer = Task.detached {
-            try? await Task.sleep(for: limit)
-            guard !Task.isCancelled else { return }
-            if process.isRunning { kill(process.processIdentifier, SIGKILL) }
-            answer.finish()
-        }
-        let output = await answers.first { _ in true }
-        if output != nil { timer.cancel() }
-        return output
+        let command = CLICommand(executable: executable, arguments: ["--version"], environment: environment)
+        return await CLIProbe.run(command, limit: limit).map { String(decoding: $0.output, as: UTF8.self) }
     }
 }

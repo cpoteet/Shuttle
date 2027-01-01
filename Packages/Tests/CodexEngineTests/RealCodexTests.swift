@@ -6,6 +6,24 @@ import Testing
 // No turn is started, so none of the plan is used; see docs/notes/implementation-notes.md#cli-checks
 @Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["SHUTTLE_REAL_CLI"] == "1"))
 struct RealCodexTests {
+    /// The command that signs in is only asked for its help, so no browser opens.
+    @Test(.timeLimit(.minutes(1)))
+    func theSignInStateIsReadable() async throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("shuttle-codex-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let nobody = CodexEngine(executableOverride: LiveCodex.executable, codexHome: home)
+        let (empty, own) = await (nobody.state(), CodexEngine(executableOverride: LiveCodex.executable).state())
+        #expect(empty == .signedOut, "an empty config folder is \(empty)")
+        #expect(own == .ready, "your own sign-in is \(own)")
+        let signIn = try #require(await nobody.signInCommand())
+        let help = await CLIProbe.run(CLICommand(executable: signIn.executable, arguments: signIn.arguments + ["--help"],
+                                                 environment: signIn.environment))
+        #expect(help?.status == 0, "codex \(signIn.arguments.joined(separator: " ")) is gone")
+        guard empty == .signedOut, own == .ready, help?.status == 0 else { return }
+        print("REAL CLI codex sign-in state: an empty folder is signed out, yours is ready, the command is there")
+    }
+
     @Test(.timeLimit(.minutes(2)))
     func catalogListsModelsModesAndCommands() async throws {
         let folder = try LiveCodex.freshFolder("real-catalog")

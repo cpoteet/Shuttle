@@ -40,7 +40,7 @@ struct SettingsRoot: View {
             .task(id: pane) {
                 guard pane == .toolServers else { return }
                 await withTaskGroup { group in
-                    for engine in workspace.engineDescriptors {
+                    for engine in workspace.shownEngines {
                         group.addTask { await workspace.refreshToolServers(of: engine.id, in: nil) }
                     }
                 }

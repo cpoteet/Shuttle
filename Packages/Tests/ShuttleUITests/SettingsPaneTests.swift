@@ -40,6 +40,47 @@ import Testing
         #expect(rows.map(\.sign) == [nil, nil, nil, nil])
     }
 
+    /// A copy Homebrew didn't install is named by its path, which stands beside the line already.
+    @Test func thePathIsThereOnce() {
+        func line(_ installation: String) -> String? {
+            AgentSettings(id: EngineID(rawValue: "one"),
+                          items: AgentDefaultsItems(name: "One", catalog: .empty, modes: [], supportsFast: true, defaults: AgentDefaults()),
+                          advisory: nil, installation: installation, installationPath: "~/bin/one", set: { _ in }).statusLine
+        }
+        #expect(line("One 1.0.0 · ~/bin/one · Tested") == "Tested")
+        #expect(line("One 1.0.0 · Homebrew · Tested") == "Homebrew · Tested")
+    }
+
+    // MARK: - Agents that don't work
+
+    @Test func aHiddenAgentIsOnlyThereToSetUp() async throws {
+        let prefix = "/opt/shuttle-fake-brew"
+        let setup = await SetupWorkspace(.ready, .signedOut) { setup in
+            for engine in [setup.one, setup.two] {
+                engine.setAdvisory("Old")
+                engine.setInstallation(EngineInstallation(
+                    productName: "Agent", executable: URL(fileURLWithPath: "\(prefix)/Caskroom/agent/1/agent"),
+                    versionOutput: "1.0.0", testedVersion: nil, homebrewPrefixes: [prefix]))
+            }
+        }
+        let agents = AgentSettings.all(in: setup.workspace)
+        #expect(agents.map { $0.setup != nil } == [false, true])
+        guard case .signIn(let signedOut) = agents[1].setup else { return #expect(Bool(false)) }
+        #expect(signedOut.map(\.name) == ["Agent two"])
+        let rows = SettingsPaneRow.all(agents: agents, notificationsBlocked: false)
+        #expect(rows.map(\.title) == ["Appearance", "Notifications", "MCP servers", "Agent one", "Set up Agent two"])
+        #expect(rows.map(\.sign) == [nil, nil, nil, .warning, nil])
+        #expect(AgentToolServers.all(in: setup.workspace).map(\.id.rawValue) == ["one"])
+    }
+
+    @Test func withoutAnAgentThereAreNoServers() async {
+        let setup = await SetupWorkspace(.notInstalled, .signedOut)
+        let rows = SettingsPaneRow.all(agents: AgentSettings.all(in: setup.workspace), notificationsBlocked: false)
+        #expect(rows.map(\.title) == ["Appearance", "Notifications", "Set up Agent one", "Set up Agent two"])
+        #expect(SettingsPane.toolServers.shown(in: rows) == .appearance)
+        #expect(AgentToolServers.all(in: setup.workspace).isEmpty)
+    }
+
     @Test func blockedNotificationsWarn() {
         #expect(SettingsPaneRow.all(agents: [], notificationsBlocked: true).map(\.sign) == [nil, .warning])
     }

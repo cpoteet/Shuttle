@@ -4,6 +4,7 @@ import SwiftUI
 
 struct AgentLogo: View {
     static let inRow: CGFloat = 16
+    static let inCard: CGFloat = 24
     static let inTitle: CGFloat = 32
 
     private static var read: [String: NSImage] = [:]

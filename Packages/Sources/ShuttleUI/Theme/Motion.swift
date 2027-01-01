@@ -12,7 +12,10 @@ nonisolated enum Motion: Double {
     /// A sent message.
     case send = 0.42
 
-    var curve: Animation { .timingCurve(0.2, 0.8, 0.2, 1, duration: rawValue) }
+    var curve: Animation { Self.curve(over: rawValue) }
+
+    /// For a scene with times of its own.
+    static func curve(over seconds: Double) -> Animation { .timingCurve(0.2, 0.8, 0.2, 1, duration: seconds) }
 
     /// The same curve for what is moved by hand.
     static let path = UnitCurve.bezier(startControlPoint: UnitPoint(x: 0.2, y: 0.8),

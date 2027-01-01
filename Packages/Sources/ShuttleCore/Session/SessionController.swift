@@ -25,9 +25,9 @@ public final class SessionController {
         case closed(Task<Void, Never>)
     }
 
-    private var phase: Phase = .idle
+    private var phase: Phase = .idle { didSet { noteProcess() } }
     /// `.ended` arrived or the event stream finished.
-    private var sessionEnded = false
+    private var sessionEnded = false { didSet { noteProcess() } }
     private var queuedWhileOpening: [UserInput] = []
     /// See docs/notes/implementation-notes.md#controls-before-the-first-message
     private var settingsWhileOpening: [Setting] = []
@@ -93,7 +93,7 @@ public final class SessionController {
     private var replacesAhead: Bool?
     // See docs/notes/implementation-notes.md#send-order
     private var openFailure: String?
-    private var closeFinished = false
+    private var closeFinished = false { didSet { noteProcess() } }
     /// Messages left the thread because of an edit.
     var onWentBack: (() -> Void)?
     /// The first text, thinking or tool call after a message.
@@ -1197,6 +1197,10 @@ public final class SessionController {
     private var isWorking: Bool {
         model.isTurnRunning || model.tasks.contains { $0.status == .running } || !model.pendingApprovals.isEmpty
             || !model.queuedMessageIDs.isEmpty || rewindsInFlight > 0
+    }
+
+    private func noteProcess() {
+        if model.hasProcess != mayHaveProcess { model.hasProcess = mayHaveProcess }
     }
 
     var mayHaveProcess: Bool {

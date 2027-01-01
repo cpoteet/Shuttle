@@ -16,9 +16,9 @@ public struct AgentToolServers: Identifiable {
     let turnOnAccountServers: (_ exceptInTerminal: Bool) async -> String?
     let terminalStartupFile: () -> URL?
 
-    /// One per registered engine, read from the workspace as it is now.
+    /// One per agent that works, read from the workspace as it is now.
     @MainActor public static func all(in workspace: Workspace) -> [AgentToolServers] {
-        workspace.engineDescriptors.map { engine in
+        workspace.shownEngines.map { engine in
             let list = workspace.toolServers(of: engine.id, in: nil)
             return AgentToolServers(
                 id: engine.id, name: engine.displayName,

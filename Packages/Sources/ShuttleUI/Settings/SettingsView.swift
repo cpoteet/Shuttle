@@ -14,11 +14,15 @@ public struct AgentSettings: Identifiable {
     /// How many message types the agent sent that Shuttle didn't know, and the list to copy.
     public let drift: String?
     public let driftReport: String?
+    /// What the agent needs before it works; the pane then has nothing else.
+    public let setup: SetupStep?
+    public let setupActions: SetupActions?
     public let set: (AgentDefaults) -> Void
 
     public init(id: EngineID, items: AgentDefaultsItems, logo: EngineLogo? = nil, advisory: String?, installation: String? = nil,
                 installationPath: String? = nil, update: CLIUpdate? = nil, drift: String? = nil,
-                driftReport: String? = nil, set: @escaping (AgentDefaults) -> Void) {
+                driftReport: String? = nil, setup: SetupStep? = nil, setupActions: SetupActions? = nil,
+                set: @escaping (AgentDefaults) -> Void) {
         self.id = id
         self.items = items
         self.logo = logo
@@ -28,6 +32,8 @@ public struct AgentSettings: Identifiable {
         self.update = update
         self.drift = drift
         self.driftReport = driftReport
+        self.setup = setup
+        self.setupActions = setupActions
         self.set = set
     }
 }

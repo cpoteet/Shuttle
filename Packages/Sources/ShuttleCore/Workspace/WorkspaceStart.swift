@@ -30,7 +30,7 @@ extension Workspace {
     /// The same with a place from an earlier launch, whose project or agent may be gone.
     public func openStart(at place: StartPlace) {
         let project = place.projectID.flatMap { id in sections.first { $0.id == id }?.id ?? startProject }
-        openStart(inKnown: project, engine: engines[place.engine] == nil ? newSessionEngine : place.engine)
+        openStart(inKnown: project, engine: engines[place.engine] != nil && isShown(place.engine) ? place.engine : newSessionEngine)
     }
 
     private func openStart(inKnown project: UUID?, engine: EngineID) {

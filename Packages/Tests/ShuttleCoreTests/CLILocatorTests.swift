@@ -184,6 +184,21 @@ private struct Sandbox {
         #expect(shell.calls.isEmpty)
     }
 
+    @Test func aCopyOutsideHomebrewIsFoundButNeverLocated() async throws {
+        let box = try Sandbox()
+        defer { box.cleanup() }
+        let shell = FakeShell()
+        let locator = CLILocator(shell: shell, home: box.home.path, homebrewPrefixes: box.prefixes)
+        #expect(locator.copyElsewhere("agent") == nil)
+
+        let copy = box.home.appendingPathComponent(".local/bin/agent")
+        try Sandbox.makeScript(copy)
+
+        #expect(locator.copyElsewhere("agent")?.path == copy.path)
+        #expect(await locator.locate("agent") == nil)
+        #expect(shell.calls.isEmpty)
+    }
+
     @Test func environmentPathPutsLoginShellFirst() async throws {
         let box = try Sandbox()
         defer { box.cleanup() }

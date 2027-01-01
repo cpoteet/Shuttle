@@ -708,7 +708,8 @@ func withTempFolder<T>(_ body: (URL) async throws -> T) async throws -> T {
                                                               companionApp: CompanionApp(
                                                                   name: "Claude Desktop",
                                                                   sessionLinkPrefix: "claude://resume?session="),
-            sideChatNote: "It knows what was said here, but can't open files or run anything.", logo: ClaudeLogo.logo))
+            sideChatNote: "It knows what was said here, but can't open files or run anything.", logo: ClaudeLogo.logo,
+            setup: AgentSetup(installCommand: "brew install --cask claude-code@latest", signInCommand: "claude auth login")))
     }
 
     @Test func theLogoCanBeRead() throws {

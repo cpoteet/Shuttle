@@ -82,6 +82,8 @@ feature is tested on sessions recorded from older versions and nothing looks at 
 | Feature | No cost | Live |
 |---|---|---|
 | Signing in with the subscription | Claude startup | every live test |
+| Whether someone is signed in (`claude auth status`), and that the command the Sign in button runs exists (`claude auth login`) | `theSignInStateIsReadable` | |
+| A sign-in completed with the button: not checked, since it needs the browser. Chris did one in a test folder (`scripts/setup-state.sh`); do it again when the command changes | | |
 | Models and their effort levels | `catalogListsModelsCommandsSkillsAndPlugins` | `catalogArrivesBeforeFirstReply` |
 | Slash menu: commands, skills, plugins listed | `catalogListsModelsCommandsSkillsAndPlugins` | |
 | Mods are blocked, and their plugin's hook and command stay (`--managed-settings`, `allowManagedModsOnly`) | `modsAreBlockedAndTheRestOfTheirPluginIsNot` | |
@@ -164,6 +166,8 @@ failed or need a sign-in, and a switch to another model (`model_fallback`, `mode
 | Feature | No cost | Live |
 |---|---|---|
 | Every method Shuttle sends or handles exists | Codex schema | |
+| Whether someone is signed in (`codex login status`, else `account/read` from a new server), and that the command the Sign in button runs exists (`codex login`) | `theSignInStateIsReadable`, Codex schema | |
+| A sign-in completed with the button: not checked, as for Claude | | |
 | Notifications Shuttle never reads aren't sent (`optOutNotificationMethods`) | `unwantedNotificationsAreLeftOut` | |
 | Models, permission modes, commands, skills, plugins listed | `catalogListsModelsModesAndCommands` | `liveListAndArchive` |
 | A thread opens in the chosen mode; plan usage; mode, effort and model changes | `aNewThreadReportsUsageAndTakesSettings` | `liveOpenIsNoLooserThanShown`, `liveResumeKeepsTheStricterMode`, `livePlanOpensRestricted` |

@@ -24,6 +24,13 @@ struct ModelMenuItemsTests {
         #expect(items.rows.filter(\.isCurrent).map(\.model.id) == ["opus"])
     }
 
+    @Test func theMenuHasOnlyAgentsThatWorkAndTheSessionsOwn() async {
+        let setup = await SetupWorkspace(.ready, .signedOut)
+        let (one, two) = (EngineID(rawValue: "one"), EngineID(rawValue: "two"))
+        #expect(setup.workspace.menuEngines(for: one).map(\.id) == [one])
+        #expect(setup.workspace.menuEngines(for: two).map(\.id) == [one, two])
+    }
+
     @Test func currentRowComesFromTheReportedID() {
         let items = ModelMenuItems(groups: [Self.claude], current: "claude-sonnet-5-5", engine: .claude,
                                    isLocked: false)

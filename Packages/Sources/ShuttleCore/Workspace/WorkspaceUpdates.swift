@@ -9,9 +9,15 @@ extension Workspace {
     public func appBecameActive() async {
         showHiddenRelease()
         let releaseCheck = checkForRelease()
+        async let states: Void = checkUnreadyAgents()
         await refreshInstallations()
         let check = checkForUpdates()
-        await readCatalogs(of: engineOrder.filter(hasOldCatalog))
+        let old = engineOrder.filter(hasOldCatalog)
+        let oldReady = old.filter { agentStates[$0] == .ready }
+        async let oldStates: Void = checkAgents(oldReady)
+        await readCatalogs(of: old)
+        await states
+        await oldStates
         await check?.value
         await releaseCheck?.value
     }
@@ -20,7 +26,9 @@ extension Workspace {
 
     // See docs/notes/implementation-notes.md#catalog
     public func refreshCatalogs(of engines: [EngineID]? = nil) async {
+        beginLaunch()
         async let installations: Void = refreshInstallations()
+        await launchWaitEnded()
         await readCatalogs(of: engines ?? engineOrder)
         await installations
     }
@@ -36,7 +44,7 @@ extension Workspace {
     }
 
     private func readCatalog(of id: EngineID) -> Task<Void, Never>? {
-        guard let engine = engines[id] else { return nil }
+        guard let engine = engines[id], isShown(id) else { return nil }
         catalogReadings[id]?.cancel()
         catalogsAskedAt[id] = now()
         let selected = selection.flatMap { ref in sections.first { $0.id == ref.projectID } }
@@ -70,6 +78,8 @@ extension Workspace {
         installationReadings.shown = number
         self.advisories = answers.advisories
         self.installations = answers.installations
+        let missing = asked.map(\.descriptor.id).filter { agentStates[$0] == .ready && answers.installations[$0] == nil }
+        if !missing.isEmpty { Task { await checkAgents(missing) } }
         let moves = noteVersions(in: answers.installations).map { id in Task { await moveToInstalledCLI(id) } }
         for move in moves { await move.value }
     }
@@ -85,6 +95,10 @@ extension Workspace {
 
     private func moveToInstalledCLI(_ id: EngineID) async {
         noteOutdatedSessions(of: id)
+        await finishMoveToInstalledCLI(id)
+    }
+
+    func finishMoveToInstalledCLI(_ id: EngineID) async {
         await suspendOutdatedSessions()
         await engines[id]?.cliChanged()
         await readCatalogs(of: [id])
@@ -94,7 +108,7 @@ extension Workspace {
 
     // See docs/notes/implementation-notes.md#update-notice
     public var updates: [CLIUpdate] {
-        engineOrder.compactMap { id in
+        engineOrder.filter(isShown).compactMap { id in
             installations[id].flatMap { CLIUpdate(id: id, installation: $0, latestVersions: latestVersions) }
         }
     }

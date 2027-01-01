@@ -26,7 +26,7 @@ import Testing
     }
 
     static let sent: Set<String> = [
-        "account/rateLimits/read", "collaborationMode/list", "config/mcpServer/reload", "config/read", "initialize",
+        "account/rateLimits/read", "account/read", "collaborationMode/list", "config/mcpServer/reload", "config/read", "initialize",
         "mcpServer/oauth/login", "mcpServerStatus/list", "model/list",
         "permissionProfile/list", "review/start", "skills/list", "thread/approveGuardianDeniedAction",
         "thread/archive",

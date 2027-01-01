@@ -121,11 +121,13 @@ public struct EngineDescriptor: Sendable, Equatable {
     /// What a side chat knows and can do.
     public let sideChatNote: String
     public let logo: EngineLogo?
+    /// nil for an agent Shuttle can't help to set up.
+    public let setup: AgentSetup?
 
     public init(id: EngineID, displayName: String, cliName: String, capabilities: EngineCapabilities,
                 bundledCatalog: EngineCatalog, usagePageURL: URL? = nil,
                 deletedHistoryNote: String = "Its history moves to the Trash.", companionApp: CompanionApp? = nil,
-                sideChatNote: String = "", logo: EngineLogo? = nil) {
+                sideChatNote: String = "", logo: EngineLogo? = nil, setup: AgentSetup? = nil) {
         self.id = id
         self.displayName = displayName
         self.cliName = cliName
@@ -136,6 +138,7 @@ public struct EngineDescriptor: Sendable, Equatable {
         self.companionApp = companionApp
         self.sideChatNote = sideChatNote
         self.logo = logo
+        self.setup = setup
     }
 }
 
@@ -275,6 +278,12 @@ public protocol AgentEngine: Sendable {
     func advisory() async -> String?
     /// The CLI in use and its version; nil when it isn't installed.
     func installation() async -> EngineInstallation?
+    /// Whether the agent can work now. Never waits for the login shell.
+    func state() async -> AgentState
+    /// Opens the browser itself and ends once the user has signed in; nil when it isn't installed.
+    func signInCommand() async -> CLICommand?
+    /// Whether the user has a copy that Shuttle doesn't use.
+    func hasCopyElsewhere() async -> Bool
     /// What a session with saved history opens with where the request names nothing; nil when the engine can't say.
     /// `folder` is where the session would open.
     func resumeSettings(of sessionID: String, in folder: URL) async -> ResumeSettings?
@@ -313,6 +322,9 @@ extension AgentEngine {
     public func sessions(in folder: URL) async throws -> [SessionSummary] { try await sessions(in: [folder]) }
     public func advisory() async -> String? { nil }
     public func installation() async -> EngineInstallation? { nil }
+    public func state() async -> AgentState { .unknown }
+    public func signInCommand() async -> CLICommand? { nil }
+    public func hasCopyElsewhere() async -> Bool { false }
     public func resumeSettings(of sessionID: String, in folder: URL) async -> ResumeSettings? { nil }
     public func modeInEffect(of sessionID: String, in folder: URL, runFolder: URL) async -> String? { nil }
     public func savedContextUsage(of sessionID: String, in folder: URL, runFolder: URL,

@@ -7,6 +7,10 @@ struct AgentPane: View {
     private var items: AgentDefaultsItems { agent.items }
 
     var body: some View {
+        if let step = agent.setup { AgentSetupPane(agent: agent, step: step) } else { settings }
+    }
+
+    private var settings: some View {
         VStack(alignment: .leading, spacing: 0) {
             PaneTitle(title: items.name, detail: "New sessions start with these choices.",
                       logo: AgentLogo(agent.logo, size: AgentLogo.inTitle))
@@ -139,6 +143,10 @@ extension AgentSettings {
     var productLine: String? { installation?.components(separatedBy: Self.separator).first }
 
     var statusLine: String? {
-        installation.map { $0.components(separatedBy: Self.separator).dropFirst().joined(separator: Self.separator) }
+        // The path stands beside it.
+        installation.map {
+            $0.components(separatedBy: Self.separator).dropFirst().filter { $0 != installationPath }
+                .joined(separator: Self.separator)
+        }
     }
 }

@@ -231,6 +231,34 @@ public final class Workspace {
     @ObservationIgnored public var onNotice: ((SessionNoticeEvent) -> Void)?
     @ObservationIgnored public var onDeleted: ((SessionRef) -> Void)?
 
+    /// The app moves the draft along.
+    @ObservationIgnored public var onMoved: ((_ old: SessionRef, _ new: SessionRef) -> Void)?
+
+    // See docs/notes/implementation-notes.md#agent-states-and-setup
+    /// As shown: one the user wants to use anyway counts as unknown.
+    public internal(set) var agentStates: [EngineID: AgentState] = [:]
+    @ObservationIgnored var agentsUsedAnyway: Set<EngineID> = []
+    /// Agents that aren't installed for Shuttle but have a copy it doesn't use.
+    public internal(set) var copiesElsewhere: Set<EngineID> = []
+    /// The checklist is up, until `finishSetup()`.
+    public internal(set) var isSettingUp = false
+    public internal(set) var setupsFinished = 0
+    public internal(set) var agentSignIns: [EngineID: AgentSignInState] = [:]
+    @ObservationIgnored var agentSignInTasks: [EngineID: Task<Void, Never>] = [:]
+    /// Until the command and what it started are gone.
+    @ObservationIgnored var agentSignInRuns: [EngineID: AgentSignInRun] = [:]
+    @ObservationIgnored var agentSignInStops: [EngineID: Task<Void, Never>] = [:]
+    /// Changed only by tests.
+    @ObservationIgnored var agentSignInLimit: Duration = .seconds(600)
+    /// The launch waits for the first answers, since no agent worked at the last one.
+    var isAwaitingAgents = false
+    @ObservationIgnored var hasLaunched = false
+    @ObservationIgnored var isCheckingLaunch = false
+    @ObservationIgnored var launchWaiters: [CheckedContinuation<Void, Never>] = []
+    /// By number, so an older answer never replaces a newer one.
+    @ObservationIgnored var stateChecks: [EngineID: (started: Int, shown: Int)] = [:]
+    @ObservationIgnored var secondLooks: [EngineID: Task<Void, Never>] = [:]
+
     @ObservationIgnored let engines: [EngineID: any AgentEngine]
     @ObservationIgnored let engineOrder: [EngineID]
     /// The engine of the session a message was last sent in; kept even when that engine is not registered.
@@ -388,6 +416,8 @@ public final class Workspace {
         latestRelease = state.latestRelease
         releaseCheckedAt = state.releaseCheckedAt
         releaseHiddenUntil = state.releaseHiddenUntil
+        for id in order { agentStates[id] = state.agentStates[id.rawValue] }
+        agentsUsedAnyway = Set(order.filter { state.agentsUsedAnyway.contains($0.rawValue) })
         loadCatalogs()
         var usage = activityStore.loadUsage()
         for id in byID.keys { planUsage[id] = usage.removeValue(forKey: id.rawValue) }
@@ -527,6 +557,9 @@ public final class Workspace {
 
     /// Same folder and settings, for a fresh conversation.
     public func newSession(like ref: SessionRef) -> SessionRef {
+        guard isShown(ref.engine) || !isShown(newSessionEngine) else {
+            return newSession(in: ref.projectID, engine: newSessionEngine)
+        }
         let new = startSession(in: ref.projectID, engine: ref.engine,
                                settings: settingsForFreshStart(from: ref))
         if needsFolder(ref) { folderless.insert(new.sessionID) }
@@ -571,7 +604,7 @@ public final class Workspace {
         let historyLoaded = Task {
             await controller.loadHistory()
             loaded(new, controller)
-            controller.beginStart()
+            if self.opensProcesses(of: new.engine) { controller.beginStart() } else { self.settleBlankSessions() }
         }
         controllers[SessionKey(new)] = Hosted(controller: controller, ref: new, createdAt: now(), fromHistory: false,
                                               historyLoaded: historyLoaded)
@@ -855,6 +888,7 @@ public final class Workspace {
         for key in Array(taskSaves.keys) { saveTasksNow(key, dropping: false) }
         for hosted in controllers.values { hosted.controller.terminateNow() }
         for controller in closing.values { controller.terminateNow() }
+        for run in agentSignInRuns.values { run.terminateNow() }
         activityStore.writtenNow()
         shownPictures.writtenNow()
         catalogStore.writtenNow()
@@ -882,10 +916,11 @@ public final class Workspace {
         engineOrder.compactMap { engines[$0]?.descriptor }
     }
 
-    /// The engine of the session a message was last sent in, else the first registered.
+    /// The engine of the session a message was last sent in, else one that works.
     public var newSessionEngine: EngineID {
-        if let lastUsedEngine, engines[lastUsedEngine] != nil { return lastUsedEngine }
-        return engineOrder.first ?? lastUsedEngine ?? EngineID(rawValue: "")
+        if let lastUsedEngine, engines[lastUsedEngine] != nil, isShown(lastUsedEngine) { return lastUsedEngine }
+        return engineOrder.first { agentStates[$0] == .ready } ?? engineOrder.first(where: isShown)
+            ?? engineOrder.first ?? lastUsedEngine ?? EngineID(rawValue: "")
     }
 
     /// The id the agent knows the session by.
@@ -907,7 +942,7 @@ public final class Workspace {
     // See docs/notes/implementation-notes.md#settings
     @discardableResult
     private func readDefaultsInEffect(of id: EngineID) -> Task<Void, Never>? {
-        guard let engine = engines[id] else { return nil }
+        guard let engine = engines[id], isShown(id) else { return nil }
         defaultsReadings[id]?.cancel()
         let model = offeredDefaultModel(for: id, in: catalog(for: id, folder: nil))
         let reading = Task { [weak self] in
@@ -1120,9 +1155,50 @@ public final class Workspace {
         observe(controller, ref: ref)
         controllers[SessionKey(ref)] = Hosted(controller: controller, ref: ref, createdAt: now(), fromHistory: false,
                                               historyLoaded: nil)
-        controller.beginStart()
+        if opensProcesses(of: engine) { controller.beginStart() }
         rebuildSessions()
         return ref
+    }
+
+    private func opensProcesses(of engine: EngineID) -> Bool { !isAwaitingAgents && isShown(engine) }
+
+    // See docs/notes/implementation-notes.md#agent-states-and-setup
+    /// A session without a message moves to an agent that works, or opens once its own does.
+    func settleBlankSessions(nowShown: EngineID? = nil) {
+        guard !isAwaitingAgents else { return }
+        let working = newSessionEngine
+        for hosted in controllers.values where !hosted.fromHistory && !hosted.wasListed {
+            let (ref, controller) = (hosted.ref, hosted.controller)
+            // A copy shows its conversation only once that has loaded.
+            let isEmpty = !hasSavedHistory(ref) && !controller.isBusy && controller.request.copiedSessionID == nil
+            if !isShown(ref.engine) {
+                if isEmpty, isShown(working) { move(ref, to: working) }
+            } else if isEmpty, hosted.hasFinished, ref.engine == nowShown {
+                move(ref, to: ref.engine)
+            } else if controller.isIdle, !controller.hasUnsentMessages,
+                      controller.openCount == 0 || ref.engine == nowShown && controller.model.lastError != nil {
+                Task {
+                    await hosted.historyLoaded?.value
+                    if opensProcesses(of: ref.engine) { controller.beginStart() }
+                }
+            }
+        }
+    }
+
+    private func move(_ ref: SessionRef, to engine: EngineID) {
+        var settings = settings(of: ref)
+        if engine != ref.engine {
+            let extraFolders = settings.extraFolders
+            settings = startingSettings(for: engine, in: ref.projectID)
+            settings.extraFolders = extraFolders
+        }
+        let wasSelected = selection == ref
+        let new = startSession(in: ref.projectID, engine: engine, settings: settings)
+        if isUnusedStart(ref) { starts.insert(new.sessionID) }
+        if needsFolder(ref) { folderless.insert(new.sessionID) }
+        onMoved?(ref, new)
+        forgetUnsaved(ref)
+        if wasSelected { selection = new }
     }
 
     /// What every session opens with in its section: without a folder, no extra ones either.
@@ -1565,6 +1641,8 @@ public final class Workspace {
         state.latestRelease = latestRelease
         state.releaseCheckedAt = releaseCheckedAt
         state.releaseHiddenUntil = releaseHiddenUntil
+        state.agentStates = Dictionary(uniqueKeysWithValues: agentStates.map { ($0.key.rawValue, $0.value) })
+        state.agentsUsedAnyway = Set(agentsUsedAnyway.map(\.rawValue))
         guard state != savedState, store.save(state) else { return }
         savedState = state
     }

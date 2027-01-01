@@ -11,7 +11,20 @@ the voice of `docs/1-content-strategy.md`. Put `Claude Code only` or `Codex only
 For something big, put `Announcement` on a line of its own. The entry becomes a gold card at the top of the release's
 day.
 
+For the next release: `setup.html`, `index.html`, the README and `docs/1-content-strategy.md` still say that signing in
+needs a terminal. Change that when Shuttle's own sign-in ships, then remove this paragraph.
+
 ---
+
+## Shuttle helps you get started
+
+If neither Claude Code nor Codex is ready yet, Shuttle now opens with a short checklist that takes you to your first
+message. You can sign in right from the app, and your browser does the rest.
+
+## Shuttle only shows the agents you use
+
+An agent you haven't installed or signed in to no longer fills the model menu and Settings with things that can't work. You'll
+find it in Settings whenever you want to set it up.
 
 ## Sessions without a folder stop asking about everything
 

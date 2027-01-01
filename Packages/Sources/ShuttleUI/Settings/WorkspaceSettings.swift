@@ -14,6 +14,15 @@ extension SessionDefaults {
     }
 }
 
+extension SetupActions {
+    /// Without the folder step, which only the start page has.
+    public static func of(_ workspace: Workspace, chooseFolder: @escaping () -> Void = {},
+                          noFolder: @escaping () -> Void = {}) -> SetupActions {
+        SetupActions(signIn: { workspace.signIn(toAgent: $0) }, cancel: { workspace.cancelSignIn(toAgent: $0) },
+                     useAnyway: { workspace.useAnyway($0) }, chooseFolder: chooseFolder, noFolder: noFolder)
+    }
+}
+
 extension AgentSettings {
     /// One per registered engine, read from the workspace as it is now.
     public static func all(in workspace: Workspace) -> [AgentSettings] {
@@ -36,7 +45,9 @@ extension AgentSettings {
                                  installation: installation?.summary, installationPath: installation?.path,
                                  update: updates.first { $0.id == engine.id },
                                  drift: DriftEntry.summary(drift),
-                                 driftReport: drift.isEmpty ? nil : DriftEntry.report(drift)) {
+                                 driftReport: drift.isEmpty ? nil : DriftEntry.report(drift),
+                                 setup: workspace.isShown(engine.id) ? nil : SetupAgent(engine, in: workspace)?.step,
+                                 setupActions: .of(workspace)) {
                 workspace.setDefaults(SessionDefaults($0), for: engine.id)
             }
         }
