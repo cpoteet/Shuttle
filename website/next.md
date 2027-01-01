@@ -12,3 +12,8 @@ For something big, put `Announcement` on a line of its own. The entry becomes a 
 day.
 
 ---
+
+## Sessions without a folder stop asking about everything
+
+A session without a folder now follows your usual permission mode, and you can switch to any other, just as you can in a
+project. The agent still asks you where a new file should go.

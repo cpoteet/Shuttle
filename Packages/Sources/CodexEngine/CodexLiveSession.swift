@@ -76,7 +76,7 @@ actor CodexLiveSession: LiveSession {
             }
             if let expected = mode.expectedSandbox,
                CodexModes.isLooser(CodexSettings(answer).sandboxType, than: expected) {
-                throw request.hasNoFolder ? CodexError.notReadOnly : CodexError.looserSandbox
+                throw CodexError.looserSandbox
             }
             answer = try await removeDroppedFolders(request, threadID, answer, lists, connection)
             let session = CodexLiveSession(threadID: threadID, request: request, lists: lists,
@@ -103,7 +103,7 @@ actor CodexLiveSession: LiveSession {
         self.lists = lists
         threadConfig = CodexServers.config(for: request.toolServers, config: lists.servers)
         toolServerChoices = request.toolServers
-        mapper = CodexEventMapper(threadID: threadID, hasNoFolder: request.hasNoFolder)
+        mapper = CodexEventMapper(threadID: threadID)
     }
 
     deinit {
@@ -413,9 +413,9 @@ actor CodexLiveSession: LiveSession {
 
     func perform(_ control: SessionControl) async throws {
         try checkIsRunning()
-        if hasNoFolder {
-            try CodexNoFolder.check(control)
-            if case .setExtraFolders = control { return }
+        if hasNoFolder, case .setExtraFolders(let folders) = control {
+            guard folders.isEmpty else { throw CodexNoFolder.takesNoFolders }
+            return
         }
         switch control {
         case .interrupt: try await interrupt()
@@ -534,8 +534,7 @@ actor CodexLiveSession: LiveSession {
     func respond(to requestID: String, with decision: ApprovalDecision) async throws {
         try checkIsRunning()
         guard let request = mapper.pendingRequest(requestID) else { throw ApprovalNotPending() }
-        var decision = mapper.isFromSubagent(requestID) ? Self.forSubagent(decision) : decision
-        if hasNoFolder, decision == .allowForSession { decision = .allow }
+        let decision = mapper.isFromSubagent(requestID) ? Self.forSubagent(decision) : decision
         if case .deny = decision { mapper.noteDeclined(requestID: requestID, by: .user) }
         // Before the reply is written, or a fast `serverRequest/resolved` would withdraw an answered card.
         mapper.noteAnswered(requestID: requestID)
@@ -688,7 +687,6 @@ actor CodexLiveSession: LiveSession {
 
     // See docs/notes/implementation-notes.md#codex-approvals-and-questions
     private func implementationMode(cardMode: String) -> String {
-        guard !hasNoFolder else { return CodexModes.readOnly }
         for picks in [pending, unreported] {
             if let picked = picks.mode, picked != CodexModes.plan { return picked }
             if let under = picks.modeUnderPlan { return under }
@@ -974,9 +972,6 @@ private struct CodexOpeningMode {
                     self.fields["approvalsReviewer"] = "user"
                 }
                 underPlan = isPlan ? named : nil
-                if request.hasNoFolder {
-                    expectedSandbox = CodexModes.sandboxType(ofMode: CodexModes.readOnly, beneath: nil)
-                }
                 return
             }
             guard isPlan else { throw CodexLiveSession.noSuchMode }

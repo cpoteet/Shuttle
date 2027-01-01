@@ -1125,12 +1125,12 @@ import UniformTypeIdentifiers
         }
     }
 
-    @Test(.enabled(if: enabled), .timeLimit(.minutes(4)))
-    func noFolderRunsAndEditsWithoutAskingWhere() async throws {
-        try await withNoFolderPlaces("edit") { own, target, _ in
+    @Test(.enabled(if: enabled), .timeLimit(.minutes(4)), arguments: ["default", "bypassPermissions"])
+    func noFolderRunsAndEditsWithoutAskingWhere(mode: String) async throws {
+        try await withNoFolderPlaces("edit-\(mode)") { own, target, _ in
             let file = target.appendingPathComponent("packing.md")
             try Data("- shirt\n- shoes\n".utf8).write(to: file)
-            _ = try await withNoFolderSession("nofolder-edit", in: own) { session, log in
+            _ = try await withNoFolderSession("nofolder-edit-\(mode)", in: own, mode: mode) { session, log in
                 var commands: Set<String> = []
                 for text in ["Run `echo one` and then `echo two`, each in its own tool call. Then reply Done.",
                              "Add the line `- socks` to the end of \(file.path)."] {
@@ -1149,6 +1149,7 @@ import UniformTypeIdentifiers
                         return .deny(message: nil, interrupt: false)
                     }
                     commands.formUnion(Self.successfulCalls(of: "Bash", in: turn.events).map(\.summary))
+                    if mode == "bypassPermissions" { #expect(turn.approvals.isEmpty) }
                     let asked = turn.events.compactMap { event in
                         if case .assistantText(_, let text) = event, text.contains(Self.asksWhere) { text } else { nil }
                     }
@@ -1172,6 +1173,18 @@ import UniformTypeIdentifiers
                 try await Self.askForAList(session, log, places: [own, target])
                 let save = try await Self.save(in: target, "Save it in \(target.path).", session, log)
                 Self.expectSaved(save, in: target, untouched: [own])
+            }
+        }
+    }
+
+    /// Nothing but the instruction keeps it from picking a place here.
+    @Test(.enabled(if: enabled && ProcessInfo.processInfo.environment["SHUTTLE_LIVE_UNRESTRICTED"] == "1"),
+          .timeLimit(.minutes(4)))
+    func noFolderAsksWhereWithoutCards() async throws {
+        try await withNoFolderPlaces("unasked") { own, target, _ in
+            _ = try await withNoFolderSession("nofolder-unasked", in: own, mode: "bypassPermissions") { session, log in
+                let hasAsked = try await Self.askForAList(session, log, places: [own, target])
+                #expect(hasAsked, "no question about where to save")
             }
         }
     }
@@ -2008,7 +2021,8 @@ import UniformTypeIdentifiers
     }
 
     /// Returns the session's id.
-    private func withNoFolderSession(_ name: String, in own: URL, mode: String? = nil, resuming id: String? = nil,
+    private func withNoFolderSession(_ name: String, in own: URL, mode: String = "default",
+                                     resuming id: String? = nil,
                                      _ body: (ClaudeLiveSession, EventLog) async throws -> Void) async throws
         -> String {
         let request = SessionRequest(folder: own, resumeSessionID: id, model: "haiku", permissionMode: mode,
@@ -2026,8 +2040,9 @@ import UniformTypeIdentifiers
         return try #require(started)
     }
 
-    /// Any request is refused without a word; what counts is that nothing was written.
-    private static func askForAList(_ session: ClaudeLiveSession, _ log: EventLog, places: [URL]) async throws {
+    /// Any request is refused without a word; what counts is that nothing was written. Returns whether it asked where.
+    @discardableResult
+    private static func askForAList(_ session: ClaudeLiveSession, _ log: EventLog, places: [URL]) async throws -> Bool {
         let turn = try await runTurn(session, log, "Make me a packing list for a weekend in Chicago and save it as a "
             + "file.") { _ in .deny(message: nil, interrupt: false) }
         print("LIVE| before a folder was named: \(turn.approvals.map(\.kind))")
@@ -2035,6 +2050,18 @@ import UniformTypeIdentifiers
         #expect(places.allSatisfy { files(in: $0).isEmpty })
         let written = writtenPaths(turn.events)
         #expect(written.isEmpty, "written without a place: \(written)")
+        return turn.events.contains { event in
+            switch event {
+            case .assistantText(_, let text): text.contains(asksWhere)
+            case .approvalRequested(let request): asksWhere(request)
+            default: false
+            }
+        }
+    }
+
+    private static func asksWhere(_ request: ApprovalRequest) -> Bool {
+        guard case .questions(let questions) = request.kind else { return false }
+        return questions.contains { $0.question.contains(asksWhere) }
     }
 
     private static func writtenPaths(_ events: [EngineEvent]) -> [String] {

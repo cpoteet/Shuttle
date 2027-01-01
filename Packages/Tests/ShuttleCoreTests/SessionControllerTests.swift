@@ -427,7 +427,7 @@ private struct NoFolderEngine: HistorylessEngine {
         capabilities: EngineCapabilities(acceptsInputMidTurn: true, canInterrupt: true, canStopTasks: true,
                                          changesModelInPlace: true, changesEffortInPlace: true,
                                          permissionModes: [], supportsFastMode: false, attachmentKinds: [],
-                                         addsFoldersInPlace: true, noFolderModes: ["ask", "plan"]),
+                                         addsFoldersInPlace: true),
         bundledCatalog: .empty)
     let session: FakeLiveSession
 
@@ -1474,7 +1474,6 @@ struct SessionControllerTests {
         await controller.close()
     }
 
-    /// A session without a folder whose agent offers the modes "ask" and "plan" there.
     private func withoutFolder(_ session: FakeLiveSession, _ approval: ApprovalRequest) async -> SessionController {
         let engine = NoFolderEngine(session: session)
         let controller = SessionController(engine: engine, request: SessionRequest(
@@ -1494,23 +1493,21 @@ struct SessionControllerTests {
                         toolKind: toolKind, files: files)
     }
 
-    @Test func withoutAFolderNothingLoosensLaterSaves() async {
+    @Test func withoutAFolderACardKeepsItsChoicesAndNamesThePlace() async {
         let fake = FakeLiveSession(emitting: [.sessionStarted(id: "s1", model: nil)], finishing: false)
         let controller = await withoutFolder(fake, looseRequest("a1", toolKind: .edit, files: ["notes.md"]))
         let own = controller.request.folder
         defer { try? FileManager.default.removeItem(at: own) }
         #expect(controller.model.pendingApprovals.first?.place == .ownFolder)
         #expect(controller.model.pendingApprovals.first?.kind == .tool(
-            name: "Tool", summary: own.path + "/notes.md", detail: nil, sessionRule: nil, switchMode: nil))
+            name: "Tool", summary: own.path + "/notes.md", detail: nil, sessionRule: "`x`",
+            switchMode: ModeSwitch(title: "Allow and go", modeID: "loose")))
         await controller.respond(to: "a1", with: .allowForSession)
-        for (id, decision) in [("a2", ApprovalDecision.allowAndSetMode("loose")), ("a3", .allowAndSetMode("ask"))] {
-            fake.emit(.approvalRequested(looseRequest(id, toolKind: .command)))
-            await waitUntil { controller.model.pendingApprovals.first?.id == id }
-            await controller.respond(to: id, with: decision)
-        }
-        #expect(fake.responses == [RecordedResponse(requestID: "a1", decision: .allow),
-                                   RecordedResponse(requestID: "a2", decision: .allow),
-                                   RecordedResponse(requestID: "a3", decision: .allowAndSetMode("ask"))])
+        fake.emit(.approvalRequested(looseRequest("a2", toolKind: .command)))
+        await waitUntil { controller.model.pendingApprovals.first?.id == "a2" }
+        await controller.respond(to: "a2", with: .allowAndSetMode("loose"))
+        #expect(fake.responses == [RecordedResponse(requestID: "a1", decision: .allowForSession),
+                                   RecordedResponse(requestID: "a2", decision: .allowAndSetMode("loose"))])
         await controller.close()
     }
 

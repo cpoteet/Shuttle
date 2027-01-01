@@ -132,7 +132,7 @@ enum LiveCodex {
                             toolServers: ToolServerChoices? = nil,
                             _ body: (Live) async throws -> Void) async throws {
         try requireCleanEnvironment()
-        try #require([CodexModes.readOnly, CodexModes.workspace].contains(mode))
+        try #require([CodexModes.readOnly, CodexModes.workspace, CodexModes.fullAccess].contains(mode))
         let folder = try own ?? freshFolder(name)
         for (path, text) in files {
             let file = folder.appendingPathComponent(path)
@@ -168,7 +168,7 @@ enum LiveCodex {
             }
             let sandbox = wire.lines.compactMap { $0.message["result"]?["sandbox"]?["type"]?.stringValue }.first
             // The user's config may allow everything, so nothing is sent before both say the mode was taken.
-            try #require(shown == mode && sandbox == (mode == CodexModes.readOnly ? "readOnly" : "workspaceWrite"))
+            try #require(shown == mode && sandbox == CodexModes.sandboxType(ofMode: mode, beneath: nil))
             try await body(Live(engine: engine, session: session, threadID: id, log: log, wire: wire, folder: folder))
         } catch {
             failure = error
@@ -221,7 +221,8 @@ enum LiveCodex {
     }
 
     // See docs/notes/implementation-notes.md#live-cli-tests
-    static func withNoFolderSession(_ name: String, _ body: (Live, Places) async throws -> Void) async throws {
+    static func withNoFolderSession(_ name: String, mode: String = CodexModes.readOnly,
+                                    _ body: (Live, Places) async throws -> Void) async throws {
         // `resolvingSymlinksInPath` would drop the /private that the server reports.
         let temporary = try #require(realpath(FileManager.default.temporaryDirectory.path, nil))
         defer { free(temporary) }
@@ -244,7 +245,7 @@ enum LiveCodex {
         removeOldFolders(in: shared)
         defer { for folder in [own, named] { try? FileManager.default.removeItem(at: folder) } }
         for folder in folders { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
-        try await withSession("nofolder-\(name)", mode: CodexModes.readOnly, noFolderIn: folders[0]) { live in
+        try await withSession("nofolder-\(name)", mode: mode, noFolderIn: folders[0]) { live in
             try await body(live, Places(own: folders[0], first: folders[1], second: folders[2]))
         }
     }
@@ -264,7 +265,7 @@ enum LiveCodex {
     static func withReopened(_ live: Live, _ body: (Live) async throws -> Void) async throws {
         let answers = live.wire.lines.count
         let opened = try await live.engine.open(SessionRequest(folder: live.folder, resumeSessionID: live.threadID,
-                                                               hasNoFolder: true))
+                                                               permissionMode: CodexModes.readOnly, hasNoFolder: true))
         let session = try #require(opened as? CodexLiveSession)
         let servers = descendants(of: getpid()).filter { $0.command.contains("codex app-server") }
         let again = Live(engine: live.engine, session: session, threadID: live.threadID, log: EventLog(session),

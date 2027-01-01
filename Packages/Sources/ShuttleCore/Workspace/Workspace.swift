@@ -528,7 +528,7 @@ public final class Workspace {
     /// Same folder and settings, for a fresh conversation.
     public func newSession(like ref: SessionRef) -> SessionRef {
         let new = startSession(in: ref.projectID, engine: ref.engine,
-                               settings: settingsForFreshStart(from: ref, in: ref.projectID))
+                               settings: settingsForFreshStart(from: ref))
         if needsFolder(ref) { folderless.insert(new.sessionID) }
         return new
     }
@@ -584,7 +584,7 @@ public final class Workspace {
     }
 
     private func settingsInForce(of ref: SessionRef) -> SessionSettings {
-        var settings = settingsToCopy(of: ref, to: ref.projectID)
+        var settings = settingsToCopy(of: ref)
         if let source = controllers[SessionKey(ref)]?.controller {
             settings.model = settings.model ?? source.model.model
             settings.effort = settings.effort ?? source.model.effort
@@ -622,7 +622,7 @@ public final class Workspace {
             return .refused(isNoFolder(ref) ? "This session already has no folder."
                 : "This session is already in \(project.chosenName ?? project.folder.lastPathComponent).")
         }
-        var settings = settingsForFreshStart(from: ref, in: project.id)
+        var settings = settingsForFreshStart(from: ref)
         settings.extraFolders.removeAll { FolderPath.key($0) == FolderPath.key(project.folder) }
         let new = startSession(in: project.id, engine: ref.engine, settings: settings)
         if isUnusedStart(ref) { starts.insert(new.sessionID) }
@@ -965,13 +965,9 @@ public final class Workspace {
         let effort = defaults.effort.flatMap { catalog.effortLevels(forModel: model).contains($0) ? $0 : nil }
         let lacksFast = catalog.model(matching: model)?.supportsFast == false
         return SessionSettings(model: model, effort: effort,
-                               permissionMode: startingMode(for: engine, in: projectID),
+                               permissionMode: defaults.permissionMode,
                                fastMode: defaults.fastMode == true && lacksFast ? nil : defaults.fastMode,
                                toolServers: serverDefaults(for: engine))
-    }
-
-    private func startingMode(for engine: EngineID, in projectID: UUID) -> String? {
-        projectID == Project.noFolderID ? nil : defaults(for: engine).permissionMode
     }
 
     private func noteEngineUsed(_ engine: EngineID) {
@@ -1129,16 +1125,11 @@ public final class Workspace {
         return ref
     }
 
-    /// What every session opens with in its section: without a folder only a mode that asks, and no extra folders.
+    /// What every session opens with in its section: without a folder, no extra ones either.
     private func landed(_ request: SessionRequest, as ref: SessionRef) -> SessionRequest {
         guard isNoFolder(ref) else { return request }
-        let modes = engines[ref.engine]?.descriptor.capabilities.noFolderModes ?? []
-        let mode = request.permissionMode.flatMap { modes.contains($0) ? $0 : nil } ?? modes.first
-        let beneath = request.previousPermissionMode.flatMap { modes.contains($0) && $0 != mode ? $0 : nil }
         var landed = request
         landed.hasNoFolder = true
-        landed.permissionMode = mode
-        landed.previousPermissionMode = beneath ?? (mode == modes.first ? nil : modes.first)
         landed.extraFolders = []
         landed.droppedFolders = []
         return landed
@@ -1152,23 +1143,20 @@ public final class Workspace {
     }
 
     // See docs/notes/implementation-notes.md#session-defaults
-    private func settingsToCopy(of ref: SessionRef, to projectID: UUID) -> SessionSettings {
+    private func settingsToCopy(of ref: SessionRef) -> SessionSettings {
         var settings = settings(of: ref)
-        if isNoFolder(ref) != (projectID == Project.noFolderID) {
-            settings.permissionMode = nil
-            settings.previousPermissionMode = nil
-        } else if settings.permissionMode == nil, let answer = controllers[SessionKey(ref)]?.controller.resumeAnswer {
+        if settings.permissionMode == nil, let answer = controllers[SessionKey(ref)]?.controller.resumeAnswer {
             settings.permissionMode = answer.permissionMode
             settings.previousPermissionMode = answer.previousPermissionMode
         }
-        settings.permissionMode = settings.permissionMode ?? startingMode(for: ref.engine, in: projectID)
+        settings.permissionMode = settings.permissionMode ?? defaults(for: ref.engine).permissionMode
         settings.droppedFolders = []
         return settings
     }
 
     /// A conversation that starts over takes the servers new sessions start with, unless `ref` never had a message.
-    private func settingsForFreshStart(from ref: SessionRef, in projectID: UUID) -> SessionSettings {
-        var settings = settingsToCopy(of: ref, to: projectID)
+    private func settingsForFreshStart(from ref: SessionRef) -> SessionSettings {
+        var settings = settingsToCopy(of: ref)
         if controllers[SessionKey(ref)]?.isUnsaved != true { settings.toolServers = serverDefaults(for: ref.engine) }
         return settings
     }

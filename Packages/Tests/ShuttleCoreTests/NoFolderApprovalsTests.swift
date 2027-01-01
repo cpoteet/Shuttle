@@ -3,7 +3,6 @@ import Testing
 @testable import ShuttleCore
 
 @Suite struct NoFolderApprovalsTests {
-    private static let modes = ["ask", "plan"]
     private static let own = URL(fileURLWithPath: "/nonexistent/Shuttle/No Folder")
 
     private static func tool(_ toolKind: ToolKind?, summary: String = "x", files: [String] = [],
@@ -15,7 +14,7 @@ import Testing
     }
 
     private static func adjusted(_ request: ApprovalRequest, own: URL = own) -> ApprovalRequest {
-        NoFolderApprovals.adjusted(request, ownFolder: own, modes: modes)
+        NoFolderApprovals.adjusted(request, ownFolder: own)
     }
 
     private static func summary(_ request: ApprovalRequest) -> String? {
@@ -25,15 +24,15 @@ import Testing
     // MARK: - What is left on a card
 
     @Test(arguments: [ToolKind.command, .edit, .fetch, .other, nil])
-    func noSessionRuleAndNoModeSwitchIsLeft(toolKind: ToolKind?) {
+    func aCardKeepsItsSessionRuleAndModeSwitch(toolKind: ToolKind?) {
         let result = Self.adjusted(Self.tool(toolKind, files: toolKind == .edit ? ["/elsewhere/a.md"] : []))
         guard case .tool(let name, _, let detail, let sessionRule, let switchMode) = result.kind else {
             Issue.record("not a tool request")
             return
         }
         #expect(name == "Tool" && detail == "why")
-        #expect(sessionRule == nil)
-        #expect(switchMode == nil)
+        #expect(sessionRule == "`x *`")
+        #expect(switchMode == ModeSwitch(title: "Allow and go", modeID: "loose"))
         #expect(result.id == "r" && result.toolCallID == "t" && result.toolKind == toolKind)
     }
 
@@ -60,21 +59,15 @@ import Testing
         ])
     }
 
-    @Test func aPlanKeepsOnlyApprovalsIntoTheSessionsModes() {
-        let ask = ModeSwitch(title: "Approve, ask before edits", modeID: "ask")
-        let plan = ApprovalRequest(id: "p", toolCallID: nil, kind: .plan(text: "1. Do it", approvals: [
-            ModeSwitch(title: "Approve and use Auto", modeID: "auto"),
-            ModeSwitch(title: "Approve and accept edits", modeID: "edits"), ask,
-        ]))
-        #expect(Self.adjusted(plan).kind == .plan(text: "1. Do it", approvals: [ask]))
-        #expect(Self.adjusted(plan).place == nil)
-    }
-
-    @Test func questionsStayAsTheyAre() {
+    @Test func questionsAndPlansStayAsTheyAre() {
         let question = ApprovalRequest(id: "q", toolCallID: nil, kind: .questions([
             AgentQuestion(question: "Where?", header: nil, options: [], allowsMultiple: false),
         ]))
+        let plan = ApprovalRequest(id: "p", toolCallID: nil, kind: .plan(text: "1. Do it", approvals: [
+            ModeSwitch(title: "Approve and use Auto", modeID: "auto"),
+        ]))
         #expect(Self.adjusted(question) == question)
+        #expect(Self.adjusted(plan) == plan)
     }
 
     // MARK: - Detail
@@ -103,19 +96,6 @@ import Testing
     }
 
     // MARK: - Decisions
-
-    @Test func looserAnswersBecomeAPlainAllow() {
-        func adjusted(_ decision: ApprovalDecision) -> ApprovalDecision {
-            NoFolderApprovals.adjusted(decision, modes: Self.modes)
-        }
-        #expect(adjusted(.allowForSession) == .allow)
-        #expect(adjusted(.allowAndSetMode("loose")) == .allow)
-        #expect(adjusted(.allowAndSetMode("ask")) == .allowAndSetMode("ask"))
-        for decision in [ApprovalDecision.allow, .deny(message: nil, interrupt: true),
-                         .deny(message: "no", interrupt: false), .answer(["Where?": ["Here"]])] {
-            #expect(adjusted(decision) == decision)
-        }
-    }
 
     @Test func savingElsewhereIsADenyThatNamesTheFolder() {
         #expect(NoFolderApprovals.save(in: URL(fileURLWithPath: "/Users/me/My Trips", isDirectory: true))

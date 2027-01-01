@@ -65,19 +65,15 @@ struct ComposerMenuTests {
         #expect(unknown.currentName == "dontAsk")
     }
 
-    @Test func withoutAFolderClaudesModeMenuHasManualAndPlan() {
+    @Test func withoutAFolderClaudesModeMenuHasEveryMode() {
         let engine = ClaudeEngine()
-        let start = engine.descriptor.capabilities.noFolderModes.first
         for catalog in [engine.descriptor.bundledCatalog, Self.catalog] {
-            func items(hasNoFolder: Bool) -> PermissionModeItems {
-                let controller = SessionController(engine: engine, request: SessionRequest(
-                    folder: FileManager.default.temporaryDirectory, permissionMode: start, hasNoFolder: hasNoFolder))
-                return PermissionModeItems(modes: controller.permissionModes(in: catalog.withoutFolderCommands),
-                                           current: controller.permissionMode)
-            }
-            #expect(items(hasNoFolder: true).modes.map(\.name) == ["Manual", "Plan"])
-            #expect(items(hasNoFolder: true).currentName == "Manual")
-            #expect(items(hasNoFolder: false).modes.count == Self.modes.count)
+            let controller = SessionController(engine: engine, request: SessionRequest(
+                folder: FileManager.default.temporaryDirectory, permissionMode: "auto", hasNoFolder: true))
+            let items = PermissionModeItems(modes: controller.permissionModes(in: catalog.withoutFolderCommands),
+                                            current: controller.permissionMode)
+            #expect(items.modes.count == Self.modes.count)
+            #expect(items.currentName == "Auto")
         }
     }
 

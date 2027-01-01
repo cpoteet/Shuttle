@@ -114,39 +114,29 @@ import Testing
     @Test func aSessionWithoutAFolderHasNoFamily() {
         let request = SessionRequest(folder: folder, hasNoFolder: true, familyRole: .parent, name: "Named")
         #expect(ClaudeArguments.build(request, newSessionID: "abc", extra: [])
-            == base + ["--session-id", "abc"] + noFolder("manual"))
+            == base + ["--session-id", "abc"] + noFolder(nil))
         #expect(ClaudeArguments.familyRole(of: request, purpose: .session) == nil)
     }
 
     // MARK: - Without a folder
 
-    private func noFolder(_ mode: String) -> [String] {
-        ["--permission-mode", mode, "--permission-prompt-tool", "stdio",
+    private func noFolder(_ mode: String?) -> [String] {
+        (mode.map { ["--permission-mode", $0] } ?? []) + ["--permission-prompt-tool", "stdio",
          "--append-system-prompt", ClaudeNoFolder.instruction + "\n\n" + ClaudeInstructions.everySession]
-            + Self.noMods + Self.tools + ["--settings", #"{"permissions":{"allow":["WebSearch","WebFetch"]}}"#]
+            + Self.noMods + Self.tools + ["--allow-dangerously-skip-permissions", "--settings", #"{"permissions":{"allow":["WebSearch","WebFetch"]}}"#]
     }
 
-    @Test(arguments: [nil, "", "default", "acceptEdits", "auto", "dontAsk", "bypassPermissions", "of-tomorrow"],
+    @Test(arguments: [(nil, nil), ("default", "manual"), ("acceptEdits", "acceptEdits"), ("auto", "auto"),
+                      ("plan", "plan"), ("bypassPermissions", "bypassPermissions")] as [(String?, String?)],
           [nil, "old-id"])
-    func withoutAFolderEveryModeButPlanAsks(mode: String?, resume: String?) {
+    func withoutAFolderTheModeIsTheOneAskedFor(mode: (asked: String?, flag: String?), resume: String?) {
         let request = SessionRequest(folder: folder, resumeSessionID: resume, model: "haiku", effort: "low",
-                                     permissionMode: mode, previousPermissionMode: "bypassPermissions",
-                                     fastMode: true, extraFolders: [URL(fileURLWithPath: "/tmp/B2")],
+                                     permissionMode: mode.asked, fastMode: true,
+                                     extraFolders: [URL(fileURLWithPath: "/tmp/B2")],
                                      droppedFolders: [URL(fileURLWithPath: "/tmp/B3")], hasNoFolder: true)
         let args = ClaudeArguments.build(request, newSessionID: "abc", extra: ["--x"])
         let id = resume.map { ["--resume", $0] } ?? ["--session-id", "abc"]
-        #expect(args == base + id + ["--model", "haiku", "--effort", "low"] + noFolder("manual") + ["--x"])
-    }
-
-    @Test(arguments: [nil, "old-id"])
-    func planStaysPlanWithoutAFolder(resume: String?) {
-        let id = resume.map { ["--resume", $0] } ?? ["--session-id", "abc"]
-        for (mode, shown) in [("plan", nil), (nil, "plan"), ("plan", "auto")] as [(String?, String?)] {
-            let request = SessionRequest(folder: folder, resumeSessionID: resume, permissionMode: mode,
-                                         extraFolders: [URL(fileURLWithPath: "/tmp/B2")],
-                                         shownPermissionMode: shown, hasNoFolder: true)
-            #expect(ClaudeArguments.build(request, newSessionID: "abc", extra: []) == base + id + noFolder("plan"))
-        }
+        #expect(args == base + id + ["--model", "haiku", "--effort", "low"] + noFolder(mode.flag) + ["--x"])
     }
 
     @Test func theShownFilesInstructionIsTheTestedOne() {

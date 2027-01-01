@@ -51,7 +51,7 @@ public struct ClaudeEngine: AgentEngine {
                                      summary: "Runs everything without asking"),
             ], modesWithoutAsking: ["bypassPermissions"],
             supportsFastMode: true, attachmentKinds: [.image, .document, .file], addsFoldersInPlace: true,
-            noFolderModes: ClaudeNoFolder.modes, opensAhead: true, canSendNow: true,
+            opensAhead: true, canSendNow: true,
             hasSubSessions: true, canGoBack: true),
         bundledCatalog: ClaudeBundledCatalog.catalog, usagePageURL: URL(string: "https://claude.ai/settings/usage"),
         companionApp: CompanionApp(name: "Claude Desktop", sessionLinkPrefix: "claude://resume?session="),

@@ -193,7 +193,7 @@ REAL CLI claude title|RealClaudeTests/theTitleRequestIsAccepted
 REAL CLI claude side question|RealClaudeTests/theSideQuestionRequestIsKnown
 REAL CLI claude going back|RealClaudeTests/theRewindRequestIsKnown
 REAL CLI claude running session|RealClaudeTests/aRunningSessionIsFound
-REAL CLI claude no folder|RealClaudeTests/aNoFolderSessionAsksAndAllowsTheWeb
+REAL CLI claude no folder|RealClaudeTests/aNoFolderSessionTakesAnyModeAndAllowsTheWeb
 REAL CLI claude tool questions|RealClaudeTests/toolServerQuestionsAreAnswered
 REAL CLI claude family tools|RealClaudeTests/shuttlesToolsAreConnected
 REAL CLI claude artifacts|RealClaudeTests/artifactsCanBePublished
@@ -208,7 +208,7 @@ REAL CLI codex catalog|RealCodexTests/catalogListsModelsModesAndCommands
 REAL CLI codex thread|RealCodexTests/aNewThreadReportsUsageAndTakesSettings
 REAL CLI codex defaults|RealCodexTests/defaultsInEffectAreReadable
 REAL CLI codex title thread|RealCodexTests/theTitleThreadIsIsolated
-REAL CLI codex no folder|RealCodexTests/aNoFolderThreadOpensReadOnly
+REAL CLI codex no folder|RealCodexTests/aNoFolderThreadOpensInItsMode
 REAL CLI codex sites|RealCodexTests/sitesCanBePublished
 REAL CLI codex app requests|RealCodexTests/fullAccessLetsAppRequestsThrough
 REAL CLI codex reviewer|RealCodexTests/aProfileSaysWhoReviews
@@ -318,7 +318,7 @@ EOF
 
 # MARK: - Live tests
 
-failed_tests() { plain "$1" | sed -n -E 's/^✘ Test ([A-Za-z0-9_]+)\(.*\) failed.*/\1/p' | sort -u | paste -sd '|' -; }
+failed_tests() { plain "$1" | sed -n -E 's/^✘ Test ([A-Za-z0-9_]+)\(.*\)( with [0-9]+ test cases?)? failed.*/\1/p' | sort -u | paste -sd '|' -; }
 
 # How many tests a run executed; SwiftPM exits 0 when a filter matches none, so a pass needs this too.
 ran_count() { plain "$1" | sed -n -E 's/.*Test run with ([0-9]+) tests? in .*/\1/p' | tail -1; }

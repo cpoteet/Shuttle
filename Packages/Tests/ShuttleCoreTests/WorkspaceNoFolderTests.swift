@@ -9,11 +9,9 @@ final class WorkspaceNoFolderTests {
     private let folderA = URL(fileURLWithPath: "/tmp/shuttle-no-folder/a", isDirectory: true)
     private let folderB = URL(fileURLWithPath: "/tmp/shuttle-no-folder/b", isDirectory: true)
     private let engine = AgentsFakeEngine(id: .fake, displayName: "A", assignsSessionIDs: false,
-                                          bundledCatalog: catalog(modes: ["bypass", "plan-a", "ask-a"]),
-                                          noFolderModes: ["ask-a", "plan-a"])
+                                          bundledCatalog: catalog(modes: ["bypass", "plan-a", "ask-a"]))
     private let other = AgentsFakeEngine(id: .otherFake, displayName: "B", assignsSessionIDs: false,
-                                         bundledCatalog: catalog(modes: ["full", "read-b", "plan-b"]),
-                                         noFolderModes: ["read-b", "plan-b"])
+                                         bundledCatalog: catalog(modes: ["full", "read-b", "plan-b"]))
 
     /// As in Application Support, with a space.
     private var storage: URL { root.appending(path: "Application Support", directoryHint: .isDirectory) }
@@ -74,12 +72,11 @@ final class WorkspaceNoFolderTests {
         #expect(workspace.hasSavedHistory(ref))
     }
 
-    private func expectAsking(_ request: SessionRequest?, _ mode: String = "ask-a", in workspace: Workspace,
+    private func expectOpened(_ request: SessionRequest?, in mode: String?, _ workspace: Workspace,
                               sourceLocation: SourceLocation = #_sourceLocation) {
         #expect(request?.permissionMode == mode, sourceLocation: sourceLocation)
-        #expect(request?.previousPermissionMode == nil, sourceLocation: sourceLocation)
-        #expect(request?.shownPermissionMode == nil, sourceLocation: sourceLocation)
         #expect(request?.extraFolders == [], sourceLocation: sourceLocation)
+        #expect(request?.droppedFolders == [], sourceLocation: sourceLocation)
         #expect(request?.hasNoFolder == true, sourceLocation: sourceLocation)
         #expect(request?.folder == workspace.noFolder.folder, sourceLocation: sourceLocation)
     }
@@ -160,13 +157,13 @@ final class WorkspaceNoFolderTests {
         await workspace.refresh()
         #expect(workspace.sessions.mapValues { $0.map(\.ref) } == [Project.noFolderID: [ref("s1")], project.id: []])
         await workspace.controller(for: ref("s1")).send("hi")
-        expectAsking(engine.requests.last, in: workspace)
+        expectOpened(engine.requests.last, in: "bypass", workspace)
 
         let (unsent, _) = await start(in: project.id, workspace)
         let moved = try #require(workspace.changeFolder(of: unsent, to: folder).ref)
         #expect(workspace.isNoFolder(moved))
         await waitUntil { engine.requests.count == 3 }
-        expectAsking(engine.requests.last, in: workspace)
+        expectOpened(engine.requests.last, in: "bypass", workspace)
         #expect(saved.projects == [project])
         workspace.terminateAllNow()
     }
@@ -336,17 +333,14 @@ final class WorkspaceNoFolderTests {
 
     // MARK: - Modes
 
-    @Test func itStartsInTheAskingMode() async throws {
+    @Test func itStartsInTheModeFromSettings() async throws {
         let workspace = makeWorkspace()
         workspace.setDefaults(SessionDefaults(model: "big", effort: "high", permissionMode: "bypass", fastMode: true),
                               for: .fake)
-        workspace.setDefaults(SessionDefaults(permissionMode: "plan-b"), for: .otherFake)
-        for (engine, mode) in [(engine, "ask-a"), (other, "read-b")] {
+        for (engine, mode) in [(engine, "bypass"), (other, nil)] {
             let ref = workspace.newSession(in: Project.noFolderID, engine: engine.descriptor.id)
-            let controller = await workspace.controller(for: ref)
-            await controller.startOrWaitForOpen()
-            expectAsking(engine.requests.last, mode, in: workspace)
-            #expect(controller.model.permissionMode == mode)
+            await workspace.controller(for: ref).startOrWaitForOpen()
+            expectOpened(engine.requests.last, in: mode, workspace)
         }
         #expect(engine.requests.last?.model == "big")
         #expect(engine.requests.last?.effort == "high")
@@ -354,83 +348,38 @@ final class WorkspaceNoFolderTests {
         workspace.terminateAllNow()
     }
 
-    @Test(arguments: ["bypass", nil] as [String?])
-    func aSavedLooserModeIsNotUsed(_ stored: String?) async throws {
+    @Test func aSavedModeIsUsedAndSavedFoldersAreNot() async throws {
         var state = WorkspaceState()
-        state.sessionSettings["s1"] = SessionSettings(model: "big", permissionMode: stored,
+        state.sessionSettings["s1"] = SessionSettings(model: "big", permissionMode: "plan-a",
                                                       previousPermissionMode: "bypass", extraFolders: [folderA],
                                                       droppedFolders: [folderB])
-        state.sessionSettings["s2"] = SessionSettings(permissionMode: "plan-a", previousPermissionMode: "bypass")
         save(state)
-        engine.setResumeMode("bypass", beneath: "bypass")
         let workspace = makeWorkspace()
-        for id in ["s1", "s2"] { engine.list(id, in: workspace.noFolder.folder) }
+        engine.list("s1", in: workspace.noFolder.folder)
         await workspace.refresh()
-
         workspace.selection = ref("s1")
-        let controller = await workspace.controller(for: ref("s1"))
-        #expect(controller.permissionMode == "ask-a")
-        await controller.send("hi")
-        expectAsking(engine.requests.last, in: workspace)
+        await workspace.controller(for: ref("s1")).send("hi")
+        expectOpened(engine.requests.last, in: "plan-a", workspace)
+        #expect(engine.requests.last?.previousPermissionMode == "bypass")
         #expect(engine.requests.last?.resumeSessionID == "s1")
         #expect(engine.requests.last?.model == "big")
-        #expect(engine.requests.last?.droppedFolders == [])
-
-        workspace.selection = ref("s2")
-        await workspace.controller(for: ref("s2")).send("hi")
-        #expect(engine.requests.last?.permissionMode == "plan-a")
-        #expect(engine.requests.last?.previousPermissionMode == "ask-a")
         workspace.terminateAllNow()
     }
 
-    @Test func onlyItsModesAreOffered() async throws {
-        let workspace = makeWorkspace()
-        let ref = workspace.newSession(in: Project.noFolderID, engine: .fake)
-        let controller = await workspace.controller(for: ref)
-        let catalog = workspace.catalog(for: .fake, folder: workspace.noFolder.folder)
-        #expect(controller.permissionModes(in: catalog).map(\.id) == ["plan-a", "ask-a"])
-
-        await controller.setPermissionMode("bypass")
-        await controller.startOrWaitForOpen()
-        await controller.setPermissionMode("bypass")
-        let live = try #require(engine.opened.last)
-        #expect(live.controls.isEmpty)
-        #expect(controller.request.permissionMode == "ask-a")
-        #expect(controller.model.permissionMode == "ask-a")
-
-        await controller.setPermissionMode("plan-a")
-        #expect(live.controls == [.setPermissionMode("plan-a")])
-        #expect(controller.request.permissionMode == "plan-a")
-        #expect(controller.request.previousPermissionMode == "ask-a")
-
-        try await answered(ref, controller, in: workspace)
-        #expect(await controller.suspend())
-        await controller.setPermissionMode("bypass")
-        await controller.send("again")
-        #expect(engine.requests.last?.permissionMode == "plan-a")
-
-        let folderSession = await start(in: workspace.addProject(folderA).id, workspace)
-        #expect(folderSession.controller.permissionModes(in: catalog).map(\.id) == ["bypass", "plan-a", "ask-a"])
-        workspace.terminateAllNow()
-    }
-
-    /// The agent can leave its mode by itself; the next process still asks.
-    @Test func aReportedLooserModeIsShownButNotKept() async throws {
+    @Test func everyModeIsOfferedAndKept() async throws {
         let workspace = makeWorkspace()
         let (ref, controller) = await start(workspace)
-        let live = try #require(engine.opened.last)
-        live.emit(.permissionModeChanged("ask-a"))
-        live.emit(.permissionModeChanged("bypass"))
-        await waitUntil { controller.model.permissionMode == "bypass" }
-        #expect(controller.permissionMode == "bypass")
-        #expect(controller.request.permissionMode == "ask-a")
+        let catalog = workspace.catalog(for: .fake, folder: workspace.noFolder.folder)
+        #expect(controller.permissionModes(in: catalog).map(\.id) == ["bypass", "plan-a", "ask-a"])
 
+        await controller.setPermissionMode("bypass")
+        #expect(engine.opened.last?.controls == [.setPermissionMode("bypass")])
         try await answered(ref, controller, in: workspace)
         #expect(await controller.suspend())
         await controller.send("again")
         #expect(engine.requests.count == 2)
-        expectAsking(engine.requests.last, in: workspace)
-        #expect(saved.sessionSettings[ref.sessionID]?.permissionMode == "ask-a")
+        expectOpened(engine.requests.last, in: "bypass", workspace)
+        #expect(saved.sessionSettings[ref.sessionID]?.permissionMode == "bypass")
         workspace.terminateAllNow()
     }
 
@@ -453,7 +402,7 @@ final class WorkspaceNoFolderTests {
         #expect(controller.model.extraFolders.isEmpty)
         await controller.send("again")
         #expect(engine.requests.count == 2)
-        expectAsking(engine.requests.last, in: workspace)
+        expectOpened(engine.requests.last, in: nil, workspace)
         workspace.terminateAllNow()
     }
 
@@ -473,11 +422,10 @@ final class WorkspaceNoFolderTests {
 
     // MARK: - Moving
 
-    @Test(arguments: ["bypass", nil] as [String?], [false, true])
-    func movingToAFolderTakesTheModeFromSettings(_ inSettings: String?, isStarted: Bool) async throws {
-        engine.setResumeMode("ask-a", beneath: "plan-a")
+    @Test(arguments: [false, true])
+    func movingToAFolderKeepsTheMode(isStarted: Bool) async throws {
         let workspace = makeWorkspace()
-        workspace.setDefaults(SessionDefaults(permissionMode: inSettings), for: .fake)
+        workspace.setDefaults(SessionDefaults(permissionMode: "bypass"), for: .fake)
         let (old, controller) = await start(workspace)
         await controller.setPermissionMode("plan-a")
         await controller.setModel("big")
@@ -488,9 +436,8 @@ final class WorkspaceNoFolderTests {
         #expect(!workspace.isNoFolder(new))
         await waitUntil { engine.requests.count > opened }
         let request = try #require(engine.requests.last)
-        #expect(request.permissionMode == inSettings)
-        #expect(request.previousPermissionMode == nil)
-        #expect(request.shownPermissionMode == nil)
+        #expect(request.permissionMode == "plan-a")
+        #expect(request.previousPermissionMode == "bypass")
         #expect(!request.hasNoFolder)
         #expect(request.model == "big")
         #expect(FolderPath.key(request.folder) == FolderPath.key(folderA))
@@ -498,24 +445,9 @@ final class WorkspaceNoFolderTests {
         workspace.terminateAllNow()
     }
 
-    @Test func aSavedSessionMovedOutTakesTheModeFromSettings() async throws {
-        engine.setResumeMode("ask-a")
+    @Test func movingIntoItKeepsTheModeAndDropsExtraFolders() async throws {
         let workspace = makeWorkspace()
-        engine.list("s1", in: workspace.noFolder.folder)
-        await workspace.refresh()
-        workspace.selection = ref("s1")
-        _ = await workspace.controller(for: ref("s1"))
-        _ = try #require(workspace.changeFolder(of: ref("s1"), to: folderA).ref)
-        await waitUntil { !engine.requests.isEmpty }
-        #expect(engine.requests.last?.permissionMode == nil)
-        #expect(engine.requests.last?.hasNoFolder == false)
-        workspace.terminateAllNow()
-    }
-
-    @Test(arguments: ["bypass", "plan-a"])
-    func movingIntoItForcesAskingAndDropsExtraFolders(_ mode: String) async throws {
-        let workspace = makeWorkspace()
-        workspace.setDefaults(SessionDefaults(permissionMode: mode), for: .fake)
+        workspace.setDefaults(SessionDefaults(permissionMode: "bypass"), for: .fake)
         let (old, controller) = await start(in: workspace.addProject(folderA).id, workspace)
         await controller.addExtraFolder(folderB)
         #expect(controller.request.extraFolders.count == 1)
@@ -523,28 +455,25 @@ final class WorkspaceNoFolderTests {
         #expect(workspace.isNoFolder(new))
         #expect(workspace.selection == new)
         await waitUntil { engine.requests.count == 2 }
-        expectAsking(engine.requests.last, in: workspace)
+        expectOpened(engine.requests.last, in: "bypass", workspace)
         #expect(await workspace.controller(for: new).model.extraFolders.isEmpty)
         workspace.terminateAllNow()
     }
 
-    @Test(arguments: [("ask-a", nil), ("plan-a", "ask-a")] as [(String, String?)])
-    func clearStaysInIt(_ mode: String, beneath: String?) async throws {
+    @Test func clearStaysInItAndKeepsTheMode() async throws {
         let workspace = makeWorkspace()
         workspace.setDefaults(SessionDefaults(permissionMode: "bypass"), for: .fake)
         let (old, controller) = await start(workspace)
-        await controller.setPermissionMode(mode)
+        await controller.setPermissionMode("plan-a")
         let new = workspace.newSession(like: old)
         #expect(workspace.isNoFolder(new))
         await waitUntil { engine.requests.count == 2 }
-        let request = try #require(engine.requests.last)
-        #expect(request.hasNoFolder)
-        #expect(request.permissionMode == mode)
-        #expect(request.previousPermissionMode == beneath)
+        expectOpened(engine.requests.last, in: "plan-a", workspace)
+        #expect(engine.requests.last?.previousPermissionMode == "bypass")
         workspace.terminateAllNow()
     }
 
-    @Test func switchingAgentsKeepsAsking() async throws {
+    @Test func switchingAgentsTakesTheOtherOnesMode() async throws {
         let workspace = makeWorkspace()
         workspace.setDefaults(SessionDefaults(effort: "low", permissionMode: "full"), for: .otherFake)
         let (old, controller) = await start(workspace)
@@ -552,7 +481,7 @@ final class WorkspaceNoFolderTests {
         let new = try #require(workspace.changeEngine(of: old, to: .otherFake, model: "big").ref)
         #expect(workspace.isNoFolder(new))
         await waitUntil { !other.requests.isEmpty }
-        expectAsking(other.requests.last, "read-b", in: workspace)
+        expectOpened(other.requests.last, in: "full", workspace)
         #expect(other.requests.last?.effort == "low")
         workspace.terminateAllNow()
     }
@@ -563,7 +492,7 @@ final class WorkspaceNoFolderTests {
         let project = workspace.addProject(folderA)
         let (hosted, _) = await start(in: project.id, workspace)
         let copy = await workspace.controller(for: ref(hosted.sessionID))
-        expectAsking(copy.request, in: workspace)
+        expectOpened(copy.request, in: nil, workspace)
         await copy.send("hi")
         await copy.start()
         #expect(engine.requests.count == 1)

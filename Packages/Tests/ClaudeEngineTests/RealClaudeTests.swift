@@ -278,11 +278,10 @@ struct RealClaudeTests {
         }
     }
 
-    /// `mode` is looser than allowed, so what the CLI reports is what the arguments made of it.
     @Test(.timeLimit(.minutes(2)))
-    func aNoFolderSessionAsksAndAllowsTheWeb() async throws {
+    func aNoFolderSessionTakesAnyModeAndAllowsTheWeb() async throws {
         try await withTempFolder { folder in
-            for (mode, reported) in [("acceptEdits", "default"), ("plan", "plan")] {
+            for mode in ["default", "acceptEdits", "plan"] {
                 let replies = try await Self.ask([
                     try ClaudeInitialize.requestLine(),
                     try ClaudeControl.requestLine(id: "before", request: ["subtype": "get_settings"]),
@@ -293,7 +292,7 @@ struct RealClaudeTests {
                 ], awaiting: [ClaudeInitialize.requestID, "before", "effort", "fast", "after", "bypass"],
                    of: SessionRequest(folder: folder, model: "haiku", permissionMode: mode, hasNoFolder: true))
                 let start = try Self.payload(replies, ClaudeInitialize.requestID)
-                try #require(start["current_permission_mode"]?.stringValue == reported, "opened in another mode")
+                try #require(start["current_permission_mode"]?.stringValue == mode, "opened in another mode")
                 try #require(replies["effort"] == .success(nil), "the effort was refused")
                 try #require(replies["fast"] == .success(nil), "fast mode was refused")
                 let changed = try Self.payload(replies, "after")
@@ -306,12 +305,12 @@ struct RealClaudeTests {
                     try #require(allowed.isSuperset(of: ["WebSearch", "WebFetch"]),
                                  "searching or opening pages would ask, \(id) the changes")
                 }
-                guard case .error = replies["bypass"] else {
-                    throw NoAnswer(description: "the session could be switched to Bypass permissions")
+                guard case .success = replies["bypass"] else {
+                    throw NoAnswer(description: "the session couldn't be switched to Bypass permissions")
                 }
             }
-            print("REAL CLI claude no folder: asks first, Plan stays Plan, searching and opening pages allowed also "
-                + "after an effort and a fast mode change, bypass refused")
+            print("REAL CLI claude no folder: opens in the mode asked for, searching and opening pages allowed also "
+                + "after an effort and a fast mode change, bypass taken")
         }
     }
 

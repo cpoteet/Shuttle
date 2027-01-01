@@ -10,9 +10,9 @@ final class WorkspaceStartTests {
     private let folderB = URL(fileURLWithPath: "/tmp/shuttle-start/b", isDirectory: true)
     private let folderC = URL(fileURLWithPath: "/tmp/shuttle-start/c", isDirectory: true)
     private let engine = AgentsFakeEngine(id: .fake, displayName: "A", assignsSessionIDs: false,
-                                          bundledCatalog: .empty, noFolderModes: ["ask"])
+                                          bundledCatalog: .empty)
     private let other = AgentsFakeEngine(id: .otherFake, displayName: "B", assignsSessionIDs: false,
-                                         bundledCatalog: .empty, noFolderModes: ["ask"])
+                                         bundledCatalog: .empty)
 
     deinit {
         try? FileManager.default.removeItem(at: storage)

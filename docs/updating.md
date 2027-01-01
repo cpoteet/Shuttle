@@ -115,11 +115,12 @@ feature is tested on sessions recorded from older versions and nothing looks at 
 | Forking from a message or a reply (`--resume-session-at`), and editing an earlier message (`rewind_conversation`) | `theRewindRequestIsKnown` | `aSessionIsForkedAndAnEarlierMessageEdited` |
 | Sub-sessions: which sessions have a process, in Shuttle or elsewhere (`~/.claude/sessions/<pid>.json`) | `aRunningSessionIsFound` | |
 | Cloud sessions: the tool that reads them (`mcp__claude-code-remote__list_events`), and that Claude finds one through its commit (`--append-system-prompt`). Needs an account with cloud sessions | `cloudSessionsCanBeRead` | `aCloudSessionIsFoundThroughItsCommit` |
-| No folder: asking first, web allowed | `aNoFolderSessionAsksAndAllowsTheWeb` | |
+| No folder: any permission mode, web allowed | `aNoFolderSessionTakesAnyModeAndAllowsTheWeb` | |
 | No folder: research without cards | | `noFolderResearchNeverAsks` |
 | Outputs: what a web search calls the pages it found (`toolUseResult.results`) | | `noFolderResearchNeverAsks` |
-| No folder: runs commands and edits a file without asking where | | `noFolderRunsAndEditsWithoutAskingWhere` |
+| No folder: runs commands and edits a file without asking where, and without cards in a mode that doesn't ask | | `noFolderRunsAndEditsWithoutAskingWhere` |
 | No folder: asks, then saves where told | | `noFolderAsksThenSaves` |
+| No folder: asks where also in a mode without cards | | `noFolderAsksWhereWithoutCards`, only with `SHUTTLE_LIVE_UNRESTRICTED=1` |
 | No folder: after reopening | | `noFolderAsksAfterReopening` |
 | No folder: save elsewhere | | `noFolderSaveElsewhere` |
 | No folder: an approved plan asks before it writes | | `noFolderPlanAsksBeforeWriting` |
@@ -200,11 +201,12 @@ failed or need a sign-in, and a switch to another model (`model_fallback`, `mode
 | Side chat, and continuing it as its own session | Codex schema (`thread/fork`) | `liveASideQuestionLeavesTheThreadAlone` |
 | A thread whose worktree is gone goes on in the main folder (`cwd` in `thread/resume`) | | `liveAThreadGoesOnInTheMainFolderOnceItsWorktreeIsGone` |
 | Forking from a message or a reply (`lastTurnId`), and editing an earlier message (`thread/revert`) | Codex schema (`forksAndRevertsCanEndAtATurn`) | `liveAThreadIsForkedAndAnEarlierMessageEdited` |
-| No folder: read-only and asking first, also under Plan | `aNoFolderThreadOpensReadOnly` | |
+| No folder: opens in the mode asked for | `aNoFolderThreadOpensInItsMode` | |
 | No folder: research without cards | | `noFolderResearchNeverAsks` |
 | Outputs: what a web search calls the pages it found (`webSearch.results`) | | `noFolderResearchNeverAsks` |
-| No folder: runs commands and edits a file without asking where | | `noFolderRunsAndEditsWithoutAskingWhere` |
+| No folder: runs commands and edits a file without asking where, and without cards in a mode that doesn't ask | | `noFolderRunsAndEditsWithoutAskingWhere` |
 | No folder: asks, then saves where told | | `noFolderAsksThenSaves` |
+| No folder: asks where also in a mode without cards | | `noFolderAsksWhereWithoutCards`, only with `SHUTTLE_LIVE_UNRESTRICTED=1` |
 | No folder: after reopening | | `noFolderAsksAfterReopening` |
 | No folder: save elsewhere | | `noFolderSaveElsewhere` |
 | Saved history: list, read, archive, the time a message was sent | Recent history | `liveClientIDSurvivesHistory`, `liveListAndArchive` |
@@ -214,8 +216,8 @@ Recorded only: file approvals (`record_codex.py --scenario approval` re-records 
 thread after `thread/revert`, warnings, and running a plugin's
 command. Generated images, images Codex looks at and pictures from a tool server are tested with made-up messages in the
 schema's shape, since making an image uses a lot of the plan. Also tested with made-up messages only, because none has been seen: questions that hold up the reply
-(`item/tool/requestUserInput`), approvals for network access and for input to a running command, requests from a subagent's own subagent, a review that ran out of time, a switch to
-another model (`model/rerouted`), and writing beyond one save without a folder.
+(`item/tool/requestUserInput`), approvals for network access and for input to a running command, requests from a subagent's own subagent, a review that ran out of time, and a switch
+to another model (`model/rerouted`).
 
 For both agents the interface itself (notifications, the Activity panel, menus) is tested on recorded data only.
 

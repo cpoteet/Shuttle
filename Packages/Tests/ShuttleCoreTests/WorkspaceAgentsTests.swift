@@ -181,7 +181,7 @@ final class AgentsFakeEngine: AgentEngine {
     let titles = FakeTitles()
 
     init(id: EngineID, displayName: String = "Fake", assignsSessionIDs: Bool = true, assignedIDs: [String] = [],
-         bundledCatalog: EngineCatalog = .empty, noFolderModes: [String] = [], hasSubSessions: Bool = false,
+         bundledCatalog: EngineCatalog = .empty, hasSubSessions: Bool = false,
          modesWithoutAsking: Set<String> = [], savesCopiesAtOpen: Bool = false) {
         descriptor = EngineDescriptor(
             id: id, displayName: displayName, cliName: id.rawValue,
@@ -190,7 +190,7 @@ final class AgentsFakeEngine: AgentEngine {
                                              permissionModes: [],
                                              modesWithoutAsking: modesWithoutAsking, supportsFastMode: true,
                                              attachmentKinds: [], addsFoldersInPlace: false,
-                                             assignsSessionIDs: assignsSessionIDs, noFolderModes: noFolderModes,
+                                             assignsSessionIDs: assignsSessionIDs,
                                              savesCopiesAtOpen: savesCopiesAtOpen,
                                              hasSubSessions: hasSubSessions),
             bundledCatalog: bundledCatalog)

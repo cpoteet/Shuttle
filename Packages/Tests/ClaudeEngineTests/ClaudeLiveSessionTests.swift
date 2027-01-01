@@ -510,17 +510,16 @@ func withTempFolder<T>(_ body: (URL) async throws -> T) async throws -> T {
 
             let noFolder = SessionRequest(folder: folder, permissionMode: "bypassPermissions",
                                           extraFolders: [Self.folderA], hasNoFolder: true)
-            let opened = try await engine.open(noFolder)
-            let asking = try #require(opened as? ClaudeLiveSession)
-            #expect(asking.launchArguments.contains(#"{"permissions":{"allow":["WebSearch","WebFetch"]}}"#))
+            let opened = try #require(try await engine.open(noFolder) as? ClaudeLiveSession)
+            #expect(opened.launchArguments.contains(#"{"permissions":{"allow":["WebSearch","WebFetch"]}}"#))
             await #expect(throws: ClaudeNoFolder.takesNoFolders) {
-                try await asking.perform(.setExtraFolders([Self.folderA]))
+                try await opened.perform(.setExtraFolders([Self.folderA]))
             }
-            await #expect(throws: ClaudeNoFolder.noSuchMode) {
-                try await asking.perform(.setPermissionMode("bypassPermissions"))
-            }
-            try await asking.perform(.setExtraFolders([]))
-            await asking.close()
+            let flag = try #require(opened.launchArguments.firstIndex(of: "--permission-mode"))
+            #expect(opened.launchArguments[flag + 1] == "bypassPermissions")
+            #expect(!opened.launchArguments.contains("--add-dir"))
+            try await opened.perform(.setExtraFolders([]))
+            await opened.close()
         }
     }
 
@@ -700,7 +699,7 @@ func withTempFolder<T>(_ body: (URL) async throws -> T) async throws -> T {
                                               permissionModes: modes,
                                               modesWithoutAsking: ["bypassPermissions"], supportsFastMode: true,
                                               attachmentKinds: [.image, .document, .file], addsFoldersInPlace: true,
-                                              noFolderModes: ["default", "plan"], opensAhead: true, canSendNow: true,
+                                              opensAhead: true, canSendNow: true,
                                               hasSubSessions: true, canGoBack: true)
         #expect(ClaudeEngine().descriptor == EngineDescriptor(id: .claude, displayName: "Claude Code", cliName: "claude",
                                                               capabilities: capabilities,

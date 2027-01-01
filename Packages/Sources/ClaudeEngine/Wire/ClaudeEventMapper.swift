@@ -163,8 +163,6 @@ struct ClaudeEventMapper {
         if turnOpen { interruptSent = true }
     }
 
-    func isPlan(_ requestID: String) -> Bool { pendingPrompts[requestID]?.isPlan == true }
-
     /// Declining a form is an answer to the tool server, not a stop.
     func isForm(_ requestID: String) -> Bool { pendingQuestions[requestID]?.isForm == true }
 

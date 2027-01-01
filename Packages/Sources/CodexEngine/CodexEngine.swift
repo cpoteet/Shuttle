@@ -14,7 +14,7 @@ public struct CodexEngine: AgentEngine {
             changesEffortInPlace: true,
             permissionModes: CodexModes.options(profiles: nil, collaborationModes: nil), supportsFastMode: true,
             attachmentKinds: [.image], addsFoldersInPlace: true, reportsBackgroundTasks: true, reportsPlanUsage: true,
-            assignsSessionIDs: true, noFolderModes: CodexNoFolder.modes, savesCopiesAtOpen: true, canGoBack: true,
+            assignsSessionIDs: true, savesCopiesAtOpen: true, canGoBack: true,
             interruptStopsSubagents: true),
         bundledCatalog: EngineCatalog(current: [], more: [], commands: CodexCatalog.commandTable),
         deletedHistoryNote: "It is archived in Codex, where it can be restored.",

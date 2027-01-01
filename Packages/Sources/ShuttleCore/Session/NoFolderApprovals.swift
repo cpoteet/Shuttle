@@ -7,21 +7,20 @@ public enum NoFolderApprovals {
         .deny(message: "Save it in this folder instead: \(folder.path)", interrupt: false)
     }
 
-    static func adjusted(_ request: ApprovalRequest, ownFolder: URL, modes: [String]) -> ApprovalRequest {
+    static func adjusted(_ request: ApprovalRequest, ownFolder: URL) -> ApprovalRequest {
         var kind = request.kind
         var place: SavePlace?
         switch request.kind {
-        case .questions, .subSession:
+        case .questions, .subSession, .plan:
             return request
-        case .plan(let text, let approvals):
-            kind = .plan(text: text, approvals: approvals.filter { modes.contains($0.modeID) })
-        case .tool(let name, let summary, let detail, _, _):
+        case .tool(let name, let summary, let detail, let sessionRule, let switchMode):
             let files = request.toolKind == .edit ? request.files : []
             let paths = files.map { FilePath.full($0, in: ownFolder.path) }
             let shown = paths.isEmpty ? summary : paths.joined(separator: "\n")
             let repeats = detail?.trimmingCharacters(in: .whitespacesAndNewlines)
                 == shown.trimmingCharacters(in: .whitespacesAndNewlines)
-            kind = .tool(name: name, summary: shown, detail: repeats ? nil : detail, sessionRule: nil, switchMode: nil)
+            kind = .tool(name: name, summary: shown, detail: repeats ? nil : detail,
+                         sessionRule: sessionRule, switchMode: switchMode)
             place = switch request.toolKind {
             case .command: .command
             case .edit where !paths.isEmpty && paths.allSatisfy(FilePath.isFile): .existingFile
@@ -43,14 +42,6 @@ public enum NoFolderApprovals {
         }
         return ProposedChange(path: FilePath.full(change.path, in: folder), effect: effect, note: change.note,
                               places: change.places)
-    }
-
-    static func adjusted(_ decision: ApprovalDecision, modes: [String]) -> ApprovalDecision {
-        switch decision {
-        case .allowForSession: .allow
-        case .allowAndSetMode(let mode) where !modes.contains(mode): .allow
-        case .allow, .allowAndSetMode, .deny, .answer: decision
-        }
     }
 }
 

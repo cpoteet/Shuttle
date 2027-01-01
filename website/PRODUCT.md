@@ -43,7 +43,7 @@ Verified in code, specs or notes:
 - Follows a Claude session into a git worktree, but makes and removes none. Keeps a session open for a scheduled task (Claude Code only).
 - Unsent messages survive a quit. Light, dark or like the Mac.
 - Sub-sessions (Claude Code only): start, steer and hear back.
-- Sessions without a folder; Shuttle asks where before anything is saved.
+- Sessions without a folder, in the permission mode you use everywhere else; the agent asks where a new file should go.
 - Sessions are read from the CLIs' own history, so earlier ones are already there.
 - Shuttle never upgrades a CLI; it says when Homebrew has a newer one.
 - Native SwiftUI, no third-party dependencies, macOS 26 or later. The installed build is Apple silicon only and 17 MB.

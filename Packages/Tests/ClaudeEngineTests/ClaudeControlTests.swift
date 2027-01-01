@@ -207,13 +207,8 @@ import Testing
     // MARK: - Without a folder
 
     @Test(.timeLimit(.minutes(1)))
-    func withoutAFolderOnlyItsModesAndNoFoldersReachTheCLI() async throws {
+    func withoutAFolderNoFolderReachesTheCLI() async throws {
         try await withControlSession("ok", hasNoFolder: true) { session, log, folder in
-            for mode in ["acceptEdits", "auto", "dontAsk", "bypassPermissions", ""] {
-                await #expect(throws: ClaudeNoFolder.noSuchMode) {
-                    try await session.perform(.setPermissionMode(mode))
-                }
-            }
             await #expect(throws: ClaudeNoFolder.takesNoFolders) {
                 try await session.perform(.setExtraFolders([URL(fileURLWithPath: "/tmp/B2")]))
             }
@@ -221,10 +216,9 @@ import Testing
             #expect(Self.stdinObjects(folder).isEmpty)
             #expect(log.events.isEmpty)
 
-            try await session.perform(.setPermissionMode("plan"))
-            try await session.perform(.setPermissionMode("default"))
+            for mode in ["auto", "bypassPermissions"] { try await session.perform(.setPermissionMode(mode)) }
             let modes = Self.stdinObjects(folder).map { ($0["request"] as? NSDictionary)?["mode"] as? String }
-            #expect(modes == ["plan", "default"])
+            #expect(modes == ["auto", "bypassPermissions"])
         }
     }
 
@@ -234,10 +228,9 @@ import Testing
     }
 
     /// The `updatedPermissions` of the reply to a prompt that is answered with `decision`.
-    private func permissions(for decision: ApprovalDecision, on prompt: String, hasNoFolder: Bool = true) async throws
-        -> NSArray? {
+    private func permissions(for decision: ApprovalDecision, on prompt: String) async throws -> NSArray? {
         var sent: NSArray?
-        try await withControlSession("ok", hasNoFolder: hasNoFolder, fixture: prompt) { session, log, folder in
+        try await withControlSession("ok", hasNoFolder: true, fixture: prompt) { session, log, folder in
             try await session.send(UserInput(text: "go"))
             #expect(await log.wait { $0.contains { if case .approvalRequested = $0 { true } else { false } } })
             try await session.respond(to: "p1", with: decision)
@@ -249,33 +242,17 @@ import Testing
         return sent
     }
 
-    /// A plain allow would go back to the mode the CLI held before Plan, which Shuttle doesn't know.
-    @Test(.timeLimit(.minutes(1)), arguments: [
-        .allow, .allowForSession, .allowAndSetMode("default"), .allowAndSetMode("acceptEdits"),
-        .allowAndSetMode("auto"), .allowAndSetMode("bypassPermissions"),
-    ] as [ApprovalDecision])
-    func anApprovedPlanAsksWithoutAFolder(_ decision: ApprovalDecision) async throws {
-        // The CLI sends no plan when the agent wrote no plan file.
-        for input in [#"{"plan":"1. Go"}"#, "{}"] {
-            let sent = try await permissions(for: decision, on: Self.prompt("ExitPlanMode", input))
-            #expect(sent == [["type": "setMode", "mode": "default", "destination": "session"]], "\(input)")
-        }
-    }
-
     @Test(.timeLimit(.minutes(1)))
-    func allowingAToolSwitchesNoModeWithoutAFolder() async throws {
+    func withoutAFolderALooserAnswerIsSentAsItIs() async throws {
+        let plan = Self.prompt("ExitPlanMode", #"{"plan":"1. Go"}"#)
+        #expect(try await permissions(for: .allowAndSetMode("auto"), on: plan)
+            == [["type": "setMode", "mode": "auto", "destination": "session"]])
         let write = Self.prompt("Write", #"{"file_path":"/tmp/a.txt","content":"a"}"#)
-        #expect(try await permissions(for: .allowAndSetMode("acceptEdits"), on: write) == nil)
-        #expect(try await permissions(for: .allowAndSetMode("acceptEdits"), on: write, hasNoFolder: false)
+        #expect(try await permissions(for: .allowAndSetMode("acceptEdits"), on: write)
             == [["type": "setMode", "mode": "acceptEdits", "destination": "session"]])
-    }
-
-    @Test(.timeLimit(.minutes(1)))
-    func allowingAToolForTheSessionAllowsItOnceWithoutAFolder() async throws {
         let touch = Self.prompt("Bash", #"{"command":"touch /tmp/a"}"#, suggestions: #"[{"type":"addRules","# +
             #""behavior":"allow","rules":[{"toolName":"Bash","ruleContent":"touch /tmp/a"}]}]"#)
-        #expect(try await permissions(for: .allowForSession, on: touch) == nil)
-        #expect(try await permissions(for: .allowForSession, on: touch, hasNoFolder: false)
+        #expect(try await permissions(for: .allowForSession, on: touch)
             == [["type": "addRules", "rules": [["toolName": "Bash", "ruleContent": "touch /tmp/a"]],
                  "behavior": "allow", "destination": "session"]])
     }

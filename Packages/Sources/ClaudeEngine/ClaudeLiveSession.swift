@@ -218,9 +218,9 @@ actor ClaudeLiveSession: LiveSession {
     }
 
     func perform(_ control: SessionControl) async throws {
-        if hasNoFolder {
-            try ClaudeNoFolder.check(control)
-            if case .setExtraFolders = control { return }
+        if hasNoFolder, case .setExtraFolders(let folders) = control {
+            guard folders.isEmpty else { throw ClaudeNoFolder.takesNoFolders }
+            return
         }
         // See docs/notes/implementation-notes.md#extra-folders
         if case .setExtraFolders(let folders) = control, closing == nil, !hasEnded, exitCode == nil,
@@ -352,8 +352,6 @@ actor ClaudeLiveSession: LiveSession {
     // See docs/notes/implementation-notes.md#approvals
     func respond(to requestID: String, with decision: ApprovalDecision) async throws {
         guard closing == nil, !hasEnded, exitCode == nil else { throw ClaudeEngineError.sessionNotRunning }
-        let decision = hasNoFolder
-            ? ClaudeNoFolder.decision(decision, onPlan: mapper.isPlan(requestID)) : decision
         let stops = if case .deny(_, interrupt: true) = decision { !mapper.isForm(requestID) } else { false }
         guard let line = mapper.reply(to: requestID, with: decision) else { throw ApprovalNotPending() }
         if hold(line, isUserLine: false, done: { _ in }) {

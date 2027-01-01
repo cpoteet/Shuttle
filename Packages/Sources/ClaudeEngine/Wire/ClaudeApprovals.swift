@@ -45,8 +45,6 @@ enum ClaudeApprovals {
         let input: JSONValue
         let sessionRules: [JSONValue]
         let isQuestion: Bool
-        /// Also for a plan without text, which is shown as a tool card.
-        let isPlan: Bool
     }
 
     static let answerSeparator = ", "
@@ -98,8 +96,7 @@ enum ClaudeApprovals {
             return ["type": "addRules", "rules": [.object(fields)], "behavior": "allow", "destination": "session"]
         }
         let isQuestion = if case .questions = kind { true } else { false }
-        return (request, Pending(input: input, sessionRules: sessionRules, isQuestion: isQuestion,
-                                isPlan: prompt.toolName == "ExitPlanMode"))
+        return (request, Pending(input: input, sessionRules: sessionRules, isQuestion: isQuestion))
     }
 
     private static func whyItAsks(_ prompt: WirePermissionPrompt) -> String? {

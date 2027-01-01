@@ -354,11 +354,11 @@ import Testing
         }
     }
 
-    // MARK: - Permissions without a folder
+    // MARK: - Permissions
 
-    private static func askForPermissions(_ permissions: JSONValue, hasNoFolder: Bool = true)
+    private static func askForPermissions(_ permissions: JSONValue)
         -> (kind: ApprovalRequest.Kind?, pending: CodexPendingRequest?) {
-        var mapper = CodexEventMapper(threadID: "t", hasNoFolder: hasNoFolder)
+        var mapper = CodexEventMapper(threadID: "t")
         let events = mapper.map(.serverRequest(id: 0, method: "item/permissions/requestApproval",
                                                params: ["threadId": "t", "permissions": permissions]))
         return (events.compactMap(\.approval).first?.kind, mapper.pendingRequest("0"))
@@ -370,7 +370,7 @@ import Testing
         "access": "write", "path": ["type": "special", "value": ["kind": "root"]],
     ]
 
-    @Test func withoutAFolderACardSaysWhatWritingCovers() {
+    @Test func aCardSaysWhatIsAskedFor() {
         let network: JSONValue = ["enabled": true]
         let cases: [(asked: JSONValue, summary: String, writes: Bool)] = [
             (["network": network, "fileSystem": ["write": ["/tmp/w"]]], "Network access; Write /tmp/w", true),
@@ -393,8 +393,6 @@ import Testing
             #expect(result.kind == .tool(name: "Permissions", summary: summary,
                                          detail: writes ? CodexEventMapper.writingCoverage : nil, sessionRule: nil,
                                          switchMode: nil))
-            #expect(Self.askForPermissions(asked, hasNoFolder: false).kind == .tool(
-                name: "Permissions", summary: summary, detail: nil, sessionRule: nil, switchMode: nil))
         }
     }
 

@@ -31,11 +31,11 @@ enum ClaudeArguments {
         // See docs/notes/implementation-notes.md#shuttles-tools
         if purpose == .session { arguments += ["--allowedTools", ClaudeShuttleTools.allowRule] }
         if usesOwnSettingsOnly { arguments += ClaudeFolderTrust.ownSettingsOnly }
+        arguments += ["--allow-dangerously-skip-permissions"]
         let denials = purpose == .session ? (servers ?? ClaudeServerChoices(request)).settings : [:]
         guard !request.hasNoFolder else {
             return arguments + settings(ClaudeNoFolder.settings.merging(denials) { $1 }) + extra
         }
-        arguments += ["--allow-dangerously-skip-permissions"]
         // See docs/notes/implementation-notes.md#extra-folders
         for folder in request.extraFolders { arguments += ["--add-dir", folder.standardizedFileURL.path] }
         if [.mode, .context].contains(purpose) { arguments += readingOnly }
@@ -71,7 +71,6 @@ enum ClaudeArguments {
 
     private static func mode(of request: SessionRequest) -> String? {
         let requested = nonEmpty(request.permissionMode)
-        if request.hasNoFolder { return ClaudeNoFolder.mode(requested ?? request.shownPermissionMode) }
         return requested ?? request.shownPermissionMode.flatMap { strictModes.contains($0) ? $0 : nil }
     }
 

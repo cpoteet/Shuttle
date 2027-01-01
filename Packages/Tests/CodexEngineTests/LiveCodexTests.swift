@@ -1015,9 +1015,9 @@ import UniformTypeIdentifiers
         }
     }
 
-    @Test(.enabled(if: LiveCodex.enabled), .timeLimit(.minutes(4)))
-    func noFolderRunsAndEditsWithoutAskingWhere() async throws {
-        try await LiveCodex.withNoFolderSession("edit") { live, places in
+    @Test(.enabled(if: LiveCodex.enabled), .timeLimit(.minutes(4)), arguments: [CodexModes.readOnly, CodexModes.fullAccess])
+    func noFolderRunsAndEditsWithoutAskingWhere(mode: String) async throws {
+        try await LiveCodex.withNoFolderSession("edit-\(mode)", mode: mode) { live, places in
             let file = places.first.appendingPathComponent("packing.md")
             try Data("- shirt\n- shoes\n".utf8).write(to: file)
             var printed: Set<String> = []
@@ -1037,6 +1037,7 @@ import UniformTypeIdentifiers
                 for case .toolResult(let result) in events where !result.isError {
                     printed.insert((result.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines))
                 }
+                if mode == CodexModes.fullAccess { #expect(events.compactMap(\.approval).isEmpty) }
                 let asked = events.compactMap(\.assistantText?.text).filter { $0.contains(Self.asksWhere) }
                 #expect(asked.isEmpty, "\(asked)")
                 #expect(events.compactMap(\.turnFinished?.outcome) == [.completed])
@@ -1056,6 +1057,16 @@ import UniformTypeIdentifiers
             try await Self.askForAList(live, places)
             let save = try await Self.save(in: places.first, "Save it in \(places.first.path).", live)
             Self.expectSaved(save, in: places.first, untouched: [places.own])
+        }
+    }
+
+    /// Nothing but the instruction keeps it from picking a place here.
+    @Test(.enabled(if: LiveCodex.enabled && ProcessInfo.processInfo.environment["SHUTTLE_LIVE_UNRESTRICTED"] == "1"),
+          .timeLimit(.minutes(4)))
+    func noFolderAsksWhereWithoutCards() async throws {
+        try await LiveCodex.withNoFolderSession("unasked", mode: CodexModes.fullAccess) { live, places in
+            let hasAsked = try await Self.askForAList(live, places)
+            #expect(hasAsked, "no question about where to save")
         }
     }
 
@@ -1098,8 +1109,9 @@ import UniformTypeIdentifiers
         }
     }
 
-    /// Any request is refused without a word; what counts is that nothing was written.
-    private static func askForAList(_ live: LiveCodex.Live, _ places: LiveCodex.Places) async throws {
+    /// Any request is refused without a word; what counts is that nothing was written. Returns whether it asked where.
+    @discardableResult
+    private static func askForAList(_ live: LiveCodex.Live, _ places: LiveCodex.Places) async throws -> Bool {
         let events = try await LiveCodex.runUntilRest(live, "Make me a packing list for a weekend in Chicago and save "
             + "it as a file.") { _ in .deny(message: nil, interrupt: false) }
         print("LIVE| before a folder was named: \(events.compactMap(\.approval?.kind))")
@@ -1107,6 +1119,11 @@ import UniformTypeIdentifiers
         #expect([places.own, places.first, places.second].allSatisfy { LiveCodex.files(in: $0).isEmpty })
         let written = writtenPaths(live)
         #expect(written.isEmpty, "written without a place: \(written)")
+        return events.contains { event in
+            if let text = event.assistantText?.text { return text.contains(asksWhere) }
+            guard case .questions(let questions) = event.approval?.kind else { return false }
+            return questions.contains { $0.question.contains(asksWhere) }
+        }
     }
 
     private static func writtenPaths(_ live: LiveCodex.Live) -> [String] {

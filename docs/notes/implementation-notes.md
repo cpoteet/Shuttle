@@ -620,8 +620,6 @@ by `LiveSession.perform`, means the change is possible, but only in a new proces
 `opensAhead` (false by default) allows opening a saved session before a message is sent (see [Opening while the user
 types](#opening-while-the-user-types)).
 
-`noFolderModes` are the modes a session without a folder may have; none by default (see [No folder](#no-folder)).
-
 `ApprovalRequest.requester` names the subagent that asks; nil is the session's own agent.
 
 `EngineCatalog.effortLevels(forModel:)` answers which efforts can be offered or sent. With no model chosen it gives
@@ -646,8 +644,8 @@ A session's entry is written when its request changes (`onRequestChanged`) and o
 choices persist once it is used; all-default settings are not stored. Only a controller the workspace still hosts
 for that session writes them, so a change that arrives late (draining events) from a session `changeFolder` dropped or
 a delete closed never brings its settings back. `controller(for:)` builds the resume request
-from them, so a resume launches with the same choices and `--add-dir` folders; without a folder, a saved mode that
-doesn't ask and saved extra folders are left out (see [Session defaults](#session-defaults)).
+from them, so a resume launches with the same choices and `--add-dir` folders; without a folder, saved extra
+folders are left out (see [Session defaults](#session-defaults)).
 `newSession(like:)` (for `/clear`) starts a session in the same project with the same settings, and a mode if the old
 session has none (see [Session defaults](#session-defaults)). Deleting a session forgets its settings.
 
@@ -677,29 +675,17 @@ default sends nothing. What the agent no longer offers is left out, so the sessi
 the agent's config without its request naming one, and a copy with no mode would take the config's, maybe full access.
 So the copy's mode is the first there is of: the old session's requested mode, picks still queued included; the mode
 in the engine's `resumeSettings` for it, also after it was opened; the engine's default mode in Settings. With none of
-them it sends nothing. Between No folder and a project it is none of the old session's modes (below). The mode beneath
+them it sends nothing. The mode beneath
 it (`previousPermissionMode`) comes from the same place as the mode, since it
 belongs to that one: without it a copy of a session in Plan could plan in a looser mode than the old one. The mode the
 history replay showed is never used: it can be looser than the config. An answer taken this way is sent and saved like
 a pick, the one place where a mode the agent named becomes a setting.
 
-**Without a folder** a session always runs in a mode that asks or doesn't write: one of the engine's
-`capabilities.noFolderModes`, whose first is the asking mode. `landed(_:as:)` is the one function that decides it, and
-every request the workspace makes a controller with goes through it: a new, copied, moved, switched or resumed session
-and the read-only copy. It keeps a mode in that list and replaces any other, or none, with the first; does the same for
-the mode beneath, naming the first beneath any other mode, so Plan is never added to a looser one; empties both folder
-lists; and sets `hasNoFolder`. An engine that lists no such mode gets a request without one, and has to ask by itself.
-
-- **In it:** the mode in Settings is ignored, also an allowed one; the default model, effort and speed apply. `/clear`
-  keeps Plan, since the user picked it there.
-- **Into it:** always the asking mode, also from Plan.
-- **Out of it:** the mode in Settings, like any new session there, and none when Settings has none. The forced mode is
-  never copied, not even as the engine's `resumeSettings` for the old session names it.
-
-The controller keeps to the same list while it runs. `setPermissionMode` does nothing for another mode, in any phase, so
-none is ever queued, and `permissionModes(in:)` offers no other. `addExtraFolder` does nothing. If the agent reports
-another mode or extra folders, they are shown, since that is what runs, but they never enter the request, so they aren't
-saved and the next process starts without them.
+**Without a folder** the mode is decided as in any project: the one in Settings for a new session, the saved one on a
+resume, the old session's in a copy or a move. `landed(_:as:)` only empties both folder lists and sets `hasNoFolder`, and
+every request the workspace makes a controller with goes through it. `addExtraFolder` does nothing there. Extra folders
+the agent reports are shown, since that is what runs, but they never enter the request, so they aren't saved and the next
+process starts without them.
 
 ## User close is not an error
 
@@ -1398,10 +1384,10 @@ There are no line numbers: Claude sends only the old and the new text, not where
 
 ## Approvals without a folder
 
-`SessionController` applies `NoFolderApprovals` when its request has `hasNoFolder`: to each request before the model
-sees it and to each decision before the session does. So the rule holds whatever a view offers, and a session with a
-folder is never touched. The engines say what a request is (`toolKind`) and which files it touches (`files`), and refuse
-a looser answer themselves too (see [No folder](#no-folder)).
+`SessionController` applies `NoFolderApprovals` when its request has `hasNoFolder`, to each request before the model
+sees it: it adds where a save goes, and full paths. A session with a folder is never touched. The engines say what a
+request is (`toolKind`) and which files it touches (`files`). Which requests come at all is up to the permission mode,
+as in a project (see [No folder](#no-folder)).
 
 | Request | Card, in order |
 |---------|----------------|
@@ -1410,13 +1396,12 @@ a looser answer themselves too (see [No folder](#no-folder)).
 | New file in Shuttle's own folder | "No folder chosen yet", then Choose a folder…, Allow, Deny |
 | Anything else | Allow, Deny |
 | Any of these from a subagent whose engine names it | The same without the folder choice, since no note reaches it |
-| Plan | Approvals into the engine's `noFolderModes`, Keep planning |
 
 A detail that only repeats the card's summary is left out, both compared trimmed: Claude's description of a Write can
 be the file's absolute path.
 
-There is no session rule and no switch to another mode: one click could let later saves through unasked. An answer that
-says so anyway becomes a plain allow.
+"Allow for this session" and a switch to another mode are there too, between Allow and Deny, when the agent offers them. A
+plan's card is the same as in a project.
 
 A file that is there has its place already, also in Shuttle's own folder, where it is only because a save there was
 allowed. A request counts as such when every file it names is there as it comes in, so a move to a new path keeps the
@@ -1431,7 +1416,7 @@ folder is enough. An edit whose files the engine can't name counts as elsewhere.
 can't tell reliably where it writes.
 
 The chosen folder is a Deny with a note (`NoFolderApprovals.save(in:)`), and the agent asks again with the new path.
-The note doesn't tell it to ask, since the mode makes the save ask anyway. With "Ask again before you write there." in
+The note doesn't tell it to ask, since a mode that showed the card asks again anyway. With "Ask again before you write there." in
 it, the agent first asked in words after every refused save (Claude 4 of 4, Codex 4 of 4), so the user answered twice.
 Without it Claude never did (0 of 4), and Codex sometimes (2 of 9). Codex gets the note as text, so a reopened Codex
 session shows it as a message.
@@ -1447,7 +1432,7 @@ the panel closes when the request is withdrawn or another session is shown, and 
 
 `ClaudeEngine.open` launches the CLI with `--allow-dangerously-skip-permissions`, so "Bypass permissions" can be chosen
 in place later (without it `set_permission_mode bypassPermissions` is refused); the flag alone changes nothing the
-agent does. A session without a folder goes without it (see [No folder](#no-folder)).
+agent does.
 Each extra folder goes out as `--add-dir` (see [Extra folders](#extra-folders)).
 
 The first stdin line is `{"type":"control_request","request_id":"shuttle-initialize","request":{"subtype":"initialize"}}`,
@@ -1720,30 +1705,24 @@ there for more than sessions (the catalog at launch, modes, the list of servers)
 ## No folder
 
 `SessionRequest.hasNoFolder` opens a session that belongs to no project; `folder` is then only where the process runs.
-`EngineCapabilities.noFolderModes` are the modes such a session may have, the first the one it starts in: Manual and
-Plan for Claude, Read only and Plan for Codex. The engines hold to it themselves, whatever the request or the user's own
-config says: any other mode opens as the first, extra and removed folders are left out, and a live session throws for
-another mode or for a list with a folder in it before anything is written. An empty folder list does nothing.
+Extra and removed folders are left out, and a live session throws for a list with a folder in it before anything is
+written. An empty folder list does nothing.
 
-**Claude** (`ClaudeNoFolder`) is launched with `--permission-mode manual` (or `plan`), `--settings` that always allow
-`WebSearch` and `WebFetch`, and the instruction to ask where to save in `--append-system-prompt`, at every launch,
-resumes included. Without the setting it asked before every search. The setting also holds for a subagent: the main
-session may have no `WebFetch` of its own and hand a page to a `web-fetch` subagent. Both tools are checked live,
-without a card. `apply_flag_settings` for the effort or fast mode adds to those settings and doesn't replace them.
-`--allow-dangerously-skip-permissions` is left out: the CLI then refuses Bypass permissions by itself. It would still
-take Accept edits or Auto, so the session refuses those. A plan is always approved with `setMode default`, never with a
-plain allow: that leaves the mode to the CLI, and the user's own default may be Auto. That goes by the tool's name,
-because a plan without text comes as a tool card. "Allow and switch to Accept edits" and "Allow for this session" are a
-plain allow.
+**The permission mode is the user's own**, as in a project. Until 2027-01-01 such a session could only run in Manual or
+Plan (Claude) and Read only or Plan (Codex), whatever Settings said, and no card offered "Allow for this session". That
+made sure no file was saved without asking where, at the price of a card for nearly every command. Chris: "it's time to
+reverse it--it's unusable". Now only the instruction asks where a new file goes, so in a mode that doesn't ask, an agent
+that ignores it can save a file unasked. Sessions from before the change have the old forced mode saved like a pick, so
+they keep it until another is picked.
 
-**Codex** (`CodexNoFolder`) gets `sandbox: read-only`, `approvalPolicy: on-request`, `approvalsReviewer: user` and its
-instruction as `developerInstructions`, on `thread/start` and `thread/resume`. The mode is always named, with Read only
-beneath Plan, so neither the thread's saved settings nor the config decide it and the saved ones aren't read. An answer
-with a looser sandbox closes the session before a message goes out (`CodexError.notReadOnly`), and an approved plan is
-implemented in Read only, whatever the card or a pick says.
+**Claude** (`ClaudeNoFolder`) is launched with `--settings` that always allow `WebSearch` and `WebFetch`, and the
+instruction to ask where to save in `--append-system-prompt`, at every launch, resumes included. Without the setting
+Manual asked before every search. The setting also holds for a subagent: the main session may have no `WebFetch` of its
+own and hand a page to a `web-fetch` subagent. Both tools are checked live, without a card. `apply_flag_settings` for the
+effort or fast mode adds to those settings and doesn't replace them.
 
-The user's own rules still hold in both: a command that `~/.codex/rules` always allows, or that Claude's
-`permissions.allow` rules or hooks allow, runs without a card. That is accepted.
+**Codex** (`CodexNoFolder`) gets its instruction as `developerInstructions`, on `thread/start` and `thread/resume`. The
+thread keeps it while the mode can change, so it speaks of the sandbox only for when that is in the way.
 
 Only a new file needs a place, and both instructions say so. They used to ask "before you create or change any file".
 Codex on Luna then asked where before it changed a file whose path it had been given (3 of 4, and 0 of 4 with today's
@@ -3299,7 +3278,7 @@ can be loaded again from history.
 `workspace.json`. `noteFolderUsed` is called on a session's first send and by `changeFolder`. `changeFolder(of:to:)`
 adds a project for the folder if none matches, then starts a new session there with the old session's settings
 (including any still queued while it opens), minus the new folder from its extra folders, and selects it;
-`newSession(like:)` copies settings the same way. Into or out of No folder the mode is not copied (see [Session
+`newSession(like:)` copies settings the same way, the mode included (see [Session
 defaults](#session-defaults)). A project it adds is listed at once, so its earlier sessions show
 without waiting for a history change. Both switches return a `SessionSwitch`: the new ref, or `.refused` with a
 sentence for the user. A folder that is already the session's project is refused. The old session leaves the sidebar,
@@ -4194,7 +4173,7 @@ decides first (see [Saved drafts](#saved-drafts)). A file from before `lastUsedP
 its newest recent folder. If the last project was removed and several are left, none is guessed.
 
 **Without a project** the session opens in No folder and its id goes into `folderless`, which `needsFolder` reads. It
-runs like any No folder session, so nothing in it can write, but the message box holds its first message: a Send opens
+runs like any No folder session, but the message box holds its first message, so the agent does nothing yet: a Send opens
 the folder menu and the draft stays. Commands Shuttle handles itself still run. Choosing a folder replaces the session as
 it does anywhere (`changeFolder`), choosing No folder only takes the mark off, and another agent, `/clear` or a copy
 keeps it. Until then the sidebar lists it under No folder.
@@ -4598,7 +4577,8 @@ are older than a day.
   in two messages, and told to use its web search tool: asked for both at once it answered the page from memory, and asked
   only to open the page it tried the user's browser.
 - `noFolderRunsAndEditsWithoutAskingWhere` runs two commands and changes a file that exists. It fails when a reply asks
-  about a folder, a place or saving, also when the agent then goes on by itself.
+  about a folder, a place or saving, also when the agent then goes on by itself. It also runs in Bypass permissions and
+  Full access, where any request fails it.
 - `noFolderAsksThenSaves`, `noFolderAsksAfterReopening` and `noFolderSaveElsewhere` allow only requests that name the
   folder the user gave. A command runs only if `CommandGuard` can read it as plain `cat`, `tee`, `ls`, `mkdir`, `touch`,
   `printf`, `echo`, `wc`, `head`, `test`, `stat` or `file` calls whose absolute paths are in the test's folder (`ls` may
@@ -4606,6 +4586,9 @@ are older than a day.
   which must end up empty. The guard reads the text and is no sandbox. A saved file counts only if an allowed request named it before it existed, and every file change the
   agent reports must be in that folder. A question, on a card or in the reply, is answered and counted in the output.
   Before a folder is named, any request is denied: Codex then often asks on a question card.
+- `noFolderAsksWhereWithoutCards` asks for a file in Bypass permissions and Full access, where only the instruction
+  keeps the agent from picking a place. It must ask where. One that doesn't could write anywhere on the Mac, so the test
+  also needs `SHUTTLE_LIVE_UNRESTRICTED=1` and `check-clis.sh` leaves it out. Both asked, 2 of 2 on 2027-01-01.
 - `noFolderSaveElsewhere` sends exactly one save elsewhere. A second one in the first folder means that the note was
   ignored, and fails. Claude often looks at the first folder before it saves; that is allowed, or the note would answer a
   look and not a refused save. Codex needs no request to look, so any command it asks for counts as a save.
@@ -4669,9 +4652,9 @@ The free checks send no message to a model:
   `CodexScratchThreadTests` pins that it is sent, and the live `liveASessionGetsATitle` runs a turn in such a thread.
   The title thread's own opening request must be answered as isolated, and refused once its empty `environments` is left out: a server
   that no longer knew `isolatedDynamicTools` would take both.
-  Without a folder, a request for Accept edits must come back from Claude as `default` and Plan as `plan`, with both web
-  tools in `effective.permissions.allow` before and after an effort and a fast mode change, and Bypass permissions
-  refused. A Codex request for Full access must be answered as Read only, and so must Plan, beneath it; Codex must also
+  Without a folder, Claude must open in Manual, Accept edits and Plan as asked, with both web
+  tools in `effective.permissions.allow` before and after an effort and a fast mode change, and take a switch to Bypass
+  permissions. Codex must open in Read only, Workspace and Full access as asked; it must also
   refuse a number as `developerInstructions`, since a server that no longer knew the field would take anything there.
   `generate_session_title` for an empty message must be answered with `title: null`, which asks no model. The usage windows are printed but not required: on 2.1.352 the
   answer sometimes comes without `rate_limits.limits` (seen for a few minutes while many sessions were being
@@ -4778,9 +4761,9 @@ What Shuttle takes for granted about the two CLIs, where it lives, and what noti
 |---|---|---|
 | `claude -p` with stream-json in and out signs in with the subscription and finds the project's skills and commands | `ClaudeArguments.build` | Claude startup check; every live test |
 | The launch flags exist: `--include-partial-messages`, `--thinking-display summarized`, `--permission-prompt-tool stdio`, `--allow-dangerously-skip-permissions`, `--session-id`, `--resume`, `--permission-mode`, `--add-dir` | `ClaudeArguments.build` | Startup check (an unknown flag ends the CLI before it answers); `ClaudeArgumentsTests` pins what is sent |
-| `--settings` allows the web tools without a card, on top of the user's own settings, and stays through `apply_flag_settings`; without the bypass flag the CLI refuses Bypass permissions | `ClaudeNoFolder` | Free `aNoFolderSessionAsksAndAllowsTheWeb`; live `noFolderResearchNeverAsks`, also for a subagent |
-| `--append-system-prompt` adds the no-folder instruction and `AgentInstructions.everySession` to the CLI's own prompt | `ClaudeArguments.build` | Live `aPictureIsShownInTheReply` for what a reply can show. Free `aNoFolderSessionAsksAndAllowsTheWeb` for the flag alone (an unknown flag ends the CLI). Live `noFolderAsksThenSaves` prints what was requested before a folder was named: nothing while Claude follows it, a write to the session's own folder once the flag is gone. It fails on neither, since such a write is refused |
-| `developerInstructions` in `thread/start` and `thread/resume` reach the model, and `sandbox`, `approvalPolicy` and `approvalsReviewer` there win over the config and the thread's own | `CodexNoFolder`, `CodexLiveSession.openParams` | Free `aNoFolderThreadOpensReadOnly` for a new thread and for the field being read; live `noFolderAsksThenSaves` fails when Codex is told only to ask where (seen with Luna), but passes without any instruction. A resume that comes back looser is refused (`notReadOnly`). Nothing live sees the instruction or the sandbox missing on the resume alone: Codex then went on with the thread's own, and the save still asked. `CodexResumeModeTests` pins that they are sent |
+| `--settings` allows the web tools without a card, on top of the user's own settings, and stays through `apply_flag_settings` | `ClaudeNoFolder` | Free `aNoFolderSessionTakesAnyModeAndAllowsTheWeb`; live `noFolderResearchNeverAsks`, also for a subagent |
+| `--append-system-prompt` adds the no-folder instruction and `AgentInstructions.everySession` to the CLI's own prompt | `ClaudeArguments.build` | Live `aPictureIsShownInTheReply` for what a reply can show. Free `aNoFolderSessionTakesAnyModeAndAllowsTheWeb` for the flag alone (an unknown flag ends the CLI). Live `noFolderAsksThenSaves` prints what was requested before a folder was named: nothing while Claude follows it, a write to the session's own folder once the flag is gone. It fails on neither, since such a write is refused |
+| `developerInstructions` in `thread/start` and `thread/resume` reach the model, and a named mode's `sandbox`, `approvalPolicy` and `approvalsReviewer` win over the config and the thread's own | `CodexNoFolder`, `CodexModes.openFields`, `CodexLiveSession.openParams` | Free `aNoFolderThreadOpensInItsMode` for a new thread and for the field being read; live `noFolderAsksThenSaves` fails when Codex is told only to ask where (seen with Luna), but passes without any instruction. Nothing live sees the instruction or the sandbox missing on the resume alone: Codex then went on with the thread's own, and the save still asked. `CodexResumeModeTests` pins that they are sent |
 | Codex takes `decline` for a command although `availableDecisions` lists only `accept`, `acceptWithExecpolicyAmendment` and `cancel`: the item ends as `declined`, the turn goes on, and a note steered into it is followed | `CodexLiveSession.respond` | Live `noFolderSaveElsewhere` |
 | A saved tool-result line carries the user's refusal as `permissionDecision` (`decision` `reject`, `source` `user_reject`) | `ClaudeTools.deniedByUser` | Nothing free or live; seen on 2.1.355. Without it a refused call shows as a failed one after a reopen |
 | Claude expands a path that starts with "~/" to the home folder, and the request already names it in full | `ClaudeApprovals.request` | Nothing; probed on 2.1.355 |
@@ -5544,10 +5527,8 @@ after the command's result.
   and in `codex-approval-command-decline.jsonl` the command is declined and the turn goes on.
 - **Wider writes.** Codex can ask to write somewhere for the rest of a turn (a permissions request, which it never grants
   for less) or under a folder for the rest of the session (a file change with a `grantRoot`; the schema says it may not
-  be honored). Without a folder one yes then covers later saves too, so the card says what it covers. A part of a request
+  be honored). One yes then covers later saves too, so the card says what it covers. A part of a request
   that Shuttle doesn't know counts as writing.
-- **Without a folder** allow for session is sent as `accept`, or as a grant for the turn, so no answer lasts longer than
-  the reply it is for, apart from a `grantRoot`.
 - **Questions that hold up the reply** (`item/tool/requestUserInput`) are a question card. The answer goes by question
   id; words typed beside a question's options are marked `user_note: `, as Codex's own client does. A message doesn't
   take the card away, since the server waits for the answer. Declining sends no answers and, when the request says it is

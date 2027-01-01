@@ -149,13 +149,13 @@ struct RealCodexTests {
         return (try #require(answer, "no answer names a sandbox"), try #require(shown, "no mode was reported"))
     }
 
-    /// Asked for more than it may have. A server that ignored the instruction's field would take a number there too.
+    /// A server that ignored the instruction's field would take a number there too.
     @Test(.timeLimit(.minutes(2)))
-    func aNoFolderThreadOpensReadOnly() async throws {
-        for (asked, expected) in [(CodexModes.fullAccess, CodexModes.readOnly), (CodexModes.plan, CodexModes.plan)] {
-            let opened = try await Self.openedWithoutAFolder(asked)
-            try #require(opened.mode == expected)
-            try #require(CodexModes.id(for: opened.answer, ignoringPlan: true) == CodexModes.readOnly,
+    func aNoFolderThreadOpensInItsMode() async throws {
+        for mode in [CodexModes.readOnly, CodexModes.workspace, CodexModes.fullAccess] {
+            let opened = try await Self.openedWithoutAFolder(mode)
+            try #require(opened.mode == mode)
+            try #require(CodexModes.id(for: opened.answer, ignoringPlan: true) == mode,
                          "the server opened it in another mode")
             try #require(CodexSettings(opened.answer).extraRoots.isEmpty, "the thread has an extra folder")
         }
@@ -167,7 +167,7 @@ struct RealCodexTests {
             }
             try #require(refusal.isRejection, "\(refusal)")
         }
-        print("REAL CLI codex no folder: opens read-only and asking, also under Plan, instruction read")
+        print("REAL CLI codex no folder: opens in the mode asked for, without extra folders, instruction read")
     }
 
     /// Lists only: a call would add a site to the account.

@@ -47,8 +47,6 @@ public struct EngineCapabilities: Sendable, Equatable {
     public let reportsPlanUsage: Bool
     /// The agent picks the session id; `SessionRequest.newSessionID` is not honored.
     public let assignsSessionIDs: Bool
-    /// The mode ids offered without a folder; the first is what such a session starts in.
-    public let noFolderModes: [String]
     /// A copied session is saved when it opens, not with its first message.
     public let savesCopiesAtOpen: Bool
     /// Opening a saved session changes nothing in it, so it may open before a message is sent.
@@ -69,7 +67,7 @@ public struct EngineCapabilities: Sendable, Equatable {
                 modesWithoutAsking: Set<String> = [],
                 supportsFastMode: Bool, attachmentKinds: Set<Attachment.Kind>, addsFoldersInPlace: Bool,
                 reportsBackgroundTasks: Bool = true, reportsPlanUsage: Bool = true, assignsSessionIDs: Bool = false,
-                noFolderModes: [String] = [], savesCopiesAtOpen: Bool = false, opensAhead: Bool = false,
+                savesCopiesAtOpen: Bool = false, opensAhead: Bool = false,
                 canSendNow: Bool = false, hasSubSessions: Bool = false, canGoBack: Bool = false,
                 interruptStopsSubagents: Bool = false) {
         self.acceptsInputMidTurn = acceptsInputMidTurn
@@ -84,7 +82,6 @@ public struct EngineCapabilities: Sendable, Equatable {
         self.reportsBackgroundTasks = reportsBackgroundTasks
         self.reportsPlanUsage = reportsPlanUsage
         self.assignsSessionIDs = assignsSessionIDs
-        self.noFolderModes = noFolderModes
         self.savesCopiesAtOpen = savesCopiesAtOpen
         self.opensAhead = opensAhead
         self.canSendNow = canSendNow

@@ -178,19 +178,12 @@ public final class SessionController {
 
     /// The modes to show for this session. See docs/notes/implementation-notes.md#composer-menus
     public func permissionModes(in catalog: EngineCatalog) -> [PermissionModeOption] {
-        let modes = catalog.modes(fallback: engine.descriptor.capabilities.permissionModes).filter { offers($0.id) }
+        let modes = catalog.modes(fallback: engine.descriptor.capabilities.permissionModes)
         guard let id = permissionMode, !id.isEmpty, !modes.contains(where: { $0.id == id }) else { return modes }
         let current = engine.modeOption(for: id)
             ?? PermissionModeOption(id: id, name: "Other mode", summary: id, isReportedOnly: true)
         return modes + [current]
     }
-
-    /// Without a folder, only the engine's modes for that.
-    private func offers(_ mode: String) -> Bool {
-        !request.hasNoFolder || noFolderModes.contains(mode)
-    }
-
-    private var noFolderModes: [String] { engine.descriptor.capabilities.noFolderModes }
 
     /// `request` with the settings still queued while opening, as the session will have them.
     var requestWithQueuedSettings: SessionRequest {
@@ -657,11 +650,7 @@ public final class SessionController {
 
     public func setEffort(_ effort: String) async { await change(.effort(effort)) }
 
-    /// Does nothing for a mode the session doesn't offer.
-    public func setPermissionMode(_ mode: String) async {
-        guard offers(mode) else { return }
-        await change(.permissionMode(mode))
-    }
+    public func setPermissionMode(_ mode: String) async { await change(.permissionMode(mode)) }
 
     public func setFastMode(_ on: Bool) async { await change(.fastMode(on)) }
 
@@ -696,9 +685,7 @@ public final class SessionController {
             answer(decision)
             return
         }
-        // See docs/notes/implementation-notes.md#approvals-without-a-folder
         guard let session = liveSession, model.pendingApprovals.contains(where: { $0.id == requestID }) else { return }
-        let decision = request.hasNoFolder ? NoFolderApprovals.adjusted(decision, modes: noFolderModes) : decision
         model.removeApproval(id: requestID)
         workInFlight += 1
         defer { workInFlight -= 1 }
@@ -1060,7 +1047,7 @@ public final class SessionController {
             updated.effort = effort
         case .permissionModeChanged(let mode):
             let before = lastReported.permissionMode
-            guard Self.changes(mode, from: &lastReported.permissionMode), offers(mode) else { return nil }
+            guard Self.changes(mode, from: &lastReported.permissionMode) else { return nil }
             apply(.setPermissionMode(mode), to: &updated, shownMode: before)
         case .extraFoldersChanged(let folders):
             guard Self.changes(folders, from: &lastReported.extraFolders), !request.hasNoFolder else { return nil }
@@ -1533,8 +1520,7 @@ public final class SessionController {
             }
             if case .catalog(let catalog) = event { event = .catalog(withoutRepeats(catalog)) }
             if request.hasNoFolder, case .approvalRequested(let asked) = event {
-                event = .approvalRequested(NoFolderApprovals.adjusted(asked, ownFolder: request.folder,
-                                                                      modes: noFolderModes))
+                event = .approvalRequested(NoFolderApprovals.adjusted(asked, ownFolder: request.folder))
             }
             if case .sessionLine(let line) = event { event = .sessionLine(line.arrived(at: now())) }
             let wasRunning = model.isTurnRunning

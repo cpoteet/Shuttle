@@ -16,7 +16,6 @@ enum CodexPendingRequest: Equatable, Sendable {
 // See docs/notes/implementation-notes.md#codex-events
 struct CodexEventMapper {
     let threadID: String
-    let hasNoFolder: Bool
     private(set) var openTurnID: String?
     var settings: JSONValue? { snapshot?.json }
 
@@ -64,9 +63,8 @@ struct CodexEventMapper {
         var heldActivity: String?
     }
 
-    init(threadID: String, hasNoFolder: Bool = false) {
+    init(threadID: String) {
         self.threadID = threadID
-        self.hasNoFolder = hasNoFolder
     }
 
     // MARK: - Inputs
@@ -732,7 +730,7 @@ struct CodexEventMapper {
         case "item/permissions/requestApproval":
             let requested = params["permissions"] ?? .null
             toolKind = .other
-            let coverage = hasNoFolder && CodexPermissions.includesWriting(requested) ? Self.writingCoverage : nil
+            let coverage = CodexPermissions.includesWriting(requested) ? Self.writingCoverage : nil
             kind = .tool(name: "Permissions", summary: CodexPermissions.summary(requested) ?? "More permissions",
                          detail: Self.joined(reason, coverage), sessionRule: nil, switchMode: nil)
             pending[id] = .permissions(rpcID: rpcID, requested: requested)

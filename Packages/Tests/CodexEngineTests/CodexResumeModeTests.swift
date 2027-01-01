@@ -571,81 +571,42 @@ import Testing
 
     // MARK: - Without a folder
 
-    private static let asking: [String: JSONValue] = [
-        "sandbox": "read-only", "approvalPolicy": "on-request", "approvalsReviewer": "user",
-        "developerInstructions": .string(CodexNoFolder.instruction + "\n\n" + CodexInstructions.everySession),
-    ]
-
-    private static func noFolderOpening(_ resume: String?) -> JSONValue {
-        let start: [String: JSONValue] = resume == nil ? ["cwd": .string(folder.path)] : bare.objectValue ?? [:]
-        return .object(start.merging(asking) { $1 })
-    }
-
-    @Test(arguments: [nil, threadID], [nil, CodexModes.readOnly, CodexModes.workspace, CodexModes.autoReview,
-                                       CodexModes.fullAccess, "custom:dangerFullAccess:never", "profile:gone",
-                                       "default"])
-    func noFolderOpensReadOnly(resume: String?, mode: String?) async throws {
-        try await Self.withRollout([Self.context("danger-full-access", approval: "never")]) { file in
-            let servers = Servers(path: file.path, config: Self.fullAccess, approval: "never")
-            let session = try await Self.engine(servers).open(SessionRequest(
-                folder: Self.folder, resumeSessionID: resume, permissionMode: mode,
-                previousPermissionMode: CodexModes.fullAccess, extraFolders: [URL(fileURLWithPath: "/tmp/extra")],
-                droppedFolders: [URL(fileURLWithPath: "/tmp/dropped")], shownPermissionMode: CodexModes.fullAccess,
-                hasNoFolder: true))
-            let log = EventLog(try #require(session as? CodexLiveSession))
-            #expect(await log.wait(for: .permissionModeChanged(CodexModes.readOnly)))
-            try await session.send(UserInput(text: "hi"))
+    @Test(arguments: [nil, threadID], [CodexModes.readOnly, CodexModes.workspace, CodexModes.fullAccess])
+    func withoutAFolderTheModeIsTheOneAskedFor(resume: String?, mode: String) async throws {
+        var opened: [JSONValue] = []
+        for hasNoFolder in [false, true] {
+            let servers = Servers(path: nil, config: Self.fullAccess, approval: "never")
+            let session = try await Self.open(servers, resume: resume, mode: mode, hasNoFolder: hasNoFolder)
+            let log = EventLog(session)
+            #expect(await log.wait(for: .permissionModeChanged(mode)))
             await session.close()
-
-            let method = resume == nil ? "thread/start" : "thread/resume"
-            #expect(await servers.requests(method) == [Self.noFolderOpening(resume)])
-            #expect(await servers.requests("thread/read").isEmpty)
-            #expect(await servers.requests("thread/settings/update").isEmpty)
-            #expect(await servers.requests("turn/start").first?.keys == ["threadId", "input", "clientUserMessageId"])
+            opened.append(try #require(await servers.requests(resume == nil ? "thread/start" : "thread/resume").first))
         }
+        #expect(Self.modeFields(opened[0]) == Self.modeFields(opened[1]))
+        #expect(opened[1]["developerInstructions"]
+            == .string(CodexNoFolder.instruction + "\n\n" + CodexInstructions.everySession))
     }
 
-    @Test(arguments: [nil, threadID], [nil, CodexModes.fullAccess, CodexModes.workspace, CodexModes.plan])
-    func planWithoutAFolderIsReadOnlyUnderneath(resume: String?, previous: String?) async throws {
-        let servers = Servers(path: nil, config: Self.fullAccess, approval: "never")
-        let plan = try await Self.plan(servers, resume: resume, previous: previous, hasNoFolder: true)
-        #expect(plan.params == Self.noFolderOpening(resume))
-        #expect(plan.implementsIn == CodexModes.readOnly)
-    }
-
-    @Test func aShownPlanOpensAsPlanWithoutAFolder() async throws {
+    @Test func withoutAFolderNoOtherFolderIsSent() async throws {
         let servers = Servers(path: nil, config: Self.fullAccess)
         let session = try await Self.engine(servers).open(SessionRequest(
-            folder: Self.folder, resumeSessionID: Self.threadID, shownPermissionMode: CodexModes.plan,
+            folder: Self.folder, permissionMode: CodexModes.workspace,
+            extraFolders: [URL(fileURLWithPath: "/tmp/extra")], droppedFolders: [URL(fileURLWithPath: "/tmp/dropped")],
             hasNoFolder: true))
-        let log = EventLog(try #require(session as? CodexLiveSession))
-        #expect(await log.wait(for: .permissionModeChanged(CodexModes.plan)))
         await session.close()
-        #expect(await servers.requests("thread/resume") == [Self.noFolderOpening(Self.threadID)])
-    }
-
-    @Test(arguments: [CodexModes.readOnly, CodexModes.plan], ["workspaceWrite", "dangerFullAccess", "of-tomorrow"])
-    func anAnswerLooserThanReadOnlyIsRefused(mode: String, reported: String) async throws {
-        for resume in [nil, Self.threadID] {
-            let servers = Servers(path: nil, config: Self.fullAccess, reported: reported)
-            let error = await #expect(throws: CodexError.notReadOnly) {
-                _ = try await Self.open(servers, resume: resume, mode: mode, hasNoFolder: true)
-            }
-            #expect(error?.localizedDescription
-                == "Codex would not open this session read-only, so Shuttle closed it.")
-        }
+        let params = try #require(await servers.requests("thread/start").first)
+        #expect(params["cwd"] == .string(Self.folder.path) && params["runtimeWorkspaceRoots"] == nil)
     }
 
     @Test func theNoFolderInstructionIsTheTestedOne() {
         #expect(CodexNoFolder.instruction == """
             This conversation has no project folder. Only a new file needs a place: before you create one, ask the \
             user where to save it and wait for the answer; never pick a place yourself. Running commands, reading \
-            files and changing files that already exist need no folder, so do those without asking where. The sandbox \
-            starts read-only. To write in a folder the user has given, or to a file that already exists, request \
+            files and changing files that already exist need no folder, so do those without asking where. When the \
+            sandbox does not let you write in a folder the user has given, or to a file that already exists, request \
             escalated permissions for that command or edit, so the user can approve it. Do not refuse because the \
             sandbox is read-only.
             """)
-        #expect(CodexEngine().descriptor.capabilities.noFolderModes == [CodexModes.readOnly, CodexModes.plan])
     }
 
     @Test func theReasonOfAnUnreadModeReadsAsASentence() {

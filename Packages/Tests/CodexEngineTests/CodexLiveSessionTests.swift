@@ -1047,28 +1047,25 @@ import Testing
         try await Harness.open(SessionRequest(folder: URL(fileURLWithPath: Harness.folder), hasNoFolder: true))
     }
 
-    /// The card says that writing is allowed for the whole reply; no answer covers more than that.
-    @Test func noFolderNeverGrantsWritingForTheSession() async throws {
+    @Test func withoutAFolderAnAnswerForTheSessionIsSentAsItIs() async throws {
         let harness = try await Self.openWithoutFolder()
-        let asked: JSONValue = ["network": ["enabled": true], "fileSystem": ["write": ["/tmp/w"]]]
-        for (id, decision) in [ApprovalDecision.allow, .allowForSession].enumerated() {
-            harness.request(id: .number(Double(id)), "item/permissions/requestApproval", ["permissions": asked])
+        let asked: JSONValue = ["fileSystem": ["write": ["/tmp/w"]]]
+        let requests: [(String, [String: JSONValue], JSONValue)] = [
+            ("item/permissions/requestApproval", ["permissions": asked], ["permissions": asked, "scope": "session"]),
+            ("item/commandExecution/requestApproval", Self.command, ["decision": "acceptForSession"]),
+            ("item/fileChange/requestApproval", Self.command, ["decision": "acceptForSession"]),
+        ]
+        for (id, (method, params, result)) in requests.enumerated() {
+            harness.request(id: .number(Double(id)), method, params)
             #expect(await harness.card { $0.id == String(id) } == String(id))
-            try await harness.session.respond(to: String(id), with: decision)
-            #expect(await harness.reply(to: .number(Double(id)))?["result"] == ["permissions": asked, "scope": "turn"])
-        }
-        for request in await harness.log.events.compactMap(\.approval) {
-            guard case .tool("Permissions", "Network access; Write /tmp/w", CodexEventMapper.writingCoverage, nil, nil)
-                = request.kind else {
-                Issue.record("not what writing covers: \(request.kind)")
-                continue
-            }
+            try await harness.session.respond(to: String(id), with: .allowForSession)
+            #expect(await harness.reply(to: .number(Double(id)))?["result"] == result)
         }
     }
 
     /// `grantRoot` asks for writes under it for the rest of the session.
-    @Test(arguments: [true, false]) func aFileChangeThatAsksForMoreSaysSo(hasNoFolder: Bool) async throws {
-        let harness = hasNoFolder ? try await Self.openWithoutFolder() : try await Harness.open()
+    @Test func aFileChangeThatAsksForMoreSaysSo() async throws {
+        let harness = try await Harness.open()
         harness.request(id: 5, "item/fileChange/requestApproval", ["itemId": "exec-1", "grantRoot": "/tmp/w"])
         #expect(await harness.card() == "5")
         guard case .tool("Edit", _, let detail?, _, _) = await harness.log.events.compactMap(\.approval).first?.kind else {
@@ -1077,19 +1074,7 @@ import Testing
         }
         #expect(detail == "Allow may let Codex write anywhere in /tmp/w without asking again for the rest of this session.")
         try await harness.session.respond(to: "5", with: .allowForSession)
-        #expect(await harness.reply(to: 5)?["result"] == ["decision": hasNoFolder ? "accept" : "acceptForSession"])
-    }
-
-    @Test func aSecondSaveWithoutAFolderAsksAgain() async throws {
-        let harness = try await Self.openWithoutFolder()
-        for id in 0..<4 {
-            let method = id < 2 ? "item/commandExecution/requestApproval" : "item/fileChange/requestApproval"
-            harness.request(id: .number(Double(id)), method, Self.command)
-            #expect(await harness.card { $0.id == String(id) } == String(id))
-            try await harness.session.respond(to: String(id), with: .allowForSession)
-            #expect(await harness.reply(to: .number(Double(id)))?["result"] == ["decision": "accept"])
-        }
-        #expect(await harness.log.events.compactMap(\.approval).count == 4)
+        #expect(await harness.reply(to: 5)?["result"] == ["decision": "acceptForSession"])
     }
 
     @Test func savingInAnotherFolderDeclinesAndSaysWhere() async throws {
@@ -1221,56 +1206,34 @@ import Testing
 
     // MARK: - Without a folder
 
-    private static func noFolderSession(_ mode: String) async throws -> CodexSessionHarness {
-        try await Harness.open(CodexNoFolder.request(request { $0.permissionMode = mode; $0.hasNoFolder = true }))
+    private static func noFolderSession(_ mode: String, under previous: String? = nil) async throws
+        -> CodexSessionHarness {
+        try await Harness.open(CodexNoFolder.request(request {
+            $0.permissionMode = mode
+            $0.previousPermissionMode = previous
+            $0.hasNoFolder = true
+        }))
     }
 
-    @Test(arguments: [.allow, .allowForSession, .allowAndSetMode(CodexModes.readOnly),
-                      .allowAndSetMode(CodexModes.workspace), .allowAndSetMode(CodexModes.fullAccess),
-                      .allowAndSetMode(CodexModes.plan)] as [ApprovalDecision])
-    func approvingAPlanStaysReadOnly(_ decision: ApprovalDecision) async throws {
-        let harness = try await Self.noFolderSession(CodexModes.plan)
+    @Test func withoutAFolderAnApprovedPlanRunsInTheModeBeneath() async throws {
+        let harness = try await Self.noFolderSession(CodexModes.plan, under: CodexModes.workspace)
         let card = try await Self.showPlan(harness)
         await harness.finishTurn("turn-1")
-        try await harness.session.respond(to: card, with: decision)
+        try await harness.session.respond(to: card, with: .allow)
         let turn = try #require(await harness.request("turn/start", 2))
-        #expect(turn["sandboxPolicy"] == ["type": "readOnly", "networkAccess": false])
-        #expect(turn["approvalPolicy"] == "on-request")
-        #expect(turn["approvalsReviewer"] == "user")
+        #expect(turn["sandboxPolicy"]?["type"] == "workspaceWrite")
         #expect(turn["collaborationMode"]?["mode"] == "default")
     }
 
-    @Test(arguments: [false, true])
-    func withoutAFolderOnlyItsModesAndNoFoldersReachTheServer(isRunning: Bool) async throws {
-        let harness = try await Self.noFolderSession(CodexModes.readOnly)
-        let session = harness.session
-        if isRunning {
-            try await session.send(Self.message("one"))
-            await harness.startTurn("turn-1")
-        }
-        for mode in [CodexModes.workspace, CodexModes.autoReview, CodexModes.fullAccess, "custom:readOnly:never"] {
-            await #expect(throws: CodexLiveSession.noSuchMode) { try await session.perform(.setPermissionMode(mode)) }
-        }
+    @Test func withoutAFolderAnyModeButNoFolderReachesTheServer() async throws {
+        let session = try await Self.noFolderSession(CodexModes.readOnly)
         await #expect(throws: CodexNoFolder.takesNoFolders) {
-            try await session.perform(.setExtraFolders([URL(fileURLWithPath: "/tmp/extra")]))
+            try await session.session.perform(.setExtraFolders([URL(fileURLWithPath: "/tmp/extra")]))
         }
-        try await session.perform(.setExtraFolders([]))
-        if isRunning { await harness.finishTurn("turn-1") }
-        #expect(await harness.requests("thread/settings/update").isEmpty)
-        try await session.send(Self.message("two"))
-        let next = try #require(await harness.request("turn/start", isRunning ? 2 : 1))
-        #expect(next.keys == ["threadId", "input", "clientUserMessageId"])
-    }
-
-    @Test func planAndBackWithoutAFolderStaysReadOnly() async throws {
-        let harness = try await Self.noFolderSession(CodexModes.readOnly)
-        try await harness.session.perform(.setPermissionMode(CodexModes.plan))
-        try await harness.session.perform(.setPermissionMode(CodexModes.readOnly))
-        let updates = await harness.requests("thread/settings/update")
-        #expect(updates.map { $0["collaborationMode"]?["mode"] } == ["plan", "default"])
-        #expect(updates.first?["sandboxPolicy"] == nil)
-        #expect(updates.last?["sandboxPolicy"]?["type"] == "readOnly")
-        #expect(updates.last?["approvalPolicy"] == "on-request")
+        try await session.session.perform(.setExtraFolders([]))
+        #expect(await session.requests("thread/settings/update").isEmpty)
+        try await session.session.perform(.setPermissionMode(CodexModes.fullAccess))
+        #expect(await session.requests("thread/settings/update").last?["sandboxPolicy"]?["type"] == "dangerFullAccess")
     }
 
     // MARK: - Plans, continued
