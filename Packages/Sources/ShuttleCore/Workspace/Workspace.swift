@@ -656,13 +656,14 @@ public final class Workspace {
                 : "This session is already in \(project.chosenName ?? project.folder.lastPathComponent).")
         }
         var settings = settingsForFreshStart(from: ref)
+        let replaced = controllers[SessionKey(ref)].map {
+            !$0.fromHistory && !hasSavedHistory(ref) && !$0.controller.isBusy
+        } == true
+        if replaced { settings.usesMacApps = self.settings(of: ref).usesMacApps }
         settings.extraFolders.removeAll { FolderPath.key($0) == FolderPath.key(project.folder) }
         let new = startSession(in: project.id, engine: ref.engine, settings: settings)
         if isUnusedStart(ref) { starts.insert(new.sessionID) }
-        if let hosted = controllers[SessionKey(ref)], !hosted.fromHistory, !hasSavedHistory(ref),
-           !hosted.controller.isBusy {
-            forgetUnsaved(ref)
-        }
+        if replaced { forgetUnsaved(ref) }
         selection = new
         return .switched(new)
     }
@@ -1227,6 +1228,7 @@ public final class Workspace {
         }
         settings.permissionMode = settings.permissionMode ?? defaults(for: ref.engine).permissionMode
         settings.droppedFolders = []
+        settings.usesMacApps = false
         return settings
     }
 

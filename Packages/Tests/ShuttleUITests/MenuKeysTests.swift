@@ -363,8 +363,25 @@ struct MenuKeysTests {
     // MARK: - The menus' rows
 
     @Test func thePlusMenuListsItsRows() {
-        #expect(PlusMenuItem.rows.map(\.row) == [.addFiles, .addFolder, .toolServers, .slashCommands])
-        #expect(PlusMenuItem.rows.map(\.side) == [nil, nil, .toolServers, .slashCommands])
+        #expect(PlusMenuItem.rows(nil).map(\.row) == [.addFiles, .addFolder, .toolServers, .slashCommands])
+        #expect(PlusMenuItem.rows(nil).map(\.side) == [nil, nil, .toolServers, .slashCommands])
+    }
+
+    @Test func aMissingPieceCannotBeTurnedOnButCanBeTurnedOff() {
+        func rows(_ state: AppControlState?, isOn: Bool) -> [PlusMenuItem] {
+            PlusMenuItem.rows(MacAppsChoice(state: state, isOn: isOn)).map(\.row)
+        }
+        let all: [PlusMenuItem] = [.addFiles, .addFolder, .toolServers, .macApps, .slashCommands]
+        #expect(rows(.ready, isOn: false) == all && rows(nil, isOn: false) == all)
+        #expect(!rows(.missing("Needs it"), isOn: false).contains(.macApps))
+        #expect(rows(.missing("Needs it"), isOn: true) == all)
+    }
+
+    @Test func theRowSaysWhatItWaitsFor() {
+        #expect(MacAppsChoice(state: .ready, isOn: false).detail == "Uses your Mac’s apps")
+        #expect(MacAppsChoice(state: .ready, isOn: true).detail == "Only in this session")
+        #expect(MacAppsChoice(state: .ready, isOn: true, waiting: .reply).detail == "After this reply")
+        #expect(MacAppsChoice(state: .missing("Needs it"), isOn: false).detail == "Needs it")
     }
 
     private static func picker(more: Bool, levels: [String], fast: Bool) -> ModelMenuItems {

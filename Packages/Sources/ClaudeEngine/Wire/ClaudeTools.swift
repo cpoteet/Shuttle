@@ -70,6 +70,10 @@ enum ClaudeTools {
             return ToolCall(id: id, name: name, kind: .plan, summary: name)
         case ClaudeChecklistTool.fullName:
             return ToolCall(id: id, name: name, kind: .checklist, summary: ClaudeChecklistTool.name)
+        case ClaudeMacAppsTool.fullName:
+            let summary = ClaudeMacAppsTool.title(input) ?? ClaudeMacAppsTool.shownName
+            return ToolCall(id: id, name: ClaudeMacAppsTool.shownName, kind: .other, summary: summary,
+                            input: string("code"))
         case _ where checklistTools.contains(name):
             return ToolCall(id: id, name: name, kind: .checklist, summary: string("subject") ?? name)
         default:
@@ -218,7 +222,7 @@ enum ClaudeTools {
 
     // MARK: - Helpers
 
-    private static func firstLine(_ text: String) -> String? {
+    static func firstLine(_ text: String) -> String? {
         let line = text.trimmingCharacters(in: .whitespacesAndNewlines)
             .split(maxSplits: 1, omittingEmptySubsequences: false, whereSeparator: \.isNewline).first.map(String.init)
         return line?.isEmpty == false ? line : nil

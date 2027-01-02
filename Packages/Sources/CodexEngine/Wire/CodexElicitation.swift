@@ -37,7 +37,15 @@ struct CodexElicitation: Equatable, Sendable {
 
     // MARK: - Approvals
 
-    private var offersSession: Bool {
+    /// The bundle id of the app that computer use asks for.
+    var appID: String? {
+        guard question.isApproval, meta["connector_id"] == "computer-use" else { return nil }
+        return meta["tool_params"]?["app"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    var isLowRisk: Bool { meta["riskLevel"] == "low" }
+
+    var offersSession: Bool {
         meta["persist"] == "session" || meta["persist"]?.arrayValue?.contains("session") == true
     }
 

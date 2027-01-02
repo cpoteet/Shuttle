@@ -30,6 +30,7 @@ let package = Package(
             dependencies: ["CodexEngine", "ShuttleCore"],
             resources: [.copy("Fixtures")]
         ),
+        .testTarget(name: "MacAppsTests", dependencies: ["ClaudeEngine", "CodexEngine", "ShuttleCore"]),
         .testTarget(name: "ShuttleUITests", dependencies: ["ShuttleUI", "ShuttleCore", "ClaudeEngine"]),
     ],
     swiftLanguageModes: [.v6]

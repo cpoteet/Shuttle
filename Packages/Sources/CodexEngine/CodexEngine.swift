@@ -75,6 +75,13 @@ public struct CodexEngine: AgentEngine {
         }
     }
 
+    /// For the sessions of an agent that can't work the Mac's apps by itself.
+    public var appControl: any AppControl {
+        CodexAppControl(codexHome: codexHome, isInstalled: { [executableOverride, locator] in
+            await Self.executable(executableOverride, locator) != nil
+        }, connect: { [connect] in try await connect(FileManager.default.homeDirectoryForCurrentUser) })
+    }
+
     private static func executable(_ override: URL?, _ locator: CLILocator) async -> URL? {
         if let override { return override }
         return await locator.locate("codex")

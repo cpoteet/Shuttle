@@ -701,7 +701,7 @@ func withTempFolder<T>(_ body: (URL) async throws -> T) async throws -> T {
                                               modesWithoutAsking: ["bypassPermissions"], supportsFastMode: true,
                                               attachmentKinds: [.image, .document, .file], addsFoldersInPlace: true,
                                               opensAhead: true, canSendNow: true,
-                                              hasSubSessions: true, canGoBack: true)
+                                              hasSubSessions: true, canGoBack: true, canBeGivenMacApps: true)
         #expect(ClaudeEngine().descriptor == EngineDescriptor(id: .claude, displayName: "Claude Code", cliName: "claude",
                                                               capabilities: capabilities,
                                                               bundledCatalog: ClaudeBundledCatalog.catalog,

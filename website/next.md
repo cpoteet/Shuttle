@@ -13,6 +13,15 @@ day.
 
 ---
 
+## Claude can use the apps on your Mac
+
+Codex could already work in your Mac apps, and now Claude can too. Turn on Computer use in the + menu, and Claude can
+read a window, press its buttons and type in it, while you watch each step in the conversation. It's off until you turn
+it on, and only for that session, and Shuttle asks before Claude uses an app: you can allow one action, or that app for
+the rest of the session. It works through Codex's computer use, so you need the ChatGPT app and Codex on your Mac.
+
+Claude Code only
+
 ## You can follow Codex's computer use
 
 While Codex works on your screen, Shuttle now tells you what it's doing at each step, such as "Opening a new Safari

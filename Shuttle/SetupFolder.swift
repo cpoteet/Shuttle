@@ -31,7 +31,7 @@ struct SetupFolder {
 
     private var locator: CLILocator { CLILocator(homebrewPrefixes: [part("brew").path]) }
 
-    func claude(drift: DriftRecorder) -> ClaudeEngine {
+    func claude(drift: DriftRecorder, appControl: any AppControl) -> ClaudeEngine {
         let config = part("claude")
         return ClaudeEngine(locator: locator, stateFile: config.appending(path: ".claude.json"),
                             extraEnvironment: ["CLAUDE_CONFIG_DIR": config.path],
@@ -40,7 +40,8 @@ struct SetupFolder {
                             desktopSessionsRoot: part("home").appending(path: "desktop", directoryHint: .isDirectory),
                             cache: storage, drift: drift,
                             sessionsRoot: config.appending(path: "sessions", directoryHint: .isDirectory),
-                            settingsFile: config.appending(path: "settings.json"), home: part("home"))
+                            settingsFile: config.appending(path: "settings.json"), home: part("home"),
+                            appControl: appControl)
     }
 
     func codex(drift: DriftRecorder) -> CodexEngine {

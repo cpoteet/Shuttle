@@ -220,6 +220,7 @@ REAL CLI codex failed server|RealCodexTests/aServerThatCannotStartIsReported
 REAL CLI codex server list|RealCodexTests/theServersCanBeListedAndSwitched
 REAL CLI codex sign-in|RealCodexTests/aServerCanBeSignedInTo
 REAL CLI codex apps|RealCodexTests/theAppsCanBeSwitchedOff
+REAL CLI codex Mac apps|RealCodexTests/macAppsCanBeReached
 REAL CLI codex blocked action|RealCodexTests/theRecordOfABlockIsReadable
 REAL CLI codex left out|RealCodexTests/unwantedNotificationsAreLeftOut
 REAL SCHEMA requests, installed summary|CodexSchemaTests/everyRequestShuttleSendsIsInTheSchema
@@ -363,6 +364,7 @@ if [ "$live" = 1 ]; then
         echo "Live tests (these use your plan):"
         run_live "Claude live tests" LiveClaudeTests SHUTTLE_LIVE_CLAUDE
         run_live "Sub-session live tests" LiveFamilyTests SHUTTLE_LIVE_CLAUDE
+        run_live "Mac apps live test" LiveMacAppsTests SHUTTLE_LIVE_CLAUDE
         run_live "Codex live tests" LiveCodexTests SHUTTLE_LIVE_CODEX
     fi
 fi

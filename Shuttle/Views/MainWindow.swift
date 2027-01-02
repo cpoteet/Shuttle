@@ -432,6 +432,7 @@ private struct SessionDetail: View {
                 } mode: {
                     PermissionModeMenu(menu: $openMenu, modes: permissionModes,
                                        permissionMode: controller.permissionMode, onPickMode: setPermissionMode)
+                    if model.hasMacApps { MacAppsChip(agentName: controller.agentName) { openMenu = .plus() } }
                 } context: {
                     ContextMeter(menu: $openMenu, usage: model.contextUsage)
                 } model: {

@@ -54,7 +54,8 @@ actor CodexConnection {
         return answer["userAgent"]?.stringValue.flatMap(CodexWireDrift.version(inUserAgent:))
     }
 
-    func request(_ method: String, _ params: JSONValue) async throws -> JSONValue {
+    /// Without a limit it waits for the answer or the end of the connection.
+    func request(_ method: String, _ params: JSONValue, hasLimit: Bool = true) async throws -> JSONValue {
         guard !isOver else { throw CodexError.closed }
         lastID += 1
         let id = lastID
@@ -63,6 +64,7 @@ actor CodexConnection {
         return try await withCheckedThrowingContinuation { continuation in
             let timeout = requestTimeout
             let timer = Task { [weak self] in
+                guard hasLimit else { return }
                 try? await Task.sleep(for: timeout)
                 guard !Task.isCancelled else { return }
                 await self?.settle(id, .failure(.timedOut))

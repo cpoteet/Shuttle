@@ -145,6 +145,7 @@ feature is tested on sessions recorded from older versions and nothing looks at 
 | What Artifacts adds to a conversation (`publishingTokens`, a number in Shuttle): within a quarter of the real one | | `theEstimateForArtifactsStillHolds` |
 | Turning connectors on in Claude Code's settings (`disableClaudeAiConnectors`): tested on made-up files only, since it would change the user's own | | |
 | Shuttle's own tools (`sdkMcpServers`, `mcp_message`): connected, called without a permission card, and a call that waits for the user (`CLAUDE_CODE_SDK_MCP_TOOL_IDLE_TIMEOUT`) | Claude startup, `shuttlesToolsAreConnected` | `aSessionStartsASubSessionThroughTheTool` |
+| The Mac's apps in a Claude session, through Codex: one card for an app, a titled step, a picture, and nothing running after the turn. Needs the ChatGPT app | `macAppsCanBeReached` (Codex's side) | `liveClaudeUsesAnApp` |
 | A session's name for others (`--name`, `rename_session`) | `shuttlesToolsAreConnected` (that both are taken) | `aMessageBetweenSessionsReadsTheSameFromHistory` |
 | Messages between sessions (`SendMessage`, `--replay-user-messages`), live and saved | | `aMessageBetweenSessionsReadsTheSameFromHistory` |
 | A message on hold between permission modes (`peer_message_hold`) | | `aMessageAcrossPermissionModesIsHeld` |
@@ -185,6 +186,7 @@ failed or need a sign-in, and a switch to another model (`model_fallback`, `mode
 | File approvals: what an edit would change | | `liveEditCardCarriesTheChange` |
 | Computer use: asking for an app, remembered for the session (needs the ChatGPT app) | Codex schema (`mcpServer/elicitation/request`) | `liveComputerUseAsksOnceForASession` |
 | Computer use: what Codex calls each step (`title` in the call) and the work it finished (`::browser-complete`) | | `liveComputerUseAsksOnceForASession` |
+| Computer use without a turn, for Claude (`mcpServer/tool/call`), with no other server started (`plugins`, `features.apps` in a thread's config) | `macAppsCanBeReached`, Codex schema | `liveClaudeUsesAnApp` |
 | Sites: the tools are there and a deployment gives its address. Publishing is not checked, since each run would leave a site in your account | `sitesCanBePublished` | |
 | Full access asks instead of refusing | `fullAccessLetsAppRequestsThrough` | |
 | A permission profile shows when Auto-review answers its approvals | `aProfileSaysWhoReviews` | |

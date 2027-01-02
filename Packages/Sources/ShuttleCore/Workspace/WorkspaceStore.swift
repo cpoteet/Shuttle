@@ -12,10 +12,11 @@ struct SessionSettings: Codable, Equatable {
     var droppedFolders: [URL] = []
     /// nil when nothing was ever chosen, which is not the same as an empty value.
     var toolServers: ToolServerChoices?
+    var usesMacApps = false
 
     init(model: String? = nil, effort: String? = nil, permissionMode: String? = nil,
          previousPermissionMode: String? = nil, fastMode: Bool? = nil, extraFolders: [URL] = [],
-         droppedFolders: [URL] = [], toolServers: ToolServerChoices? = nil) {
+         droppedFolders: [URL] = [], toolServers: ToolServerChoices? = nil, usesMacApps: Bool = false) {
         self.model = model
         self.effort = effort
         self.permissionMode = permissionMode
@@ -24,13 +25,14 @@ struct SessionSettings: Codable, Equatable {
         self.extraFolders = extraFolders
         self.droppedFolders = droppedFolders
         self.toolServers = toolServers
+        self.usesMacApps = usesMacApps
     }
 
     init(_ request: SessionRequest) {
         self.init(model: request.model, effort: request.effort, permissionMode: request.permissionMode,
                   previousPermissionMode: request.previousPermissionMode, fastMode: request.fastMode,
                   extraFolders: request.extraFolders, droppedFolders: request.droppedFolders,
-                  toolServers: request.toolServers)
+                  toolServers: request.toolServers, usesMacApps: request.usesMacApps)
     }
 
     init(from decoder: any Decoder) throws {
@@ -43,13 +45,14 @@ struct SessionSettings: Codable, Equatable {
         extraFolders = try container.decodeIfPresent([URL].self, forKey: .extraFolders) ?? []
         droppedFolders = (try? container.decodeIfPresent([URL].self, forKey: .droppedFolders)) ?? []
         toolServers = try? container.decodeIfPresent(ToolServerChoices.self, forKey: .toolServers)
+        usesMacApps = (try? container.decodeIfPresent(Bool.self, forKey: .usesMacApps)) ?? false
     }
 
     func request(folder: URL, resumeSessionID: String? = nil, newSessionID: String? = nil) -> SessionRequest {
         SessionRequest(folder: folder, resumeSessionID: resumeSessionID, newSessionID: newSessionID, model: model,
                        effort: effort, permissionMode: permissionMode,
                        previousPermissionMode: previousPermissionMode, fastMode: fastMode, extraFolders: extraFolders,
-                       droppedFolders: droppedFolders, toolServers: toolServers)
+                       droppedFolders: droppedFolders, toolServers: toolServers, usesMacApps: usesMacApps)
     }
 }
 

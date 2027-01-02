@@ -105,6 +105,10 @@ actor ClaudeLiveSession: LiveSession {
     private let drift: DriftRecorder?
     private var cliVersion: String?
     private var tools: ClaudeShuttleTools?
+    private let apps: (any AppControlSession)?
+    private var appCards: [String: (step: String, answer: CheckedContinuation<ApprovalDecision, Never>)] = [:]
+    private var appCardsShown = 0
+    private var appSteps: [String: Task<Void, Never>] = [:]
 
     /// Throws if the process cannot be launched. Graces: docs/notes/implementation-notes.md#closing-a-session
     init(executable: URL, arguments: [String], environment: [String: String], folder: URL,
@@ -115,6 +119,7 @@ actor ClaudeLiveSession: LiveSession {
          launchedFolders: [URL] = [], contextTimeout: Duration = .seconds(30),
          contextClock: @escaping @Sendable () -> ContinuousClock.Instant = { .now },
          drift: DriftRecorder? = nil, hasNoFolder: Bool = false, familyRole: FamilyRole? = nil,
+         appControl: (any AppControl)? = nil,
          sessionsRoot: URL? = nil, localSession: @escaping ClaudePeers.LocalLookup = { _ in nil },
          savedHistory: @escaping @Sendable () -> Data? = { nil }) throws {
         _ = ignoreSIGPIPE
@@ -168,7 +173,9 @@ actor ClaudeLiveSession: LiveSession {
         self.contextClock = contextClock
         self.mapper = ClaudeEventMapper(folder: hasNoFolder ? nil : folder, projectDirectory: projectDirectory,
                                         sessionsRoot: sessionsRoot, localSession: localSession)
-        self.tools = purpose == .session ? ClaudeShuttleTools(role: familyRole) : nil
+        let appControl = purpose == .session ? appControl : nil
+        self.apps = appControl?.makeSession()
+        self.tools = purpose == .session ? ClaudeShuttleTools(role: familyRole, appUsage: appControl?.usage) : nil
         let fastModeLine = initializes && purpose == .session && fastMode == true
             ? try? ClaudeControl.requestLine(id: "shuttle-1", .setFastMode(true)) : nil
         if fastModeLine != nil { controlsSent = 1 }
@@ -352,6 +359,11 @@ actor ClaudeLiveSession: LiveSession {
     // See docs/notes/implementation-notes.md#approvals
     func respond(to requestID: String, with decision: ApprovalDecision) async throws {
         guard closing == nil, !hasEnded, exitCode == nil else { throw ClaudeEngineError.sessionNotRunning }
+        if let card = appCards.removeValue(forKey: requestID) {
+            card.answer.resume(returning: decision)
+            if case .deny(_, interrupt: true) = decision { queueUnwaitedControl(.interrupt) }
+            return
+        }
         let stops = if case .deny(_, interrupt: true) = decision { !mapper.isForm(requestID) } else { false }
         guard let line = mapper.reply(to: requestID, with: decision) else { throw ApprovalNotPending() }
         if hold(line, isUserLine: false, done: { _ in }) {
@@ -378,6 +390,10 @@ actor ClaudeLiveSession: LiveSession {
     }
 
     private func serverMessageReceived(_ message: JSONValue, server: String, requestID: String) {
+        if server == ClaudeShuttleTools.server, let call = tools?.step(in: message, requestID: requestID) {
+            return runStep(call.step, requestID: requestID, toolCallID: call.toolCallID)
+        }
+        defer { dropWithdrawnSteps() }
         guard server == ClaudeShuttleTools.server,
               let received = tools?.receive(message, requestID: requestID, checklist: mapper.checklistAnswer) else {
             emit(mapper.map(.unhandledRequest(requestID: requestID, subtype: "mcp_message")))
@@ -386,6 +402,50 @@ actor ClaudeLiveSession: LiveSession {
         }
         if let reply = received.reply { stdin.write(reply) { _ in } }
         emit(received.events)
+    }
+
+    // MARK: - Mac apps
+
+    // See docs/notes/implementation-notes.md#mac-apps-for-claude
+    private func runStep(_ step: AppControlStep, requestID: String, toolCallID: String?) {
+        // The CLI goes on with its turn for a while after its input closed.
+        guard let apps, closing == nil, !hasEnded, exitCode == nil else { return }
+        let ask: AskForApp = { [weak self] kind in
+            await self?.askForApp(kind, step: requestID, toolCallID: toolCallID) ?? Self.noAnswer
+        }
+        appSteps[requestID] = Task {
+            let answer = await apps.run(step, ask: ask)
+            appSteps[requestID] = nil
+            dropCard(of: requestID)
+            if let line = tools?.answer(step: requestID, with: answer) { stdin.write(line) { _ in } }
+        }
+    }
+
+    private static let noAnswer = ApprovalDecision.deny(message: nil, interrupt: false)
+
+    private func askForApp(_ kind: ApprovalRequest.Kind, step: String, toolCallID: String?) async -> ApprovalDecision {
+        guard tools?.isOpen(step: step) == true else { return Self.noAnswer }
+        appCardsShown += 1
+        let id = "shuttle-app-\(appCardsShown)"
+        emit([.approvalRequested(ApprovalRequest(id: id, toolCallID: toolCallID, kind: kind, toolKind: .other,
+                                                 takesNote: false))])
+        return await withCheckedContinuation { appCards[id] = (step, $0) }
+    }
+
+    private func dropWithdrawnSteps() {
+        for (step, work) in appSteps where tools?.isOpen(step: step) != true {
+            appSteps[step] = nil
+            work.cancel()
+            dropCard(of: step)
+        }
+    }
+
+    private func dropCard(of step: String) {
+        for (id, card) in appCards where card.step == step {
+            appCards[id] = nil
+            emit([.approvalWithdrawn(id: id)])
+            card.answer.resume(returning: Self.noAnswer)
+        }
     }
 
     nonisolated func terminateNow() {
@@ -406,13 +466,16 @@ actor ClaudeLiveSession: LiveSession {
         releaseHeldLines()
         let shutdown = Task { await self.shutDown() }
         closing = shutdown
-        dropFamilyRequests()
+        dropOpenCalls()
         failPendingControls()
+        await apps?.stop()
         await shutdown.value
     }
 
-    private func dropFamilyRequests() {
+    private func dropOpenCalls() {
         emit(tools?.withdrawAll() ?? [])
+        dropWithdrawnSteps()
+        if let apps { Task { await apps.stop() } }
     }
 
     // MARK: - Closing
@@ -516,6 +579,7 @@ actor ClaudeLiveSession: LiveSession {
             if let line = try? ClaudeControl.answerLine(to: id, [:]) { stdin.write(line) { _ in } }
         case .promptWithdrawn(let id):
             emit(tools?.withdraw(id) ?? [])
+            dropWithdrawnSteps()
         case .elicitation(let id, _) where !mapper.isPending(id):
             drift?.note(engine: .claude, name: "control_request:elicitation", reason: .refused, cliVersion: cliVersion)
             refuse(id)
@@ -531,6 +595,7 @@ actor ClaudeLiveSession: LiveSession {
             isSendingNow = false
         case .result:
             isSendingNow = false
+            if let apps { Task { await apps.rest() } }
             requestUsage()
             requestContext(after: .growth)
         case .compactBoundary:
@@ -895,7 +960,7 @@ actor ClaudeLiveSession: LiveSession {
         contextTimer?.cancel()
         flushPartialLine()
         failPendingControls()
-        dropFamilyRequests()
+        dropOpenCalls()
         answerReport(nil)
         releaseHeldLines()
         // -1: no exit status was ever seen (never the code of a real exit or signal death).

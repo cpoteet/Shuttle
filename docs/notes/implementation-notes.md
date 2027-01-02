@@ -1191,8 +1191,8 @@ with CLI 2.1.358:
   withdraws every open call.
 
 Every session gets the server and the rule, with the checklist. Only one opened with a `familyRole` gets the family's
-tools and the variable; a session without a folder never does. The short processes that read the catalog or the defaults
-get nothing. `--replay-user-messages` goes to every session that takes
+tools; a session without a folder never does. The variable goes with them, and with [the Mac's
+apps](#mac-apps-for-claude). The short processes that read the catalog or the defaults get nothing. `--replay-user-messages` goes to every session that takes
 messages, also without a folder: it is the only way to see another session's message live. It also echoes Shuttle's own
 answers to the CLI's requests, whose ids nobody waits for.
 
@@ -2002,6 +2002,8 @@ Where the data comes from, all passed in as values and closures (the window wire
 - **+ menu:** "Slash commands" lists the catalog's available commands, in the completion's sections. Its row's icon is a
   plain "/" set in text, since the SF Symbol draws the slash in a box. "Add files or photos" and "Add folder" only close
   the menu and call their closures, which open the panels (`FolderActions.chooseFiles`, `chooseFolder`).
+- **The Mac's apps:** the switch in the + menu and the chip of the same name beside the mode, which shows while it is on and
+  opens that menu ([Mac apps for Claude](#mac-apps-for-claude)). Space and Return toggle it and leave the menu open.
 - **Mode label:** the only place for the permission mode; the + menu had it too until 2026-12-26. The session catalog's
   `modes(fallback:)` with the engine descriptor's `permissionModes` as the fallback (name, one-line summary; an entry
   the agent made up itself is shown like any other), and the session's `permissionMode`. With no mode reported yet, no
@@ -5720,8 +5722,8 @@ The button works while the session runs. When it ends or is suspended the notice
 ## Codex app access
 
 Codex's computer use is the `cua_repl` tool server that the ChatGPT app installs; Shuttle doesn't start or ship it. It
-asks for each app with `mcpServer/elicitation/request`, as does any other tool server whose call needs a yes. The Claude
-CLI has no computer use under `-p` (spike Q7).
+asks for each app with `mcpServer/elicitation/request`, as does any other tool server whose call needs a yes. Claude
+gets it through Codex: [Mac apps for Claude](#mac-apps-for-claude).
 
 - **The card** (`CodexElicitation`) names the tool server that asks, by the name Codex gives it, since the message is
   the server's own text. The message is the title, and the call's parameters when it is not
@@ -5744,6 +5746,51 @@ CLI has no computer use under `-p` (spike Q7).
   policy is a pending pick that goes with its first turn, also under Plan.
 - **The app** declares `NSAppleEventsUsageDescription` and the Apple Events entitlement, since macOS counts what Codex's
   helper does as Shuttle's. Without them it can't remove its on-screen pointer after a turn.
+
+## Mac apps for Claude
+
+The Claude CLI has no computer use under `-p`, so Shuttle can give a Claude session Codex's: the ChatGPT app's
+`unified-computer-use` plugin, reached through `codex app-server`. Design:
+`docs/superpowers/specs/2027-01-02-mac-apps-for-claude-design.md`; what was tried: `docs/spikes/2027-01-claude-computer-use.md`.
+Checked with Claude Code 2.1.358, Codex 0.180.0 and the plugin of December 2026.
+
+**The choice** is the switch "Computer use" in the + menu, per session (`SessionRequest.usesMacApps`), saved with
+it and off everywhere else: a new session, a fork, a sub-session and `/clear` don't take it over. Only an unused session
+keeps it when its folder is picked. It restarts the process as an MCP server's switch does ([Tool servers](#tool-servers)),
+and the conversation stays cached (30,215 tokens read, 337 new). The chip stays until the process without them
+has started (`hasMacApps`), as the agent can use them until then. The row is there for an engine with `canBeGivenMacApps`, so
+not for Codex, which has computer use by itself. What is missing is read from files when the menu opens; a session without
+the switch reads, starts and sends nothing for it.
+
+**Who does what.** `AppControl` and `AppControlSession` in the core name no agent. `CodexAppControl` implements them, the
+app hands it to `ClaudeEngine`, and `ClaudeShuttleTools` offers `use_mac_apps` with it. The tool's description is
+Shuttle's, but for the part on how the code is written (`AppControl.usage`). The manual, with OpenAI's rules on what to
+confirm with the user, comes with the first answer and is passed on unchanged.
+
+- **Always loaded** (`anthropic/alwaysLoad`), since only sessions whose user asked for it have it.
+- **The connection** is a server of its own with an `ephemeral` thread, on which every other server, plugin and app is off
+  (`ownServerOnly`): about 1 s and 700 MB in use. It opens with the first step and closes when the turn ends (`rest()`),
+  which also takes the tool's pointer off the screen. A step that still runs, as of a background subagent, ends first.
+  After three minutes without a step it closes as well, since nothing else may come after a background subagent's last one.
+  The next turn has to start with `getApp` again and gets the manual again, about 5,000 tokens.
+- **No turn is started**, so nothing of the Codex plan is used.
+- **Permission** is Codex's own request ([Codex app access](#codex-app-access)), on the same card, in every mode:
+  `--allowedTools mcp__shuttle` keeps Claude Code from asking too. Codex remembers "for this session" only within a turn
+  of its own, so `CodexAppControlSession` does, by the app's bundle id, until the process ends. It answers only requests
+  that are rated `low` and offer the session; any other gets a card. Turn metadata of Shuttle's own (`x-codex-turn-metadata`) or the helper's files
+  would do it too, but that would be getting around its check.
+- **Ten requests at most.** Every look and action asks, and Codex fails a call at the tenth request, with what came
+  before done. So the description says 8 per call, and the error says that some of them ran.
+- **No time limit** on a step from Shuttle, but the tool forgets one whose card waited too long: 75 s was fine, over five
+  minutes was not ("unknown or expired node_repl continuation"). The user's yes still counts for the session, and Claude
+  is told to do the rest in a new call.
+- **Pictures** come back in the answer and stand in the step. The code runs in a sandbox that can't write files, and the
+  description says so: without it Claude spent four calls on saving a screenshot.
+- **Stop** reaches Shuttle as `notifications/cancelled`, for each call of the main conversation. The card goes and the
+  connection is closed, which ends the step at once. A step of another agent that waits its turn goes on over a new
+  connection, and one that runs isn't touched when a waiting one is cancelled. A card also goes when its step ends by
+  itself, as when the connection is lost: left there, it would keep the session busy for good. `js_reset` would leave it waiting for the answer to the card. Esc is no way to stop it: pressed while Claude
+  clicked, it changed nothing.
 
 ## Codex engine
 

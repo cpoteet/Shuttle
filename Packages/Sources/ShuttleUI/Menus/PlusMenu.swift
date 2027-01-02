@@ -5,10 +5,13 @@ nonisolated enum PlusMenuItem: Hashable {
     case addFiles
     case addFolder
     case toolServers
+    case macApps
     case slashCommands
 
-    static let rows: [(row: PlusMenuItem, side: PlusMenuSide?)] =
-        [(.addFiles, nil), (.addFolder, nil), (.toolServers, .toolServers), (.slashCommands, .slashCommands)]
+    static func rows(_ macApps: MacAppsChoice?) -> [(row: PlusMenuItem, side: PlusMenuSide?)] {
+        [(.addFiles, nil), (.addFolder, nil), (.toolServers, .toolServers)]
+            + (macApps?.canToggle == true ? [(.macApps, nil)] : []) + [(.slashCommands, .slashCommands)]
+    }
 }
 
 public struct PlusMenu: View {
@@ -24,6 +27,7 @@ public struct PlusMenu: View {
     @State private var tab = SlashTab.all
     private let toolServers: ToolServersSource?
     @State private var servers = ToolServersState()
+    @State private var macApps = MacAppsState()
 
     /// Each pick closes the menu, then runs its closure; the two Add closures open their own panels.
     /// Without `toolServers` their submenu stays empty.
@@ -48,8 +52,9 @@ public struct PlusMenu: View {
             .composerMenu(isPresented: isOpen, edge: .leading, gap: 6, reach: reach, onDismiss: { menu = nil },
                           onKey: key) {
                 PlusMenuContent(side: menu?.plusSide, commands: commands, tab: tab, toolServers: toolServers,
-                                servers: servers, actions: actions, hover: hover, keys: keys, pointer: pointer,
+                                servers: servers, macApps: macApps.choice(of: toolServers), actions: actions, hover: hover, keys: keys, pointer: pointer,
                                 onPointerMove: { keys = MenuKeys() })
+                    .task { await macApps.read(toolServers) }
             }
             .onChange(of: menu, initial: true) { follow() }
             .onChange(of: hover.side) {
@@ -68,14 +73,15 @@ public struct PlusMenu: View {
         }
         guard hover.side != menu.plusSide else { return }
         hover.open(menu.plusSide)
-        if let side = menu.plusSide { keys.enter(side, rows: PlusMenuItem.rows) }
+        if let side = menu.plusSide { keys.enter(side, rows: rows) }
     }
 
     private func key(_ press: MenuKeyPress) -> Bool {
         let isOnServer = hover.side == .toolServers && keys.submenuRow != nil
-        guard let key = press.menuKey ?? (press.isSpace && isOnServer ? .confirm : nil) else { return false }
+        let isOnSwitch = isOnServer || keys.row == .macApps
+        guard let key = press.menuKey ?? (press.isSpace && isOnSwitch ? .confirm : nil) else { return false }
         let shown = SlashTabs(commands, selected: tab).shown
-        let (result, side) = keys.press(key, rows: PlusMenuItem.rows, openSide: hover.side,
+        let (result, side) = keys.press(key, rows: rows, openSide: hover.side,
                                         pointer: pointer.place) { side in
             side == .toolServers ? serverRows.count : shown.count
         }
@@ -84,6 +90,7 @@ public struct PlusMenu: View {
         switch result {
         case .pick(.addFiles): actions.addFiles()
         case .pick(.addFolder): actions.addFolder()
+        case .pick(.macApps): actions.toggleMacApps()
         case .pickInSubmenu(.toolServers, let index):
             if let toolServers, serverRows.indices.contains(index) { servers.toggle(serverRows[index], of: toolServers) }
         case .pickInSubmenu(.slashCommands, let index): actions.pickCommand(shown[index])
@@ -91,6 +98,8 @@ public struct PlusMenu: View {
         }
         return true
     }
+
+    private var rows: [(row: PlusMenuItem, side: PlusMenuSide?)] { PlusMenuItem.rows(macApps.choice(of: toolServers)) }
 
     private var serverRows: [ToolServerRow] {
         toolServers.map { servers.sections(of: $0).flatMap(\.rows) } ?? []
@@ -106,6 +115,7 @@ public struct PlusMenu: View {
         PlusMenuContent.Actions(
             addFiles: { close(then: onAddFiles) },
             addFolder: { close(then: onAddFolder) },
+            toggleMacApps: { macApps.toggle(toolServers) },
             open: { hover.open($0) },
             pickTab: show,
             pickCommand: { command in close { onPickCommand(command) } })
@@ -114,7 +124,7 @@ public struct PlusMenu: View {
     private func show(_ tab: SlashTab) {
         self.tab = tab
         keys = MenuKeys()
-        keys.enter(.slashCommands, rows: PlusMenuItem.rows)
+        keys.enter(.slashCommands, rows: rows)
         pointer.forgetRow(of: .slashCommands)
     }
 
@@ -128,6 +138,7 @@ struct PlusMenuContent: View {
     struct Actions {
         var addFiles: () -> Void = {}
         var addFolder: () -> Void = {}
+        var toggleMacApps: () -> Void = {}
         var open: (PlusMenuSide) -> Void = { _ in }
         var pickTab: (SlashTab) -> Void = { _ in }
         var pickCommand: (SlashCommand) -> Void = { _ in }
@@ -138,6 +149,7 @@ struct PlusMenuContent: View {
     var tab = SlashTab.all
     var toolServers: ToolServersSource?
     var servers = ToolServersState()
+    var macApps: MacAppsChoice?
     let actions: Actions
     var hover = SubmenuHover<PlusMenuSide>()
     var keys = MenuKeys<PlusMenuItem, PlusMenuSide>()
@@ -163,6 +175,10 @@ struct PlusMenuContent: View {
                 }
                 .buttonStyle(MenuRowStyle(isHighlighted: side == .toolServers || keys.row == .toolServers))
                 .menuRow(.toolServers, opens: .toolServers, hover, pointer)
+                if let macApps {
+                    MacAppsRow(choice: macApps, isSelected: keys.row == .macApps, action: actions.toggleMacApps)
+                        .menuRow(.macApps, opens: nil, hover, pointer)
+                }
                 Button { actions.open(.slashCommands) } label: {
                     PlusMenuRow(title: "Slash commands") {
                         Text(verbatim: "/")

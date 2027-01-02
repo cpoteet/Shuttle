@@ -164,6 +164,20 @@ extension Workspace {
         await suspendOutdatedSessions()
     }
 
+    // MARK: - Mac apps
+
+    /// Whether the sessions of `engine` can be given the apps on this Mac; nil when they have no such choice.
+    public func appControlState(of engine: EngineID) async -> AppControlState? {
+        await engines[engine]?.appControlState()
+    }
+
+    /// Like `setToolServer`: a running process keeps what it has until nothing runs in it.
+    public func setMacApps(_ on: Bool, in ref: SessionRef) async {
+        guard let controller = hostedController(for: ref) else { return }
+        controller.setMacApps(on)
+        await suspendOutdatedSessions()
+    }
+
     // MARK: - Signing in
 
     /// By the agent's own name for the server.

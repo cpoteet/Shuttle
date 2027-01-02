@@ -127,7 +127,13 @@ public final class SessionModel {
     public internal(set) var lastError: String?
     /// What the session's next process gets; nil when nothing was ever chosen.
     public internal(set) var toolServerChoices: ToolServerChoices?
-    /// The running process was opened with other tool servers.
+    /// The user turned on the apps on this Mac for the session's next process.
+    public internal(set) var usesMacApps = false
+    /// The same, or the running process still has them.
+    public internal(set) var hasMacApps = false
+    /// The running process was opened with the other choice.
+    public internal(set) var macAppsWait = false
+    /// The running process was opened with other tool servers, or without the Mac's apps.
     public internal(set) var waitsToRestart = false
     /// As last read, by the agent's own names.
     public internal(set) var connectedServers: Set<String> = []

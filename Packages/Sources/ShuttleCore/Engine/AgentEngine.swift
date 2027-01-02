@@ -61,6 +61,8 @@ public struct EngineCapabilities: Sendable, Equatable {
     public let canGoBack: Bool
     /// `SessionControl.interrupt` also ends the subagents that run in the background.
     public let interruptStopsSubagents: Bool
+    /// It can't work the Mac's apps by itself, and the user may have Shuttle give them to a session.
+    public let canBeGivenMacApps: Bool
 
     public init(acceptsInputMidTurn: Bool, canInterrupt: Bool, canStopTasks: Bool, changesModelInPlace: Bool,
                 changesEffortInPlace: Bool, permissionModes: [PermissionModeOption],
@@ -69,7 +71,7 @@ public struct EngineCapabilities: Sendable, Equatable {
                 reportsBackgroundTasks: Bool = true, reportsPlanUsage: Bool = true, assignsSessionIDs: Bool = false,
                 savesCopiesAtOpen: Bool = false, opensAhead: Bool = false,
                 canSendNow: Bool = false, hasSubSessions: Bool = false, canGoBack: Bool = false,
-                interruptStopsSubagents: Bool = false) {
+                interruptStopsSubagents: Bool = false, canBeGivenMacApps: Bool = false) {
         self.acceptsInputMidTurn = acceptsInputMidTurn
         self.canInterrupt = canInterrupt
         self.canStopTasks = canStopTasks
@@ -89,6 +91,7 @@ public struct EngineCapabilities: Sendable, Equatable {
         self.modesWithoutAsking = modesWithoutAsking
         self.canGoBack = canGoBack
         self.interruptStopsSubagents = interruptStopsSubagents
+        self.canBeGivenMacApps = canBeGivenMacApps
     }
 }
 
@@ -180,13 +183,16 @@ public struct SessionRequest: Sendable, Equatable {
     public var toolServers: ToolServerChoices?
     /// The servers known to be off. Set only while opening.
     public var offToolServers: Set<String>
+    /// The user turned on `AgentEngine.appControlState` for this session.
+    public var usesMacApps: Bool
 
     public init(folder: URL, resumeSessionID: String? = nil, newSessionID: String? = nil, model: String? = nil,
                 effort: String? = nil, permissionMode: String? = nil, previousPermissionMode: String? = nil,
                 fastMode: Bool? = nil, extraFolders: [URL] = [], droppedFolders: [URL] = [],
                 shownPermissionMode: String? = nil, hasNoFolder: Bool = false,
                 copiedSessionID: String? = nil, copyEndsBefore: UUID? = nil, familyRole: FamilyRole? = nil,
-                name: String? = nil, toolServers: ToolServerChoices? = nil, offToolServers: Set<String> = []) {
+                name: String? = nil, toolServers: ToolServerChoices? = nil, offToolServers: Set<String> = [],
+                usesMacApps: Bool = false) {
         self.folder = folder
         self.resumeSessionID = resumeSessionID
         self.newSessionID = newSessionID
@@ -205,6 +211,7 @@ public struct SessionRequest: Sendable, Equatable {
         self.name = name
         self.toolServers = toolServers
         self.offToolServers = offToolServers
+        self.usesMacApps = usesMacApps
     }
 
     public var runFolder: URL { standInFolder ?? folder }
@@ -316,6 +323,8 @@ public protocol AgentEngine: Sendable {
     func turnOnAccountServers(exceptInTerminal: Bool) async throws
     /// nil when Shuttle can't keep the account's servers out of Terminal.
     func terminalStartupFile() -> URL?
+    /// Whether a session can be given the apps on this Mac; nil when that is no choice, as the agent can or can't by itself.
+    func appControlState() async -> AppControlState?
 }
 
 extension AgentEngine {
@@ -343,6 +352,7 @@ extension AgentEngine {
     }
     public func turnOnAccountServers(exceptInTerminal: Bool) async throws { throw ToolServersUnknown() }
     public func terminalStartupFile() -> URL? { nil }
+    public func appControlState() async -> AppControlState? { nil }
 }
 
 /// Thrown by `LiveSession.perform`: the engine can apply this only in a new process.

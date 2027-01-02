@@ -96,6 +96,43 @@ struct RealCodexTests {
         }
     }
 
+    /// Opens no app. See docs/notes/implementation-notes.md#mac-apps-for-claude
+    @Test(.timeLimit(.minutes(2)))
+    func macAppsCanBeReached() async throws {
+        let control = CodexEngine(executableOverride: LiveCodex.executable).appControl
+        guard await control.state() == .ready else {
+            print("REAL CLI codex Mac apps: not checked, since the ChatGPT app's computer use isn't on this Mac")
+            return
+        }
+        let started = try await Self.withConnection { connection in
+            let log = IncomingLog(connection)
+            let home = FileManager.default.homeDirectoryForCurrentUser.path
+            let config = try await connection.request("config/read", ["cwd": .string(home)])["config"]
+            _ = try await connection.request("thread/start", [
+                "cwd": .string(home), "ephemeral": true, "config": CodexAppControlSession.ownServerOnly(config),
+            ])
+            func servers(_ items: [CodexIncoming]) -> Set<String> {
+                Set(items.compactMap { item in
+                    guard case .notification("mcpServer/startupStatus/updated", let params) = item else { return nil }
+                    return params["name"]?.stringValue
+                })
+            }
+            _ = await log.wait { servers($0).contains(CodexAppControlSession.server) }
+            try await Task.sleep(for: .seconds(1))
+            return await servers(log.items)
+        }
+        try #require(started == [CodexAppControlSession.server])
+
+        let session = control.makeSession()
+        let answer = await session.run(AppControlStep(title: "Adding", code: "nodeRepl.write(40 + 2)")) { _ in
+            Issue.record("it asked for an app")
+            return .deny(message: nil, interrupt: false)
+        }
+        await session.stop()
+        try #require(!answer.isError && answer.parts.contains(.text("42")))
+        print("REAL CLI codex Mac apps: reached without a turn, and none of your other servers started")
+    }
+
     /// The id of the home folder's newest saved thread, where a reading's own would be; nil when there is none.
     private static func newestThread() async throws -> String? {
         try await withConnection { connection in

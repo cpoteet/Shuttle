@@ -89,6 +89,7 @@ public final class SessionController {
     private(set) var openCount = 0
     /// What the latest process was opened with.
     private var openedToolServers: ToolServerChoices?
+    private var openedMacApps = false
     /// Set while a process nobody used is put away for one with the right tool servers; true for one opened ahead.
     private var replacesAhead: Bool?
     // See docs/notes/implementation-notes.md#send-order
@@ -160,6 +161,8 @@ public final class SessionController {
         pictures = PictureFinder(model: model)
         model.canSend = true
         model.toolServerChoices = request.toolServers
+        model.usesMacApps = request.usesMacApps
+        model.hasMacApps = request.usesMacApps
         showRequestedSettings()
     }
 
@@ -255,7 +258,8 @@ public final class SessionController {
         dropMissingFolders()
         opened.standInFolder = model.standInFolder
         openedToolServers = opened.toolServers
-        model.waitsToRestart = false
+        openedMacApps = opened.usesMacApps
+        showProcessChoices()
         openCount += 1
         deliveriesThisOpen = 0
         let copyEnd = openCount > 1 && isUnsentCopy && request.copyEndsBefore == nil ? copyEnd : nil
@@ -1276,6 +1280,8 @@ public final class SessionController {
     private func markSessionEnded() {
         sessionEnded = true
         model.waitsToRestart = false
+        model.hasMacApps = request.usesMacApps
+        model.macAppsWait = false
         ownCards = [:]
         dropTitleRequest()
         // A send while suspending waits for the next open.
@@ -1304,7 +1310,26 @@ public final class SessionController {
         model.waitsToRestart = waitsToRestart
     }
 
-    private var waitsToRestart: Bool { mayHaveProcess && request.toolServers != openedToolServers }
+    /// For the next process, as `setToolServers`.
+    func setMacApps(_ on: Bool) {
+        guard !isClosed, request.usesMacApps != on else { return }
+        lastActivityAt = now()
+        var changed = request
+        changed.usesMacApps = on
+        changeRequest(to: changed)
+        model.usesMacApps = on
+        showProcessChoices()
+    }
+
+    private func showProcessChoices() {
+        model.waitsToRestart = waitsToRestart
+        model.hasMacApps = request.usesMacApps || mayHaveProcess && openedMacApps
+        model.macAppsWait = mayHaveProcess && request.usesMacApps != openedMacApps
+    }
+
+    private var waitsToRestart: Bool {
+        mayHaveProcess && (request.toolServers != openedToolServers || request.usesMacApps != openedMacApps)
+    }
 
     func liveToolServers() async -> [ToolServer]? {
         guard let liveSession, let servers = try? await liveSession.toolServers() else { return nil }
@@ -1401,7 +1426,7 @@ public final class SessionController {
 
     /// Whether the controller went idle.
     private func finishSuspend(resumeID: String?, reopening forRuns: Bool) -> Bool {
-        defer { model.waitsToRestart = waitsToRestart }
+        defer { showProcessChoices() }
         guard isSuspending else {
             model.noteSuspendFinished(reopened: false)
             return false

@@ -17,12 +17,19 @@ struct ClaudeShuttleTools {
         static let badArguments = -32602
     }
 
-    /// nil when the session is in no family; it then has only the checklist.
+    /// nil when the session is in no family.
     let role: FamilyRole?
     /// The JSON-RPC id of each call that waits for its answer, by the CLI's request id.
     private var openCalls: [String: JSONValue] = [:]
+    /// The same for steps in the Mac's apps.
+    private var openSteps: [String: JSONValue] = [:]
+    /// nil when the session doesn't have the Mac's apps.
+    private let appUsage: String?
 
-    init(role: FamilyRole?) { self.role = role }
+    init(role: FamilyRole?, appUsage: String? = nil) {
+        self.role = role
+        self.appUsage = appUsage
+    }
 
     /// The line to send back at once, if any, and what the session has to hear.
     /// `checklist` answers a call of the checklist tool: its arguments, and the id of the call.
@@ -46,7 +53,8 @@ struct ClaudeShuttleTools {
         case "tools/call":
             return call(parameters, requestID: requestID, id: id)
         case "notifications/cancelled":
-            let ended = openCalls.filter { $0.value == parameters?["requestId"] }.keys.sorted()
+            let ended = openCalls.merging(openSteps) { $1 }
+                .filter { $0.value == parameters?["requestId"] }.keys.sorted()
             return (reply(to: requestID, id: id, result: [:]), ended.flatMap { withdraw($0) })
         case "ping":
             return (reply(to: requestID, id: id, result: [:]), [])
@@ -58,6 +66,28 @@ struct ClaudeShuttleTools {
         }
     }
 
+    // MARK: - Mac apps
+
+    /// nil when `message` is no step; the step then waits for `answer(step:with:)`.
+    mutating func step(in message: JSONValue, requestID: String) -> (step: AppControlStep, toolCallID: String?)? {
+        let parameters = message["params"]
+        guard appUsage != nil, message["method"] == "tools/call",
+              parameters?["name"]?.stringValue == ClaudeMacAppsTool.name,
+              let step = ClaudeMacAppsTool.step(parameters?["arguments"]) else { return nil }
+        openSteps[requestID] = message["id"] ?? 0
+        return (step, Self.toolCallID(parameters))
+    }
+
+    func isOpen(step requestID: String) -> Bool { openSteps[requestID] != nil }
+
+    /// nil when the step was withdrawn.
+    mutating func answer(step requestID: String, with answer: AppControlAnswer) -> Data? {
+        guard let id = openSteps.removeValue(forKey: requestID) else { return nil }
+        return reply(to: requestID, id: id, result: ClaudeMacAppsTool.content(answer))
+    }
+
+    // MARK: - Answers
+
     /// nil when no call with this id waits.
     mutating func answer(_ requestID: String, with answer: FamilyAnswer) -> Data? {
         guard let id = openCalls.removeValue(forKey: requestID) else { return nil }
@@ -65,11 +95,13 @@ struct ClaudeShuttleTools {
     }
 
     mutating func withdraw(_ requestID: String) -> [EngineEvent] {
-        openCalls.removeValue(forKey: requestID) == nil ? [] : [.familyRequestWithdrawn(id: requestID)]
+        openSteps[requestID] = nil
+        return openCalls.removeValue(forKey: requestID) == nil ? [] : [.familyRequestWithdrawn(id: requestID)]
     }
 
     mutating func withdrawAll() -> [EngineEvent] {
-        openCalls.keys.sorted().flatMap { withdraw($0) }
+        openSteps = [:]
+        return openCalls.keys.sorted().flatMap { withdraw($0) }
     }
 
     // MARK: - Calls
@@ -92,6 +124,9 @@ struct ClaudeShuttleTools {
                           model: text("model"), isAskedFor: arguments?["asked_by_user"]?.boolValue == true)
         case Tool.family where role != nil:
             kind = .family(wake: text("wake"))
+        case ClaudeMacAppsTool.name where appUsage != nil:
+            let refusal = FamilyAnswer(text: "use_mac_apps needs a title and code.", isError: true)
+            return (reply(to: requestID, id: id, result: Self.content(refusal)), [])
         case let name:
             return (failure(to: requestID, id: id, code: Failure.badArguments, "Unknown tool: \(name ?? "none")"), [])
         }
@@ -144,7 +179,8 @@ struct ClaudeShuttleTools {
         case .child: [Self.familyTool]
         case nil: [] as [JSONValue]
         }
-        return [ClaudeChecklistTool.definition] + family
+        let apps = appUsage.map { [ClaudeMacAppsTool.definition(usage: $0)] } ?? []
+        return [ClaudeChecklistTool.definition] + apps + family
     }
 
     private static let startTool: JSONValue = [

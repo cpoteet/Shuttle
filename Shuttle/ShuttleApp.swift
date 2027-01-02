@@ -134,8 +134,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         workspace = Workspace(engines: [PerfEngine()], storage: storage, drift: drift)
         perf = PerfDriver(workspace: workspace, storage: storage)
         #else
-        let engines: [any AgentEngine] = [setup?.claude(drift: drift) ?? ClaudeEngine(cache: storage, drift: drift),
-                                          setup?.codex(drift: drift) ?? CodexEngine(drift: drift)]
+        let codex = setup?.codex(drift: drift) ?? CodexEngine(drift: drift)
+        let claude = setup?.claude(drift: drift, appControl: codex.appControl)
+            ?? ClaudeEngine(cache: storage, drift: drift, appControl: codex.appControl)
+        let engines: [any AgentEngine] = [claude, codex]
         workspace = Workspace(engines: engines, storage: storage,
                               drift: drift, releases: HomebrewReleases(),
                               shuttleReleases: ShuttleReleases(version: Bundle.main.object(

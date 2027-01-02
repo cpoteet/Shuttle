@@ -52,7 +52,7 @@ public struct ClaudeEngine: AgentEngine {
             ], modesWithoutAsking: ["bypassPermissions"],
             supportsFastMode: true, attachmentKinds: [.image, .document, .file], addsFoldersInPlace: true,
             opensAhead: true, canSendNow: true,
-            hasSubSessions: true, canGoBack: true),
+            hasSubSessions: true, canGoBack: true, canBeGivenMacApps: true),
         bundledCatalog: ClaudeBundledCatalog.catalog, usagePageURL: URL(string: "https://claude.ai/settings/usage"),
         companionApp: CompanionApp(name: "Claude Desktop", sessionLinkPrefix: "claude://resume?session="),
         sideChatNote: "It knows what was said here, but can't open files or run anything.", logo: ClaudeLogo.logo,
@@ -78,6 +78,7 @@ public struct ClaudeEngine: AgentEngine {
     private let stateLimit: Duration
     private let terminal: ClaudeTerminalSetting
     private let trust: ClaudeFolderTrust
+    private let appControl: (any AppControl)?
 
     public static let defaultSessionsRoot = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent(".claude/sessions", isDirectory: true)
@@ -103,7 +104,8 @@ public struct ClaudeEngine: AgentEngine {
                     try FileManager.default.trashItem(at: $0, resultingItemURL: nil)
                 }, sessionsRoot: URL = defaultSessionsRoot, connectorLimit: Duration = .seconds(3),
                 settingsFile: URL = defaultSettingsFile, managedSettings: URL = defaultManagedSettings,
-                stateLimit: Duration = .seconds(5), home: URL? = nil) {
+                stateLimit: Duration = .seconds(5), home: URL? = nil, appControl: (any AppControl)? = nil) {
+        self.appControl = appControl
         self.managedSettings = managedSettings
         self.stateLimit = stateLimit
         self.settingsFile = settingsFile
@@ -127,6 +129,8 @@ public struct ClaudeEngine: AgentEngine {
     }
 
     public func hasProcess(for sessionID: String) async -> Bool? { runningSessions.hasProcess(for: sessionID) }
+
+    public func appControlState() async -> AppControlState? { await appControl?.state() }
 
     public func asksToTrust(_ folder: URL) async -> Bool { trust.asks(about: folder) }
 
@@ -240,7 +244,8 @@ public struct ClaudeEngine: AgentEngine {
         var environment = Self.launchEnvironment(await locator.environment(), purpose: purpose, servers: servers)
         let familyRole = ClaudeArguments.familyRole(of: request, purpose: purpose)
         // See docs/notes/implementation-notes.md#shuttles-tools
-        if familyRole != nil { environment["CLAUDE_CODE_SDK_MCP_TOOL_IDLE_TIMEOUT"] = "0" }
+        let apps = request.usesMacApps && purpose == .session ? appControl : nil
+        if familyRole != nil || apps != nil { environment["CLAUDE_CODE_SDK_MCP_TOOL_IDLE_TIMEOUT"] = "0" }
         environment.merge(extraEnvironment) { _, extra in extra }
         // An empty resume id counts as none, as in `ClaudeArguments`; the CLI's own ids are lowercase.
         let resuming = !(request.resumeSessionID ?? "").isEmpty
@@ -257,7 +262,7 @@ public struct ClaudeEngine: AgentEngine {
                                      projectDirectory: ClaudeProjectDirectory.projectDirectory(for: request.folder,
                                                                                                root: projectsRoot),
                                      launchedFolders: request.extraFolders, drift: drift,
-                                     hasNoFolder: request.hasNoFolder, familyRole: familyRole,
+                                     hasNoFolder: request.hasNoFolder, familyRole: familyRole, appControl: apps,
                                      sessionsRoot: runningSessions.root,
                                      localSession: desktopSessions.sessionID(forLocal:),
                                      savedHistory: { [self] in
