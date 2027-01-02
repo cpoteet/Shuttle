@@ -266,8 +266,42 @@ def questions(codex, folder):
     return [server]
 
 
+def computer_use(codex, folder):
+    """Reads Calculator with the ChatGPT app's computer use, then lists the thread's turns as Shuttle reopens them."""
+    def decide(params):
+        meta = params.get("_meta") or {}
+        is_read = (params.get("serverName") == "cua_repl" and meta.get("connector_id") == "computer-use"
+                   and meta.get("tool_name") == "get_app_state"
+                   and meta.get("tool_params") == {"app": "com.apple.calculator"})
+        return {"action": "accept", "content": {}} if is_read else {"action": "decline"}
+
+    server = Server(codex, folder)
+    server.answers["mcpServer/elicitation/request"] = decide
+    server.initialize()
+    thread = server.start_thread("read-only")
+    server.turn(thread, "Make exactly one call of the cua_repl js tool: let app = await cua.getApp(\"Calculator\"); "
+                        "Then send the completion message that tool's rules ask for, and reply with one word.")
+    server.request("thread/turns/list", {"threadId": thread, "itemsView": "full", "limit": 10})
+    server.archive(thread)
+    for entry in server.entries:
+        drop_screen_text(entry["msg"])
+    return [server]
+
+
+def drop_screen_text(value):
+    """Computer use answers with its manual and with what is on the screen."""
+    if isinstance(value, list):
+        for entry in value:
+            drop_screen_text(entry)
+    elif isinstance(value, dict):
+        if value.get("type") == "mcpToolCall" and isinstance(value.get("result"), dict):
+            value["result"]["content"] = [{"type": "text", "text": "Calculator"}]
+        for entry in value.values():
+            drop_screen_text(entry)
+
+
 SCENARIOS = {"initialize": initialize, "edit": edit, "approval": approval, "interrupt": interrupt,
-             "resume": resume, "questions": questions, "review-denied": review_denied}
+             "resume": resume, "questions": questions, "review-denied": review_denied, "computer-use": computer_use}
 
 
 def names_own_server(entry):

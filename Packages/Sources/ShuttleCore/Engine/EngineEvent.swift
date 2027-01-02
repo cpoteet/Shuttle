@@ -281,6 +281,8 @@ public enum EngineEvent: Sendable, Equatable {
     case commandChanges(toolCallID: String, files: [FileChange])
     /// What a subagent's command did, under the call that started the subagent; it can come after the turn.
     case gitActions(toolCallID: String, [GitAction])
+    /// The agent's own words for the work that ended with this call.
+    case workTitle(toolCallID: String, String)
     case turnFinished(TurnUsage)
     case taskStarted(TaskSnapshot)
     case taskUpdated(id: String, status: TaskStatus, endedAt: Date?)

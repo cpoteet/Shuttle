@@ -13,6 +13,8 @@ public struct ToolCall: Sendable, Equatable {
     public let input: String?
     /// What the subagent this call started did to the repository's history.
     public var subagentGitActions: [GitAction] = []
+    /// What the agent called the work that ended with this call.
+    public var workTitle: String?
 
     public init(id: String, name: String, kind: ToolKind, summary: String, filePath: String? = nil,
                 input: String? = nil) {

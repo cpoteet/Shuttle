@@ -2478,7 +2478,8 @@ Notices always show. In Full every other item shows as itself.
 
 **Summary folds only tool work and thinking.** Every reply shows, whether or not tools followed it: until December 2026
 only a turn's last text did, and what the agent said on the way was lost in the row. Items that fold with nothing shown
-between them share one `.work` row (`work-<turn id>-<first item id>`), so a turn has one for each stretch of work.
+between them share one `.work` row (`work-<turn id>-<first item id>`), so a turn has one for each stretch of work. Its
+line begins with the agent's own title for the work when there is one ([Codex work titles](#codex-work-titles)).
 Anything shown ends a stretch, a queued user message too; what never shows doesn't. In a running turn a stretch runs
 while nothing has followed it, or while one of its tools still waits for its result, as when a message was sent
 meanwhile; else the footer says the turn still works. The model knows a turn's time and not a stretch's, so "Worked 1m
@@ -5372,6 +5373,31 @@ sub-agent and not run it itself. With the setting off the model delegated in 7 r
 in the others it ran the command itself. The test now asks again, up to three times, when the model doesn't delegate,
 because what it checks is Shuttle's handling of a sub-agent's approval. Whether larger models at higher effort
 delegate less with the plan tool on was not measured.
+
+## Codex work titles
+
+The tool description of Codex's computer use (`cua_repl`, from the ChatGPT app's `unified-computer-use` plugin) tells
+the model to close each stretch of work with a message that says only `::browser-complete{title="Opened Calculator"}`,
+three to six words on how it went, before it uses another tool or answers. It is an ordinary `agentMessage` (phase
+`commentary`) and comes in pieces like any other, so until January 2027 Shuttle showed the marker itself as a reply.
+
+- `CodexWorkTitle` reads it, and the mapper sends `.workTitle` for the last `cua_repl` call instead of text. The title
+  leads the line of the stretch that call is in ("Opened Calculator · Worked 4s · 2 other tools") and stands on the
+  call's own row, as git actions do. Nothing outside the Codex engine knows the marker.
+- Each `cua_repl` call is named by the `title` Codex puts in its arguments ("Entering Amazon's address"), in the
+  working pill, the sidebar and the step's row. All are calls of a tool named `js`, so without it Shuttle says "js". A
+  `title` given to any other tool may be its content, as a page's, and isn't used.
+- While a message could still turn out to be a marker, its text is held back. A message that says anything else as well
+  is shown whole, and so is any other `::name{…}`, so a new one gets noticed. So is a `final_answer` that is a marker:
+  Codex sends one when asked to write it (checked on 0.180.0), while every real marker so far was `commentary`.
+- Without a call of the same turn to put it on, as when the user cancels browser work of an earlier turn, the title is
+  shown as plain words. A subagent's row in the Activity panel shows the title too.
+- The ChatGPT app tells its own threads about more of these (`::git-commit`, `::git-push`, `::code-comment`,
+  `::created-thread`). That is in the app's instructions, which Shuttle's threads don't get.
+- Claude Code writes nothing like it: no such line stands in any of Chris's saved sessions (January 2027).
+
+`codex-computer-use.jsonl` is a recorded turn (0.180.0). The recorder replaces what the tool returned, which is its
+manual and the text on the screen.
 
 ## Codex modes
 

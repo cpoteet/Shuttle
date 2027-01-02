@@ -67,8 +67,8 @@ import UniformTypeIdentifiers
     @Test(.enabled(if: LiveCodex.enabled), .timeLimit(.minutes(3)))
     func liveComputerUseAsksOnceForASession() async throws {
         try await LiveCodex.withSession("computer-use", mode: CodexModes.readOnly) { live in
-            try await live.session.send(UserInput(text: "Make exactly two calls of the cua_repl js tool, then reply "
-                + "with the single word done. Do not retry.\n"
+            try await live.session.send(UserInput(text: "Make exactly two calls of the cua_repl js tool, then send the "
+                + "completion message that tool's rules ask for, then reply with the single word done. Do not retry.\n"
                 + "First: let app = await cua.getApp(\"Calculator\");\n"
                 + "Second: for (let i = 0; i < 12; i++) { await app.getAXState({ disableDiffing: true }); } "
                 + "nodeRepl.write(\"walnut-comet\");"))
@@ -84,6 +84,11 @@ import UniformTypeIdentifiers
             // Written only after the twelve reads.
             #expect(events.compactMap(\.toolResult).contains { !$0.isError && $0.text?.contains("walnut-comet") == true },
                     "the reads did not finish")
+            let lastCall = try #require(events.compactMap(\.toolCall).last { $0.name == "cua_repl.js" })
+            #expect(lastCall.summary != "js", "no label for the step")
+            #expect(events.contains { if case .workTitle(lastCall.id, _) = $0 { true } else { false } },
+                    "no title for the work")
+            #expect(!events.compactMap(\.assistantText).contains { $0.text.contains("::") })
         }
     }
 

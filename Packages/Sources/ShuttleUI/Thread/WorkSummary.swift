@@ -1,4 +1,4 @@
-// Copied from Clarc (https://github.com/ttnear/Clarc), Packages/Sources/ClarcChatKit/TurnWorkSummary.swift, Apache License 2.0. Changed: counts by ToolKind, edits from FileChange, git actions, Shuttle headline.
+// Copied from Clarc (https://github.com/ttnear/Clarc), Packages/Sources/ClarcChatKit/TurnWorkSummary.swift, Apache License 2.0. Changed: counts by ToolKind, edits from FileChange, git actions, the agent's titles, Shuttle headline.
 
 import Foundation
 import ShuttleCore
@@ -15,9 +15,11 @@ public nonisolated struct WorkSummary: Equatable, Sendable {
     /// Failed or denied tools, counted in their kind as well.
     public let failures: Int
     public let gitActions: [GitAction]
+    /// The agent's own words for the work, in order.
+    public let titles: [String]
 
     public init(durationMs: Int?, edited: [FileChange], reads: Int, commands: Int, searches: Int, fetches: Int,
-                subagents: Int, other: Int, failures: Int, gitActions: [GitAction] = []) {
+                subagents: Int, other: Int, failures: Int, gitActions: [GitAction] = [], titles: [String] = []) {
         self.durationMs = durationMs
         self.edited = edited
         self.reads = reads
@@ -28,6 +30,7 @@ public nonisolated struct WorkSummary: Equatable, Sendable {
         self.other = other
         self.failures = failures
         self.gitActions = gitActions
+        self.titles = titles
     }
 
     /// Edit, question and plan calls add no count of their own; edits count through their `FileChange`.
@@ -37,6 +40,7 @@ public nonisolated struct WorkSummary: Equatable, Sendable {
         var counts: [ToolKind: Int] = [:]
         var failures = 0
         var gitActions: [GitAction] = []
+        var titles: [String] = []
         for case .tool(let call, let result) in items where call.kind != .checklist {
             counts[call.kind, default: 0] += 1
             if call.kind == .read {
@@ -44,16 +48,17 @@ public nonisolated struct WorkSummary: Equatable, Sendable {
             }
             if let result, result.isError || result.refusedBy != nil { failures += 1 }
             gitActions += (result?.gitActions ?? []) + call.subagentGitActions
+            if let title = call.workTitle { titles.append(title) }
         }
         self.init(durationMs: durationMs, edited: ChangedFiles.collect(items, in: folders),
                   reads: readPaths.count + unnamedReads,
                   commands: counts[.command] ?? 0, searches: counts[.search] ?? 0, fetches: counts[.fetch] ?? 0,
                   subagents: counts[.subagent] ?? 0, other: counts[.other] ?? 0, failures: failures,
-                  gitActions: gitActions)
+                  gitActions: gitActions, titles: titles)
     }
 
     public var headline: String {
-        var parts: [String] = []
+        var parts = titles
         if let durationMs { parts.append("Worked " + DurationText.format(milliseconds: durationMs)) }
         if !edited.isEmpty {
             let added = edited.reduce(0) { $0 + $1.added }

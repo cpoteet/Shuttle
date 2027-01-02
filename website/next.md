@@ -12,3 +12,10 @@ For something big, put `Announcement` on a line of its own. The entry becomes a 
 day.
 
 ---
+
+## You can follow Codex's computer use
+
+While Codex works on your screen, Shuttle now tells you what it's doing at each step, such as "Opening a new Safari
+tab". When it's done, the line above its answer says how it went in a few words.
+
+Codex only

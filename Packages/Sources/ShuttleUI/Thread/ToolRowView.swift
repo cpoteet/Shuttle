@@ -82,8 +82,8 @@ struct ToolRowView: View {
                     .truncationMode(.middle)
             }
             Spacer(minLength: 4)
-            if let git = Self.gitText(of: call, result: result) {
-                Text(verbatim: git)
+            if let outcome = Self.outcome(of: call, result: result) {
+                Text(verbatim: outcome)
                     .font(.system(size: TypeSize.detail))
                     .foregroundStyle(ShuttleTheme.secondaryText)
                     .lineLimit(1)
@@ -140,8 +140,9 @@ struct ToolRowView: View {
         return text
     }
 
-    static func gitText(of call: ToolCall, result: ToolResult?) -> String? {
-        nonEmpty(WorkSummary.parts(of: (result?.gitActions ?? []) + call.subagentGitActions).joined(separator: " · "))
+    static func outcome(of call: ToolCall, result: ToolResult?) -> String? {
+        let git = WorkSummary.parts(of: (result?.gitActions ?? []) + call.subagentGitActions)
+        return nonEmpty(((call.workTitle.map { [$0] } ?? []) + git).joined(separator: " · "))
     }
 
     static func shownSummary(of call: ToolCall) -> String? {

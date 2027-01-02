@@ -47,6 +47,7 @@ final class EventLog: Sendable {
         case let .toolResult(result): "toolResult [\(result.toolCallID)] isError=\(result.isError)"
         case let .commandChanges(id, files): "commandChanges [\(id)]: \(files.map(\.path))"
         case let .gitActions(id, actions): "gitActions [\(id)]: \(actions)"
+        case let .workTitle(id, title): "workTitle [\(id)]: \(title)"
         case let .turnFinished(usage):
             "turnFinished out=\(usage.outputTokens) ms=\(usage.durationMs.map(String.init) ?? "-") outcome=\(usage.outcome)"
         case let .taskStarted(task): "taskStarted \(task.id) \(task.kind): \(task.description)"

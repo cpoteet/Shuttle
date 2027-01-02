@@ -797,6 +797,20 @@ struct SessionModelTests {
         #expect(!model.isTurnRunning && model.items.count == 1)
     }
 
+    @Test func aWorkTitleJoinsItsCallAndAddsNoItem() {
+        let model = SessionModel()
+        let call = ToolCall(id: "a", name: "screen.look", kind: .other, summary: "look")
+        model.apply(.turnStarted(.user))
+        model.apply(.toolCall(call))
+        model.apply(.workTitle(toolCallID: "a", "Opened Calculator"))
+        model.apply(.toolCall(call))
+        model.apply(.toolResult(ToolResult(toolCallID: "a", isError: false)))
+        model.apply(.workTitle(toolCallID: "unknown", "Nothing"))
+        guard case .tool(let shown, _?) = model.items.last else { Issue.record("no result"); return }
+        #expect(shown.workTitle == "Opened Calculator")
+        #expect(model.items.count == 1)
+    }
+
     @Test func toolResultCarriesFileChange() throws {
         let model = SessionModel()
         let change = edit("/p/a.swift", added: 2, removed: 1)

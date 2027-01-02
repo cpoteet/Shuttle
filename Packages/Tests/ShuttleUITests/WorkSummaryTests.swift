@@ -101,12 +101,25 @@ struct WorkSummaryTests {
 
     @Test func aRowSaysWhatItsCommandOrSubagentDid() {
         var agent = ToolCall(id: "a", name: "Agent", kind: .subagent, summary: "x")
-        #expect(ToolRowView.gitText(of: agent, result: nil) == nil)
+        #expect(ToolRowView.outcome(of: agent, result: nil) == nil)
         agent.subagentGitActions = [.committed]
-        #expect(ToolRowView.gitText(of: agent, result: ToolResult(toolCallID: "a", isError: true)) == "Committed")
+        #expect(ToolRowView.outcome(of: agent, result: ToolResult(toolCallID: "a", isError: true)) == "Committed")
         let command = ToolCall(id: "c", name: "Bash", kind: .command, summary: "git")
         let result = ToolResult(toolCallID: "c", isError: true, gitActions: [.committed, .pushed(to: "main")])
-        #expect(ToolRowView.gitText(of: command, result: result) == "Committed · Pushed to main")
+        #expect(ToolRowView.outcome(of: command, result: result) == "Committed · Pushed to main")
+    }
+
+    @Test func theAgentsTitleLeadsTheHeadline() {
+        func call(_ id: String, title: String?) -> ThreadItem {
+            var call = ToolCall(id: id, name: "screen.look", kind: .other, summary: "look")
+            call.workTitle = title
+            return .tool(call: call, result: ToolResult(toolCallID: id, isError: false))
+        }
+        let items = [call("a", title: nil), call("b", title: "Reached Amazon’s check")]
+        #expect(WorkSummary(items: items, durationMs: 42_000).headline
+            == "Reached Amazon’s check · Worked 42s · 2 other tools")
+        guard case .tool(let last, let result) = items[1] else { return }
+        #expect(ToolRowView.outcome(of: last, result: result) == "Reached Amazon’s check")
     }
 
     @Test func eachBranchIsNamedOnce() {

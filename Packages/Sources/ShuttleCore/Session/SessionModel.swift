@@ -430,6 +430,7 @@ public final class SessionModel {
             if let index = itemIndexes[item.id], case .tool(let earlier, let result) = items[index] {
                 var call = call
                 call.subagentGitActions = earlier.subagentGitActions
+                call.workTitle = earlier.workTitle
                 items[index] = .tool(call: call, result: result)
             } else {
                 appendToOpenTurn(item)
@@ -455,6 +456,12 @@ public final class SessionModel {
         case .gitActions(let toolCallID, let actions):
             if let index = itemIndexes["tool-" + toolCallID], case .tool(var call, let result) = items[index] {
                 call.subagentGitActions += actions
+                items[index] = .tool(call: call, result: result)
+            }
+
+        case .workTitle(let toolCallID, let title):
+            if let index = itemIndexes["tool-" + toolCallID], case .tool(var call, let result) = items[index] {
+                call.workTitle = title
                 items[index] = .tool(call: call, result: result)
             }
 

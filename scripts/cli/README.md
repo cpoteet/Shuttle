@@ -30,12 +30,13 @@ python3 -I scripts/cli/record_codex.py --codex /opt/homebrew/bin/codex --scenari
 ```
 
 Scenarios: `initialize`, `edit`, `approval`, `interrupt`, `resume`, `questions`, for Claude `background-task` and
-`send-now` (on sonnet, since haiku writes no progress updates) and for Codex `review-denied`. `questions` uses `question_server.py`, a small tool server that asks, and no plan. Each runs in a
+`send-now` (on sonnet, since haiku writes no progress updates) and for Codex `review-denied` and
+`computer-use` (reads Calculator; needs the ChatGPT app). `questions` uses `question_server.py`, a small tool server that asks, and no plan. Each runs in a
 scratch folder of its own with the session's `CLAUDE*`, `ANTHROPIC*`, `MCP_*`, `CODEX_*` and `OPENAI_*` variables
 unset, on the smallest model (haiku; `gpt-6-luna` at low effort). A Codex thread picks its sandbox before the first
 message and is archived at the end. Claude leaves the scratch session in `~/.claude/projects`, as any session does.
 A recorder approves only what its scenario expects (Claude's write of `note.txt` in the scratch folder, Codex's
-`touch a1.txt` there) and refuses anything else the model asks for. Whatever a run started is stopped, and its
+`touch a1.txt` there and its reading of Calculator) and refuses anything else the model asks for. Whatever a run started is stopped, and its
 Codex thread archived, even when the scenario fails partway.
 
 A recording is scrubbed (`scrub.py`) and then checked; if the check finds anything, nothing is written. The scrubber

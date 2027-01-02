@@ -38,6 +38,7 @@ struct CodexEventMapper {
     private var openMessages: [String: String] = [:]
     private var questionItems: Set<String> = []
     private var callsShown: Set<String> = []
+    private var lastComputerUseCall: String?
     private var openCommands: [String: JSONValue] = [:]
     private var backgroundCommands: Set<String> = []
     private var stoppedCommands: Set<String> = []
@@ -149,6 +150,7 @@ struct CodexEventMapper {
         var mapper = CodexEventMapper(threadID: "")
         for turn in turns {
             entries.append(.event(.turnStarted(.user)))
+            mapper.lastComputerUseCall = nil
             var turnStart = turn["startedAt"]?.numberValue.map { Date(timeIntervalSince1970: $0) }
             for item in turn["items"]?.arrayValue ?? [] {
                 if item["type"]?.stringValue == "userMessage",
@@ -214,7 +216,7 @@ struct CodexEventMapper {
                   isOpenTurn(params), !questionItems.contains(id) else { return [] }
             let text = (openMessages[id] ?? "") + delta
             openMessages[id] = text
-            return [.assistantText(messageID: id, text: text)]
+            return CodexWorkTitle.mayBecomeOne(text) ? [] : [.assistantText(messageID: id, text: text)]
 
         case "turn/plan/updated":
             guard isOpenTurn(params), let steps = params["plan"]?.arrayValue else { return [] }
@@ -354,6 +356,7 @@ struct CodexEventMapper {
     private mutating func openTurn(_ id: String) -> [EngineEvent] {
         guard id != openTurnID else { return [] }
         openTurnID = id
+        lastComputerUseCall = nil
         baseline = latestTotals ?? .zero
         openMessages = [:]
         decliners = [:]
@@ -473,6 +476,7 @@ struct CodexEventMapper {
 
     private mutating func shownCalls(_ item: JSONValue) -> [EngineEvent] {
         guard let id = item["id"]?.stringValue, callsShown.insert(id).inserted else { return [] }
+        if CodexWorkTitle.isComputerUse(item) { lastComputerUseCall = id }
         return CodexItems.calls(item).map(EngineEvent.toolCall)
     }
 
@@ -493,6 +497,10 @@ struct CodexEventMapper {
                 return [.toolCall(call), .toolResult(ToolResult(toolCallID: id, isError: false))] + card
             }
             guard let text = item["text"]?.stringValue, !text.isEmpty else { return [] }
+            if let title = CodexWorkTitle.title(item) {
+                return [lastComputerUseCall.map { .workTitle(toolCallID: $0, title) }
+                    ?? .assistantText(messageID: id, text: title)]
+            }
             messagesInTurn.insert(text)
             return [.assistantText(messageID: id, text: text)]
 
@@ -683,7 +691,7 @@ struct CodexEventMapper {
     private static func activity(of item: JSONValue, completed: Bool) -> String? {
         switch item["type"]?.stringValue {
         case "agentMessage" where completed:
-            return item["text"]?.stringValue.flatMap(CodexItems.firstLine)
+            return item["text"]?.stringValue.flatMap { CodexWorkTitle.title(item) ?? CodexItems.firstLine($0) }
         case "commandExecution" where !completed:
             return CodexItems.firstLine(CodexItems.displayCommand(item["command"]?.stringValue ?? ""))
         case "fileChange" where !completed:

@@ -184,6 +184,7 @@ failed or need a sign-in, and a switch to another model (`model_fallback`, `mode
 | Command approvals: the exact command, and why it asks | Codex schema (`everyFieldOfACommandApprovalIsInTheSchema`) | `liveForcedDeleteSaysWhyItAsks` |
 | File approvals: what an edit would change | | `liveEditCardCarriesTheChange` |
 | Computer use: asking for an app, remembered for the session (needs the ChatGPT app) | Codex schema (`mcpServer/elicitation/request`) | `liveComputerUseAsksOnceForASession` |
+| Computer use: what Codex calls each step (`title` in the call) and the work it finished (`::browser-complete`) | | `liveComputerUseAsksOnceForASession` |
 | Sites: the tools are there and a deployment gives its address. Publishing is not checked, since each run would leave a site in your account | `sitesCanBePublished` | |
 | Full access asks instead of refusing | `fullAccessLetsAppRequestsThrough` | |
 | A permission profile shows when Auto-review answers its approvals | `aProfileSaysWhoReviews` | |

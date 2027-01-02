@@ -68,7 +68,8 @@ enum CodexItems {
         case "mcpToolCall":
             let name = [item["server"]?.stringValue, item["tool"]?.stringValue].compactMap { $0 }.joined(separator: ".")
             return [ToolCall(id: id, name: name.isEmpty ? "Tool" : name, kind: .other,
-                             summary: item["tool"]?.stringValue ?? name, input: prettyJSON(item["arguments"]))]
+                             summary: CodexWorkTitle.stepLabel(item) ?? item["tool"]?.stringValue ?? name,
+                             input: prettyJSON(item["arguments"]))]
         case "webSearch":
             let query = item["query"]?.stringValue ?? ""
             return [ToolCall(id: id, name: "Web search", kind: .fetch, summary: query.isEmpty ? "Web search" : query)]
